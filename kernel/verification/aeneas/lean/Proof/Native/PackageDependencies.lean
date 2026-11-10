@@ -9,6 +9,8 @@ namespace Kernel.Proof.Native
 a checked member of the same closed package, including when the expression
 comparison reuses a memo entry. -/
 theorem CheckedPackage.type_dependency {t e r ids}
+    (actualNodes : Spec.ArenaWF t.scope.nodes) (actualLevels : Spec.ArenaWF t.u.levels)
+    (referenceNodes : Spec.ArenaWF r.input.t.scope.nodes) (referenceLevels : Spec.ArenaWF r.input.t.u.levels)
     (h : CheckedPackage t e r ids)
     {n raw ci name_} (hn : n ∈ ids)
     (hd : r.declarations.contents.lookup n = some raw)
@@ -23,7 +25,7 @@ theorem CheckedPackage.type_dependency {t e r ids}
   | decl hv hkind =>
     have hsig := kindReads_signature hkind
     rw [hsig] at ho
-    obtain ⟨k, hmem, hname⟩ := match_expr_constant_dependency hmemo hmemo ht hv.type ho
+    obtain ⟨k, hmem, hname⟩ := match_expr_constant_dependency ⟨actualLevels, referenceLevels, actualNodes, referenceNodes⟩ hmemo hmemo ht hv.type ho
     have hg := (match_kind_trace hk).growth
     exact ⟨k, hdeps k (hg.dependencies k hmem), by
       simpa only [declarationMatcher] using hname⟩
@@ -31,6 +33,8 @@ theorem CheckedPackage.type_dependency {t e r ids}
 /-- Every explicit constant in a fixed member's type belongs to the semantic
 whole-package reading, not just to an implementation worklist. -/
 theorem CheckedPackage.type_dependency_name {t e r ids pinned}
+    (actualNodes : Spec.ArenaWF t.scope.nodes) (actualLevels : Spec.ArenaWF t.u.levels)
+    (referenceNodes : Spec.ArenaWF r.input.t.scope.nodes) (referenceLevels : Spec.ArenaWF r.input.t.u.levels)
     (h : CheckedPackage t e r ids) (hp : ReferenceReads r pinned)
     {n raw ci name_} (hn : n ∈ ids)
     (hd : r.declarations.contents.lookup n = some raw)
@@ -38,7 +42,7 @@ theorem CheckedPackage.type_dependency_name {t e r ids pinned}
     (ho : ConstantOccurs name_ ci.toConstantVal.type) :
     name_ ∈ packageNames r pinned ids := by
   classical
-  obtain ⟨k, hk, hname⟩ := h.type_dependency hn hd hr ho
+  obtain ⟨k, hk, hname⟩ := h.type_dependency actualNodes actualLevels referenceNodes referenceLevels hn hd hr ho
   obtain ⟨out, hc, _⟩ := h k hk
   obtain ⟨_, _, expected, _, _, _, _, _, he, _⟩ := hc
   obtain ⟨ci, hm, hn', _⟩ := hp.entry he

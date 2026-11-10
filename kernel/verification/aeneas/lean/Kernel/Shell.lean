@@ -207,19 +207,19 @@ def LinesSpec (lines : ∀ {T0 : Type u} {T1 : Type v}, alloc.io.read.Read T0 �
     ∃ out, Lines F.call_mut s 1 c out ∧ lines R F x c = (do let (r, _) ← out; ok r)
 
 /-- One call of `Input::read`'s line consumer: its result and next state. -/
-def readStep {T0 : Type u} (R : alloc.io.read.Read T0) (c : parse.Input.read.closure T0)
+def readStep {T0 : Type u} (R : alloc.io.read.Read T0) (c : parse.Input.read_inner.closure T0)
     (a : Std.U64 × Slice Std.U8) :
-    Result (core.result.Result Std.Usize error_ast.Error × parse.Input.read.closure T0) := do
+    Result (core.result.Result Std.Usize error_ast.Error × parse.Input.read_inner.closure T0) := do
   let (r, c', _) ←
-    parse.Input.read.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut R c a
+    parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut R c a
   ok (r, c')
 
 /-- `lines` as `Input::read` calls it, with its consumer: as `LinesSpec`, giving back the final
 state of the consumer for each of its captured borrows (the line count, the `Input`, the
 decoder). -/
 def ReadLinesSpec (lines : ∀ {T0 : Type u}, alloc.io.read.Read T0 → alloc.io.read.Read T0 → T0 →
-    parse.Input.read.closure T0 → Result (core.result.Result Unit error_ast.Error ×
-      parse.Input.read.closure T0 × parse.Input.read.closure T0 × parse.Input.read.closure T0)) : Prop :=
+    parse.Input.read_inner.closure T0 → Result (core.result.Result Unit error_ast.Error ×
+      parse.Input.read_inner.closure T0 × parse.Input.read_inner.closure T0 × parse.Input.read_inner.closure T0)) : Prop :=
   ∀ {T0 : Type u} (R : alloc.io.read.Read T0) (x : T0) c s, Reads R x s → s.length ≤ Usize.max →
     ∃ out, Lines (readStep R) s 1 c out ∧
       lines R R x c = (do let (r, c') ← out; ok (r, c', c', c'))
@@ -234,9 +234,9 @@ theorem linesRef_spec : LinesSpec.{u, v} @linesRef := by
 open Classical in
 /-- The reference model of `lines` as `Input::read` calls it. -/
 def readLinesRef {T0 : Type u} (R _ : alloc.io.read.Read T0) (x : T0)
-    (c : parse.Input.read.closure T0) :
-    Result (core.result.Result Unit error_ast.Error × parse.Input.read.closure T0 ×
-      parse.Input.read.closure T0 × parse.Input.read.closure T0) :=
+    (c : parse.Input.read_inner.closure T0) :
+    Result (core.result.Result Unit error_ast.Error × parse.Input.read_inner.closure T0 ×
+      parse.Input.read_inner.closure T0 × parse.Input.read_inner.closure T0) :=
   if h : ∃ s, Reads R x s then do
     let (r, c') ← linesModel (readStep R) (Classical.choose h) 1 c
     ok (r, c', c', c')
@@ -253,7 +253,7 @@ theorem readLinesRef_spec : ReadLinesSpec.{u} @readLinesRef := by
 axiom lines_spec : LinesSpec.{u, v} @ingest.lines.{u, v}
 
 /-- The trusted contract of `ingest::lines` as `Input::read` calls it. -/
-axiom read_lines_spec : ReadLinesSpec.{u} @ingest.linesT0readclosure.{u}
+axiom read_lines_spec : ReadLinesSpec.{u} @ingest.linesT0read_innerclosure.{u}
 
 /-! ## `Input::submit` and `Input::finish`
 

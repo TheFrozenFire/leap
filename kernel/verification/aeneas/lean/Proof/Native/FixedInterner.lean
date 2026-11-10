@@ -1,4 +1,5 @@
 import Proof.Native.FixedMaps
+import Proof.Terms.OverlayMap
 
 open Aeneas Aeneas.Std Result
 
@@ -15,18 +16,19 @@ abbrev InternerMap (K V : Type) :=
 /-- The common size bound covers either ownership branch of an interner
 insertion. It makes no assumption about the Arc's strong or weak counts. -/
 def InternerBound (m : verified_interner.Interner K V) (n : Nat) : Prop :=
-  m.base.contents.entries.length + m.tail.contents.entries.length ≤ n
+  m.base.flat = none ∧ m.base.undo = none ∧
+    m.base.local.contents.entries.length + m.tail.contents.entries.length ≤ n
 
 private theorem base_bound {m : verified_interner.Interner K V} {n : Nat}
     (h : InternerBound m n) (hn : n + 1 ≤ Usize.max) :
-    m.base.contents.entries.length + 1 ≤ Usize.max := by
-  unfold InternerBound at h
+    m.base.local.contents.entries.length + 1 ≤ Usize.max := by
+  have count := h.2.2
   omega
 
 private theorem tail_bound {m : verified_interner.Interner K V} {n : Nat}
     (h : InternerBound m n) (hn : n + 1 ≤ Usize.max) :
     m.tail.contents.entries.length + 1 ≤ Usize.max := by
-  unfold InternerBound at h
+  have count := h.2.2
   omega
 
 /-- The generated interner's exact insertion result. The allocation and Arc
@@ -37,16 +39,17 @@ ownership choices remain those of the collection model. -/
   if m.private then {m with tail := putMap m.tail key value (tail_bound hb hn)}
   else if m.tail.contents.entries.isEmpty then
     if (Model.arcGetMut alloc.alloc.Global m.base).val.1.isSome then
-      {m with base := putMap m.base key value (base_bound hb hn)}
+      {m with base := {m.base with «local» := putMap m.base.local key value (base_bound hb hn)}}
     else {m with tail := putMap m.tail key value (tail_bound hb hn)}
   else {m with tail := putMap m.tail key value (tail_bound hb hn)}
 
 /-- Checked insertion succeeds under the finite bound for every admitted Arc
 ownership outcome, without choosing a canonical representation. -/
 theorem interner_insert_eq {K V : Type} {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K}
+    {stableK : storage.StableHash K} {cloneK : core.clone.Clone K}
     (heq : Model.EqSpec eqK) (m : verified_interner.Interner K V) (key : K) (value : V)
     (n : Nat) (hb : InternerBound m n) (hn : n + 1 ≤ Usize.max) :
-    verified_interner.Interner.insert hashK eqK m key value =
+    verified_interner.Interner.insert hashK eqK stableK cloneK m key value =
       ok (insertInterner m key value n hb hn) := by
   unfold verified_interner.Interner.insert insertInterner
   split
@@ -64,9 +67,12 @@ theorem interner_insert_eq {K V : Type} {eqK : core.cmp.Eq K} {hashK : core.hash
         simp only [bind_ok, hback]
         rfl
       · simp only [hsome, Option.isSome_some, ↓reduceIte]
+        simp only [storage.Map.insert, hb.1, hb.2.1, core.option.Option.is_none,
+          Option.isNone, ↓reduceIte]
         rw [map_insert_eq heq _ _ _ (base_bound hb hn)]
         simp only [bind_ok, hreplace]
         dsimp! only
+        simp only [bind_ok]
     · rw [map_insert_eq heq _ _ _ (tail_bound hb hn)]
       simp only [bind_ok]
       rfl
@@ -75,38 +81,45 @@ theorem insertInterner_bound {K V : Type} (m : verified_interner.Interner K V)
     (key : K) (value : V) (n : Nat) (hb : InternerBound m n) (hn : n + 1 ≤ Usize.max) :
     InternerBound (insertInterner m key value n hb hn) (n + 1) := by
   unfold insertInterner
-  unfold InternerBound at hb
+  have bound := hb.2.2
   split
-  · have h := Model.FiniteMap.put_length_le m.tail.contents key value
-    dsimp only [InternerBound, putMap, updated]
+  · have size := Model.FiniteMap.put_length_le m.tail.contents key value
+    refine ⟨hb.1, hb.2.1, ?_⟩
+    dsimp only [putMap, updated]
     omega
   · split
     · split
-      · have h := Model.FiniteMap.put_length_le m.base.contents key value
-        dsimp only [InternerBound, putMap, updated]
+      · have size := Model.FiniteMap.put_length_le m.base.local.contents key value
+        refine ⟨hb.1, hb.2.1, ?_⟩
+        dsimp only [putMap, updated]
         omega
-      · have h := Model.FiniteMap.put_length_le m.tail.contents key value
-        dsimp only [InternerBound, putMap, updated]
+      · have size := Model.FiniteMap.put_length_le m.tail.contents key value
+        refine ⟨hb.1, hb.2.1, ?_⟩
+        dsimp only [putMap, updated]
         omega
-    · have h := Model.FiniteMap.put_length_le m.tail.contents key value
-      dsimp only [InternerBound, putMap, updated]
+    · have size := Model.FiniteMap.put_length_le m.tail.contents key value
+      refine ⟨hb.1, hb.2.1, ?_⟩
+      dsimp only [putMap, updated]
       omega
 
 /-- Logical lookup combines the two ownership segments, with the tail taking
 precedence. This view is independent of the Arc mutability result. -/
 def internerLookup (m : verified_interner.Interner K V) (key : K) : Option V :=
-  (m.tail.contents.lookup key).or (m.base.contents.lookup key)
+  (m.tail.contents.lookup key).or (m.base.local.contents.lookup key)
 
 theorem interner_get_eq {K V : Type} {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K}
-    (heq : Model.EqSpec eqK) (m : verified_interner.Interner K V) (key : K) :
-    verified_interner.Interner.get hashK eqK m key = ok (internerLookup m key) := by
+    {stableK : storage.StableHash K} {cloneK : core.clone.Clone K}
+    (heq : Model.EqSpec eqK) (m : verified_interner.Interner K V) (key : K)
+    (plain : m.base.flat = none) :
+    verified_interner.Interner.get hashK eqK stableK cloneK m key = ok (internerLookup m key) := by
   unfold verified_interner.Interner.get internerLookup
   rw [Terms.map_get_lookup heq]
   simp only [bind_ok]
   cases h : m.tail.contents.lookup key with
   | none =>
     simp only [h, lift, bind_ok]
-    exact Terms.map_get_lookup heq m.base key
+    rw [Terms.overlay_get_eq hashK eqK stableK heq]
+    cases hb : m.base.local.contents.lookup key <;> simp [alloc.sync.Arc.deref, hb, plain, Option.or]
   | some value => simp only [h, Option.or]
 
 theorem insertInterner_lookup {K V : Type} (m : verified_interner.Interner K V)

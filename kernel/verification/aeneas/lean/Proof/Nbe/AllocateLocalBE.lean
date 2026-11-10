@@ -70,12 +70,14 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
   have hparts : SlotOrigins W (G.withVal v (.dependent Δ.context)).handles
       (Rd.ofEngine names { self with s := { self.s with locals := locals, vals := vals } })
       v (.Neutral (.Local idLocal) 0#u32) := by
-    refine ⟨h.store.emptySpine, ?_, ⟨⟨i, typeVal, value, v⟩, hinfo, ?_, ?_⟩⟩
+    refine ⟨h.store.emptySpine, ?_, ⟨⟨i, typeVal, value, v⟩, hinfo, ?_, ?_, ?_, ?_⟩⟩
     · simp only [Ghost.withVal, Function.update_self]
       rw [h.handles.empty]
       exact LocalOrigin.Refines.independent _
     · exact (hs0.trans hsp).isSome_val ha.isSome
     · simpa [Ghost.withVal, Function.update_of_ne hne] using href
+    · simp [Rd.slotVal, hvals, hvlen]
+    · exact LocalOrigin.Refines.refl _
   obtain ⟨hinv1, hg1, hs1, hslot⟩ := hinv0.push (push_appendLocals hpush locals)
     (.dependent Δ.context) hparts (by intro n l c sp hc; cases hc) trivial
     (by intro e he; cases he) (by
@@ -102,7 +104,26 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
   have hs2 := StoreExtends.localIdTable
     (Rd.ofEngine names { self with s := { self.s with locals := locals, vals := vals } }) table
   refine ⟨_, Δ.withLocal i.val localCode, (hg1.trans hg2 hs1).restrict hs0,
-    FrameGrows.withLocal hn, hnew, hs0.trans (hs1.trans hs2), fun w hw => ?_⟩
+    FrameGrows.withLocal hn, hnew, (hs0.trans (hs1.trans hs2)).issued (by
+      refine ⟨rfl, rfl, rfl, ?_, ?_, ?_⟩
+      · intro c j declaration present
+        by_cases active : c = Δ.context
+        · exact .inr (active.trans h.frame.context)
+        · left
+          simpa only [Ghost.withLocal, Ghost.withVal, Function.update_of_ne active] using present
+      · exact (EvaluatorIssuance.push (G := G) (o := .dependent Δ.context) hpush
+          (fun c equal => by cases equal; exact h.frame.context)).values
+      · intro c j keyTy keyValue handle present
+        change Model.FiniteMap.lookup table.contents (c, j, keyTy, keyValue) = some handle at present
+        rw [hput] at present
+        by_cases active : c = self.s.context
+        · exact .inr active
+        · left
+          have different : (c, j, keyTy, keyValue) ≠ (self.s.context, i, ty, value) := by
+            intro equal
+            exact active (congrArg Prod.fst equal)
+          rw [Model.FiniteMap.lookup_put_other _ _ _ _ different] at present
+          exact present), fun w hw => ?_⟩
   cases hw
   refine ⟨localCode.code i.val, hr.mono hs2, fun k _ => ⟨hclosed k, trivial⟩, ?_, ?_⟩
   · simp only [Ghost.withLocal, Ghost.withVal, Function.update_self]

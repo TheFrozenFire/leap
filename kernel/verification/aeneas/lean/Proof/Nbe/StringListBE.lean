@@ -43,7 +43,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
     | Ok parts =>
       obtain ⟨ch, ni, co, cn, ol⟩ := parts
       obtain ⟨hch, hni, hco, hcn, hol⟩ := hknown _ _ _ _ _ rfl
-      let o := G.handles.val s
+      let o : LocalOrigin := .independent
       obtain ⟨empty, hempty, h⟩ := bind_eq_ok h
       have he : empty.val = [] := by
         cases Result.ok_injective hempty
@@ -79,12 +79,12 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hg05 := hg04.trans hg5 hs04
       have hf05 := hf04.trans hf5
       have hs05 := hs04.trans hs5
-      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5)
-      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5)
-      let co5 := co4.grow hg5 hs5
+      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5).toStoreExtends
+      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5).toStoreExtends
+      let co5 := co4.grow hg5 hs5.toStoreExtends
       obtain ⟨⟨r6, self6⟩, happ6, h⟩ := bind_eq_ok h
       obtain ⟨G6, Δ6, hg6, hf6, hinv6, hs6, hq6⟩ :=
-        closed_apply ih hinv5 ni5 ch5 (hf05.allows hu) happ6
+        closed_apply ih hinv5 ni5 ch5 True.intro happ6
       have hg06 := hg05.trans hg6 hs05
       have hf06 := hf05.trans hf6
       have hs06 := hs05.trans hs6
@@ -96,7 +96,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨li6, hat6⟩ := hq6 li rfl
         obtain ⟨prepared, hprepared, h⟩ := bind_eq_ok h
         have after_check : ∀ G7 Δ7 self7 (hg67 : GhostExtends G6 G7 (Rd.ofEngine names self6))
-            (hf67 : FrameGrows Δ6 Δ7) (hs67 : StoreExtends (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
+            (hf67 : FrameGrows Δ6 Δ7) (hs67 : EngineExtends G6 G7 (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
             Inv W G7 Δ7 names self7 →
             AtOrigin G7 o Δ7 (fun Δ'' => Derives W Δ'' (.strList check [] li6.code)) →
             prepared = Sum.inl self7 →
@@ -107,12 +107,12 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hg07 := hg06.trans hg67 hs06
           have hf07 := hf06.trans hf67
           have hs07 := hs06.trans hs67
-          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
+          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
           obtain ⟨⟨r8, self8⟩, happ8, h⟩ := bind_eq_ok h
           obtain ⟨G8, Δ8, hg8, hf8, hinv8, hs8, hq8⟩ :=
-            closed_apply ih hinv7 co7 ch7 (hf07.allows hu) happ8
+            closed_apply ih hinv7 co7 ch7 True.intro happ8
           have hg08 := hg07.trans hg8 hs07
           have hf08 := hf07.trans hf8
           have hs08 := hs07.trans hs8
@@ -139,7 +139,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
                   (hbuilt.grow hg8.locals) Δ'' hc ho (hp.trans hf8.extends_.params) (hs.trans hf8.scope)⟩
             obtain ⟨G9, Δ9, hg9, hf9, hinv9, hs9, hq9⟩ :=
               ih.string_list_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loopout
-                hloop G8 Δ8 o _ [] hinv8 (hf08.allows hu) hiterRead state
+                hloop G8 Δ8 o _ [] hinv8 True.intro hiterRead state
             refine ⟨G9, Δ9, hg08.trans hg9 hs08, hf08.trans hf9, hinv9, hs08.trans hs9, fun v hv => ?_⟩
             obtain ⟨hr, hat⟩ := hq9 v hv
             refine ⟨hr.code, hr.reads, fun k _ => hr.closed k, hr.origin, ?_⟩
@@ -157,8 +157,8 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
         split at hprepared
         · obtain ⟨⟨r7, self7⟩, hcheck, hprepared⟩ := bind_eq_ok hprepared
           obtain ⟨G7, Δ7, hg7, hf7, hinv7, hs7, hq7⟩ :=
-            ih.checked_type self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
-              (li6.origin _ (hf06.allows hu))
+            (ih.checked_type.exact) self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
+              (li6.origin _ True.intro)
           cases r7 with
           | Err err =>
             cases Result.ok_injective hprepared

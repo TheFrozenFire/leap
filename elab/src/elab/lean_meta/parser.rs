@@ -478,10 +478,6 @@ pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
             }
             2 => Stx::Atom(info, Rc::from(str_ref(ctor_get(o, 1)))),
             3 => {
-                // The parser's identifiers carry no preresolution; one a macro's quotation gives would be lost.
-                if !is_scalar(ctor_get(o, 3)) {
-                    return trap("an identifier with preresolved names");
-                }
                 let raw = ctor_get(o, 1);
                 let mut pre = Vec::new();
                 let mut l = ctor_get(o, 3);

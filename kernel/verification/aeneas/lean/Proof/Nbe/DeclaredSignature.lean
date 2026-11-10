@@ -20,10 +20,8 @@ theorem declared_info {W G Δ names self n d}
     replace h := view_decl_get h
     unfold env.Environment.get at h
     simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
-    rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
-      self.env.decls n = ok (some d') from hd] at h
+    unfold Spec.lookupDecl at hd
+    rw [hd] at h
     simp [bind_ok, core.option.Option.map,
       alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once,
       core.option.Option.ok_or_else] at h
@@ -32,10 +30,9 @@ theorem declared_info {W G Δ names self n d}
   · replace h := view_decl_get h
     unfold env.Environment.get at h
     simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
-    rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
-      self.env.decls n = ok none from hnone.1] at h
+    have absent := hnone.1
+    unfold Spec.lookupDecl at absent
+    rw [absent] at h
     simp only [bind_ok, core.option.Option.map, core.option.Option.ok_or_else] at h
     obtain ⟨err, he, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -53,7 +50,7 @@ theorem declared_signature_body (W : World) (names : verified_arena.Arena env.Na
   cases decl with
   | Err err =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr⟩
   | Ok d =>
     obtain ⟨di, hw, hdi⟩ := declared_info hi hd

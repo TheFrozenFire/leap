@@ -77,7 +77,7 @@ elab "name_regular_height" equality:ident output:ident : tactic => withMainConte
   let args := ht.getAppArgs
   unless ht.isAppOfArity ``Eq 3 do throwError "expected a declaration equality"
   let decl := args[1]!
-  unless decl.isAppOfArity ``env.Decl.mk 6 do throwError "expected a declaration constructor"
+  unless decl.isAppOfArity ``env.Decl.mk 7 do throwError "expected a declaration constructor"
   let kind := decl.getAppArgs[3]!
   unless kind.isAppOfArity ``env.Kind.Definition 2 do throwError "expected a definition"
   let hint := kind.getAppArgs[1]!

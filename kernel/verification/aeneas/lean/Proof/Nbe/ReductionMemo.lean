@@ -53,7 +53,7 @@ theorem HandlesOK.setRed {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }, R.environment⟩ := by
   have hx := StoreExtends.redMemo R i slot hs red
   have hsv := slotVal_setRed R i slot hs red
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl, ⟨by rw [hsv]; exact h.unused.1, h.unused.2⟩, h.substRoots⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setRed hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩
@@ -68,8 +68,8 @@ theorem HandlesOK.setRed {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
-      · obtain ⟨info, hi', h1, h2⟩ := h3
-        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · obtain ⟨info, hi', h1, h2, back, origin⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2, by rw [hsv]; exact back, origin⟩
       · trivial
     · exact this
     · exact this
@@ -132,7 +132,9 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     (hred : ∀ r, Memo red = some r → r.val ≠ U32.max - 1 →
       ∃ a b, ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) r b ∧
         ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
-        Evidence W G.locals (G.handles.val v) (.step a b)) :
+        Evidence W G.locals (G.handles.val v) (.step a b))
+    (bound : ∀ r, Memo red = some r → r.val ≠ U32.max - 1 →
+      MemoValuePrefix W (Rd.ofEngine names en) v r) :
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with red := red } } } where
   frame := by
     have hx := StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red
@@ -147,13 +149,13 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
+      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _, h.store.frameStorage⟩
     · rw [← slotVal_setRed (Rd.ofEngine names en) i slot hs red w]
       exact hw
     · intro w e hw
@@ -170,5 +172,8 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   prefixes := h.prefixes.transfer (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red) rfl rfl
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setRed (Rd.ofEngine names en) i slot hs red w) rfl rfl
+  clearable := { h.clearable with }
+  memoPrefixes := h.memoPrefixes.setRed hi hs bound
+  localFresh := h.localFresh
 
 end Kernel.Proof.Nbe

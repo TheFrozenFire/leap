@@ -51,9 +51,9 @@ theorem checker_bind_spec {before after vars handle out lambda locals expr binde
       obtain ⟨high, hhigh, h⟩ := bind_eq_ok h
       have firstRead := binderReading_at readings 0 nonempty
       have lastRead := binderReading_at readings (vars.val.length - 1) (by omega)
-      have lowId := firstRead.free hlow
-      have highId := lastRead.free hhigh
-      have ids := checker_consecutive_spec readings binderNonempty hc
+      have lowId := firstRead.free hw.terms.nodes hlow
+      have highId := lastRead.free hw.terms.nodes hhigh
+      have ids := checker_consecutive_spec readings hw.terms.nodes binderNonempty hc
       have highEq : high.val + 1 = low.val + binders.length := by
         have lastId := ids (vars.val.length - 1) (by rw [← readings.length_eq]; omega)
         rw [highId, lastId, ← lowId]
@@ -81,7 +81,7 @@ theorem checker_bind_spec {before after vars handle out lambda locals expr binde
       simp only [core.iter.traits.iterator.Iterator.rev.trait_default,
         core.iter.traits.iterator.Iterator.rev.default, bind_ok] at h
       obtain ⟨⟨final, closed⟩, hb, h⟩ := bind_eq_ok h
-      have interval := consecutive_binder_interval types readings binderNonempty agreement hc
+      have interval := consecutive_binder_interval types readings hw.terms.nodes binderNonempty agreement hc
       obtain ⟨invariant', growth', read'⟩ := checker_bind_loop0_spec before.en.env locals
         before.en.locals lambda low types before.en.s before.en.params before.en.scope before.en.known
         before.en.eager before.en.d before.en.depth before.en.probe before.en.exhausted before.en.aborted

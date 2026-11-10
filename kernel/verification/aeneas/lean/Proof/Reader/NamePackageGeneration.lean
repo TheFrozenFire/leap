@@ -1,4 +1,5 @@
 import Proof.Reader.NamePackages
+import Proof.Inductive.Replace
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 namespace Kernel.Proof.Reader
@@ -10,58 +11,72 @@ set_option synthInstance.maxSize 1048576
 set_option linter.unusedTactic false
 set_option linter.unreachableTactic false
 
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder22 : Lean.Order.CCPO (core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder21 : Lean.Order.CCPO (Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder20 : Lean.Order.CCPO (Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder19 : Lean.Order.CCPO (Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder18 : Lean.Order.CCPO (Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder17 : Lean.Order.CCPO (Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder16 : Lean.Order.CCPO (Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder15 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder14 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder13 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder12 : Lean.Order.CCPO (Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder11 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder10 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder9 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder8 : Lean.Order.CCPO (alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder7 : Lean.Order.CCPO (expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder6 : Lean.Order.CCPO (Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder5 : Lean.Order.CCPO (Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder4 : Lean.Order.CCPO (small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder3 : Lean.Order.CCPO (Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder2 : Lean.Order.CCPO (Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_Nested_replace_uncached_loop_names_coherentOrder0 : Lean.Order.CCPO (inductive.Nested → parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+/-- Shared declaration replacement retains canonical structural names. -/
+theorem inductive_replace_names_coherent {before after declaration}
+    (call : inductive.replace before declaration = ok after) (coherent : NamesCoherent before.env) :
+    NamesCoherent after.env := by
+  obtain ⟨updated, effect, frame⟩ := Inductive.replace_spec call
+  rw [frame]
+  exact coherent.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
+
+/-- Rule activation retains the canonical name tables through every replacement. -/
+theorem inductive_install_rules_loop_names_coherent : ∀ iter before after,
+    inductive.install_rules_loop iter before = ok after → NamesCoherent before.env → NamesCoherent after.env := by
+  partial_induct inductive.install_rules_loop
+  intro rec ih iter before after call coherent
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  cases item with
+  | none => cases Result.ok_injective call; exact coherent
+  | some declaration =>
+    try dsimp only at call
+    obtain ⟨copied, clone, call⟩ := bind_eq_ok call
+    obtain ⟨middle, replacement, call⟩ := bind_eq_ok call
+    exact ih _ _ _ call (inductive_replace_names_coherent replacement coherent)
+
+/-- Installing checked rules changes declarations and checking storage while retaining canonical names. -/
+theorem inductive_install_rules_names_coherent {before after declarations}
+    (call : inductive.install_rules before declarations = ok after) (coherent : NamesCoherent before.env) :
+    NamesCoherent after.env := by
+  unfold inductive.install_rules at call
+  obtain ⟨iter, iteration, call⟩ := bind_eq_ok call
+  obtain ⟨installed, installation, call⟩ := bind_eq_ok call
+  have names := inductive_install_rules_loop_names_coherent _ _ _ installation coherent
+  obtain ⟨store, reset, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact names
+
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder25 : Lean.Order.CCPO (Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder24 : Lean.Order.CCPO (Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder23 : Lean.Order.CCPO (Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder22 : Lean.Order.CCPO (Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder21 : Lean.Order.CCPO (Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder20 : Lean.Order.CCPO (Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder19 : Lean.Order.CCPO (Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder18 : Lean.Order.CCPO (Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder17 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder16 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder15 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder14 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder13 : Lean.Order.CCPO (Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder12 : Lean.Order.CCPO (Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder11 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder10 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder9 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder8 : Lean.Order.CCPO (alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder7 : Lean.Order.CCPO (expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder6 : Lean.Order.CCPO (Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder5 : Lean.Order.CCPO (Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder4 : Lean.Order.CCPO (small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder3 : Lean.Order.CCPO (Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder2 : Lean.Order.CCPO (Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_Nested_replace_uncached_loop_names_coherentOrder0 : Lean.Order.CCPO (inductive.Nested → parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 /-- Returning `inductive.Nested.replace_uncached_loop` executions preserve canonical structural names. -/
-theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n : Std.U32} {n1 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {d : alloc.sync.Arc env.Decl} {params : Std.Usize} {i : Std.Usize} {v : alloc.vec.Vec Std.U32} {b : Bool} {all : alloc.vec.Vec Std.U32} {i1 : Std.U32} {v1 : alloc.vec.Vec Std.U32} {i2 : Std.U32} {b1 : Bool} {b2 : Bool} {np : Std.Usize} {nested : Std.U32} {result : Option Std.U32} {iter : core.slice.iter.Iter Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
-    parse.Input)},
-    inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b all i1 v1 i2 b1 b2 np nested result iter = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n : Std.U32} {n1 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {d : alloc.sync.Arc env.Decl} {params : Std.Usize} {i : Std.Usize} {v : alloc.vec.Vec Std.U32} {b : Bool} {b1 : Bool} {i1 : Std.Usize} {all : alloc.vec.Vec Std.U32} {i2 : Std.U32} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {b2 : Bool} {b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {np : Std.Usize} {nested : Std.U32} {result : Option Std.U32} {«at» : Std.Usize} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)},
+    inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1 all i2 v1 i3 b2 b3 o np nested result «at» = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
   partial_induct inductive.Nested.replace_uncached_loop
-  intro loop ih self input e f args n n1 us d params i v b all i1 v1 i2 b1 b2 np nested result iter finalResult h hw
+  intro loop ih self input e f args n n1 us d params i v b b1 i1 all i2 v1 i3 b2 b3 o np nested result «at» finalResult h hw
   dsimp! only at h
   repeat' (first
     | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
@@ -554,6 +569,16 @@ theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Sl
        have hf := inductive_declare_checked_inductives_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue67, namesValue68⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -565,10 +590,9 @@ theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Sl
   | exact inductive_declare_checked_inductives_names_coherent h (by name_assumption)
 
 /-- Returning `inductive.generate_nested` executions preserve canonical structural names. -/
-theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {finalResult : ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool)
-    error_ast.Error) × parse.Input)},
-    inductive.generate_nested input inds ctors recnames = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
-  intro input inds ctors recnames finalResult h hw
+theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {records : inductive.BlockRecords} {finalResult : ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.Usize) error_ast.Error) × parse.Input)},
+    inductive.generate_nested input inds ctors recnames records = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+  intro input inds ctors recnames records finalResult h hw
   unfold inductive.generate_nested at h
   repeat' (first
     | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
@@ -675,6 +699,16 @@ theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {in
        have hf := inductive_generate_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue97, namesValue98⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -723,72 +757,42 @@ theorem inductive_verify_rec_loop0_loop0_names_coherent : ∀ {iter : core.slice
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
 
-local instance inductive_verify_rec_loop0_names_coherentOrder28 : Lean.Order.CCPO (Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder27 : Lean.Order.CCPO (Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder26 : Lean.Order.CCPO (Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder25 : Lean.Order.CCPO (Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder24 : Lean.Order.CCPO (Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder23 : Lean.Order.CCPO (Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder22 : Lean.Order.CCPO (alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder21 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder20 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder19 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder18 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder17 : Lean.Order.CCPO (Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder16 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder15 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder14 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder13 : Lean.Order.CCPO (Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder12 : Lean.Order.CCPO (Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder11 : Lean.Order.CCPO (Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder10 : Lean.Order.CCPO (Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder9 : Lean.Order.CCPO (alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder8 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder7 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder6 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder5 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder4 : Lean.Order.CCPO (Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder3 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder2 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
-local instance inductive_verify_rec_loop0_names_coherentOrder0 : Lean.Order.CCPO (core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
-  (core.slice.iter.Iter env.Rule) → parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder30 : Lean.Order.CCPO (Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder29 : Lean.Order.CCPO (Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder28 : Lean.Order.CCPO (Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder27 : Lean.Order.CCPO (Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder26 : Lean.Order.CCPO (Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder25 : Lean.Order.CCPO (Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder24 : Lean.Order.CCPO (Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder23 : Lean.Order.CCPO (alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder22 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder21 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder20 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder19 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder18 : Lean.Order.CCPO (Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder17 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder16 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder15 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder14 : Lean.Order.CCPO (Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder13 : Lean.Order.CCPO (Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder12 : Lean.Order.CCPO (Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder11 : Lean.Order.CCPO (Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder10 : Lean.Order.CCPO (Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder9 : Lean.Order.CCPO (alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder8 : Lean.Order.CCPO (Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder7 : Lean.Order.CCPO (Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder6 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder5 : Lean.Order.CCPO (Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder4 : Lean.Order.CCPO (Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder3 : Lean.Order.CCPO (alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder2 : Lean.Order.CCPO (Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+local instance inductive_verify_rec_loop0_names_coherentOrder0 : Lean.Order.CCPO (core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule) → parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 /-- Returning `inductive.verify_rec_loop0` executions preserve canonical structural names. -/
-theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
-  (core.slice.iter.Iter env.Rule)} {input : parse.Input} {i : Std.U32} {v : alloc.vec.Vec Std.U32} {i1 : Std.U32} {ap : Std.Usize} {ai : Std.Usize} {am : Std.Usize} {an : Std.Usize} {ar : alloc.vec.Vec env.Rule} {ak : Bool} {i2 : Std.U32} {b : Bool} {b1 : Bool} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {v2 : alloc.vec.Vec Std.U32} {i4 : Std.U32} {ep : Std.Usize} {ei : Std.Usize} {em : Std.Usize} {en : Std.Usize} {er : alloc.vec.Vec env.Rule} {ek : Bool} {i5 : Std.U32} {b2 : Bool} {b3 : Bool} {s : Slice env.Rule} {s1 : Str} {finalResult : (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
-    ((core.result.Result Unit error_ast.Error) × parse.Input))},
-    inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent ((left).2).env | .inr right => NamesCoherent ((right).2).env) := by
+theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule)} {input : parse.Input} {i : Std.U32} {v : alloc.vec.Vec Std.U32} {i1 : Std.U32} {ap : Std.Usize} {ai : Std.Usize} {am : Std.Usize} {an : Std.Usize} {rules : alloc.vec.Vec env.Rule} {ak : Bool} {i2 : Std.U32} {b : Bool} {b1 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {v2 : alloc.vec.Vec Std.U32} {i4 : Std.U32} {ep : Std.Usize} {ei : Std.Usize} {em : Std.Usize} {en : Std.Usize} {er : alloc.vec.Vec env.Rule} {ek : Bool} {i5 : Std.U32} {b2 : Bool} {b3 : Bool} {o1 : Option (alloc.sync.Arc env.Identity)} {s : Slice env.Rule} {s1 : Str} {finalResult : (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))},
+    inductive.verify_rec_loop0 iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent ((left).2).env | .inr right => NamesCoherent ((right).2).env) := by
   partial_induct inductive.verify_rec_loop0
-  intro loop ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 finalResult h hw
+  intro loop ih iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 finalResult h hw
   dsimp! only at h
   repeat' (first
     | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
@@ -873,6 +877,16 @@ theorem inductive_declare_supplied_loop_names_coherent : ∀ {generated : Slice 
        | have hf := ih hr (by name_assumption)
        all_goals rcases result with namesValue113
        all_goals try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -913,12 +927,12 @@ theorem inductive_declare_supplied_names_coherent : ∀ {input : parse.Input} {r
   | exact inductive_declare_names_coherent h (by name_assumption)
   | exact inductive_declare_supplied_loop_names_coherent h (by name_assumption)
 
-/-- Returning `inductive.verify_recs_loop` executions preserve canonical structural names. -/
-theorem inductive_verify_recs_loop_names_coherent : ∀ {generated : Slice env.Decl} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : (_root_.Sum parse.Input ((core.result.Result Unit error_ast.Error) ×
+/-- Returning `inductive.verify_recs_loop0` executions preserve canonical structural names. -/
+theorem inductive_verify_recs_loop0_names_coherent : ∀ {generated : Slice env.Decl} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : (_root_.Sum parse.Input ((core.result.Result Unit error_ast.Error) ×
     parse.Input))},
-    inductive.verify_recs_loop generated names iter input = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent (left).env | .inr right => NamesCoherent ((right).2).env) := by
+    inductive.verify_recs_loop0 generated names iter input = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent (left).env | .inr right => NamesCoherent ((right).2).env) := by
   intro generated names
-  partial_induct inductive.verify_recs_loop
+  partial_induct inductive.verify_recs_loop0
   intro loop ih iter input finalResult h hw
   dsimp! only at h
   repeat' (first
@@ -955,49 +969,28 @@ theorem inductive_verify_recs_names_coherent : ∀ {input : parse.Input} {recs :
     inductive.verify_recs input recs generated names = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
   intro input recs generated names finalResult h hw
   unfold inductive.verify_recs at h
-  repeat' (first
-    | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨text, hr, h⟩ := step
-       have hs := str_of_string_reads hr
-       have hs' : StrReadable text := ⟨_,hs⟩)
-    | (guard_cursor_call h inductive.declare
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_declare_names_coherent hr (by name_assumption)
-       rcases result with ⟨namesValue122, namesValue123⟩
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.verify_rec
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_verify_rec_names_coherent hr (by name_assumption)
-       rcases result with ⟨namesValue124, namesValue125⟩
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.declare_supplied
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_declare_supplied_names_coherent hr (by name_assumption)
-       rcases result with namesValue126
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.verify_recs_loop
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_verify_recs_loop_names_coherent hr (by name_assumption)
-       rcases result with (namesValue127 | ⟨namesValue128, namesValue129⟩)
-       try dsimp only at hf)
-    | dependency_step h)
-  all_goals first
-  | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
-  | (cases Result.ok_injective h; name_finish)
-  | exact inductive_declare_names_coherent h (by name_assumption)
-  | exact inductive_verify_rec_names_coherent h (by name_assumption)
-  | exact inductive_declare_supplied_names_coherent h (by name_assumption)
-  | exact inductive_verify_recs_loop_names_coherent h (by name_assumption)
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨guard, guarded, h⟩ := bind_eq_ok h
+  cases guard with
+  | Err error => cases Result.ok_injective h; exact hw
+  | Ok unit =>
+    obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
+    obtain ⟨out, verified, h⟩ := bind_eq_ok h
+    have checkedNames := inductive_verify_recs_loop0_names_coherent verified hw
+    cases out with
+    | inr result => cases Result.ok_injective h; exact checkedNames
+    | inl checked =>
+      dsimp only at h checkedNames
+      obtain ⟨installed, installation, h⟩ := bind_eq_ok h
+      have installedNames := inductive_declare_supplied_names_coherent installation checkedNames
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact installedNames.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
 
 /-- Returning `inductive.validate_all_loop` executions preserve canonical structural names. -/
 theorem inductive_validate_all_loop_names_coherent : ∀ {iter : std.collections.hash.set.IntoIter Std.U32 alloc.alloc.Global} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -1235,6 +1228,65 @@ theorem inductive_read_inds_names_coherent : ∀ {input : parse.Input} {types : 
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
 
+/-- Installing computed inductive metadata preserves the canonical name tables. -/
+theorem inductive_install_inductive_metadata_loop_names_coherent
+    (recursive reflexive : Bool) (nested : Usize) :
+    ∀ iter before after,
+      inductive.install_inductive_metadata_loop iter before recursive reflexive nested = ok after →
+      NamesCoherent before.env → NamesCoherent after.env := by
+  partial_induct inductive.install_inductive_metadata_loop
+  intro rec ih iter before after h hw
+  dsimp only at h
+  repeat' (first
+    | (guard_cursor_call h inductive.replace
+       obtain ⟨middle, replaced, h⟩ := bind_eq_ok h
+       have coherent := inductive_replace_names_coherent replaced (by name_assumption))
+    | dependency_step h)
+  all_goals first
+  | exact ih _ _ _ h (by name_assumption)
+  | (cases Result.ok_injective h; name_finish)
+
+/-- The public metadata installer retains canonical names in both declaration paths. -/
+theorem inductive_install_inductive_metadata_names_coherent {before inds recursive reflexive nested after}
+    (h : inductive.install_inductive_metadata before inds recursive reflexive nested = ok after)
+    (hw : NamesCoherent before.env) : NamesCoherent after.env := by
+  unfold inductive.install_inductive_metadata at h
+  obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
+  exact inductive_install_inductive_metadata_loop_names_coherent recursive reflexive nested _ _ _ h hw
+
+/-- Checking and installing a parsed or typed inductive block preserves canonical names. -/
+theorem inductive_check_block_names_coherent {input inds ctors header records finalResult}
+    (h : inductive.check_block input inds ctors header records = ok finalResult)
+    (hw : NamesCoherent input.env) : NamesCoherent finalResult.2.env := by
+  unfold inductive.check_block at h
+  repeat' (first
+    | (guard_cursor_call h inductive.reserved_recursor_names
+       obtain ⟨⟨names, middle⟩, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_reserved_recursor_names_names_coherent called (by name_assumption))
+    | (guard_cursor_call h inductive.generate_nested
+       obtain ⟨⟨verdict, middle⟩, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_generate_nested_names_coherent called (by name_assumption))
+    | (guard_cursor_call h inductive.verify_recs
+       obtain ⟨⟨verdict, middle⟩, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_verify_recs_names_coherent called (by name_assumption))
+    | (guard_cursor_call h inductive.install_inductive_metadata
+       obtain ⟨middle, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_install_inductive_metadata_names_coherent called (by name_assumption))
+    | dependency_step h)
+  all_goals first
+  | (cases Result.ok_injective h; name_finish)
+  | exact inductive_validate_all_names_coherent h (by name_assumption)
+
+/-- Preparing an inductive header changes term storage while retaining canonical names. -/
+theorem inductive_block_header_names_coherent {input inds finalResult}
+    (h : inductive.block_header input inds = ok finalResult)
+    (hw : NamesCoherent input.env) : NamesCoherent finalResult.2.env := by
+  unfold inductive.block_header at h
+  repeat' dependency_step h
+  all_goals
+    cases Result.ok_injective h
+    name_finish
+
 /-- Returning `inductive.add` executions preserve canonical structural names. -/
 theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
     inductive.add input v = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
@@ -1317,6 +1369,9 @@ theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value
        have hf := inductive_read_inds_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue172, namesValue173⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.block_header
+       obtain ⟨⟨verdict, middle⟩, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_block_header_names_coherent called (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -1331,12 +1386,13 @@ theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value
   | exact inductive_read_recs_names_coherent h (by name_assumption)
   | exact inductive_read_ctors_names_coherent h (by name_assumption)
   | exact inductive_read_inds_names_coherent h (by name_assumption)
+  | exact inductive_check_block_names_coherent h (by name_assumption)
 
-/-- Returning `quotient.add` executions preserve canonical structural names. -/
-theorem quotient_add_names_coherent : ∀ {input : parse.Input} {v : json.Value} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    quotient.add input v = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
-  intro input v finalResult h hw
-  unfold quotient.add at h
+/-- Quotient declaration installation preserves canonical structural names. -/
+theorem quotient_declare_names_coherent : ∀ {input : parse.Input} {d : env.Decl} {kind : Str} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
+    quotient.declare input d kind = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+  intro input d kind finalResult h hw
+  unfold quotient.declare at h
   repeat' (first
     | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
        have step := bind_eq_ok h
@@ -1362,6 +1418,16 @@ theorem quotient_add_names_coherent : ∀ {input : parse.Input} {v : json.Value}
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
+
+/-- The JSON quotient wrapper retains the shared installer's canonical names. -/
+theorem quotient_add_names_coherent {input v finalResult}
+    (h : quotient.add input v = ok finalResult) (hw : NamesCoherent input.env) :
+    NamesCoherent finalResult.2.env := by
+  unfold quotient.add at h
+  repeat' dependency_step h
+  all_goals first
+  | (cases Result.ok_injective h; name_finish)
+  | exact quotient_declare_names_coherent h (by name_assumption)
 
 end
 end Kernel.Proof.Reader

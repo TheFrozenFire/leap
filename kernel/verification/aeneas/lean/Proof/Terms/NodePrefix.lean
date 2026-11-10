@@ -1,4 +1,3 @@
-import Proof.Terms.PublicInvariants
 import Proof.Terms.PublicConstruction
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
@@ -137,5 +136,11 @@ theorem node_prefix {t node result t'} (h : term.Terms.node t node = ok (result,
     | Free i => exact free_variable_prefix hc
     | _ => exact storage_node_prefix (by intro i; simp) hc
   exact ⟨growth.1, growth.2, rfl⟩
+
+/-- Syntax construction extends existing readings independently of metadata validity. -/
+theorem node_reading_extends {t node result t' env}
+    (h : term.Terms.node t node = ok (result, t')) : ReadingExtends t t' env env := by
+  obtain ⟨nodes, _, levels⟩ := node_prefix h
+  exact ⟨arenaExtends_of_prefix nodes, by rw [levels]; exact .refl _, .refl _⟩
 
 end Kernel.Proof.Terms

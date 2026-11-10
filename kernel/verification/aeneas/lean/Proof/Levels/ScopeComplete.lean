@@ -26,7 +26,7 @@ theorem allowed_complete {names source i u ps ks answer}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [bind_ok] at h
@@ -36,7 +36,7 @@ theorem allowed_complete {names source i u ps ks answer}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [contains_spec, bind_ok] at h
@@ -48,7 +48,7 @@ theorem allowed_complete {names source i u ps ks answer}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [ite_eq_left hc, Aeneas.Std.bind_assoc, bind_ok] at h
@@ -61,7 +61,7 @@ theorem allowed_complete {names source i u ps ks answer}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [bind_ok] at h

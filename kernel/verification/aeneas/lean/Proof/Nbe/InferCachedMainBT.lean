@@ -10,7 +10,9 @@ set_option maxHeartbeats 2000000
 /-- Compound inference normalizes its cache key, replays compatible entries,
 and records successful guarded inference at the selected checking stamp. -/
 theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hkey : KeyEnvBT W names) (hfree : HasFreeBT W names)
+    (closurePrefix : InferFootprintContract W names (fun self check env e =>
+      Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs (check, env, e) self))
+    (hkey : KeyEnvBT W names)
     (hscope : ScopeIndependentInferBT W names) (hagree : InferAgreementBT W)
     {self check env view out G Δ σ} {e : Std.U32} (hbound : e.val < U32.max)
     (h : inferCachedBranchBT fs self check env e view = ok out) (hi : Inv W G Δ names self)
@@ -33,7 +35,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
       | .inr out => ok out
     | .inr err => ok err) = ok out at h
   obtain ⟨b, hhas, h⟩ := bind_eq_ok h
-  have hnofree := hfree self view e b G Δ hv hhas hi hterms
+  have hnofree := hasFree_of_invBT W names self view e b G Δ hv hhas hi hterms
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
   have hpost := inferKey_specBT hkey hphase hi he hb hu
   cases phase with
@@ -57,7 +59,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
         rcases pair with ⟨store, key'⟩
         obtain ⟨hs, hk⟩ := hget
         subst store key'
-        exact inferCacheRun_specBT ih h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey (by rw [hf1.termLocals]; exact hterms) hnofree hst
+        exact inferCacheRun_specBT ih closurePrefix h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey (by rw [hf1.termLocals]; exact hterms) hnofree hst
       | inr out1 =>
         cases Result.ok_injective h
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hget
@@ -75,7 +77,10 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq2 t ht
     refine ⟨T, hT, fun k hk => hscT k (hsc1 k hk), hoT.trans ho, ?_⟩
     cases b with
-    | false => exact (hatT.restrict ho).mono fun Δ'' ht => hagree Δ'' _ σ' σ e T (hnofree rfl) ha1.symm ht
+    | false =>
+      intro Δ'' hc hallow hp hsc
+      exact hagree Δ'' _ σ' σ e T (hi2.rigidFree_of_current hc) (hnofree rfl) ha1.symm
+        ((hatT.restrict ho) Δ'' hc hallow hp hsc)
     | true =>
       have hkeyeq : key = env := by
         have heq : (self, env) = (en1, key) := Sum.inl.inj (Result.ok_injective hphase)

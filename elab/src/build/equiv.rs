@@ -1,11 +1,14 @@
 //! The equivalence check of a file build (bench/file-build.md): a module's output from our stack against stock's
-//! export of the same module. Both are read into one store, so that equal terms are one term. The constants must be
-//! the same names, private and auxiliary ones included, with the same universe parameters, kinds and fields, the
-//! same types, and the same values for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be
-//! the same set.
+//! export of the same module. Both are read into one store. The constants must be the same names, private and
+//! auxiliary ones included, with the same universe parameters, kinds and fields, the same types, and the same values
+//! for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same set. Names compare
+//! exactly, except stock's hygienic names (those carrying macro scopes), which compare up to one injective renaming
+//! per module.
 use crate::env::{Const, Kind, Store};
+use crate::expr::{E, Expr};
+use crate::level::{LNode, Level, Levels};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// How a module's output differs from stock's.
 #[derive(Default)]
@@ -20,9 +23,12 @@ pub struct Report {
     pub missing_records: Vec<String>,
     /// Elaboration-data records ours has and stock's does not.
     pub extra_records: Vec<String>,
+    /// The renaming's pairs of a hygienic name of stock's and a different name of ours.
+    pub renamed: Vec<(Name, Name)>,
 }
 
 impl Report {
+    /// Equal up to the renaming of hygienic names.
     pub fn equivalent(&self) -> bool {
         self.missing.is_empty()
             && self.extra.is_empty()
@@ -30,77 +36,233 @@ impl Report {
             && self.missing_records.is_empty()
             && self.extra_records.is_empty()
     }
+    pub fn exact(&self) -> bool {
+        self.equivalent() && self.renamed.is_empty()
+    }
 }
 
-/// The first field in which `a` and `b`, constants of one name in one store, differ.
-fn difference(a: &Const, b: &Const) -> Option<&'static str> {
-    if a.lparams != b.lparams {
-        return Some("universe parameters");
-    }
-    if a.ty != b.ty {
-        return Some("type");
-    }
-    let same = match (&a.kind, &b.kind) {
-        (Kind::Axiom, Kind::Axiom) => true,
-        (Kind::Def { value: v, hints: h }, Kind::Def { value: w, hints: g }) => {
-            if v != w {
-                return Some("value");
-            }
-            if h != g {
-                return Some("reducibility hints");
-            }
-            true
-        }
-        // A theorem's value is its proof, which may differ.
-        (Kind::Thm { .. }, Kind::Thm { .. }) => true,
-        (Kind::Opaque { value: v }, Kind::Opaque { value: w }) => {
-            if v != w {
-                return Some("value");
-            }
-            true
-        }
-        (Kind::Quot(x), Kind::Quot(y)) => x == y,
-        (
-            Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested },
-            Kind::Induct { nparams: p, nindices: i, all: a2, ctors: c2, is_rec: r, reflexive: f, nnested: n },
-        ) => (nparams, nindices, all, ctors, is_rec, reflexive, nnested) == (p, i, a2, c2, r, f, n),
-        (Kind::Ctor { induct, cidx, nparams, nfields }, Kind::Ctor { induct: d, cidx: c, nparams: p, nfields: f }) => {
-            (induct, cidx, nparams, nfields) == (d, c, p, f)
-        }
-        (
-            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k },
-            Kind::Rec { all: a2, nparams: p, nindices: i, nmotives: m, nminors: n, rules: r2, k: k2 },
-        ) => {
-            (all, nparams, nindices, nmotives, nminors, k) == (a2, p, i, m, n, k2)
-                && rules.len() == r2.len()
-                && rules.iter().zip(r2).all(|(x, y)| (x.ctor, x.nfields, x.rhs) == (y.ctor, y.nfields, y.rhs))
-        }
-        _ => return Some("kind"),
-    };
-    if !same {
-        return Some("kind's fields");
-    }
-    (a.unsafe_ != b.unsafe_).then_some("safety")
+/// What the renaming made: undone back to a checkpoint when a comparison fails.
+enum Undo {
+    Map(Name),
+    Inv(Name),
+    Seen(Expr, Expr),
 }
 
-/// The check of the constants: `stock` and `ours` are module outputs in the binary form of the per-module export.
-pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
-    let (st, s) = crate::ingest::read_module(st, stock);
-    let (st, o) = crate::ingest::read_module(st, ours);
-    let ours: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
-    let stock: FxHashMap<Name, &Const> = s.iter().map(|c| (c.name, c)).collect();
-    let mut r = Report::default();
-    for c in &s {
-        match ours.get(&c.name) {
-            None => r.missing.push(c.name),
-            Some(d) => {
-                if let Some(f) = difference(c, d) {
-                    r.differ.push((c.name, f));
+/// The renaming from stock's names to ours, made as the comparison meets them: a name with macro scopes may map to any
+/// one name, every other name to itself, and no two names to the same.
+struct Renaming<'a> {
+    st: &'a Store,
+    map: FxHashMap<Name, Name>,
+    inv: FxHashMap<Name, Name>,
+    /// The pairs of terms found equal.
+    seen: FxHashSet<(Expr, Expr)>,
+    trail: Vec<Undo>,
+}
+
+impl Renaming<'_> {
+    fn rollback(&mut self, to: usize) {
+        while self.trail.len() > to {
+            match self.trail.pop().expect("an entry") {
+                Undo::Map(a) => {
+                    self.map.remove(&a);
+                }
+                Undo::Inv(b) => {
+                    self.inv.remove(&b);
+                }
+                Undo::Seen(a, b) => {
+                    self.seen.remove(&(a, b));
                 }
             }
         }
     }
-    r.extra = o.iter().filter(|c| !stock.contains_key(&c.name)).map(|c| c.name).collect();
+    fn name(&mut self, a: Name, b: Name) -> bool {
+        if let Some(&m) = self.map.get(&a) {
+            return m == b;
+        }
+        if (a != b && !self.st.names.has_macro_scopes(a)) || self.inv.contains_key(&b) {
+            return false;
+        }
+        self.map.insert(a, b);
+        self.inv.insert(b, a);
+        self.trail.extend([Undo::Map(a), Undo::Inv(b)]);
+        true
+    }
+    fn names(&mut self, a: &[Name], b: &[Name]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| self.name(x, y))
+    }
+    fn level(&mut self, a: Level, b: Level) -> bool {
+        match (self.st.lv.get(a), self.st.lv.get(b)) {
+            (LNode::Zero, LNode::Zero) => true,
+            (LNode::Succ(x), LNode::Succ(y)) => self.level(x, y),
+            (LNode::Max(x, y), LNode::Max(u, v)) | (LNode::IMax(x, y), LNode::IMax(u, v)) => self.level(x, u) && self.level(y, v),
+            (LNode::Param(n), LNode::Param(m)) => self.name(n, m),
+            (LNode::MVar(i), LNode::MVar(j)) => i == j,
+            _ => false,
+        }
+    }
+    fn levels(&mut self, a: Levels, b: Levels) -> bool {
+        let (a, b) = (self.st.lv.list_get(a), self.st.lv.list_get(b));
+        a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| self.level(x, y))
+    }
+    fn expr(&mut self, a: Expr, b: Expr) -> bool {
+        let mut todo = vec![(a, b)];
+        while let Some((a, b)) = todo.pop() {
+            if !self.seen.insert((a, b)) {
+                continue;
+            }
+            self.trail.push(Undo::Seen(a, b));
+            let ex = &self.st.ex;
+            let ok = match (ex.get(a), ex.get(b)) {
+                (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) => i == j,
+                (E::Sort(u), E::Sort(v)) => self.level(u, v),
+                (E::Const(n, us), E::Const(m, vs)) => self.name(n, m) && self.levels(us, vs),
+                (E::App(f, x), E::App(g, y)) => {
+                    todo.extend([(f, g), (x, y)]);
+                    true
+                }
+                (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
+                    todo.extend([(t, s), (e, f)]);
+                    i == j && self.name(n, m)
+                }
+                (E::Let(n, t, v, e, d), E::Let(m, s, w, f, c)) => {
+                    todo.extend([(t, s), (v, w), (e, f)]);
+                    d == c && self.name(n, m)
+                }
+                (E::Nat(x), E::Nat(y)) => x == y,
+                (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
+                (E::Str(i), E::Str(j)) => ex.strs[i as usize] == ex.strs[j as usize],
+                (E::Proj(n, i, e), E::Proj(m, j, f)) => {
+                    todo.push((e, f));
+                    i == j && self.name(n, m)
+                }
+                (E::MData(k, e), E::MData(l, f)) => {
+                    todo.push((e, f));
+                    ex.kvs[k.0 as usize] == ex.kvs[l.0 as usize]
+                }
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The first field in which stock's `a` and our `b` differ, the renaming as it was when they do.
+    fn difference(&mut self, a: &Const, b: &Const) -> Option<&'static str> {
+        let cp = self.trail.len();
+        let d = self.fields(a, b);
+        if d.is_some() {
+            self.rollback(cp);
+        }
+        d
+    }
+    fn fields(&mut self, a: &Const, b: &Const) -> Option<&'static str> {
+        if !self.name(a.name, b.name) {
+            return Some("name");
+        }
+        if !self.names(&a.lparams, &b.lparams) {
+            return Some("universe parameters");
+        }
+        if !self.expr(a.ty, b.ty) {
+            return Some("type");
+        }
+        let same = match (&a.kind, &b.kind) {
+            (Kind::Axiom, Kind::Axiom) => true,
+            (Kind::Def { value: v, hints: h }, Kind::Def { value: w, hints: g }) => {
+                if !self.expr(*v, *w) {
+                    return Some("value");
+                }
+                if h != g {
+                    return Some("reducibility hints");
+                }
+                true
+            }
+            // A theorem's value is its proof, which may differ.
+            (Kind::Thm { .. }, Kind::Thm { .. }) => true,
+            (Kind::Opaque { value: v }, Kind::Opaque { value: w }) => {
+                if !self.expr(*v, *w) {
+                    return Some("value");
+                }
+                true
+            }
+            (Kind::Quot(x), Kind::Quot(y)) => x == y,
+            (
+                Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested },
+                Kind::Induct { nparams: p, nindices: i, all: a2, ctors: c2, is_rec: r, reflexive: f, nnested: n },
+            ) => (nparams, nindices, is_rec, reflexive, nnested) == (p, i, r, f, n) && self.names(all, a2) && self.names(ctors, c2),
+            (Kind::Ctor { induct, cidx, nparams, nfields }, Kind::Ctor { induct: d, cidx: c, nparams: p, nfields: f }) => {
+                (cidx, nparams, nfields) == (c, p, f) && self.name(*induct, *d)
+            }
+            (
+                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k },
+                Kind::Rec { all: a2, nparams: p, nindices: i, nmotives: m, nminors: n, rules: r2, k: k2 },
+            ) => {
+                (nparams, nindices, nmotives, nminors, k) == (p, i, m, n, k2)
+                    && self.names(all, a2)
+                    && rules.len() == r2.len()
+                    && rules.iter().zip(r2).all(|(x, y)| x.nfields == y.nfields && self.name(x.ctor, y.ctor) && self.expr(x.rhs, y.rhs))
+            }
+            _ => return Some("kind"),
+        };
+        if !same {
+            return Some("kind's fields");
+        }
+        (a.unsafe_ != b.unsafe_).then_some("safety")
+    }
+}
+
+/// The check of the constants: `stock` and `ours` are module outputs in the binary form of the per-module export.
+/// Stock's constants pair with ours of the same name, a hygienic one with ours of the name the renaming gives it;
+/// one the renaming has not met pairs with the first of our unpaired constants it is equal to.
+pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
+    let (st, s) = crate::ingest::read_module(st, stock);
+    let (st, o) = crate::ingest::read_module(st, ours);
+    let mut r = Report::default();
+    {
+        let by_name: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
+        let stock_names: FxHashSet<Name> = s.iter().map(|c| c.name).collect();
+        let mut paired: FxHashSet<Name> = FxHashSet::default();
+        let mut rn = Renaming { st: &st, map: FxHashMap::default(), inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
+        let mut pending: Vec<&Const> = s.iter().collect();
+        loop {
+            let before = pending.len();
+            pending.retain(|c| {
+                let hygienic = st.names.has_macro_scopes(c.name);
+                let target = match rn.map.get(&c.name) {
+                    Some(&m) => m,
+                    None if hygienic && !by_name.contains_key(&c.name) => return true,
+                    None => c.name,
+                };
+                match by_name.get(&target) {
+                    Some(d) if !paired.contains(&target) => {
+                        paired.insert(target);
+                        if let Some(f) = rn.difference(c, d) {
+                            r.differ.push((c.name, f));
+                        }
+                    }
+                    _ => r.missing.push(c.name),
+                }
+                false
+            });
+            if pending.is_empty() {
+                break;
+            }
+            if pending.len() == before {
+                // A hygienic constant no comparison has named: the first unpaired one of ours equal to it.
+                let c = pending.remove(0);
+                match o.iter().find(|d| !paired.contains(&d.name) && !stock_names.contains(&d.name) && rn.difference(c, d).is_none()) {
+                    Some(d) => {
+                        paired.insert(d.name);
+                    }
+                    None => r.missing.push(c.name),
+                }
+            }
+        }
+        r.extra = o.iter().filter(|c| !paired.contains(&c.name)).map(|c| c.name).collect();
+        r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
+        r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
+    }
     (st, r)
 }
 
@@ -118,17 +280,34 @@ fn canonical(v: &serde_json::Value) -> String {
     }
 }
 
-/// The check of the elaboration-data records, JSON lines compared as values.
-pub fn records(stock: &str, ours: &str, r: &mut Report) {
-    let set = |s: &str| -> FxHashMap<String, usize> {
+/// `v` with the names `to` has renamed.
+fn rename(v: serde_json::Value, to: &FxHashMap<String, serde_json::Value>) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => match to.get(&canonical(&Value::Array(a.clone()))) {
+            Some(n) => n.clone(),
+            None => Value::Array(a.into_iter().map(|x| rename(x, to)).collect()),
+        },
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, rename(x, to))).collect()),
+        v => v,
+    }
+}
+
+/// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
+/// check renamed them.
+pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
+    let to: FxHashMap<String, serde_json::Value> =
+        r.renamed.iter().map(|&(a, b)| (canonical(&crate::run::name_json(names, a)), crate::run::name_json(names, b))).collect();
+    let set = |s: &str, rn: bool| -> FxHashMap<String, usize> {
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).expect("a JSON record");
+            let v = if rn { rename(v, &to) } else { v };
             *m.entry(canonical(&v)).or_default() += 1;
         }
         m
     };
-    let (a, b) = (set(stock), set(ours));
+    let (a, b) = (set(stock, true), set(ours, false));
     for (k, &n) in &a {
         for _ in b.get(k).copied().unwrap_or(0)..n {
             r.missing_records.push(k.clone());

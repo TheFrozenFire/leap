@@ -110,9 +110,9 @@ inductive KindTrace : native.Match → env.Kind → env.Kind → native.Match �
   | opaqueK (m) : KindTrace m .Opaque .Opaque m
   | definition {m out a b ha hb} : ExprTrace m a b out →
       KindTrace m (.Definition a ha) (.Definition b hb) out
-  | inductiveK {m np ni ac bc rec aa ba} : NamesCompared m ac.val bc.val →
+  | inductiveK {m np ni ac bc rec ar an br bn aa ba} : NamesCompared m ac.val bc.val →
       NamesCompared m aa.val ba.val →
-      KindTrace m (.Inductive np ni ac rec aa) (.Inductive np ni bc rec ba) m
+      KindTrace m (.Inductive np ni ac rec ar an aa) (.Inductive np ni bc rec br bn ba) m
   | constructorK {m n k np nf} : native.Match.name m n k = ok true →
       KindTrace m (.Constructor n np nf) (.Constructor k np nf) m
   | recursor {m out np ni nm minors ar br k p q} : ar.val.length = br.val.length →

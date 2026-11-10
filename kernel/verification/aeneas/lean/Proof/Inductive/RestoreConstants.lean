@@ -56,6 +56,6 @@ theorem constant_reading {terms terms' environment locals key nm levels us resul
   have reading : Terms.NodeReads terms environment locals (.Const key arguments)
       (.const (ConLeche.Name.ofLeanName ln) us) :=
     .const hn (by simpa only [universe_from_slice argumentCall] using levelReads)
-  exact ⟨invariant.node names reading h, Terms.node_spec reading h⟩
+  exact ⟨invariant.node names reading h, Terms.node_spec invariant.terms.nodes reading h⟩
 
 end Kernel.Proof.Inductive

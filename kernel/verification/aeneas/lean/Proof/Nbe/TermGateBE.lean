@@ -1,4 +1,4 @@
-import Proof.Nbe.NeedsBE
+import Proof.Nbe.TermMetadataBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -6,7 +6,7 @@ namespace Kernel.Proof.Nbe
 
 /-- For scoped terms the evaluator's local gate detects precisely the world's free nodes. -/
 theorem has_free_scoped {W names G Δ self view e b}
-    (hm : NeedsBE.FreeMetadataSpec W names) (hi : Inv W G Δ names self)
+    (hi : Inv W G Δ names self)
     (hv : nbe.Engine.view self = ok view) (hs : TermScoped W Δ.termLocals.length e)
     (hb : nbe.View.has_free view e = ok b) : (b = true ↔ HasFree W e) := by
   have hl : view.locals.val = Δ.termLocals := by
@@ -27,6 +27,6 @@ theorem has_free_scoped {W names G Δ self view e b}
     simp [hn] at hp
   · obtain ⟨count, hc, hb⟩ := bind_eq_ok hb
     cases Result.ok_injective hb
-    simpa only [decide_eq_true_eq, UScalar.lt_equiv, show (0#u32 : U32).val = 0 from rfl] using hm hi hv hc
+    simpa only [decide_eq_true_eq, UScalar.lt_equiv, show (0#u32 : U32).val = 0 from rfl] using NeedsBE.freeMetadata_spec W names hi hv hc
 
 end Kernel.Proof.Nbe

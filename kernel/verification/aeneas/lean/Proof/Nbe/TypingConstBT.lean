@@ -11,8 +11,8 @@ set_option maxHeartbeats 2000000
 as a closed value independent of the checking frame. -/
 theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hdecl : DeclViewBT W names) (hroot : SubstRootBT W names) :
-    Contract.const_type W names (Proof.Core.body fs) := by
+    (hroot : SubstRootBT W names) :
+    Contract.const_type_semantics W names (Proof.Core.body fs) := by
   intro self n l out h G Δ us hinv hl
   dsimp only [Proof.Core.const_type, Proof.Core.body] at h
   obtain ⟨found, hget, h⟩ := bind_eq_ok h
@@ -23,7 +23,7 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨us', T, hl', hT, hsc, hut, hev⟩ := hinv.cache.constTypes n l t hlookup
     have he := Rd.LvlsReads.functional hl hl'
     subst us'
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by
         cases he
         exact ⟨T, hT, fun k _ => hsc k, by rw [hut]; exact LocalOrigin.Refines.refl _,
@@ -34,9 +34,9 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases decl with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | Ok d =>
-      obtain ⟨di, hdi, hparams, hty, hfree⟩ := hdecl self view n d G Δ hv hd hinv
+      obtain ⟨di, hdi, hparams, hty, hfree⟩ := declView_of_invBT W names self view n d G Δ hv hd hinv
       obtain ⟨levels, hlevels, h⟩ := bind_eq_ok h
       have hlen := view_levels_lengthBT hv hlevels hl
       split at h
@@ -47,13 +47,13 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
       · rename_i heq
         have harity : di.params.length = us.length := by
           have heq' : d.params.val.length = levels.val.length := by simpa using heq
           omega
         obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-        obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hroot self n l _ hc1 G Δ us di hinv hl hdi
+        obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hroot self n l _ hc1 G Δ us di hinv hl hdi harity
         cases r1 with
         | Err err =>
           cases Result.ok_injective h
@@ -98,7 +98,7 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
               · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ hk] at he
                 exact hi2.cache.constTypes _ _ _ he
             have hs3 := constTypes_store_extendsBT (Rd.ofEngine names en2) const_types
-            exact ⟨G2, Δ2, hg02, hf02, hi3, hs02.trans hs3,
+            exact ⟨G2, Δ2, hg02, hf02, hi3, hs02.trans hs3.issued,
               fun _ he => by
                 cases he
                 exact ⟨T, hT.mono hs3, fun k _ => hsc' k, hut, hat'⟩⟩

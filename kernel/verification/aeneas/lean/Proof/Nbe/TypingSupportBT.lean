@@ -55,9 +55,9 @@ macro "term_scopeBT" : tactic =>
 theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     (depth : Std.U32) : Inv W G Δ names { en with depth } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
   intro view e n hv hn
   cases Result.ok_injective hv
   exact h.world.terms _ e n rfl hn
@@ -81,7 +81,7 @@ theorem guarded_postBT {α C : Type} {W G Δ names} {self : nbe.Engine} {c : C}
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-      hinv.setDepthBT depth', StoreExtends.refl _, fun _ h => by cases h⟩
+      hinv.setDepthBT depth', EngineExtends.refl _, fun _ h => by cases h⟩
   · obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
     obtain ⟨G', Δ', hg, hfg, hinv', hs, hq⟩ := hcall depth (r, en) hc
     obtain ⟨depth', _, h⟩ := bind_eq_ok h
@@ -157,7 +157,6 @@ noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- Binder level computation combines the domain level and fresh body level. -/
 theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
-    (huniv : UniverseConstructorsBT W names)
     {self p out G Δ P} (h : typeLevelBinderBT fs self p = ok out)
     (hinv : Inv W G Δ names self) (hp : ReadsVal (Rd.ofEngine names self) p P)
     (hb : P.Below Δ.depth) (hu : G.UsableVal Δ p) (hpi : IsPi P) :
@@ -186,8 +185,8 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
       exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ h => by cases h⟩
     | Ok l =>
       obtain ⟨u, hlu, hatu⟩ := hq2 l rfl
-      have hp2 := hp.mono (hs1.trans hs2)
-      have hD2 := hD.mono hs2
+      have hp2 := hp.mono (hs1.trans hs2).toStoreExtends
+      have hD2 := hD.mono hs2.toStoreExtends
       have hup2 : G2.UsableVal Δ2 p := by
         unfold Ghost.UsableVal
         rw [hg2.valBT (hp.mono hs1)]
@@ -209,7 +208,7 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
         obtain ⟨v, hrv, hatv⟩ := hq3 r rfl
         obtain ⟨⟨i, u'⟩, himax, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨hi4, hs4, hiu⟩ := huniv.2 en3 l r i u' G3 Δ3 u v himax hi3 (hs3.lvl hlu) hrv
+        obtain ⟨hi4, hs4, hiu⟩ := (universeConstructors_of_invBT W names).2 en3 l r i u' G3 Δ3 u v himax hi3 (hs3.lvl hlu) hrv
         refine ⟨G3, Δ3, (hg1.trans hg2 hs1).trans hg3 (hs1.trans hs2),
           (hf1.trans hf2).trans hf3, hi4, ((hs1.trans hs2).trans hs3).trans hs4, fun _ he => ?_⟩
         cases he
@@ -244,8 +243,9 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
   obtain ⟨⟨inner, en⟩, hx, h⟩ := bind_eq_ok h
   obtain ⟨hs0, hok0, hr0, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
-  obtain ⟨G0, hi0, hg0, -, -, _, huse0, href0⟩ :=
-    hinv.extend hs0 hok0 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  obtain ⟨G0, hi0, hg0, scopes0, locals0, vals0, huse0, href0⟩ :=
+    hinv.extend hs0 hok0 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  have hs0 := hs0.issued (EvaluatorIssuance.of_eq rfl rfl scopes0 locals0 rfl vals0 rfl)
   obtain ⟨⟨r, en1⟩, hinfer, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0 hterms

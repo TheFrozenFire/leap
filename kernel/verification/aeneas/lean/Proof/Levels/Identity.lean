@@ -16,7 +16,7 @@ private theorem suffix_get {α : Type} {xs : List α} {i : Nat} {x : α}
 
 /-- A successful identity scan checks that each remaining argument is its corresponding parameter node. -/
 theorem identity_loop_spec (ps args : Slice U32) (source : verified_arena.Arena level_ast.Univ)
-    (hlen : ps.val.length = args.val.length) :
+    (hw : ArenaWF source) (hlen : ps.val.length = args.val.length) :
     ∀ i, verified_level_subst.identity_loop ps args source i = ok (.inr ()) →
       List.Forall₂ (fun p a => (arenaData source)[a.val]? = some (.Param p))
         (ps.val.drop i.val) (args.val.drop i.val) := by
@@ -42,7 +42,7 @@ theorem identity_loop_spec (ps args : Slice U32) (source : verified_arena.Arena 
           have hi := ih next h
           have he : nm = p := by scalar_tac
           subst nm
-          have hn' := arena_get hn
+          have hn' := arena_get hn hw
           simp only [U32.cast_Usize_val_eq] at hn'
           have hstep := UScalar.add_equiv i 1#usize
           rw [hs] at hstep
@@ -55,6 +55,7 @@ theorem identity_loop_spec (ps args : Slice U32) (source : verified_arena.Arena 
 
 /-- The generated identity shortcut establishes the exact structural parameter list, including duplicate declarations. -/
 theorem identity_spec {names source ps args ks vs}
+    (hw : ArenaWF source)
     (hp : ParamsRead names ps.val ks)
     (ha : List.Forall₂ (LevelReads names source) args.val vs)
     (h : verified_level_subst.identity source ps args = ok true) :
@@ -70,7 +71,7 @@ theorem identity_spec {names source ps args ks vs}
     | inl u => simp at h
     | inr u =>
       cases u
-      have hi := identity_loop_spec ps args source hlen' 0#usize hr
+      have hi := identity_loop_spec ps args source hw hlen' 0#usize hr
       simp only [show (0#usize).val = 0 from rfl, List.drop_zero] at hi
       have aux : ∀ {ps args ks vs},
           ParamsRead names ps ks → List.Forall₂ (LevelReads names source) args vs →
@@ -103,11 +104,12 @@ theorem subst_params (ks : List ConLeche.Name) (u : ConLeche.Level) :
 
 /-- A true identity verdict justifies skipping level substitution for any readable level. -/
 theorem identity_subst {names source ps args ks vs}
+    (hw : ArenaWF source)
     (hp : ParamsRead names ps.val ks)
     (ha : List.Forall₂ (LevelReads names source) args.val vs)
     (h : verified_level_subst.identity source ps args = ok true) :
     ∀ u, ConLeche.Level.subst ks vs u = u := by
-  rw [identity_spec hp ha h]
+  rw [identity_spec hw hp ha h]
   exact subst_params ks
 
 /-- Identity universe arguments leave the entire con-leche term unchanged, including local type annotations. -/
@@ -140,6 +142,7 @@ theorem instantiate_levels_identity_return {self index ps args result self'}
 
 /-- The whole-term identity shortcut refines con-leche universe instantiation through the arena reading. -/
 theorem instantiate_levels_identity_spec {self env locals index e ps args ks vs result self'}
+    (hw : UniversesWF env.name_keys self.u)
     (hr : ExprReads self env locals index e)
     (hp : ParamsRead env.name_keys ps.val ks)
     (ha : List.Forall₂ (LevelReads env.name_keys self.u.levels) args.val vs)
@@ -147,7 +150,7 @@ theorem instantiate_levels_identity_spec {self env locals index e ps args ks vs 
     (h : term.Terms.instantiate_levels self index ps args = ok (result, self')) :
     self' = self ∧ ExprReads self' env locals result (e.instantiateLevelParams ks vs) := by
   obtain ⟨rfl, rfl⟩ := instantiate_levels_identity_return hid h
-  rw [identity_spec hp ha hid, instantiate_params]
+  rw [identity_spec hw.storage hp ha hid, instantiate_params]
   exact ⟨rfl, hr⟩
 
 end Kernel.Proof.Levels

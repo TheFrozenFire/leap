@@ -54,7 +54,7 @@ private theorem initialized_caches {s s' : nbe.Store} {names environment}
       simp [hl] at hx
 
 private theorem initialized_handles {s s' : nbe.Store} {names environment} (W : World)
-    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = [])
+    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hsubsts : s.substs.val = [])
     (h : nbe.Store.init s = ok s') :
     HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩
       ⟨names, s', environment⟩ := by
@@ -95,6 +95,9 @@ private theorem initialized_handles {s s' : nbe.Store} {names environment} (W : 
   · intro v i sp read
     by_cases hz : v.val = 0 <;>
       simp [Rd.slotVal, hvals, hz] at read
+  · exact ⟨by simp [Rd.slotVal, nbe.UNUSED, hvals], rfl⟩
+  · intro i sb hs
+    simp [hsubsts] at hs
 
 private theorem initialized_fields {s s' : nbe.Store} (h : nbe.Store.init s = ok s') :
     s'.native = s.native ∧ s'.signatures = s.signatures ∧ s'.context = s.context ∧
@@ -107,7 +110,7 @@ private theorem initialized_fields {s s' : nbe.Store} (h : nbe.Store.init s = ok
 
 private theorem initialized_reset {s s' : nbe.Store} {names environment} (W : World)
     (he : CachesEmpty ⟨names, s, environment⟩)
-    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hl : s.lists.val = [])
+    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hl : s.lists.val = []) (hsubsts : s.substs.val = [])
     (h : nbe.Store.init s = ok s') :
     CachesEmpty ⟨names, s', environment⟩ ∧ s'.native = s.native ∧ s'.signatures = s.signatures ∧
       s'.context = s.context ∧
@@ -115,7 +118,7 @@ private theorem initialized_reset {s s' : nbe.Store} {names environment} (W : Wo
         ⟨names, s', environment⟩ ∧ ExtendedOK ⟨names, s', environment⟩ := by
   have fields := initialized_fields h
   refine ⟨initialized_caches he hv hn hl h, fields.1, fields.2.1, fields.2.2.1,
-    initialized_handles W hv hn hp h, ?_⟩
+    initialized_handles W hv hn hp hsubsts h, ?_⟩
   intro k e hk
   exact (he.extended k e (by simpa only [fields.2.2.2] using hk)).elim
 
@@ -138,31 +141,10 @@ theorem defaultStore_spec : DefaultStoreSpec := by
       constructor <;> simp [TableHas, Model.FiniteMap.lookup, Model.FiniteMap.empty, Array.repeat]
       intro i hi k
       have cases : i = 0 ∨ i = 1 := by omega
-      rcases cases with rfl | rfl <;> simp) rfl rfl rfl rfl h
+      rcases cases with rfl | rfl <;> simp) rfl rfl rfl rfl rfl h
   exact ⟨hr.1, by simp [hr.2.1, Model.FiniteMap.lookup, Model.FiniteMap.empty],
     by simp [hr.2.2.1, Model.FiniteMap.lookup, Model.FiniteMap.empty],
     hr.2.2.2.1, hr.2.2.2.2⟩
-
-/-- Clearing a consistent table removes every occupied slot. -/
-theorem table_clear_empty {α : Type} {copy : core.marker.Copy α} {default : core.default.Default α}
-    {t t' : table.Table α} (hr : TableClearable t)
-    (h : table.Table.clear copy default t = ok t') : ∀ k x, ¬ TableHas t' k x := by
-  unfold table.Table.clear at h
-  split at h
-  · obtain ⟨⟨slice, back⟩, hs, h⟩ := bind_eq_ok h
-    obtain ⟨filled, hf, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    cases Result.ok_injective hs
-    have spec := core.slice.Slice.fill.spec (BuiltinClone (U64 × α)) t.slots.slice (table.EMPTY, t.filler) (by simp [BuiltinClone, WP.spec_ok])
-    rw [hf, WP.spec_ok] at spec
-    intro k x ⟨hm, hn⟩
-    have hm : (k, x) ∈ filled.val := hm
-    rw [spec.2] at hm
-    have heq := List.eq_of_mem_replicate hm
-    exact hn (congrArg Prod.fst heq)
-  · cases Result.ok_injective h
-    apply hr
-    scalar_tac
 
 /-- The generated store clear satisfies the reset contract for consistent source tables. -/
 theorem storeClear_spec : StoreClearSpec := by
@@ -230,7 +212,26 @@ theorem storeClear_spec : StoreClearSpec := by
       have cases : i = 0 ∨ i = 1 := by omega
       rcases cases with rfl | rfl
       · simpa [TableHas] using eEq0 k ()
-      · simpa [TableHas] using eEq1 k ()) rfl rfl rfl rfl h
+      · simpa [TableHas] using eEq1 k ()) rfl rfl rfl rfl rfl h
   exact reset
+
+/-- A default store establishes the physical reset invariant. -/
+theorem defaultStore_clearable {s : nbe.Store} (names : verified_arena.Arena env.NameKey)
+    (environment : env.Environment) (W : World)
+    (call : nbe.Store.Insts.CoreDefaultDefault.default = ok s) : StoreClearable s :=
+  (defaultStore_spec s call names environment W).1.clearable
+
+/-- Clearing a physically consistent store re-establishes that consistency. -/
+theorem storeClear_clearable {s s' : nbe.Store} (names : verified_arena.Arena env.NameKey)
+    (environment : env.Environment) (W : World) (ready : StoreClearable s)
+    (call : nbe.Store.clear s = ok s') : StoreClearable s' :=
+  (storeClear_spec s s' ready call names environment W).1.clearable
+
+/-- Clearing an invariant evaluator store needs only the installer's surviving-certificate theorem. -/
+theorem clear_then_rewind_of_inv {W W' G Δ names} {self : nbe.Engine} {s'}
+    (inv : Inv W G Δ names self) (call : nbe.Store.clear self.s = ok s')
+    (carry : ClearCarries W W') : CacheOK W' G ⟨names, s', self.env⟩ := by
+  exact clear_then_rewind storeClear_spec inv.clearable call
+    ⟨inv.cache.native, inv.cache.signatures⟩ carry
 
 end Kernel.Proof.Nbe

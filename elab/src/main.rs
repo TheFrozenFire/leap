@@ -47,7 +47,7 @@ fn command() {
             let (st, mut r) = build::equiv::constants(st, &read(2), &read(3));
             if args.len() > 5 {
                 let s = |i: usize| String::from_utf8(read(i)).expect("UTF-8");
-                build::equiv::records(&s(4), &s(5), &mut r);
+                build::equiv::records(&st.names, &s(4), &s(5), &mut r);
             }
             let show = |n: name::Name| st.names.display(n);
             for n in &r.missing { println!("missing {}", show(*n)); }
@@ -55,7 +55,8 @@ fn command() {
             for (n, f) in &r.differ { println!("differs {}: {f}", show(*n)); }
             for x in &r.missing_records { println!("missing record {x}"); }
             for x in &r.extra_records { println!("extra record {x}"); }
-            println!("{}", if r.equivalent() { "equivalent" } else { "not equivalent" });
+            for (a, b) in &r.renamed { println!("renamed {} to {}", show(*a), show(*b)); }
+            println!("{}", if r.exact() { "equal" } else if r.equivalent() { "equal up to the renaming of hygienic names" } else { "not equivalent" });
         }
         Some("build-env") => {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,

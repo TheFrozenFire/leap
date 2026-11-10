@@ -81,10 +81,11 @@ def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
 
 /-- Denotation follows a value's structure, the captured cells its terms mention
 and its body term's meaning; it never runs the evaluator. Realization is
-constructor-directed: a Π evaluates its body under every rigid variable fresh
-for the binder, a lambda's type infers its body there, each open code fixed
-before the fresh variable's value varies, and the fibre views at every such
-level agree structurally with the view's fibre family. Grading is con-leche's
+constructor-directed: a Π evaluates its body under a rigid variable at every
+level from a bound above its captures and domain, a lambda's type infers its
+body there, each open code fixed before the fresh variable's value varies, and
+the fibre views at every such level agree structurally with the view's fibre
+family. Grading is con-leche's
 well-denotedness read on codes: a neutral spine applies members of function
 spaces to members of their domains, a closure's mentioned captures are graded and its
 terms well-denoted on its domain, a lambda's type has a graded view; heads
@@ -115,17 +116,17 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | rSort {Δ θ u} : Sem W R (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
   | rNeutral {Δ θ h es X} : Sem W R (.val Δ θ (.neutral h es) X) →
       Sem W R (.realizes Δ θ (.neutral h es) (.atom X))
-  | rPi {Δ θ d σ b dc D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
-      (∀ k, σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b (β k)) →
-      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning →
-        Sem W R (.realizes Δ (θ.bind k dc x) (β k) (Bk k x))) →
-      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
+  | rPi {Δ θ d σ b dc D K} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : EvalD W Δ σ d dc →
+      Sem W R (.realizes Δ θ dc D) → σ.Below K → dc.Below K →
+      (∀ k, K ≤ k → EvalD W Δ (σ.push (.rigidVar k dc)) b (β k)) →
+      (∀ k, K ≤ k → ∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k dc x) (β k) (Bk k x))) →
+      (∀ k, K ≤ k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
-  | rLamType {Δ θ d σ b D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : Sem W R (.realizes Δ θ d D) →
-      (∀ k, d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b (β k)) →
-      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning →
-        Sem W R (.realizes Δ (θ.bind k d x) (β k) (Bk k x))) →
-      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
+  | rLamType {Δ θ d σ b D K} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} :
+      Sem W R (.realizes Δ θ d D) → d.Below K → σ.Below K →
+      (∀ k, K ≤ k → InferD W Δ .io (σ.push (.rigidVar k d)) b (β k)) →
+      (∀ k, K ≤ k → ∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k d x) (β k) (Bk k x))) →
+      (∀ k, K ≤ k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
   | gHead {Δ θ h} : Sem W R (.graded Δ θ (.neutral h []))
   | gApp {Δ θ h es a F X} : Sem W R (.graded Δ θ (.neutral h es)) → Sem W R (.graded Δ θ a) →
@@ -175,26 +176,10 @@ abbrev TypeRealizes (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (�
 abbrev ValGraded (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
   Sem W R (.graded Δ θ a)
 
-/-- The typing evidence of a captured value: its own derived type (not a
-binder annotation, nor any type containing its denotation), that type's
-realization, the value's denotation and grading, and the infer-only claim. -/
-structure CaptureCert (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (a : CVal) where
-  type : CVal
-  shape : TypeShape CVal V
-  meaning : V
-  typing : VTypeD W Δ .io a type
-  realizes : TypeRealizes W Δ R θ type shape
-  denotes : ValDenotes W R Δ θ a meaning
-  graded : ValGraded W R Δ θ a
-  claim : IORelN a.IsNeutral shape meaning
-
-/-- The captured cells a computation demands carry typing evidence; a
-full-grade capture is moreover a member of its type. Cells nothing demands,
-such as `Unused`, need none. -/
-def EnvSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade) (σ : CEnv)
-    (demand : Nat → Prop) : Prop :=
-  ∀ i a, demand i → σ.cell i = some a →
-    ∃ c : CaptureCert W Δ R θ a, g = .full → IOMem c.shape c.meaning
+/-- Value `x` lies in a designated meaning of type code `ty`: a denotation of
+it, as the model's telescopes state membership (`Reading.TeleSat`). -/
+def TypeMem (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (ty : CVal) (x : V) : Prop :=
+  ∃ X, ValDenotes W R Δ θ ty X ∧ x ∈ˢ X
 
 /-! ## Heads and leaf satisfaction -/
 
@@ -222,12 +207,11 @@ inductive HeadInHead (W : World) : CHead → CHead → Prop
 
 end
 
-/-- A rigid or local head's value lies in the meaning of every type view its
-type realizes, and a let-local's value is its defining term's denotation.
-Grading of the views comes from the type's readiness, not from the leaf. -/
+/-- A rigid or local head's value lies in a designated meaning of its type
+(`TypeMem`), and a let-local's value is its defining term's denotation. -/
 def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
-  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → θ.rigid k ty ∈ˢ T.meaning
-  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → θ.loc id ∈ˢ T.meaning) ∧
+  | .rigid k ty => TypeMem W R Δ θ ty (θ.rigid k ty)
+  | .loc id _ ty val => TypeMem W R Δ θ ty (θ.loc id) ∧
       ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
@@ -270,11 +254,11 @@ theorem Sem.rescope {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f) (p
   | str h => exact .str h
   | rSort => exact .rSort
   | rNeutral _ ih => exact .rNeutral ih
-  | rPi hd _ hb _ he ihD ihB =>
-    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD
-      (fun k hσ hdc => (hb k hσ hdc).unscoped trivial fun _ _ h => h) ihB he
-  | rLamType _ hb _ he ihD ihB =>
-    exact .rLamType ihD (fun k hd hσ => (hb k hd hσ).unscoped rfl fun _ _ h => h) ihB he
+  | rPi hd _ hσ hdc hb _ he ihD ihB =>
+    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD hσ hdc
+      (fun k hk => (hb k hk).unscoped trivial fun _ _ h => h) ihB he
+  | rLamType _ hd hσ hb _ he ihD ihB =>
+    exact .rLamType ihD hd hσ (fun k hk => (hb k hk).unscoped rfl fun _ _ h => h) ihB he
   | gHead => exact .gHead
   | gApp _ _ _ _ hc ih1 ih2 ih3 ih4 => exact .gApp ih1 ih2 ih3 ih4 hc
   | gProj _ ih => exact .gProj ih
@@ -298,11 +282,9 @@ theorem LeafSat.rescope {W : World} {R : Reading V} {Δ θ a} (h : LeafSat W R �
     LeafSat W R (Δ.rescope ps sc) θ a := by
   intro hd hin
   have := h hd hin
-  have hback : ∀ τ T, TypeRealizes W (Δ.rescope ps sc) R θ τ T → TypeRealizes W Δ R θ τ T :=
-    fun τ T hT => hT.rescope Δ.params Δ.scope
   cases hd with
-  | rigid k ty => exact fun T hT => this T (hback _ _ hT)
-  | loc id i ty val => exact ⟨fun T hT => this.1 T (hback _ _ hT), this.2⟩
+  | rigid k ty => obtain ⟨X, hX, hx⟩ := this; exact ⟨X, hX.rescope ps sc, hx⟩
+  | loc id i ty val => obtain ⟨⟨X, hX, hx⟩, hv⟩ := this; exact ⟨⟨X, hX.rescope ps sc, hx⟩, hv⟩
   | const => trivial
 
 end Kernel.Proof.Nbe

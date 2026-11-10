@@ -6,6 +6,7 @@ namespace Kernel.Proof.Levels
 
 /-- The generated `max` constructor preserves the natural valuation and every existing handle. -/
 theorem make_max_spec {names source hints a b u v out}
+    (hw : ArenaWF source)
     (hz : LevelReads names source 0#u32 .zero)
     (ha : LevelReads names source a u) (hb : LevelReads names source b v)
     (h : verified_level_store.make_max source hints a b = ok out) :
@@ -42,11 +43,12 @@ theorem make_max_spec {names source hints a b u v out}
         intro i hi
         cases Option.some.inj hi
         exact ⟨u, ha, by simp [ConLeche.Level.eval]⟩
-      · have hs := intern_spec (.max ha hb) h
+      · have hs := intern_spec hw (.max ha hb) h
         exact ⟨hs.1, fun i hi => .of_reads (hs.2.1 i hi)⟩
 
 /-- The generated `imax` simplifications respect the zero test on the right operand. -/
 theorem make_imax_spec {names source hints a b u v out}
+    (hw : ArenaWF source)
     (hz : LevelReads names source 0#u32 .zero)
     (ha : LevelReads names source a u) (hb : LevelReads names source b v)
     (h : verified_level_store.make_imax source hints a b = ok out) :
@@ -92,22 +94,23 @@ theorem make_imax_spec {names source hints a b u v out}
       · obtain ⟨positive, hp, h⟩ := bind_eq_ok h
         cases positive
         · simp only [Bool.false_eq_true, ↓reduceIte] at h
-          have hs := intern_spec (.imax ha hb) h
+          have hs := intern_spec hw (.imax ha hb) h
           exact ⟨hs.1, fun i hi => .of_reads (hs.2.1 i hi)⟩
         · simp only [↓reduceIte] at h
-          have hs := make_max_spec hz ha hb h
+          have hs := make_max_spec hw hz ha hb h
           refine ⟨hs.1, ?_⟩
           intro i hi
-          obtain ⟨w, hw, he⟩ := hs.2 i hi
-          refine ⟨w, hw, ?_⟩
+          obtain ⟨w, hwRead, he⟩ := hs.2 i hi
+          refine ⟨w, hwRead, ?_⟩
           intro φ
           rw [he]
-          have := definitely_positive_sound hb hp φ
+          have := definitely_positive_sound hw hb hp φ
           simp only [ConLeche.Level.eval]
           split <;> omega
 
 /-- A successful general universe constructor has the requested structural reading. -/
 theorem level_spec {names self node u i self'}
+    (hw : ArenaWF self.levels)
     (hn : NodeReads names self.levels node u)
     (h : term.Universes.level self node = ok (i, self')) :
     ArenaExtends self.levels self'.levels ∧ LevelReads names self'.levels i u := by
@@ -120,14 +123,15 @@ theorem level_spec {names self node u i self'}
                ok (x, { levels := source', map := hints' })) = ok (i, self') at h
     simp only [Result.ofOption, bind_ok] at h
     cases Result.ok_injective h
-    have hp := intern_spec hn hs
+    have hp := intern_spec hw hn hs
     exact ⟨hp.1, hp.2.1 _ rfl⟩
 
 theorem succ_spec {names self a u i self'}
+    (hw : ArenaWF self.levels)
     (ha : LevelReads names self.levels a u)
     (h : term.Universes.succ self a = ok (i, self')) :
     ArenaExtends self.levels self'.levels ∧ LevelReads names self'.levels i (.succ u) :=
-  level_spec (.succ ha) h
+  level_spec hw (.succ ha) h
 
 /-- Construction preserves the universe store invariant. -/
 theorem level_wf {names self node u i self'}
@@ -191,7 +195,7 @@ theorem max_spec {names self a b u v i self'}
                ok (x, { levels := source', map := hints' })) = ok (i, self') at h
     simp only [Result.ofOption, bind_ok] at h
     cases Result.ok_injective h
-    have hp := make_max_spec hw.zero_reads ha hb hs
+    have hp := make_max_spec hw.storage hw.zero_reads ha hb hs
     exact ⟨make_max_wf hw ha hb hs, hp.1, hp.2 _ rfl⟩
 
 /-- The public impredicative maximum constructor exposes the natural-valuation specification. -/
@@ -210,7 +214,7 @@ theorem imax_spec {names self a b u v i self'}
                ok (x, { levels := source', map := hints' })) = ok (i, self') at h
     simp only [Result.ofOption, bind_ok] at h
     cases Result.ok_injective h
-    have hp := make_imax_spec hw.zero_reads ha hb hs
+    have hp := make_imax_spec hw.storage hw.zero_reads ha hb hs
     exact ⟨make_imax_wf hw ha hb hs, hp.1, hp.2 _ rfl⟩
 
 end Kernel.Proof.Levels

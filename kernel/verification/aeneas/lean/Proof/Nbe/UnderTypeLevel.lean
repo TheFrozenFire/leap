@@ -9,7 +9,7 @@ namespace Kernel.Proof.Nbe
 theorem under_type_level_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : UnderTypeLevelBT W names fs := by
   intro callback self dom p out call G Δ D P inv hd hp bd bp ud up
-  apply under_contract _ _ call inv hd (fun _ _ _ _ h => h)
+  apply under_contract _ _ call inv hd ud (fun _ _ _ _ h => h)
   intro en x G1 Δ1 result entry invoked
   obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
   obtain ⟨bx, ux⟩ := entry.argument bd ud
@@ -20,6 +20,6 @@ theorem under_type_level_spec (W : World) (names : verified_arena.Arena env.Name
   refine ⟨u, read, (related.restrict (entry.pairRefines hp up ud)).mono ?_⟩
   intro Δ'' body
   obtain ⟨B, instantiated, typed⟩ := body
-  exact ⟨Δ.depth, B, bp.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), instantiated, typed⟩
+  exact ⟨Δ.depth, B, bp, bd, instantiated, typed⟩
 
 end Kernel.Proof.Nbe

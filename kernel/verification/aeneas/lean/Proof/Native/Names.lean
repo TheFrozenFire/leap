@@ -76,6 +76,7 @@ theorem match_names_state {m : native.Match} {a b : Slice U32} {result}
 /-- Pointwise structural name tests equate the mathematical lists. -/
 theorem NamesCompared.reads {m : native.Match} {xs ys : List U32} {As Bs : List ConLeche.Name}
     (h : NamesCompared m xs ys)
+    (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (ha : List.Forall₂ (Spec.CNameReads m.env) xs As)
     (hb : List.Forall₂ (Spec.CNameReads m.reference.input.env) ys Bs) : As = Bs := by
   rcases h with ⟨hlen, hn⟩
@@ -86,7 +87,7 @@ theorem NamesCompared.reads {m : native.Match} {xs ys : List U32} {As Bs : List 
     | nil => simp at hlen
     | @cons b B ys Bs head' tail' =>
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
-      exact congrArg₂ List.cons (match_name_reads head head' (hn (a, b) (by simp)))
+      exact congrArg₂ List.cons (match_name_reads hw hw' head head' (hn (a, b) (by simp)))
         (ih tail' hlen (fun p hp => hn p (by simp [hp])))
 
 end Kernel.Proof.Native

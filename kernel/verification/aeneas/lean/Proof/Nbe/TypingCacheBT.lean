@@ -1,3 +1,5 @@
+import Proof.Nbe.MemoPrefixTables
+import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.TypingSupportBT
 import Proof.Terms.Memo
 
@@ -7,11 +9,6 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
-
-/-- The value-key equality dictionary implements equality of handles. -/
-theorem value_eq_specBT : Kernel.Model.EqSpec nbe.V.Insts.CoreCmpEq := by
-  intro a b
-  simp [nbe.V.Insts.CoreCmpEq, nbe.V.Insts.CoreCmpPartialEqV, nbe.V.Insts.CoreCmpPartialEqV.eq]
 
 /-- Updating only the proposition memo preserves every store reading. -/
 theorem props_store_extendsBT (R : Rd)
@@ -144,9 +141,9 @@ theorem Inv.setPropsBT {W G Δ names} {en : nbe.Engine}
         Evidence W G.locals (G.handles.val v) (.isProp a b)) :
     Inv W G Δ names { en with s := { en.s with props } } := by
   have hx := props_store_extendsBT (Rd.ofEngine names en) props
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setPropsBT props hprops,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -155,7 +152,7 @@ theorem Inv.setPropsBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -198,14 +195,6 @@ theorem Derives.prop_whnfBT {W Δ a b verdict} (hw : WhnfD W Δ a b)
   | propPi hs hi hd hpf hdf hinst hbody => exact .propPi (hw.whnf_transBT hs) hi hd hpf hdf hinst hbody
   | propYes hs ht hl he => exact .propYes (hw.whnf_transBT hs) ht hl he
   | propNo hs ht hl he => exact .propNo (hw.whnf_transBT hs) ht hl he
-
-/-- Updating only the type memo preserves every store reading. -/
-theorem types_store_extendsBT (R : Rd)
-    (types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with types }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setTypesBT {W G} {R : Rd}
@@ -326,15 +315,16 @@ theorem CacheOK.setTypesBT {W G} {R : Rd}
 theorem Inv.setTypesBT {W G Δ names} {en : nbe.Engine}
     (h : Inv W G Δ names en)
     (types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (memos : MemoPrefixes W (Rd.ofEngine names {en with s := {en.s with types}}))
     (htypes : ∀ v t, Kernel.Model.FiniteMap.lookup types.contents v = some t →
       ∃ a τ, ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
         TypeEvidence W G.locals (G.handles.val v) a τ) :
     Inv W G Δ names { en with s := { en.s with types } } := by
   have hx := types_store_extendsBT (Rd.ofEngine names en) types
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setTypesBT types htypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, memos, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -343,7 +333,7 @@ theorem Inv.setTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -354,10 +344,11 @@ theorem Inv.insertTypeBT {W G Δ names} {en : nbe.Engine} {v t old types a τ}
     (ht : ReadsVal (Rd.ofEngine names en) t τ) (hsc : ScopedBy a.Below τ)
     (hu : UsableBy (G.handles.val v) (G.handles.val t))
     (hev : TypeEvidence W G.locals (G.handles.val v) a τ)
+    (bound : MemoValuePrefix W (Rd.ofEngine names en) v t)
     (hi : std.collections.hash.map.HashMap.insert nbe.V.Insts.CoreCmpEq nbe.V.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher en.s.types v t = ok (old, types)) :
     Inv W G Δ names { en with s := { en.s with types } } := by
-  apply h.setTypesBT types
+  apply h.setTypesBT types (h.memoPrefixes.insertType bound hi)
   intro v' t' hl
   rw [Terms.map_insert_contents value_eq_specBT hi] at hl
   by_cases heq : v' = v
@@ -368,14 +359,6 @@ theorem Inv.insertTypeBT {W G Δ names} {en : nbe.Engine} {v t old types a τ}
   · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ heq] at hl
     exact h.cache.types v' t' hl
 
-/-- Updating only the checked-type memo preserves every store reading. -/
-theorem checked_store_extendsBT (R : Rd)
-    (checked : table.Table nbe.V) :
-    StoreExtends R ⟨R.names, { R.s with checked }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
-
 /-- Replacing the checked-type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setCheckedBT {W G} {R : Rd}
     (checked : table.Table nbe.V)
@@ -383,7 +366,7 @@ theorem CacheOK.setCheckedBT {W G} {R : Rd}
     (hchecked : ∀ k t, TableHas checked k t →
       ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
-        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+        ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) sc.val a τ) :
     CacheOK W G ⟨R.names, { R.s with checked }, R.environment⟩ := by
   let R' : Rd := ⟨R.names, { R.s with checked }, R.environment⟩
   have hx : StoreExtends R R' := checked_store_extendsBT R checked
@@ -495,17 +478,18 @@ theorem CacheOK.setCheckedBT {W G} {R : Rd}
 /-- Replacing a checked-type memo with justified entries preserves the engine invariant. -/
 theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
     (h : Inv W G Δ names en)
-    (checked : table.Table nbe.V)
+    (checked : table.Table nbe.V) (ready : TableClearable checked)
+    (memos : MemoPrefixes W (Rd.ofEngine names {en with s := {en.s with checked}}))
     (hchecked : ∀ k t, TableHas checked k t →
       ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧
         ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
-        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+        ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) sc.val a τ) :
     Inv W G Δ names { en with s := { en.s with checked } } := by
   have hx := checked_store_extendsBT (Rd.ofEngine names en) checked
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setCheckedBT checked hchecked,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with checked := ready }, memos, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -514,7 +498,7 @@ theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -623,17 +607,19 @@ theorem Inv.insertCheckedBT {W G Δ names} {en : nbe.Engine} {v t k checked a τ
     (ht : ReadsVal (Rd.ofEngine names en) t τ) (hsc : ScopedBy a.Below τ)
     (hu : UsableBy (G.handles.val v) (G.handles.val t))
     (hev : AtOrigin G (G.handles.val v) Δ fun Δ'' => VTypeD W Δ'' .full a τ)
+    (bound : ∀ n, a.LocalPrefix W n → τ.LocalPrefix W n)
     (hp : table.pack v en.scope = ok k)
     (hc : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.s.checked k t = ok checked) :
     Inv W G Δ names { en with s := { en.s with checked } } := by
-  apply hi.setCheckedBT checked
+  apply hi.setCheckedBT checked (hi.clearable.checked.insert hc)
+    (hi.memoPrefixes.insertChecked (pack_val hp) ⟨a, τ, hv, ht, bound⟩ hc)
   intro k' t' hk
   rcases table_insertBT hc hk with ⟨rfl, rfl⟩ | hold
   · refine ⟨v, en.scope, a, τ, pack_val hp, hv, ht, hsc, hu, Δ.params, ?_, ?_⟩
     · simpa only [← hi.frame.scope] using hi.scope.1
     · intro Δ'' hcur hparams hscope huse
-      exact hev Δ'' hcur huse hparams (hscope.trans hi.frame.scope.symm)
+      exact (hev Δ'' hcur huse hparams (hscope.trans hi.frame.scope.symm)).variant (hv.tagsFit hi.store.classes)
   · exact hi.cache.checked _ _ hold
 
 /-- Updating only the constant-type memo preserves every store reading. -/
@@ -769,9 +755,9 @@ theorem Inv.setConstTypesBT {W G Δ names} {en : nbe.Engine}
         Evidence W G.locals .independent (.constType n us τ)) :
     Inv W G Δ names { en with s := { en.s with const_types } } := by
   have hx := constTypes_store_extendsBT (Rd.ofEngine names en) const_types
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setConstTypesBT const_types hconstTypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -780,7 +766,7 @@ theorem Inv.setConstTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -969,9 +955,9 @@ theorem Inv.setStringTypesBT {W G Δ names} {en : nbe.Engine}
         ScopedEvidence W G .independent sc.val (.stringType .full (.str e) τ)) :
     Inv W G Δ names { en with s := { en.s with string_types } } := by
   have hx := stringTypes_store_extendsBT (Rd.ofEngine names en) string_types
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setStringTypesBT string_types hstringTypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -980,7 +966,7 @@ theorem Inv.setStringTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

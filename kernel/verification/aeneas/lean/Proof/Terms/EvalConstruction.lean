@@ -28,7 +28,7 @@ theorem eval_node_spec {t env locals node x i t'}
     (h : term.Terms.node t node = ok (i, t')) :
     TermsWF t' env locals ∧ ReadingExtends t t' env env ∧ EvalExprReads t' env locals i x := by
   obtain ⟨y, hy, he⟩ := hr
-  obtain ⟨hg, hr⟩ := node_spec hy h
+  obtain ⟨hg, hr⟩ := node_spec hw.nodes hy h
   exact ⟨node_wf hi hw hy h, hg, y, hr, he⟩
 
 theorem EvalNodeReads.sort {t env locals i u}

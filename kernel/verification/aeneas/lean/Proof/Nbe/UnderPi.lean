@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 theorem under_pi_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : NeedsBC.PiBinderSpec W names fs := by
   intro callback self dom p q out call G Δ P Q D E inv hp hq hd bp bq bd be up uq ud
-  apply under_contract _ _ call inv hd (fun _ _ _ _ h => h)
+  apply under_contract _ _ call inv hd ud (fun _ _ _ _ h => h)
   intro en x G1 Δ1 result entry invoked
   obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
   obtain ⟨hq1, bq1, uq1⟩ := entry.val hq bq uq
@@ -18,7 +18,7 @@ theorem under_pi_spec (W : World) (names : verified_arena.Arena env.NameKey)
   intro Δ2 G2 R verdict positive ht
   exact ((positive ht).restrict (entry.tripleRefines hp hq up uq ud)).mono fun _ related => by
     obtain ⟨B, C, evidence⟩ := related
-    exact ⟨Δ.depth, B, C, bp.fresh (Nat.le_refl _), bq.fresh (Nat.le_refl _),
-      bd.fresh (Nat.le_refl _), be.fresh (Nat.le_refl _), evidence⟩
+    exact ⟨Δ.depth, B, C, bp, bq,
+      bd, be, evidence⟩
 
 end Kernel.Proof.Nbe

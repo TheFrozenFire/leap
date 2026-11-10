@@ -29,7 +29,7 @@ theorem spines_refl (W : World) (Δ : Ctx) (h : CHead) (es : List CElim) :
   | nil => exact .spinesNil
   | append_singleton es e ih =>
     cases e with
-    | app a => exact .spinesApp ih .convRefl
+    | app a => exact .spinesApp (dir := true) ih (fun _ => .convRefl) (fun h => Bool.noConfusion h)
     | proj n i => exact .spinesProj ih
 
 /-- Zero counted projections means every elimination is an application. -/
@@ -71,7 +71,7 @@ theorem SpineCompletion.compare {W T o h fullX fullY xs ys cx cy codes}
   obtain ⟨he, ht⟩ := hp
   apply hcomp T' hg Δ hc ho _ ht
   cases cx <;> cases cy <;> simp only [ElimPairD] at he
-  · exact .spinesApp hs he
+  · exact .spinesApp (dir := true) hs (fun _ => he) (fun h => Bool.noConfusion h)
   · obtain ⟨rfl, rfl⟩ := he
     exact .spinesProj hs
 

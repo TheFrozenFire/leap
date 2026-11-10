@@ -11,6 +11,7 @@ theorem CacheOK.grow {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.s
     (he : ∀ e, (R.envAt e).isSome → G'.handles.env e = G.handles.env e) : CacheOK W G' R := by
   have hsc : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps := fun _ _ h => hs ▸ h
   have sev := fun {o stamp f} (h : ScopedEvidence W G o stamp f) => h.grow hsc hl
+  have vsev := fun {o stamp a τ} (h : ScopedValueTypingEvidence W G.locals G.scopes o stamp a τ) => h.grow (G := G) (G' := G') hsc hl
   have iev := fun {o stamp σ e τ} (h : InferEvidence W G o stamp σ e τ) => h.grow hsc hl
   exact {
   types := fun v t ht => by
@@ -51,7 +52,7 @@ theorem CacheOK.grow {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.s
     obtain ⟨v, sc, a, τ, hkey, ha, hτ, hsc, hu, hev⟩ := h.checked k t hk
     refine ⟨v, sc, a, τ, hkey, ha, hτ, hsc, ?_, ?_⟩
     · rw [hv _ ha.isSome, hv _ hτ.isSome]; exact hu
-    · rw [hv _ ha.isSome]; exact sev hev
+    · rw [hv _ ha.isSome]; exact vsev hev
   props := fun v b hp => by
     obtain ⟨a, ha, hev⟩ := h.props v b hp
     exact ⟨a, ha, by rw [hv _ ha.isSome]; exact hev.grow hl⟩

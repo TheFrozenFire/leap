@@ -127,7 +127,7 @@ theorem CacheOK.setVars {W G R} (h : CacheOK W G R) (t : table.Table nbe.V)
     exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
 
 /-- Replacing the rigid-variable table with justified entries preserves the engine invariant. -/
-theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.Table nbe.V)
+theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.Table nbe.V) (ready : TableClearable t)
     (entries : ∀ k v, TableHas t k v → ∃ (level ty : U32) (τ : CVal),
       k.val = level.val * 2 ^ 32 + ty.val ∧ ReadsVal (Rd.ofEngine names self) ty τ ∧
       ReadsVal (Rd.ofEngine names self) v (.rigidVar level.val τ) ∧
@@ -150,24 +150,27 @@ theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.T
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := ⟨h.store.extended, h.store.classes, h.store.emptySpine,
-    h.store.rootEnv.mono (StoreExtends.varsTable (Rd.ofEngine names self) t), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
-  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
+    h.store.rootEnv.mono (StoreExtends.varsTable (Rd.ofEngine names self) t), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩
+  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setVars t entries
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
+  clearable := { h.clearable with vars := ready }
+  memoPrefixes := h.memoPrefixes.of_eq (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl rfl rfl rfl
+  localFresh := h.localFresh
   prefixes := h.prefixes.transfer (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl rfl
 
 
 /-- The generated rigid-variable allocator preserves the invariant on cache hits and new slots. -/
 theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     NeedsBC.FreshSpec W names := by
-  intro self i dom v self' call G Δ D inv read
+  intro self i dom v self' call G Δ D inv read active
   unfold nbe.Engine.fresh at call
   obtain ⟨key, packed, call⟩ := bind_eq_ok call
   obtain ⟨⟨probe, table⟩, probed, call⟩ := bind_eq_ok call
   obtain ⟨subset, found⟩ := probe_has probed
-  have hi := inv.setVars table (fun k v h => inv.cache.vars k v (subset k v h))
+  have hi := inv.setVars table (inv.clearable.vars.probe probed) (fun k v h => inv.cache.vars k v (subset k v h))
   have hs := StoreExtends.varsTable (Rd.ofEngine names self) table
   cases probe with
   | Found v =>
@@ -176,7 +179,7 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     obtain ⟨rfl, rfl⟩ := pack_inj ((pack_val packed).symm.trans hkey)
     have eq := read.functional typed
     subst τ
-    exact ⟨G, Δ, .refl _ _, .refl _, hi, hs, fun _ returned => by
+    exact ⟨G, Δ, .refl _ _, .refl _, hi, hs.issued, fun _ returned => by
       cases returned; exact ⟨reading.mono hs, usable⟩⟩
   | Vacant slot =>
     obtain ⟨⟨v, en1⟩, pushed, call⟩ := bind_eq_ok call
@@ -217,7 +220,7 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       simp only [Ghost.withVal, Function.update_self]
       exact fun _ h => h
     have typed1 := read.mono growth
-    have hi2 := hi1.setVars table' (by
+    have hi2 := hi1.setVars table' (TableClearable.insert_at inserted) (by
       intro k w entry
       rcases insert_at_has inserted entry with ⟨rfl, rfl⟩ | previous
       · refine ⟨i, dom, D, pack_val packed, typed1, read1, ?_⟩
@@ -225,7 +228,9 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       · exact hi1.cache.vars k w previous)
     have hs2 := StoreExtends.varsTable (Rd.ofEngine names {self with s := {self.s with vars := table, vals := vals}}) table'
     refine ⟨G.withVal v (G.handles.val dom), Δ, (GhostExtends.refl G _).trans hg1 hs, .refl _, hi2,
-      growth.trans hs2, ?_⟩
+      ((hs.issued : EngineExtends G G _ _).trans
+        (hs1.issued (EvaluatorIssuance.push (G := G) (o := G.handles.val dom) pushed (fun c equal => by
+          exact (LocalOrigin.activeContext active equal).trans inv.frame.context)))).trans hs2.issued, ?_⟩
     intro w returned
     cases returned
     exact ⟨read1.mono hs2, usable⟩

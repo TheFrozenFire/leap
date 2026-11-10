@@ -20,7 +20,7 @@ private theorem range_construct {start current env locals lo hi depth e x node m
     TermsWF t' env locals ∧ ReadingExtends start t' env env ∧
       RangeMemoWF t' env locals lo hi memo' ∧ ExprReads t' env locals result (abstractRange lo hi depth x) := by
   obtain ⟨⟨index, next⟩, hc, h⟩ := bind_eq_ok h
-  obtain ⟨hg', hout⟩ := node_spec hn hc
+  obtain ⟨hg', hout⟩ := node_spec hw.nodes hn hc
   have hw' := node_wf hiNames hw hn hc
   obtain ⟨⟨old, final⟩, hs, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -42,7 +42,7 @@ theorem abstract_range_go_spec (env : env.Environment) (locals : U32 → Option 
   dsimp only at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨metadata, hmeta, h⟩ := bind_eq_ok h
-  have hmetadata := hw.metadata.index hr hmeta
+  have hmetadata := hw.metadata.index hw.metas hr hmeta
   have hfree := hmetadata.free
   split at h
   · next hclosed =>
@@ -59,7 +59,7 @@ theorem abstract_range_go_spec (env : env.Environment) (locals : U32 → Option 
       obtain ⟨node, hnode, h⟩ := bind_eq_ok h
       rw [clone_node node] at h
       simp only [bind_ok] at h
-      have hnode' : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hnode
+      have hnode' : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hnode hw.nodes
       have hn : NodeReads t env locals node x := by
         obtain ⟨old, hold, hread⟩ := exprReads_node hr
         rw [hold] at hnode'

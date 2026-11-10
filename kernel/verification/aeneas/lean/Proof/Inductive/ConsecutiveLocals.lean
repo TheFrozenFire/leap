@@ -9,6 +9,7 @@ set_option maxHeartbeats 1000000
 
 /-- A successful local-id lookup agrees with the local's mathematical binder reading. -/
 theorem BinderReading.free {checker locals context handle binder out}
+    (storage : ArenaWF checker.en.t.scope.nodes)
     (reading : BinderReading checker.en.t checker.en.env locals context handle binder)
     (h : check.Checker.free checker handle = ok out) : out.val = binder.id := by
   obtain ⟨var, ty, val, id, node, _, _, _⟩ := reading
@@ -16,7 +17,7 @@ theorem BinderReading.free {checker locals context handle binder out}
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨stored, hs, h⟩ := bind_eq_ok h
   have slot : (arenaData checker.en.t.scope.nodes)[handle.val]? = some stored := by
-    simpa using Terms.node_index hs
+    simpa using Terms.node_index hs storage
   have he : stored = .Free var := Option.some.inj (slot.symm.trans node)
   subst stored
   cases Result.ok_injective h
@@ -41,7 +42,8 @@ theorem checker_consecutive_loop_spec (self : check.Checker) (vars : Slice U32)
     (context : alloc.vec.Vec (U32 × Option U32)) (scope : U32) (known : nbe.Known)
     (eager : Bool) (d depth : U32) (probe : Option U32) (exhausted aborted : Bool)
     (locals : U32 → Option ConLeche.Expr) (binders : List Local)
-    (readings : List.Forall₂ (BinderReading terms self.en.env locals context) vars.val binders) :
+    (readings : List.Forall₂ (BinderReading terms self.en.env locals context) vars.val binders)
+    (storage : ArenaWF terms.scope.nodes) :
     ∀ counter,
       1 ≤ counter.val →
       check.Checker.consecutive_loop self vars terms store params context scope known eager d depth
@@ -76,8 +78,8 @@ theorem checker_consecutive_loop_spec (self : check.Checker) (vars : Slice U32)
     · next hequal =>
       have hcRead := binderReading_at readings counter.val (by scalar_tac)
       have hpRead := binderReading_at readings previousIndex.val (by scalar_tac)
-      have currId := hcRead.free hcurr
-      have prevId := hpRead.free hprev
+      have currId := hcRead.free storage hcurr
+      have prevId := hpRead.free storage hprev
       obtain ⟨next, hn, h⟩ := bind_eq_ok h
       have nextCount := UScalar.add_equiv counter 1#usize
       rw [hn] at nextCount
@@ -98,6 +100,7 @@ theorem checker_consecutive_loop_spec (self : check.Checker) (vars : Slice U32)
 theorem checker_consecutive_spec {checker vars locals binders}
     (readings : List.Forall₂
       (BinderReading checker.en.t checker.en.env locals checker.en.locals) vars.val binders)
+    (storage : ArenaWF checker.en.t.scope.nodes)
     (nonempty : 0 < binders.length)
     (h : check.Checker.consecutive checker vars = ok true) :
     ∀ index (hi : index < binders.length),
@@ -105,7 +108,7 @@ theorem checker_consecutive_spec {checker vars locals binders}
   have adjacent := checker_consecutive_loop_spec checker vars checker.en.t checker.en.s
     checker.en.params checker.en.locals checker.en.scope checker.en.known checker.en.eager
     checker.en.d checker.en.depth checker.en.probe checker.en.exhausted checker.en.aborted
-    locals binders readings 1#usize (by decide) h
+    locals binders readings storage 1#usize (by decide) h
   intro index hi
   induction index with
   | zero => simp

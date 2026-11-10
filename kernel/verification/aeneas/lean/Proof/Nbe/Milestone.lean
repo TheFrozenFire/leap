@@ -14,12 +14,19 @@ universe v
 /-- The type of a rigid variable is the type it records, in either grade. -/
 theorem vtype_rigid_inv {W Δ g k ty τ} (h : VTypeD W Δ g (.neutral (.rigid k ty) []) τ) :
     τ = ty := by
-  cases h with
+  unfold VTypeD at h
+  generalize hf : Form.vtype g (.neutral (.rigid k ty) []) τ = f at h
+  induction h generalizing τ with
   | vNeutral ht hs =>
+    cases hf
     cases hs
     cases ht
     rfl
-  | vPiIO hp => exact hp.elim
+  | vPiIO hp => cases hf; exact hp.elim
+  | vtypeVariant hv _ ih =>
+    cases hf
+    exact ih (by rw [hv.var_inv fun _ hh => hh.rigid_inv])
+  | _ => cases hf
 
 /-- Inferring a bound variable types the captured value itself: infer-only
 by its value type, or by a checked type of some scope. -/
@@ -83,18 +90,6 @@ theorem idType_inst (d a : CVal) (k : Nat) (ty : CVal) (ha : a = .neutral (.rigi
   subst ha
   refine .instLamType (.inferBound idWorld_body rfl ?_)
   exact .vNeutral .headRigid .spineNil
-
-/-- The capture of type `Sort u` carries a certificate with its own type. -/
-noncomputable def captureCert (R : Reading V) (k u : Nat) :
-    CaptureCert idWorld idFrame R emptyValuation (.neutral (.rigid k (.sort fun _ => u)) []) where
-  type := .sort fun _ => u
-  shape := .atom (univ u)
-  meaning := empty
-  typing := .vNeutral .headRigid .spineNil
-  realizes := .rSort
-  denotes := .rigid
-  graded := .gHead
-  claim := IORelN.of_mem ⟨IsTy_univ u, empty_mem_univ u⟩
 
 theorem univ_zero_ne_one : (univ 0 : V) ≠ univ 1 := by
   intro h

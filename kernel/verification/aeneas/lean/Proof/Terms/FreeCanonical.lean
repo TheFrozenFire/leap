@@ -5,9 +5,15 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Terms
 
 /-- Every stored free local is the representative recorded by its local-id request. Stale entries for reclaimed handles are permitted. -/
-def FreeNamesWF (s : scope_backend.Storage) : Prop :=
-  ∀ (var index : U32), (arenaData s.nodes)[index.val]? = some (.Free var) →
+structure FreeNamesWF (s : scope_backend.Storage) : Prop where
+  storage : ArenaWF s.nodes
+  complete : ∀ (var index : U32), (arenaData s.nodes)[index.val]? = some (.Free var) →
     verified_cache.Cache.get s.free_names (var, 0#u32, 0#u32) = ok (some index)
+
+instance {s} : CoeFun (FreeNamesWF s) (fun _ => ∀ (var index : U32),
+    (arenaData s.nodes)[index.val]? = some (.Free var) →
+      verified_cache.Cache.get s.free_names (var, 0#u32, 0#u32) = ok (some index)) :=
+  ⟨FreeNamesWF.complete⟩
 
 /-- One local id has one stored target handle. This does not assert injectivity of arbitrary term readings. -/
 theorem FreeNamesWF.unique {s : scope_backend.Storage} {var first second : U32} (hw : FreeNamesWF s)
@@ -17,9 +23,11 @@ theorem FreeNamesWF.unique {s : scope_backend.Storage} {var first second : U32} 
 
 /-- Preserving the local-id table and retaining only existing free nodes preserves canonical targets. -/
 theorem FreeNamesWF.frame {s s' : scope_backend.Storage} (hw : FreeNamesWF s)
+    (storage : ArenaWF s'.nodes)
     (hc : s'.free_names = s.free_names)
     (hn : ∀ (var index : U32), (arenaData s'.nodes)[index.val]? = some (.Free var) →
       (arenaData s.nodes)[index.val]? = some (.Free var)) : FreeNamesWF s' := by
+  refine ⟨storage, ?_⟩
   intro var index hi
   rw [hc]
   exact hw var index (hn var index hi)
@@ -42,8 +50,8 @@ theorem free_node_append_inv {nodes nodes' : verified_arena.Arena expr_ast.Node}
 theorem FreeNamesWF.append {s s' node metadata index} (hw : FreeNamesWF s)
     (hf : ∀ var, node ≠ expr_ast.Node.Free var)
     (h : scope_backend.Storage.append s node metadata = ok (index, s')) : FreeNamesWF s' := by
-  have hn := (append_spec h).2.1
-  apply hw.frame ?_ (fun _ _ hi => free_node_append_inv hn (hf _) hi)
+  have hn := (append_spec hw.storage.base h).2.1
+  apply hw.frame (append_node_arena_wf hw.storage h) ?_ (fun _ _ hi => free_node_append_inv hn (hf _) hi)
   unfold scope_backend.Storage.append at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -56,6 +64,7 @@ theorem FreeNamesWF.append {s s' node metadata index} (hw : FreeNamesWF s)
 /-- Free-local construction preserves the complete local-id table. -/
 theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
     (h : scope_backend.Storage.free_variable s var = ok out) : FreeNamesWF out.2 := by
+  refine ⟨free_variable_arena_wf hw.storage h, ?_⟩
   have original := h
   unfold scope_backend.Storage.free_variable at h
   obtain ⟨cached, hcached, h⟩ := bind_eq_ok h
@@ -82,7 +91,7 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
             cases Result.ok_injective hn
             simp only at hc
             cases Result.ok_injective hc
-            exact hw
+            exact hw.complete
           · cases Result.ok_injective ht
             simp only [bind_ok] at hn
             cases Result.ok_injective hn
@@ -90,7 +99,7 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
   | inl ignored =>
     simp only [lift, bind_ok] at h
     cases hfree : U32.checked_add var 1#u32 with
-    | none => simp only [hfree, bind_ok] at h; cases Result.ok_injective h; exact hw
+    | none => simp only [hfree, bind_ok] at h; cases Result.ok_injective h; exact hw.complete
     | some bound =>
       rw [hfree] at h
       simp only [bind_ok] at h
@@ -99,7 +108,7 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
       cases converted with
       | none =>
         cases Result.ok_injective h
-        exact hw
+        exact hw.complete
       | some index' =>
         obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
         obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
@@ -114,14 +123,14 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
             · have hold : (arenaData s.nodes)[found.val]? = some (.Free var) := by
                 rw [Kernel.Proof.Levels.arena_push hn, List.getElem?_append_left hlt] at hfound
                 exact hfound
-              have hreused := free_variable_reuses (hw var found hold) hold original
+              have hreused := free_variable_reuses hw.storage (hw var found hold) hold original
               have hlength := congrArg (fun st => (arenaData st.nodes).length) hreused.2
               simp [Kernel.Proof.Levels.arena_push hn] at hlength
             · rw [Kernel.Proof.Levels.arena_push hn,
                 List.getElem?_append_right (Nat.le_of_not_gt hlt)] at hfound
               have hidx := (List.getElem?_eq_some_iff.mp hfound).1
               have hvalue : index'.val = (arenaData s.nodes).length := by
-                exact (next_index_some.mp hconv).2.trans (Kernel.Proof.Levels.arena_len hlen)
+                exact (next_index_some.mp hconv).2.trans (Kernel.Proof.Levels.arena_len hlen hw.storage.base)
               apply UScalar.eq_of_val_eq
               simp only [List.length_singleton] at hidx
               omega
@@ -131,7 +140,7 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
             free_node_append_inv (Kernel.Proof.Levels.arena_push hn)
               (fun he => heq (expr_ast.Node.Free.inj he).symm) hfound
           rw [packed_memo_insert_other (query := (other, 0#u32, 0#u32)) (by simp [heq]) hcache]
-          exact hw other found hold
+          exact hw.complete other found hold
 
 /-- A canonical free-name table supplies the abstraction target's uniqueness condition. -/
 theorem FreeNamesWF.target {t env locals target var ty} (hw : FreeNamesWF t.scope)
@@ -141,6 +150,7 @@ theorem FreeNamesWF.target {t env locals target var ty} (hw : FreeNamesWF t.scop
 theorem FreeNamesWF.storage_node {s node leaf hints out}
     (hw : FreeNamesWF s)
     (h : scope_backend.Storage.node s node leaf hints = ok out) : FreeNamesWF out.2 := by
+  have representation := storage_node_arena_wf hw.storage h
   unfold scope_backend.Storage.node at h
   split at h
   · exact hw.free_variable h
@@ -191,12 +201,12 @@ theorem FreeNamesWF.storage_node {s node leaf hints out}
             cases hint with
             | none =>
               cases Result.ok_injective h
-              exact hw.frame rfl (fun var _ hi => free_node_append_inv
+              exact hw.frame representation rfl (fun var _ hi => free_node_append_inv
                 (Kernel.Proof.Levels.arena_push hn) (hfree var) hi)
             | some hint =>
               obtain ⟨interner, _, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
-              exact hw.frame rfl (fun var _ hi => free_node_append_inv
+              exact hw.frame representation rfl (fun var _ hi => free_node_append_inv
                 (Kernel.Proof.Levels.arena_push hn) (hfree var) hi)
 
 /-- Canonical construction preserves free-local representatives. -/

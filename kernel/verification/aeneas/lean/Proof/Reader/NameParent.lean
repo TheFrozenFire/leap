@@ -22,7 +22,7 @@ theorem NamesCoherent.parent_index {e : env.Environment} {id : U32} {text : allo
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names (UScalar.cast .Usize id) = ok text) :
     ∃ n, NameReads e.name_keys id n := by
   change verified_arena.Arena.get _ _ = ok text at h
-  have hi := Levels.arena_get h
+  have hi := Levels.arena_get h hw.displayStorage
   have hc : (UScalar.cast .Usize id).val = id.val := by scalar_tac
   rw [hc] at hi
   exact hw.display_readable hi
@@ -51,7 +51,8 @@ theorem intern_name_key_readable {before after : env.Environment} {key : env.Nam
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨entry, back⟩, he, h⟩ := bind_eq_ok h
-  have heffect := map_entry_effect name_key_eq_spec he
+  have heffect := Terms.overlay_entry_effect _ _ _ _ _ name_key_eq_spec
+    name_key_clone (fun _ => rfl) he
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   cases entry with
   | Occupied occupied =>
@@ -60,8 +61,11 @@ theorem intern_name_key_readable {before after : env.Environment} {key : env.Nam
     exact ⟨n, name_key_reading_of_slot hk hn⟩
   | Vacant vacant =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-    obtain ⟨hkey, _, _⟩ := heffect
-    simp only [std.collections.hash.map.VacantEntry.key, bind_ok, hkey, name_key_clone] at h
+    obtain ⟨_, vacancy⟩ := heffect
+    obtain ⟨⟨⟨copied, prepared⟩, keyBack⟩, withKey, h⟩ := bind_eq_ok h
+    obtain ⟨hkey, _⟩ := vacancy _ _ _ withKey
+    subst copied
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     cases key with
     | Root => exact ⟨.anonymous, .root⟩
     | Str pre part =>

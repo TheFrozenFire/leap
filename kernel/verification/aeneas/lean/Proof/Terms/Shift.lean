@@ -33,7 +33,7 @@ theorem shift_spec (t : term.Terms) (env : env.Environment) (locals : U32 → Op
         (by cases choice with
             | inl p => cases p; exact h
             | inr p => exact h)
-      have hshape := shape_spec hr hs
+      have hshape := shape_spec hw hr hs
       cases hshape with
       | @bound index =>
         obtain ⟨shifted, hi, hc⟩ := bind_eq_ok hc

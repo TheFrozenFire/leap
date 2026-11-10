@@ -15,10 +15,10 @@ theorem FreeNamesWF.scope_intern {s shape out} (hw : FreeNamesWF s)
     simp only [lift, bind_ok] at h
     obtain ⟨old, _, h⟩ := bind_eq_ok h
     cases old with
-    | none => cases Result.ok_injective h; exact hw
+    | none => cases Result.ok_injective h; exact ⟨hw.storage, hw.complete⟩
     | some node =>
       obtain ⟨rigid, _, h⟩ := bind_eq_ok h
-      cases rigid <;> cases Result.ok_injective h <;> exact hw
+      cases rigid <;> cases Result.ok_injective h <;> exact ⟨hw.storage, hw.complete⟩
   | Bound _ | App _ _ | Proj _ _ _ | Let _ _ _ =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, bind_ok] at h
@@ -43,10 +43,10 @@ private theorem save_subst_free_names {s e value depth result s'}
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun hw => hw⟩
+    exact ⟨fun hw => ⟨hw.storage, hw.complete⟩⟩
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun hw => hw⟩
+    exact ⟨fun hw => ⟨hw.storage, hw.complete⟩⟩
 
 private theorem save_abstract_free_names {s e target depth result s'}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth result = ok s') :
@@ -54,7 +54,7 @@ private theorem save_abstract_free_names {s e target depth result s'}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨fun hw => hw⟩
+  exact ⟨fun hw => ⟨hw.storage, hw.complete⟩⟩
 
 private theorem save_block_free_names {s e depth result s'}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e depth result = ok s') :
@@ -62,7 +62,7 @@ private theorem save_block_free_names {s e depth result s'}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨fun hw => hw⟩
+  exact ⟨fun hw => ⟨hw.storage, hw.complete⟩⟩
 
 /-- Lifting preserves the complete free-local table. -/
 theorem FreeNamesWF.shift {s e depth amount out} (hw : FreeNamesWF s)
@@ -96,11 +96,11 @@ theorem FreeNamesWF.set_arguments {s values s'} (hw : FreeNamesWF s)
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨same, _, h⟩ := bind_eq_ok h
   cases same with
-  | true => cases Result.ok_injective h; exact hw
+  | true => cases Result.ok_injective h; exact ⟨hw.storage, hw.complete⟩
   | false =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact hw
+    exact ⟨hw.storage, hw.complete⟩
 
 /-- All simultaneous-substitution fast paths preserve canonical free locals. -/
 theorem FreeNamesWF.many {s values e out} (hw : FreeNamesWF s)
@@ -108,11 +108,11 @@ theorem FreeNamesWF.many {s values e out} (hw : FreeNamesWF s)
   unfold scope_backend.Storage.many at h
   obtain ⟨empty, _, h⟩ := bind_eq_ok h
   cases empty with
-  | true => cases Result.ok_injective h; exact hw
+  | true => cases Result.ok_injective h; exact ⟨hw.storage, hw.complete⟩
   | false =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     split at h
-    · cases Result.ok_injective h; exact hw
+    · cases Result.ok_injective h; exact ⟨hw.storage, hw.complete⟩
     · split at h
       · obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h

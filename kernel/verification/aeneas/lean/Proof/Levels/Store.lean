@@ -33,6 +33,7 @@ instance (node : level_ast.Univ) (i : Nat) : Decidable (Earlier node i) := by
 
 /-- Successful interning preserves old handles and gives the returned handle the requested structural reading. No invariant is required of the interner's hints. -/
 theorem intern_spec {names source hints node u out}
+    (hw : ArenaWF source)
     (hn : NodeReads names source node u)
     (h : verified_level_store.intern source hints node = ok out) :
     ArenaExtends source out.2.1 ∧
@@ -44,7 +45,7 @@ theorem intern_spec {names source hints node u out}
   simp only [fits_spec, bind_ok] at h
   split at h
   · rename_i hfits
-    have hfit : Earlier node (arenaData source).length := by simpa [arena_len hlen] using hfits
+    have hfit : Earlier node (arenaData source).length := by simpa [arena_len hlen hw.base] using hfits
     obtain ⟨o, _, h⟩ := bind_eq_ok h
     cases o with
     | none =>
@@ -65,7 +66,7 @@ theorem intern_spec {names source hints node u out}
           cases Option.some.inj hi
           apply (hn.mono he).at
           rw [arena_push hp]
-          have hl := arena_len hlen
+          have hl := arena_len hlen hw.base
           have hc : (UScalar.cast .U32 length).val = length.val := by
             have hm : (UScalar.cast .Usize core.num.U32.MAX).val = U32.max := by simp [core.num.U32.MAX, U32.rMax, U32.max, U32.numBits, UScalarTy.numBits]
             simp only [UScalar.cast_val_eq]
@@ -94,7 +95,7 @@ theorem intern_spec {names source hints node u out}
             cases Option.some.inj hi
             apply (hn.mono he).at
             rw [arena_push hp]
-            have hl := arena_len hlen
+            have hl := arena_len hlen hw.base
             have hc : (UScalar.cast .U32 length).val = length.val := by
               have hm : (UScalar.cast .Usize core.num.U32.MAX).val = U32.max := by simp [core.num.U32.MAX, U32.rMax, U32.max, U32.numBits, UScalarTy.numBits]
               simp only [UScalar.cast_val_eq]
@@ -114,7 +115,7 @@ theorem intern_spec {names source hints node u out}
           intro i hi
           cases Option.some.inj hi
           apply hn.at
-          have := arena_try_get hget
+          have := arena_try_get hget hw
           simpa using this
         · simp only [bind_ok] at h
           split at h
@@ -132,7 +133,7 @@ theorem intern_spec {names source hints node u out}
               cases Option.some.inj hi
               apply (hn.mono he).at
               rw [arena_push hp]
-              have hl := arena_len hlen
+              have hl := arena_len hlen hw.base
               have hc : (UScalar.cast .U32 length).val = length.val := by
                 have hm : (UScalar.cast .Usize core.num.U32.MAX).val = U32.max := by simp [core.num.U32.MAX, U32.rMax, U32.max, U32.numBits, UScalarTy.numBits]
                 simp only [UScalar.cast_val_eq]
@@ -147,9 +148,9 @@ theorem intern_spec {names source hints node u out}
 theorem LevelArenaWF.append {names a b node u}
     (hw : LevelArenaWF names a) (hn : NodeReads names a node u)
     (he : Earlier node (arenaData a).length)
-    (hb : arenaData b = arenaData a ++ [node]) : LevelArenaWF names b := by
+    (hb : arenaData b = arenaData a ++ [node]) (hs : ArenaWF b) : LevelArenaWF names b := by
   have hg : ArenaExtends a b := arenaExtends_of_prefix (by rw [hb]; exact List.prefix_append _ _)
-  refine ⟨hg _ _ hw.zero, ?_, ?_⟩
+  refine ⟨hg _ _ hw.zero, ?_, ?_, hs⟩
   · intro i x hi
     rw [hb] at hi
     by_cases hlt : i < (arenaData a).length
@@ -182,14 +183,14 @@ theorem intern_wf {names source hints node u out}
     (hw : LevelArenaWF names source) (hn : NodeReads names source node u)
     (h : verified_level_store.intern source hints node = ok out) :
     LevelArenaWF names out.2.1 := by
-  rcases (intern_spec hn h).2.2 with heq | ⟨ha, he⟩
-  · refine ⟨?_, ?_, ?_⟩
+  rcases (intern_spec hw.storage hn h).2.2 with heq | ⟨ha, he⟩
+  · refine ⟨?_, ?_, ?_, intern_arena_wf hw.storage h⟩
     · simpa [heq] using hw.zero
     · intro i node hi
       exact hw.earlier i node (by simpa [heq] using hi)
     · intro i node hi
       obtain ⟨v, hv⟩ := hw.reads i node (by simpa [heq] using hi)
-      exact ⟨v, hv.mono (.refl _) (intern_spec hn h).1⟩
-  · exact hw.append hn he ha
+      exact ⟨v, hv.mono (.refl _) (intern_spec hw.storage hn h).1⟩
+  · exact hw.append hn he ha (intern_arena_wf hw.storage h)
 
 end Kernel.Proof.Levels

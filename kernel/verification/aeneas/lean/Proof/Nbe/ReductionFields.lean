@@ -39,7 +39,7 @@ theorem fields_are_proofs_closure_body (W : World) (names : verified_arena.Arena
 theorem proof_only_structure_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.proof_only_structure_loop W names (Proof.Core.body fs) := by
-  intro iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s
+  intro iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s
     s1 s2 e e1 s3 s4 e2 out h G Δ T args key o hinv hr hb hus hk hu hargs
   dsimp only [Proof.Core.proof_only_structure_loop, Proof.Core.body] at h
   obtain ⟨⟨arg, iter'⟩, hi, h⟩ := bind_eq_ok h
@@ -101,9 +101,9 @@ theorem proof_only_structure_loop_body (W : World) (names : verified_arena.Arena
             have hscB' : ScopedBy key B := fun k hk => hscB _ ⟨hsc _ (hb _ hk), hbar _ hk⟩
             obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
               ih.proof_only_structure_loop iter' en2 induct ls sp params ctors i v i1 params1 i2
-                b v1 b1 b2 next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
+                b reflexive nested v1 b1 b2 identity next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
                 hinv2 hB hscB' (huB.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
-                (hfg2.usable (hfg1.usable hu)) ((ArgsIn.grow hars hx1 hg1).grow hx2 hg2)
+                (hfg2.usable (hfg1.usable hu)) ((ArgsIn.grow hars hx1 hg1).grow hx2.toStoreExtends hg2)
             have hatp' := ((hatp.restrict hus).grow (hg2.trans hg3 hx2).locals).frameGrows
               (hfg2.trans hfg3)
             have hatB' := ((hatB.restrict hj).grow hg3.locals).frameGrows hfg3
@@ -181,7 +181,7 @@ theorem fields_are_proofs_body (W : World) (names : verified_arena.Arena env.Nam
               under_bool_spec W names { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
                 (fun d a b => ∃ B, InstD W d a b B ∧ Derives W d (.fieldsProofs B))
                 ih.fields_are_proofs_closure_call_once en3 dom P out h G3 Δ3 a D hinv3
-                ((ha.mono hx2).mono hx3) (hD.mono hx3)
+                ((ha.mono hx2.toStoreExtends).mono hx3) (hD.mono hx3)
                 (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hsca _ hb)
                 (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hscD _ (hsca _ hb))
                 (hua3 _ hu3) (huD3 _ hu3)

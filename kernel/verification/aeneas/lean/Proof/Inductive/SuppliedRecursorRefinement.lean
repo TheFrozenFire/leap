@@ -35,14 +35,14 @@ theorem SuppliedRecursorChecks.refines {names}
         tySame actual expected entries) := by
   cases checks with
   | same equal rules =>
-    obtain ⟨world, wx, environment, locals, nodes, levels, wf,
+    obtain ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
       rules.refines core readback inv closed ambient hw telescope root below scopeInput () rfl
     intro _ _
-    exact ⟨world, wx, environment, locals, nodes, levels, wf,
+    exact ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, ⟨.inl equal, checked⟩⟩
   | @checked middle next final level equal inference comparison rules =>
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, signature⟩ :=
       checker_checked_type_conversion core gate inference comparison inv closed hw root below scopeActual
         scopeExpected () rfl
@@ -57,7 +57,7 @@ theorem SuppliedRecursorChecks.refines {names}
     have telescope1 : LocalContextReads next.en.t next.en.env next.en.locals.val context := by
       rw [locals1]
       exact localContextReads_mono telescope growth1
-    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, checkedRules⟩ :=
       rules.refines core readback inv1 closed1 ambient hw1 telescope1 (root.mono hx1) below1
         (fun entry member => ⟨(scopeInput entry member).1.transport wx1.toWorldExtends closed hf1,
@@ -73,7 +73,7 @@ theorem SuppliedRecursorChecks.refines {names}
       ⟨growth2.nodes, growth2.levels, .refl _⟩
     intro result positive
     refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth2', env2.trans env1,
-      locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, hw2,
+      locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, carry1.trans carry2 locals1, hw2,
       G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
     exact ⟨.inr (head.transport wx2.toWorldExtends closed1 growth2 hf2), checkedRules⟩
 

@@ -64,7 +64,7 @@ theorem may_contain_atom_spec {t env locals e x target ty answer} {var : U32}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
-  have hi := Kernel.Proof.Levels.arena_try_get hn
+  have hi := Kernel.Proof.Levels.arena_try_get hn hw.nodes
   have htarget : (arenaData t.scope.nodes)[target.val]? = some (.Free var) := by
     generalize he : ConLeche.Expr.fvar var.val ty = y at ht
     cases ht <;> try contradiction
@@ -77,7 +77,7 @@ theorem may_contain_atom_spec {t env locals e x target ty answer} {var : U32}
   rw [he] at h
   simp only at h
   obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
-  have hfree := (hw.metadata.index hx hm).free
+  have hfree := (hw.metadata.index hw.metas hx hm).free
   intro hf
   cases Result.ok_injective h
   scalar_tac

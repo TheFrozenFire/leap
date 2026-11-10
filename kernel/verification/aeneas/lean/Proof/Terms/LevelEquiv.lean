@@ -21,6 +21,11 @@ def evalLevels (φ : ConLeche.Name → Nat) : ConLeche.Expr → ConLeche.Expr
   | .proj n i a => .proj n i (evalLevels φ a)
   | e => e
 
+/-- The expression's explicit universes depend only on its declared parameter names. -/
+def UniverseSupported (parameters : List ConLeche.Name) (expression : ConLeche.Expr) : Prop :=
+  ∀ left right : ConLeche.Name → Nat, (∀ parameter ∈ parameters, left parameter = right parameter) →
+    evalLevels left expression = evalLevels right expression
+
 /-- Equal expression structure and equal universe values at every valuation. -/
 def LevelEquiv (a b : ConLeche.Expr) : Prop := ∀ φ, evalLevels φ a = evalLevels φ b
 

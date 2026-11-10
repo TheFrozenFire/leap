@@ -77,13 +77,13 @@ theorem Sem.agree {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f)
   | str hX => intro r _; exact .str hX
   | rSort => intro r _; exact .rSort
   | rNeutral _ ih => intro r hr; exact .rNeutral (ih hfr r hr)
-  | @rPi Δ θ d σ b dc D β Bk B hd _ hβ _ he ihD ihB =>
+  | @rPi Δ θ d σ b dc D K β Bk B hd _ hσK hdcK hβ _ he ihD ihB =>
     intro r hr
     have hocc := hd.occ hfr
-    refine .rPi hd (ihD hfr r fun l ty ho => ?_) hβ (fun k hσ hdc x hx => ?_) he
+    refine .rPi hd (ihD hfr r fun l ty ho => ?_) hσK hdcK hβ (fun k hkK x hx => ?_) he
     · obtain ⟨i, a, hi, hc, ha⟩ := hocc l ty ho
       exact hr l ty (.pi (Or.inl hi) hc ha)
-    · have h := ihB k hσ hdc x hx hfr
+    · have h := ihB k hkK x hx hfr
         ((({ θ with rigid := r } : Valuation V)).bind k dc x).rigid fun l ty ho => ?_
       · exact h
       · show (θ.bind k dc x).rigid l ty = _
@@ -91,7 +91,7 @@ theorem Sem.agree {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f)
         · simp [Valuation.bind, hk]
         · simp only [Valuation.bind, hk, ↓reduceIte]
           show θ.rigid l ty = r l ty
-          rcases envOcc_push ((hβ k hσ hdc).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
+          rcases envOcc_push ((hβ k hkK).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
           · cases h' with
             | head => exact absurd ⟨rfl, rfl⟩ hk
             | headTy hh =>
@@ -101,11 +101,11 @@ theorem Sem.agree {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f)
                 exact hr l ty (.pi (Or.inl hj) hc ha)
             | arg hm => simp at hm
           · exact hr l ty (.pi (Or.inr hi) hc ha)
-  | @rLamType Δ θ d σ b D β Bk B _ hβ _ he ihD ihB =>
+  | @rLamType Δ θ d σ b D K β Bk B _ hdK hσK hβ _ he ihD ihB =>
     intro r hr
-    refine .rLamType (ihD hfr r fun l ty ho => hr l ty (.lamTypeDom ho)) hβ
-      (fun k hd hσ x hx => ?_) he
-    have h := ihB k hd hσ x hx hfr
+    refine .rLamType (ihD hfr r fun l ty ho => hr l ty (.lamTypeDom ho)) hdK hσK hβ
+      (fun k hkK x hx => ?_) he
+    have h := ihB k hkK x hx hfr
       ((({ θ with rigid := r } : Valuation V)).bind k d x).rigid fun l ty ho => ?_
     · exact h
     · show (θ.bind k d x).rigid l ty = _
@@ -113,7 +113,7 @@ theorem Sem.agree {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f)
       · simp [Valuation.bind, hk]
       · simp only [Valuation.bind, hk, ↓reduceIte]
         show θ.rigid l ty = r l ty
-        rcases envOcc_push ((hβ k hd hσ).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
+        rcases envOcc_push ((hβ k hkK).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
         · cases h' with
           | head => exact absurd ⟨rfl, rfl⟩ hk
           | headTy hh => cases hh with | rigid ho' => exact hr l ty (.lamTypeDom ho')

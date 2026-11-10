@@ -17,16 +17,16 @@ theorem MetadataLinks.mono_targets {before after : U32 → env.Decl → Prop} {i
     (h : MetadataLinks before id d) : MetadataLinks after id d := by
   unfold MetadataLinks at *
   cases hk : d.kind <;> simp only [hk] at h ⊢
-  case Inductive np ni ctors recursive all =>
+  case Inductive np ni ctors recursive reflexive nested all =>
     intro ctor member
     obtain ⟨cd, nf, present, kind⟩ := h ctor member
     exact ⟨cd, nf, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩
   case Constructor parent np nf =>
-    obtain ⟨p, ni, ctors, recursive, all, present, kind, member⟩ := h
-    exact ⟨p, ni, ctors, recursive, all, growth _ _ present (by simp [MetadataTarget, kind]), kind, member⟩
+    obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, present, kind, member⟩ := h
+    exact ⟨p, ni, ctors, recursive, reflexive, nested, all, growth _ _ present (by simp [MetadataTarget, kind]), kind, member⟩
   case Recursor np ni nm minors rules k parent =>
-    obtain ⟨⟨p, ctors, recursive, all, present, kind⟩, hr⟩ := h
-    refine ⟨⟨p, ctors, recursive, all, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩, ?_⟩
+    obtain ⟨⟨p, ctors, recursive, reflexive, nested, all, present, kind⟩, hr⟩ := h
+    refine ⟨⟨p, ctors, recursive, reflexive, nested, all, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩, ?_⟩
     intro rule member
     obtain ⟨ctor, params, present, kind⟩ := hr rule member
     exact ⟨ctor, params, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩
@@ -36,9 +36,9 @@ theorem Overrides.retains_unreplaced {before after ds} (h : Overrides before aft
     {id d} (old : lookupDecl before id = ok (some d))
     (absent : ∀ replacement ∈ ds, replacement.name ≠ id) :
     lookupDecl after id = ok (some d) := by
-  rw [lookupDecl_eq, h.lookup]
+  rw [h.lookup]
   cases found : ds.reverse.find? (fun decl => decide (decl.name = id)) with
-  | none => simpa only [lookupDecl_eq, Result.ok.injEq] using old
+  | none => simpa only [Result.ok.injEq] using old
   | some replacement =>
     have member : replacement ∈ ds := List.mem_reverse.mp (List.mem_of_find?_eq_some found)
     have nameEq : replacement.name = id := by simpa using List.find?_some found
@@ -48,11 +48,11 @@ theorem Overrides.retains_unreplaced {before after ds} (h : Overrides before aft
 theorem Overrides.coverage {before after ds} (h : Overrides before after ds)
     {id d} (present : lookupDecl after id = ok (some d)) :
     lookupDecl before id = ok (some d) ∨ d ∈ ds ∧ d.name = id := by
-  rw [lookupDecl_eq, h.lookup] at present
+  rw [h.lookup] at present
   cases found : ds.reverse.find? (fun decl => decide (decl.name = id)) with
   | none =>
     rw [found] at present
-    exact .inl (by simpa only [lookupDecl_eq] using present)
+    exact .inl (by simpa only [] using present)
   | some replacement =>
     rw [found] at present
     cases Option.some.inj (Result.ok_injective present)

@@ -278,6 +278,7 @@ impl<C: Core> Elab<C> {
             }
         }
         self.m.reset();
+        lean_meta::forget_terms::<C>();
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();

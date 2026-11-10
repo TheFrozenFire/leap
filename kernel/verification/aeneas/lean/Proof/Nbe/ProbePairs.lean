@@ -14,8 +14,8 @@ theorem Inv.probeStatus {W G Δ names} {self : nbe.Engine}
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
       h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
-    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩,
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
 
 /-- Spine probes certify every pair on a positive return; an undecided probe
  prevents a positive verdict even when the remaining pairs compare equal. -/
@@ -31,7 +31,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
     rw [hremaining] at hpairs
     cases hpairs
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; exact ⟨ht, fun _ _ _ _ _ => trivial⟩⟩
   | some p =>
     rw [hremaining] at hpairs
@@ -42,7 +42,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
       obtain ⟨hcx, hcy, hbcx, hbcy, hux, huy⟩ := hp
       have recurse : ∀ en G1 Δ1 decided1,
           GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 → Inv W G1 Δ1 names en →
-          StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+          EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en) →
           (decided1 = true → decided = true ∧
             ∀ Δ', Δ'.Current G1.locals → o.Allows Δ' → ElimPairD W Δ' (cx, cy)) →
           Proof.Core.probe_spines_loop1 fs iter' en x y sx sy ignored pairs sx1 sy1 decided1 slice env nodes metadata env1 = ok out →
@@ -74,7 +74,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
           | Proj n i =>
             repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
             cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
               fun _ hr ht => by cases hr; cases ht⟩
           | App ay =>
             cases hcy with
@@ -118,7 +118,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
         | App ay =>
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
             fun _ hr ht => by cases hr; cases ht⟩
         | Proj m j =>
           cases hcy
@@ -129,11 +129,11 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
           · rename_i hsame
             have hequal := projection_eq_true (by simpa only [hsame] using heq)
             repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
-            exact recurse self G Δ decided (GhostExtends.refl G _) (FrameGrows.refl Δ) hi (StoreExtends.refl _)
+            exact recurse self G Δ decided (GhostExtends.refl G _) (FrameGrows.refl Δ) hi (EngineExtends.refl _)
               (fun hd => ⟨hd, fun _ _ _ => ⟨hequal.1, congrArg UScalar.val hequal.2⟩⟩) h
           · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
             cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
               fun _ hr ht => by cases hr; cases ht⟩
 
 end Kernel.Proof.Nbe

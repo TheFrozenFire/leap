@@ -45,16 +45,18 @@ def independentHandles : Handles :=
   ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩
 
 theorem independent_local_head {R : Rd} {v : nbe.V} {lid : Std.U32} {info : nbe.LocalInfo}
-    (hl : R.s.locals.val[lid.val]? = some info) (ht : (R.slotVal info.ty).isSome) :
+    (hl : R.s.locals.val[lid.val]? = some info) (ht : (R.slotVal info.ty).isSome)
+    (back : R.slotVal info.head = some (.Neutral (.Local lid) 0#u32)) :
     HeadOrigins independentHandles R v (.Local lid) :=
-  ⟨info, hl, ht, LocalOrigin.Refines.refl _⟩
+  ⟨info, hl, ht, LocalOrigin.Refines.refl _, back, LocalOrigin.Refines.refl _⟩
 
 /-- The complete slot-origin clause also admits such an independent local head. -/
 theorem independent_local_slot {W : World} {R : Rd} {v : nbe.V} {lid : Std.U32}
     {info : nbe.LocalInfo} (hl : R.s.locals.val[lid.val]? = some info)
-    (ht : (R.slotVal info.ty).isSome) (hroot : (R.s.spines.val[0]?).isSome) :
+    (ht : (R.slotVal info.ty).isSome) (hroot : (R.s.spines.val[0]?).isSome)
+    (back : R.slotVal info.head = some (.Neutral (.Local lid) 0#u32)) :
     SlotOrigins W independentHandles R v (.Neutral (.Local lid) 0#u32) :=
-  ⟨hroot, LocalOrigin.Refines.refl _, independent_local_head hl ht⟩
+  ⟨hroot, LocalOrigin.Refines.refl _, independent_local_head hl ht back⟩
 
 /-- The let value's term origin cannot refine an independent source-handle origin. -/
 theorem let_term_origin_not_independent :
@@ -74,19 +76,10 @@ theorem no_root_reading {R : Rd} (he : R.s.envs.val = []) :
   intro h
   cases h <;> simp_all [Rd.envAt]
 
-/-- Handle coherence permits an empty environment arena, despite requiring a root origin. -/
-theorem empty_handle_arenas {W : World} {R : Rd}
-    (hv : R.s.vals.val = []) (he : R.s.envs.val = []) (hs : R.s.spines.val = []) :
-    HandlesOK W independentHandles R := by
-  refine ⟨?_, ?_, ?_, rfl, rfl, ?_⟩
-  · intro v slot h
-    simp [hv] at h
-  · intro e node h
-    simp [he] at h
-  · intro sp node _ h
-    simp [hs] at h
-
-  · intro v i sp hs
-    simp [Rd.slotVal, hv] at hs
+/-- Initialized handle coherence excludes an empty value arena. -/
+theorem no_empty_handle_values {W : World} {H : Handles} {R : Rd}
+    (hv : R.s.vals.val = []) : ¬ HandlesOK W H R := by
+  intro h
+  simpa [Rd.slotVal, hv] using h.unused.1
 
 end Kernel.Proof.Nbe.ReductionLocalObstruction

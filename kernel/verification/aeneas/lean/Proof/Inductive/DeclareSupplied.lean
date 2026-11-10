@@ -1,4 +1,4 @@
-import Proof.Inductive.Declare
+import Proof.Inductive.Replace
 import Proof.Inductive.IteratorFind
 import Proof.Reader.NameCoherence
 
@@ -21,19 +21,21 @@ def suppliedDeclarations (generated : List env.Decl) : List inductive.Rec → Op
     let tail ← suppliedDeclarations generated rest
     pure (suppliedDeclaration actual.d expected :: tail)
 
-/-- A declaration-map contents replacement trace, including overwrites of occupied names. Map capacities are unconstrained; name arenas and every other environment field remain fixed. -/
+/-- Exact operational declaration replacement, including occupied names and
+frozen maps. Both name arenas and every other environment field remain fixed. -/
 inductive Overrides : env.Environment → env.Environment → List env.Decl → Prop
   | nil {e} : Overrides e e []
   | cons {before after updated d ds} :
-      updated.contents = before.decls.contents.put d.name d →
+      (∀ n, lookupDecl {before with decls := updated} n =
+        if n = d.name then ok (some d) else lookupDecl before n) →
       Overrides { before with decls := updated } after ds → Overrides before after (d :: ds)
 
 /-- Lookup after a replacement sequence is its last matching declaration, or the original binding if none matches. -/
 theorem Overrides.lookup {before after ds} (h : Overrides before after ds) :
-    ∀ n, after.decls.contents.lookup n =
+    ∀ n, lookupDecl after n =
       match ds.reverse.find? (fun d => decide (d.name = n)) with
-      | some d => some d
-      | none => before.decls.contents.lookup n := by
+      | some d => ok (some d)
+      | none => lookupDecl before n := by
   induction h with
   | nil => intro n; rfl
   | @cons before after updated d ds hi _ ih =>
@@ -42,7 +44,7 @@ theorem Overrides.lookup {before after ds} (h : Overrides before after ds) :
     cases hs : ds.reverse.find? (fun d => decide (d.name = n)) with
     | some found => rfl
     | none =>
-      rw [hi]
+      rw [hi n]
       by_cases hn : n = d.name <;> simp [hn, eq_comm]
 
 /-- A declaration-map replacement sequence preserves both name arenas. -/
@@ -96,22 +98,17 @@ theorem declare_supplied_loop_spec (generated : Slice env.Decl) :
       simp only [core.option.Option.unwrap, ofOption, bind_ok] at h
       obtain ⟨kind, hk, h⟩ := bind_eq_ok h
       have hd := supplied_kind hk
-      obtain ⟨⟨borrowed, back⟩, hc, h⟩ := bind_eq_ok h
-      obtain ⟨contents, commit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) hc
-      simp only [lift, alloc.sync.Arc.new, bind_ok] at h
-      obtain ⟨⟨old, updated⟩, hu, h⟩ := bind_eq_ok h
-      simp only [commit] at h
+      obtain ⟨middle, replacement, h⟩ := bind_eq_ok h
+      obtain ⟨updated, inserted, frame⟩ := replace_spec replacement
       obtain ⟨ds, e, hds, he, trace⟩ := ih _ _ _ h
       refine ⟨suppliedDeclaration iter.slice[iter.i].d expected :: ds, e, ?_, ?_, ?_⟩
       · rw [List.drop_eq_getElem_cons hbound, suppliedDeclarations]
         change some expected = generated.val.find? (fun d => decide (d.name = iter.slice.val[iter.i].d.name)) at hs
         rw [← hs, hds]
         rfl
-      · simpa using he
-      · rw [hd] at hu
-        have inserted := Reader.map_insert_contents Terms.u32_eq_spec hu
-        rw [contents] at inserted
-        exact .cons inserted trace
+      · simpa only [frame] using he
+      · rw [hd] at inserted
+        exact .cons inserted (by simpa only [frame] using trace)
   · simp only [bind_ok] at h
     cases Result.ok_injective h
     have hi : iter.slice.val.length ≤ iter.i := by scalar_tac
