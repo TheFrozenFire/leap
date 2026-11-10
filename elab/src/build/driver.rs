@@ -6,9 +6,12 @@
 //! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
-//! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module whose
-//! import was not built is blocked by it. `OUT/status.jsonl` has a line per project module: its status, the stage
-//! and command it stopped at and why, the import that blocked it, and the user instructions of each stage.
+//! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module that fails
+//! is stood in by stock's export of it, for its importers, as a measurement of them: a module built on such a stand-in
+//! (one in its import closure) is not ours. A module whose import has no stand-in either (stock's export of it failed
+//! the kernel check) is blocked by it. `OUT/status.jsonl` has a line per project module: its status, the stage and
+//! command it stopped at and why, whether stock's export stood in for it, whether its import closure holds a
+//! stand-in, the import that blocked it, and the user instructions of each stage.
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
 use serde_json::json;
@@ -57,9 +60,16 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     let mut pexport = crate::parse::state::Export::load(parse.to_str().expect("a path in UTF-8"), &mut m.st.names);
+    // Stock's parser entries of the project's modules are their stand-ins'.
+    let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
-        pexport.modules.remove(&layout.names[k]);
+        if let Some(x) = pexport.modules.remove(&layout.names[k]) {
+            stock_parse.insert(layout.names[k].clone(), x);
+        }
     }
+    let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
+        .map(String::from)
+        .collect();
     let st = &mut m.st;
     let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &m.env };
     let ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
@@ -71,14 +81,19 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
-    let mut built = vec![false; layout.names.len()];
+    // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
+    let mut present = vec![false; layout.names.len()];
+    let mut on_stand_ins = vec![false; layout.names.len()];
     for k in layout.deps..layout.names.len() {
         if !selected[k] {
             continue;
         }
         let m = &layout.names[k];
-        let blocker = layout.imports[k].iter().map(|&(j, _)| j).find(|&j| j >= layout.deps && !built[j]);
+        let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
+        let blocker = project_imports().find(|&j| !present[j]);
+        let upstream = project_imports().any(|j| on_stand_ins[j]);
         let mut stages = Stages::default();
+        let start = cx.e.m.env.len();
         let s = match blocker {
             Some(j) => Status::Blocked { by: layout.names[j].clone() },
             None => {
@@ -86,7 +101,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 module(&mut cx, project, m, layout.stock[k], exported, &mut stages)
             }
         };
-        built[k] = matches!(s, Status::Built { .. });
+        present[k] = matches!(s, Status::Built { .. });
+        let mut stood_in = None;
+        if let Status::Failed { .. } = s {
+            let parse = stock_parse.remove(m).unwrap_or_default();
+            let r = stand_in(&mut cx, m, layout.stock[k], &visibility[layout.stock[k]], start, parse);
+            present[k] = r.is_ok();
+            stood_in = Some(r.err());
+        }
         let line = match s {
             Status::Built { equivalent, renamed, first_difference } => {
                 json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference})
@@ -97,6 +119,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Blocked { by } => json!({"module": m, "status": "blocked", "by": by}),
         };
         let mut line = line;
+        on_stand_ins[k] = upstream || matches!(stood_in, Some(None));
+        if let Some(r) = stood_in {
+            line["standIn"] = match r {
+                None => json!(true),
+                Some(reason) => json!(reason),
+            };
+        }
+        line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write});
         writeln!(status, "{line}").expect("write status");
     }
@@ -268,6 +298,52 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let imports = fe.imports.clone();
     cx.export.add(m.to_string(), crate::parse::state::Module { imports, exported, entries: parser_entries });
     s
+}
+
+/// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
+/// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index, and a
+/// stand-in module (`Modules::stand_in`) gets stock's constants, the safe ones checked by the kernel (which declines
+/// unsafe ones, and no safe constant mentions an unsafe one), its elaboration-data records and its parser entries
+/// (`parse`).
+fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module) -> Result<(), String> {
+    use crate::modules::Exported;
+    let meta = &mut cx.e.m;
+    let partial: Vec<crate::name::Name> = meta.env.since(start).iter().map(|c| c.name).collect();
+    for n in partial {
+        meta.env.forget(n);
+    }
+    let name = meta.st.names.of(m);
+    let modules = meta.modules.as_mut().expect("the build's modules");
+    let ours = modules.index(name).expect("a project module");
+    modules.current = Some(modules.stand_in(ours));
+    let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
+    let (st, consts) = crate::ingest::read_module(st, &read(cx.stock_export.join(format!("{stock}.bin"))));
+    meta.st = st;
+    let v: serde_json::Value = serde_json::from_str(visibility).expect("visibility.jsonl");
+    let mut form = rustc_hash::FxHashMap::default();
+    for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+        for n in v[key].as_array().into_iter().flatten() {
+            form.insert(crate::info::name(&mut meta.st.names, n), f);
+        }
+    }
+    let first = meta.env.len();
+    for c in consts {
+        let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
+        meta.add_const(c, f);
+    }
+    let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
+    let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
+    match (&mut meta.kernel, &cx.unloaded) {
+        (Some(k), _) => k.check(&meta.st, &refs)?,
+        (None, e) => return Err(e.clone().unwrap_or_else(|| "no kernel".into())),
+    }
+    let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
+    for l in records.lines().filter(|l| !l.is_empty()) {
+        meta.add_entry(&serde_json::from_str(l).expect("a JSON record"));
+    }
+    cx.export.add(m.to_string(), parse);
+    Ok(())
 }
 
 /// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
