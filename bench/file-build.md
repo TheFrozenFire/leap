@@ -58,12 +58,11 @@ Wall time is not recorded. A module that is not built is reported with the first
 | section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
 | section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| declaration not supported: Lean.Parser.Command.example | 3 | 1 | 0 |
 | failed to prove index is valid | 0 | 4 | 0 |
 | class parents' instances not supported yet | 0 | 2 | 2 |
 | unsafe and partial declarations not supported yet | 3 | 0 | 0 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 3 | 0 | 0 |
-| declaration not supported: Lean.Parser.Command.axiom | 3 | 0 | 0 |
+| attribute not supported: rust_type | 3 | 0 | 0 |
 | omega could not prove the goal | 0 | 2 | 1 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
@@ -73,6 +72,7 @@ Wall time is not recorded. A module that is not built is reported with the first
 | tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
 | attribute not supported: simp_lists_safe | 2 | 0 | 0 |
 | attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
+| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
 | load | 0.05 | 0.25 | 0.07 |
 | parse | 0.02 | 0.11 | 0.04 |
@@ -81,7 +81,7 @@ Wall time is not recorded. A module that is not built is reported with the first
 | write | 0.00 | 0.00 | 0.00 |
 | stock | 1.46 | 10.32 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 18.2x | 22.0x | 35.2x |
+| geomean of stock over ours | 18.2x | 22.0x | 35.3x |
 | **interpreted core tactics** | | | |
 | modules | 1 | 17 | 1 |
 | runs | 1 | 20 | 8 |

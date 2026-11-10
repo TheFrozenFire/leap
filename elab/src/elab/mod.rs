@@ -1,6 +1,7 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
 pub mod ac;
 pub mod app;
+pub mod axiom_example;
 mod auto_param;
 pub mod binders;
 pub mod command;
