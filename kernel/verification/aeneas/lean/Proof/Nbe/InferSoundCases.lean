@@ -210,6 +210,16 @@ theorem Build.Ext.before {B B' B'' : Build} {S : Finset Nat} {n : Nat} (hS : ∀
   have := hS j hj
   omega
 
+/-- **Sibling dependencies do not reach each other** in a linear trace: a
+node reaching another would reach its unique consumer, their common parent,
+which is above both. -/
+theorem Trace.sibling_not_reach {T : Trace} (hT : T.Linear) {n m₁ m₂ : Nat} (h₁ : m₁ ∈ T.deps n)
+    (h₂ : m₂ ∈ T.deps n) (hne : m₁ ≠ m₂) : ¬ T.Reach m₁ m₂ := by
+  intro h
+  have := (Trace.reach_consumer hT h₂ h hne).le
+  have := T.deps_lt _ _ h₁
+  omega
+
 /-- **A call dropping a node decreases**: a call recording a dependency of `n`,
 nodes of the parent's other roots, and nodes that dependency reaches is
 strictly below, when the other roots do not reach `n`. -/

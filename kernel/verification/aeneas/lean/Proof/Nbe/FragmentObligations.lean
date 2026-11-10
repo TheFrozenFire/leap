@@ -19,8 +19,8 @@ closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`), the soundness of full inference
 (`InferSoundT`) and of instantiation (`InstSoundT`), the coherence of a
 produced value's observed type with its producer's (`OriginCohT`), and the
-soundness of evaluation and of weak-head reduction of inferred types
-(`EvalSoundT`, `WhnfSoundT`) are the hypothesis families: stated at instances of the same order, so that a step of the same
+soundness of evaluation and of weak-head reduction of codes with a recorded
+basis (`EvalSoundT`, `WhnfSoundT`) are the hypothesis families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -279,28 +279,50 @@ def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuat
 
 /-- **Evaluation at instance `o`** (hypothesis family): a recorded
 evaluation of a term whose full inference under the same captures is
-recorded, under recorded, satisfied environment evidence recorded before
-both, in a satisfied frame, gives a value with satisfied leaves denoting
-every denotation of the term. -/
+recorded, under recorded, satisfied environment evidence recorded before the
+inference, in a satisfied frame, gives a value with satisfied leaves denoting
+every denotation of the term. The inference and the origins do not reach the
+evaluation. -/
 def EvalSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
   ∀ {history : Spec.DeclHistory} K σ e τ v ρ ni n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
     EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
     DerivesT W tr Δ (.infer .full σ e τ) ni → DerivesT W tr Δ (.eval σ e v) n →
-    tr.Before Sσ ni → tr.Before Sσ n → o = ⟨rankEval, insert n (insert ni Sσ)⟩ →
+    tr.Before Sσ ni → n ∉ tr.supp (insert ni Sσ) → o = ⟨rankEval, insert n (insert ni Sσ)⟩ →
     LeafSat W R Δ θ v ∧ ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → ValDenotes W R Δ θ v y
 
-/-- **Weak-head reduction of an inferred type at instance `o`** (hypothesis
-family): under recorded, satisfied environment evidence recorded before the
-inference, in a satisfied frame, a recorded weak-head reduction of a recorded
-full inference's type gives a code with the type's denotations. -/
+/-- **How a code's meaning is established**: by its cell origin, or as the
+type of a full inference of term `e` under `σ` whose cells have origins `Γ`. -/
+inductive Basis where
+  | origin (o : Origin)
+  | inferred (σ : CEnv) (e : Std.U32) (Γ : Nat → Origin)
+
+/-- **A code's basis recorded in the trace**, at depth `K`, with the
+nodes it records: a recorded origin, or a recorded full inference whose
+environment's origins are recorded before it. -/
+inductive BasisT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) : Basis → CVal → Finset Nat → Prop
+  | origin {o v S} : OriginT W tr Δ K o v S → BasisT W tr Δ K (.origin o) v S
+  | inferred {σ e Γ v ni Sσ} : DerivesT W tr Δ (.infer .full σ e v) ni →
+      EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → tr.Before Sσ ni →
+      BasisT W tr Δ K (.inferred σ e Γ) v (insert ni Sσ)
+
+/-- **A basis's semantic satisfaction** at a code meaning `x`: a cell
+denoting `x` with satisfied leaves and origin, or an inferred type denoting
+`x` under satisfied environment evidence. -/
+def BasisSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Basis → CVal → V → Prop
+  | .origin o, v, x => ValDenotes W R Δ θ v x ∧ LeafSat W R Δ θ v ∧ OriginSat W R Δ θ o v x
+  | .inferred σ e Γ, v, x => ValDenotes W R Δ θ v x ∧ ∃ ρ, EnvSat W R Δ θ (Mentions W e) σ ρ Γ
+
+/-- **Weak-head reduction at instance `o`** (hypothesis family): a recorded
+weak-head reduction of a code whose meaning is established by a recorded,
+satisfied basis, in a satisfied frame, gives a code with the same
+meaning, unless that meaning is the proof point. The basis does not reach
+the reduction. -/
 def WhnfSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ {history : Spec.DeclHistory} K σ e τ r ρ ni n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
-    EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
-    DerivesT W tr Δ (.infer .full σ e τ) ni → DerivesT W tr Δ (.whnf τ r) n → tr.Before Sσ ni →
-    o = ⟨rankWhnf, insert n (insert ni Sσ)⟩ →
-    ∀ X, ValDenotes W R Δ θ τ X → ValDenotes W R Δ θ r X
+  ∀ {history : Spec.DeclHistory} K p v r x n S, SemWorld history W R → FrameSat W R Δ θ →
+    BasisT W tr Δ K p v S → BasisSat W R Δ θ p v x → x ≠ pt → DerivesT W tr Δ (.whnf v r) n →
+    n ∉ tr.supp S → o = ⟨rankWhnf, insert n S⟩ → ValDenotes W R Δ θ r x
 
 /-- **Origin–observation coherence at instance `o`** (hypothesis family): a
 produced value's recorded full value type, with a descriptor recorded below
