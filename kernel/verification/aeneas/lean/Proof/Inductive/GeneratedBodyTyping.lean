@@ -11,11 +11,11 @@ open Nbe
 inductive CheckedApplication (W : World) (Δ : Ctx) (captured : CEnv)
     (functionType argumentType : CVal) (argument : U32) (resultType : CVal) : Prop
   | uses {pi domain value} : WhnfD W Δ functionType pi → IsPi pi →
-      Derives W Δ (.dom pi domain) → ConvD W Δ domain argumentType → PiUses W pi →
+      Derives W Δ (.dom pi domain) → (ConvD W Δ domain argumentType ∨ ConvD W Δ argumentType domain) → PiUses W pi →
       EvalD W Δ captured argument value → InstD W Δ pi value resultType →
       CheckedApplication W Δ captured functionType argumentType argument resultType
   | avoids {pi domain} : WhnfD W Δ functionType pi → IsPi pi →
-      Derives W Δ (.dom pi domain) → ConvD W Δ domain argumentType → PiAvoids W pi →
+      Derives W Δ (.dom pi domain) → (ConvD W Δ domain argumentType ∨ ConvD W Δ argumentType domain) → PiAvoids W pi →
       InstD W Δ pi .unused resultType →
       CheckedApplication W Δ captured functionType argumentType argument resultType
 
@@ -28,11 +28,11 @@ theorem CheckedApplication.infer {W Δ captured functionType argumentType functi
     InferD W Δ .full captured result resultType := by
   cases application with
   | uses weakHead pi domain comparison uses evaluated instantiated =>
-    obtain ⟨_, forward, backward⟩ := ConvD.oriented (.inl comparison)
+    obtain ⟨_, forward, backward⟩ := ConvD.oriented comparison
     exact .appFullUses node functionChecked weakHead pi domain argumentChecked forward backward uses evaluated
       instantiated
   | avoids weakHead pi domain comparison avoids instantiated =>
-    obtain ⟨_, forward, backward⟩ := ConvD.oriented (.inl comparison)
+    obtain ⟨_, forward, backward⟩ := ConvD.oriented comparison
     exact .appFullAvoids node functionChecked weakHead pi domain argumentChecked forward backward avoids
       instantiated
 

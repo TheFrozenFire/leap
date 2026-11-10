@@ -124,17 +124,19 @@ theorem binder_test_of_runtime {names} {view : nbe.View} {v useApply d σ b runt
 theorem cong_binder {W Δ useApply d σ b d' σ' b' D E k B C}
     (hd : Derives W Δ (.dom (congruentBinder useApply d σ b) D))
     (he : Derives W Δ (.dom (congruentBinder useApply d' σ' b') E))
-    (hde : Derives W Δ (.cong D E)) (hf : σ.Below k) (hf' : σ'.Below k)
+    (hde : Derives W Δ (.cong D E) ∨ Derives W Δ (.cong E D)) (hf : σ.Below k) (hf' : σ'.Below k)
     (hD : D.Below k) (hE : E.Below k)
     (hB : Derives W Δ (if useApply then .apply (congruentBinder useApply d σ b) (.rigidVar k D) B
       else .inst (congruentBinder useApply d σ b) (.rigidVar k D) B))
     (hC : Derives W Δ (if useApply then .apply (congruentBinder useApply d' σ' b') (.rigidVar k D) C
       else .inst (congruentBinder useApply d' σ' b') (.rigidVar k D) C))
-    (hBC : Derives W Δ (.cong B C)) :
+    (hBC : Derives W Δ (.cong B C) ∨ Derives W Δ (.cong C B)) :
     Derives W Δ (.cong (congruentBinder useApply d σ b) (congruentBinder useApply d' σ' b')) := by
+  obtain ⟨dirD, hdForward, hdReverse⟩ := Derives.cong_oriented hde
+  obtain ⟨dirB, hbForward, hbReverse⟩ := Derives.cong_oriented hBC
   cases useApply <;> simp only [congruentBinder, Bool.false_eq_true, ite_false, ite_true] at *
-  · exact .congPi hd he hde hf hf' hD hE hB hC hBC
-  · exact .congLam hd he hde hf hf' hD hE hB hC hBC
+  · exact .congPi (dirD := dirD) (dirB := dirB) hd he hdForward hdReverse hf hf' hD hE hB hC hbForward hbReverse
+  · exact .congLam (dirD := dirD) (dirB := dirB) hd he hdForward hdReverse hf hf' hD hE hB hC hbForward hbReverse
 
 /-- The domain-and-body branch of structural binder congruence. -/
 noncomputable def compareBinders (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) (budget : U32) :
@@ -183,7 +185,8 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
     (hux : G.UsableVal Δ x) (huy : G.UsableVal Δ y) :
     EnginePost W names G Δ self (out.1, out.2.1) (fun Δ' G' _ r => r = true →
       AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' =>
-        Derives W Δ'' (.cong (congruentBinder useApply d σ body) (congruentBinder useApply d' σ' body'))) := by
+        Derives W Δ'' (.cong (congruentBinder useApply d σ body) (congruentBinder useApply d' σ' body')) ∨
+          Derives W Δ'' (.cong (congruentBinder useApply d' σ' body') (congruentBinder useApply d σ body))) := by
   unfold compareBinders at h
   let a := congruentBinder useApply d σ body
   let b := congruentBinder useApply d' σ' body'
@@ -278,13 +281,13 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           have hbodies := (hq4 verdict hr hv).restrict hcaptures
           have hd0 := ((((hatD.evidence trivial).grow hg2.locals).grow hg3.locals).grow hg4.locals).restrict hol
           have he0 := (((hatE.evidence trivial).grow hg3.locals).grow hg4.locals).restrict hor
-          have hdc := (((hq3 true rfl rfl).evidence trivial).grow hg4.locals).restrict hdoms
+          have hdc := (((hq3 true rfl rfl).grow_congruence hg4.locals).reframe hf4).restrict hdoms
           intro Δ'' hcur ho hps hscope
           obtain ⟨B, C, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
           have hσ : σ.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hba
           have hσ' : σ'.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hbb
-          refine cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
-            (hσ.mono ?_) (hσ'.mono ?_) ((hscD _ hba).mono ?_) ((hscE _ hbb).mono ?_) hiB hiC hcBC
+          refine .inl (cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho hps hscope)
+            (hσ.mono ?_) (hσ'.mono ?_) ((hscD _ hba).mono ?_) ((hscE _ hbb).mono ?_) hiB hiC hcBC)
           all_goals rw [hf03.depth]
 
 /-- A neutral's spine origin refines the origin of its value handle. -/
@@ -314,7 +317,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
   dsimp only [Proof.Core.congruent_step, Proof.Core.body] at h
   have hfalse : ∀ out, ok (.Ok false, self, budget) = ok out →
       EnginePost W names G Δ self (out.1, out.2.1) (fun Δ' G' _ r => r = true →
-        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b)) := by
+        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b) ∨ Derives W Δ'' (.cong b a)) := by
     intro out heq
     cases Result.ok_injective heq
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
@@ -380,7 +383,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
             have hspines := hq2 verdict (by
               cases loopOut <;> simp only [bind_ok] at h <;> cases Result.ok_injective h <;> exact hr) ht
             intro Δ' hc ho hp hs
-            exact .congNeutral (hq1 same rfl hhead) (hspines Δ' hc ho hp hs)
+            exact .inl (.congNeutral (hq1 same rfl hhead) (hspines Δ' hc ho hp hs))
       · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
         cases Result.ok_injective h
         exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr ht => by cases hr; cases ht⟩
@@ -415,7 +418,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
       refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr ht => ?_⟩
       cases hr
       rw [hq1 same rfl ht]
-      exact fun _ _ _ _ _ => .congConv .convRefl
+      exact fun _ _ _ _ _ => .inl (.congConv .convRefl)
     | _ => all_goals simp only [bind_ok] at h; exact hfalse out h
   | Nat ix =>
     cases vy with
@@ -457,7 +460,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
           num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq, Result.ok.injEq, decide_eq_true_eq] at heq
         exact hnx'.trans (heq.trans hny'.symm)
       rw [heq']
-      exact fun _ _ _ _ _ => .congConv .convRefl
+      exact fun _ _ _ _ _ => .inl (.congConv .convRefl)
     | _ => all_goals simp only [bind_ok] at h; exact hfalse out h
   | LamType | Str | Unused => all_goals simp only [bind_ok] at h; exact hfalse out h
 

@@ -205,10 +205,10 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
   | stringIO {Δ e n τ} : W.Known W.known.string n → W.Named n [] τ →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.stringType .io (.str e) τ)) →
       ScopedDerives W Rd allowed Δ (.stringType .io (.str e) τ)
-  | stringFull {Δ e s n τ τ' L ol olC C A} : W.Known W.known.string n → W.Named n [] τ →
+  | stringFull {Δ e s n τ τ' L ol olC C A dir} : W.Known W.known.string n → W.Named n [] τ →
       W.node e = some (.Str s) → ScopedDerives W Rd allowed Δ (.strList true (alloc.sync.Arc.deref s).toList L) →
       W.Known W.known.string_of_list ol → W.Named ol [] olC → ScopedDerives W Rd allowed Δ (.apply olC L C) →
-      ScopedDerives W Rd allowed Δ (.vtype .full C A) → ScopedDerives W Rd allowed Δ (.conv A τ') → W.Named n [] τ' →
+      ScopedDerives W Rd allowed Δ (.vtype .full C A) → (dir = true → ScopedDerives W Rd allowed Δ (.conv A τ')) → (dir = false → ScopedDerives W Rd allowed Δ (.conv τ' A)) → W.Named n [] τ' →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.stringType .full (.str e) τ)) →
       ScopedDerives W Rd allowed Δ (.stringType .full (.str e) τ)
   | asLit {Δ v k} : ScopedDerives W Rd allowed Δ (.whnf v (.nat k)) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.asNat v k)) →
@@ -305,12 +305,12 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.vtype .full m A) → ScopedDerives W Rd allowed Δ (.sameFamily A E) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.quotCheck n (l :: us) pre m)) →
       ScopedDerives W Rd allowed Δ (.quotCheck n (l :: us) pre m)
-  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct} :
+  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct dir} :
       ScopedDerives W Rd allowed Δ (.vtype .io m ty) → ScopedDerives W Rd allowed Δ (.whnf ty (.neutral (.const i ls ci) tes)) →
       i = induct → appArgs tes = some targs → np ≤ targs.length → W.decl i = some id →
       id.kind = .Inductive inp ini ctors recursive reflexive nested all → ctors.val.head? = some ctor →
       W.Named ctor ls cc → ScopedDerives W Rd allowed Δ (.applyElims cc (appElims (targs.take np)) c) →
-      ScopedDerives W Rd allowed Δ (.vtype .io c ct) → ScopedDerives W Rd allowed Δ (.conv ct (.neutral (.const i ls ci) tes)) →
+      ScopedDerives W Rd allowed Δ (.vtype .io c ct) → (dir = true → ScopedDerives W Rd allowed Δ (.conv ct (.neutral (.const i ls ci) tes))) → (dir = false → ScopedDerives W Rd allowed Δ (.conv (.neutral (.const i ls ci) tes) ct)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.kCtor induct np m c)) →
       ScopedDerives W Rd allowed Δ (.kCtor induct np m c)
   | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive reflexive nested all ctor cd cparent
@@ -367,7 +367,7 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.sameFamily A E)
   | convArgsNil {Δ} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.convArgs [] [])) →
       ScopedDerives W Rd allowed Δ (.convArgs [] [])
-  | convArgsCons {Δ x xs y ys} : ScopedDerives W Rd allowed Δ (.conv x y) → ScopedDerives W Rd allowed Δ (.convArgs xs ys) →
+  | convArgsCons {Δ x xs y ys dir} : (dir = true → ScopedDerives W Rd allowed Δ (.conv x y)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv y x)) → ScopedDerives W Rd allowed Δ (.convArgs xs ys) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.convArgs (x :: xs) (y :: ys))) →
       ScopedDerives W Rd allowed Δ (.convArgs (x :: xs) (y :: ys))
   | convRefl {Δ x} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x x)) →
@@ -377,20 +377,20 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
   | convStr {Δ a b s} : W.node a = some (.Str s) → W.node b = some (.Str s) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv (.str a) (.str b))) →
       ScopedDerives W Rd allowed Δ (.conv (.str a) (.str b))
-  | convLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
+  | convLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB} :
       ScopedDerives W Rd allowed Δ (.dom (.lam d1 σ1 b1) dx) → ScopedDerives W Rd allowed Δ (.dom (.lam d2 σ2 b2) dy) →
-      ScopedDerives W Rd allowed Δ (.conv dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
+      (dirD = true → ScopedDerives W Rd allowed Δ (.conv dx dy)) → (dirD = false → ScopedDerives W Rd allowed Δ (.conv dy dx)) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       ScopedDerives W Rd allowed Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       ScopedDerives W Rd allowed Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
       ScopedDerives W Rd allowed Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') →
-      ScopedDerives W Rd allowed Δ (.conv bx by') → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv (.lam d1 σ1 b1) (.lam d2 σ2 b2))) →
+      (dirB = true → ScopedDerives W Rd allowed Δ (.conv bx by')) → (dirB = false → ScopedDerives W Rd allowed Δ (.conv by' bx)) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv (.lam d1 σ1 b1) (.lam d2 σ2 b2))) →
       ScopedDerives W Rd allowed Δ (.conv (.lam d1 σ1 b1) (.lam d2 σ2 b2))
   | bodiesLam {Δ x y v bx by'} : IsLam bx → IsLam by' → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.lamBodies x y v bx by')) →
       ScopedDerives W Rd allowed Δ (.lamBodies x y v bx by')
-  | bodiesTyped {Δ d1 σ1 b1 d2 σ2 b2 v bx by' ps sc tx ty} :
+  | bodiesTyped {Δ d1 σ1 b1 d2 σ2 b2 v bx by' ps sc tx ty dir} :
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.infer .full (σ1.push v) b1 tx) →
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.infer .full (σ2.push v) b2 ty) →
-      ScopedDerives W Rd allowed Δ (.conv tx ty) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv tx ty)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv ty tx)) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')) →
       ScopedDerives W Rd allowed Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')
   | convPi {Δ x y dx dy k bx by' dirD dirB} : IsPi x → IsPi y → ScopedDerives W Rd allowed Δ (.dom x dx) →
       ScopedDerives W Rd allowed Δ (.dom y dy) → (dirD = true → ScopedDerives W Rd allowed Δ (.conv dx dy)) → (dirD = false → ScopedDerives W Rd allowed Δ (.conv dy dx)) → x.Below k → y.Below k → dx.Below k →
@@ -418,26 +418,26 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.isProp tx true) → ScopedDerives W Rd allowed Δ (.vtype .io y ty) → (dir = true → ScopedDerives W Rd allowed Δ (.conv tx ty)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv ty tx)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
-  | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
+  | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb dirD dirT dirB} :
       ScopedDerives W Rd allowed Δ (.vtype .io (.neutral h es) t) → ScopedDerives W Rd allowed Δ (.whnf t P) → IsPi P →
-      ScopedDerives W Rd allowed Δ (.dom (.lam d σ b) dl) → ScopedDerives W Rd allowed Δ (.dom P dt) → ScopedDerives W Rd allowed Δ (.conv dl dt) →
+      ScopedDerives W Rd allowed Δ (.dom (.lam d σ b) dl) → ScopedDerives W Rd allowed Δ (.dom P dt) → (dirD = true → ScopedDerives W Rd allowed Δ (.conv dl dt)) → (dirD = false → ScopedDerives W Rd allowed Δ (.conv dt dl)) →
       σ.Below k → (CVal.neutral h es).Below k → P.Below k → dl.Below k → dt.Below k →
       ScopedDerives W Rd allowed Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       ScopedDerives W Rd allowed Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.vtype .full bo tb) →
-      ScopedDerives W Rd allowed Δ (.conv tl tb) → ScopedDerives W Rd allowed Δ (.conv bl bo) →
+      (dirT = true → ScopedDerives W Rd allowed Δ (.conv tl tb)) → (dirT = false → ScopedDerives W Rd allowed Δ (.conv tb tl)) → (dirB = true → ScopedDerives W Rd allowed Δ (.conv bl bo)) → (dirB = false → ScopedDerives W Rd allowed Δ (.conv bo bl)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv (.lam d σ b) (.neutral h es))) →
       ScopedDerives W Rd allowed Δ (.conv (.lam d σ b) (.neutral h es))
-  | convEtaR {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
+  | convEtaR {Δ d σ b h es t P dl dt k bl bo ps sc tl tb dirD dirT dirB} :
       ScopedDerives W Rd allowed Δ (.vtype .io (.neutral h es) t) → ScopedDerives W Rd allowed Δ (.whnf t P) → IsPi P →
-      ScopedDerives W Rd allowed Δ (.dom (.lam d σ b) dl) → ScopedDerives W Rd allowed Δ (.dom P dt) → ScopedDerives W Rd allowed Δ (.conv dl dt) →
+      ScopedDerives W Rd allowed Δ (.dom (.lam d σ b) dl) → ScopedDerives W Rd allowed Δ (.dom P dt) → (dirD = true → ScopedDerives W Rd allowed Δ (.conv dl dt)) → (dirD = false → ScopedDerives W Rd allowed Δ (.conv dt dl)) →
       σ.Below k → (CVal.neutral h es).Below k → P.Below k → dl.Below k → dt.Below k →
       ScopedDerives W Rd allowed Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       ScopedDerives W Rd allowed Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.vtype .full bo tb) →
-      ScopedDerives W Rd allowed Δ (.conv tl tb) → ScopedDerives W Rd allowed Δ (.conv bl bo) →
+      (dirT = true → ScopedDerives W Rd allowed Δ (.conv tl tb)) → (dirT = false → ScopedDerives W Rd allowed Δ (.conv tb tl)) → (dirB = true → ScopedDerives W Rd allowed Δ (.conv bl bo)) → (dirB = false → ScopedDerives W Rd allowed Δ (.conv bo bl)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv (.neutral h es) (.lam d σ b))) →
       ScopedDerives W Rd allowed Δ (.conv (.neutral h es) (.lam d σ b))
   | convNatL {Δ k c h es} : NatCtor W k c → ScopedDerives W Rd allowed Δ (.conv c (.neutral h es)) →
@@ -465,18 +465,18 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       (dir = false → ScopedDerives W Rd allowed Δ (.conv ty (.neutral (.const i is .Inductive) tes))) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
-  | etaConv {Δ x c cus yes yargs cd induct params fields tx ty} : ¬ IsTypeV x →
+  | etaConv {Δ x c cus yes yargs cd induct params fields tx ty dir} : ¬ IsTypeV x →
       appArgs yes = some yargs → W.decl c = some cd → cd.kind = .Constructor induct params fields →
       NonrecStructure W induct → yargs.length = params.val + fields.val →
       ScopedDerives W Rd allowed Δ (.vtype .io x tx) →
       ScopedDerives W Rd allowed Δ (.vtype .io (.neutral (.const c cus .Constructor) yes) ty) →
-      ScopedDerives W Rd allowed Δ (.conv tx ty) → ScopedDerives W Rd allowed Δ (.etaConvFields x induct 0 (yargs.drop params.val)) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv tx ty)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv ty tx)) → ScopedDerives W Rd allowed Δ (.etaConvFields x induct 0 (yargs.drop params.val)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.etaConv x (.neutral (.const c cus .Constructor) yes))) →
       ScopedDerives W Rd allowed Δ (.etaConv x (.neutral (.const c cus .Constructor) yes))
   | etaConvNil {Δ x induct f} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.etaConvFields x induct f [])) →
       ScopedDerives W Rd allowed Δ (.etaConvFields x induct f [])
-  | etaConvCons {Δ x induct f a args p} : ScopedDerives W Rd allowed Δ (.project x induct f p) →
-      ScopedDerives W Rd allowed Δ (.conv p a) → ScopedDerives W Rd allowed Δ (.etaConvFields x induct (f + 1) args) →
+  | etaConvCons {Δ x induct f a args p dir} : ScopedDerives W Rd allowed Δ (.project x induct f p) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv p a)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv a p)) → ScopedDerives W Rd allowed Δ (.etaConvFields x induct (f + 1) args) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.etaConvFields x induct f (a :: args))) →
       ScopedDerives W Rd allowed Δ (.etaConvFields x induct f (a :: args))
   | congConv {Δ x y} : ScopedDerives W Rd allowed Δ (.conv x y) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong x y)) →
@@ -486,19 +486,19 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
   | congNeutral {Δ hx ex hy ey} : SameHead hx hy → ScopedDerives W Rd allowed Δ (.congElims ex ey) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong (.neutral hx ex) (.neutral hy ey))) →
       ScopedDerives W Rd allowed Δ (.cong (.neutral hx ex) (.neutral hy ey))
-  | congLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
+  | congLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB} :
       ScopedDerives W Rd allowed Δ (.dom (.lam d1 σ1 b1) dx) → ScopedDerives W Rd allowed Δ (.dom (.lam d2 σ2 b2) dy) →
-      ScopedDerives W Rd allowed Δ (.cong dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
+      (dirD = true → ScopedDerives W Rd allowed Δ (.cong dx dy)) → (dirD = false → ScopedDerives W Rd allowed Δ (.cong dy dx)) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       ScopedDerives W Rd allowed Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       ScopedDerives W Rd allowed Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
-      ScopedDerives W Rd allowed Δ (.cong bx by') → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2))) →
+      (dirB = true → ScopedDerives W Rd allowed Δ (.cong bx by')) → (dirB = false → ScopedDerives W Rd allowed Δ (.cong by' bx)) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2))) →
       ScopedDerives W Rd allowed Δ (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2))
-  | congPi {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
+  | congPi {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB} :
       ScopedDerives W Rd allowed Δ (.dom (.pi d1 σ1 b1) dx) → ScopedDerives W Rd allowed Δ (.dom (.pi d2 σ2 b2) dy) →
-      ScopedDerives W Rd allowed Δ (.cong dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
+      (dirD = true → ScopedDerives W Rd allowed Δ (.cong dx dy)) → (dirD = false → ScopedDerives W Rd allowed Δ (.cong dy dx)) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       ScopedDerives W Rd allowed Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) →
       ScopedDerives W Rd allowed Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') →
-      ScopedDerives W Rd allowed Δ (.cong bx by') → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))) →
+      (dirB = true → ScopedDerives W Rd allowed Δ (.cong bx by')) → (dirB = false → ScopedDerives W Rd allowed Δ (.cong by' bx)) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))) →
       ScopedDerives W Rd allowed Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))
   | congElimsNil {Δ} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.congElims [] [])) →
       ScopedDerives W Rd allowed Δ (.congElims [] [])

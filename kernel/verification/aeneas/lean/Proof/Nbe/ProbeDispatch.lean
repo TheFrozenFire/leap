@@ -155,7 +155,7 @@ theorem probeSpinesDispatch_spec (W : World) (names : verified_arena.Arena env.N
       (hf1.allows (LocalOrigin.join_allows hux huy)) hc
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hp
     exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2,
-      fun b hb ht Δ' hcur ho hp hs => .convSpines hhead (hq2 b hb ht Δ' hcur ho hp hs)⟩
+      fun b hb ht Δ' hcur ho hp hs => .inl (.convSpines hhead (hq2 b hb ht Δ' hcur ho hp hs))⟩
 
 /-- Probe spine conversion derives a positive verdict from all retained comparisons. -/
 theorem probe_spines_body (W : World) (names : verified_arena.Arena env.NameKey)

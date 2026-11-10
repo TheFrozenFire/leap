@@ -1,12 +1,9 @@
 import Proof.Terms.Memo
+import Proof.Native.MatchData
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
 namespace Kernel.Proof.Native
-
-/-- The logical keys in a matcher memo set, independently of hash-table layout. -/
-def cacheKeys (s : std.collections.hash.set.HashSet K S A) : List K :=
-  s.map.contents.entries.map Prod.fst
 
 private theorem with_contents {m : std.collections.hash.map.HashMap K V S A}
     {c : Kernel.Model.FiniteMap K V} {m'} (h : Kernel.Model.withContents m c = ok m') :

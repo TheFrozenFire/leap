@@ -65,7 +65,7 @@ theorem structural_world_withLevels {W names engine terms assignment}
       ⟨levelExpr, targetRead⟩
     simp only [worldWithLevels, NeedsBE.sourceLevels, dite_eq_left existsRead]
     rw [targetRead.functional existsRead.choose_spec]
-  refine ⟨⟨fun _ _ h => h, reads, fun _ _ h => h, rfl, rfl, fun _ h => h⟩, ?_⟩
+  refine ⟨⟨fun _ _ h => h, reads, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩, ?_⟩
   refine ⟨matching.nameKeys, ?_, ?_, matching.decls, ?_, matching.known, matching.natOp,
     ?_, ?_, matching.natConstructors, rfl, matching.environment, matching.constructorFields, ?_⟩
   · intro view handle node viewed stored
@@ -355,7 +355,7 @@ theorem nested_new_initialized
       exact ⟨fun _ _ h => last.node _ _ (extension.node _ _ h),
         fun _ _ h => last.level _ _ (extension.level _ _ h),
         fun _ _ h => last.decl _ _ (extension.decl _ _ h),
-        last.known.trans extension.known, last.natOp.trans extension.natOp,
+        last.known.trans extension.known, fun n h => (last.natOp n (extension.classIs h)).trans (extension.natOp n h),
         fun _ h => last.authorized _ (extension.authorized _ h)⟩
 
 /-- Ordinary generation's first checking phase propagates the readable entry

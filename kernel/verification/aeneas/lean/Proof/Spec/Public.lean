@@ -1,6 +1,7 @@
 module
 
-public import Proof.Spec.History
+public import Proof.Spec.Model
+public import Proof.Native.ModelProperties
 
 @[expose] public section
 
@@ -13,58 +14,6 @@ noncomputable section
 universe u w
 
 open ConLeche.SetTheory ConLeche.SetModel
-
-/-- Con-leche's `Model` shape with membership asserted exactly for clean constants. The proof point and graph representation are those of `SetTheory`/`SetModel`, not an externally chosen marker. -/
-def RelevantModel (V : Type w) [ConLeche.SetTheory V] (env : ConLeche.Env)
-    (clean : ConLeche.Name → Prop) : Prop :=
-  ∃ cval : ConLeche.Name → (ConLeche.LevelParam → Nat) → V,
-    (∀ c ∈ env.consts, clean c.name → ∀ (φ : ConLeche.LevelParam → Nat) (ρ : ConLeche.BVarIdx → V),
-      ∃ T, ConLeche.Denotes cval env φ ρ c.toConstantVal.type T ∧ cval c.name φ ∈ˢ T) ∧
-    (∀ (φ : ConLeche.LevelParam → Nat) (ρ : ConLeche.BVarIdx → V) (F : V),
-      ConLeche.Denotes cval env φ ρ (.const ConLeche.falseName []) F → F = empty) ∧
-    (∀ (u : ConLeche.Level) (φ : ConLeche.LevelParam → Nat) (ρ : ConLeche.BVarIdx → V) (E A a b : V),
-      ConLeche.Denotes cval env φ ρ (.const ConLeche.eqName [u]) E →
-      A ∈ˢ univ (ConLeche.Level.eval φ u) → a ∈ˢ A → b ∈ˢ A →
-      app (app (app E A) a) b = eqv a b)
-
-/-- The restricted model is consistent on the empty semantic export, even if every name is marked clean. This does not assert that the executable accepts a zero-byte input (it requires metadata). -/
-theorem relevantModel_empty (V : Type w) [ConLeche.SetTheory V] (clean : ConLeche.Name → Prop) :
-    RelevantModel V ConLeche.Env.empty clean := by
-  refine ⟨fun _ _ => empty, ?_, ?_, ?_⟩
-  · simp [ConLeche.Env.empty]
-  · intro φ ρ F h
-    cases h with
-    | const hf _ => simp [ConLeche.Env.find?, ConLeche.Env.empty] at hf
-  · intro u φ ρ E A a b h
-    cases h with
-    | const hf _ => simp [ConLeche.Env.find?, ConLeche.Env.empty] at hf
-
-/-- A nonempty semantic environment can require membership for every stored constant: its single inductive denotes the empty proposition and its type denotes the universe of propositions. -/
-theorem relevantModel_singleton_false (V : Type w) [ConLeche.SetTheory V] :
-    RelevantModel V ⟨[.indInfo ⟨ConLeche.falseName, [], .sort .zero⟩ { all := [ConLeche.falseName] }], []⟩ (fun _ => True) := by
-  refine ⟨fun _ _ => empty, ?_, ?_, ?_⟩
-  · intro c hc _ φ ρ
-    simp only [List.mem_singleton] at hc
-    subst c
-    exact ⟨_, .sort, empty_mem_univ 0⟩
-  · intro φ ρ F h
-    cases h
-    rfl
-  · intro u φ ρ E A a b h
-    cases h with
-    | const hf _ =>
-      simp [ConLeche.Env.find?, ConLeche.ConstantInfo.name, ConLeche.ConstantInfo.toConstantVal,
-        ConLeche.eqName, ConLeche.falseName] at hf
-
-/-- Membership for a clean constant whose type is `False` contradicts the fixed meaning of `False`. -/
-theorem RelevantModel.no_false {V : Type w} [ConLeche.SetTheory V] {env clean}
-    (h : RelevantModel V env clean) {c} (hc : c ∈ env.consts) (hclean : clean c.name)
-    (ht : c.toConstantVal.type = .const ConLeche.falseName []) : False := by
-  obtain ⟨cval, hmem, hfalse, _⟩ := h
-  obtain ⟨T, hT, hm⟩ := hmem c hc hclean (fun _ => 0) (fun _ => empty)
-  rw [ht] at hT
-  rw [hfalse _ _ _ hT] at hm
-  exact not_mem_empty _ hm
 
 /-- The driver's successful result has precisely the process acceptance status. -/
 theorem status_zero_iff (error : Option error_ast.Error) :
@@ -86,11 +35,34 @@ def QueuedJobsChecked : Prop :=
     ∀ job ∈ batch.jobs.val, ∃ terms store terms' store',
       parse.check_job terms batch.env store job = ok (terms', store', .Ok ())
 
-/-- Semantic target: an exact accepted declaration/checking history has a syntax image independent of the chosen set theory, and that image has a relevant model in every such theory. -/
-def SemanticCore : Prop :=
-  ∀ history finalState, AcceptedHistory.{u} history finalState →
-    ∃ env, EnvironmentReads finalState.t finalState.env env ∧
-      ∀ (V : Type w) [ConLeche.SetTheory V], RelevantModel V env (Clean history)
+/-- The accepted-history model-construction hypothesis. Fixed same-version
+certificate carriers are chosen before the input history or set model. The
+constructed valuation has the actual syntax image, clean membership laws,
+and the named native interpretation properties. -/
+structure SemanticCore : Prop where
+  /-- Model construction supplies constant meanings with parameter locality
+  and conservative fixed support. These are properties of the interpretation
+  it chooses, rather than operational contracts for arbitrary valuations. A
+  reference witness is needed only for a successful load. -/
+  construct : ∃ sources : ∀ version, (pins : Native.VersionReading version) →
+      Native.VersionCertificateSource pins,
+    ∀ history finalState, AcceptedHistory.{u} history finalState →
+      ∃ image, EnvironmentReads finalState.t finalState.env image ∧
+        ∀ (V : Type w) [ConLeche.SetTheory V], ∃ cval : ConLeche.Name → (ConLeche.Name → Nat) → V,
+          Native.RelevantValuation image (Clean history) cval ∧
+          Native.ModelConstructionHypothesis sources image cval (Clean history)
+
+/-- The model-construction hypothesis supplies the public clean model of an
+accepted history, forgetting its additional interpretation properties. -/
+theorem SemanticCore.model (semantics : SemanticCore.{u,w})
+    {history finalState} (accepted : AcceptedHistory.{u} history finalState) :
+    ∃ image, EnvironmentReads finalState.t finalState.env image ∧
+      ∀ (V : Type w) [ConLeche.SetTheory V], RelevantModel V image (Clean history) := by
+  obtain ⟨sources, construction⟩ := semantics.construct
+  obtain ⟨image, reading, models⟩ := construction history finalState accepted
+  refine ⟨image, reading, fun V _ => ?_⟩
+  obtain ⟨cval, valuation, _⟩ := models V
+  exact ⟨cval, valuation⟩
 
 /-- Byte refinement target: successful generated `new/read` execution yields a complete checked history with every source record, original body and original package preserved in record order. -/
 def ByteComposition : Prop :=
@@ -111,7 +83,7 @@ theorem mainTheorem_of_components (semantics : SemanticCore.{u,w}) (bytes : Byte
     MainTheorem.{u,w} := by
   intro T R input source threads size finalState accepted
   obtain ⟨history, checked, preserved⟩ := bytes R input source threads size finalState accepted
-  obtain ⟨env, reading, model⟩ := semantics history finalState checked
+  obtain ⟨env, reading, model⟩ := semantics.model checked
   exact ⟨history, env, checked, preserved, reading, model⟩
 
 /-- The bytes have a complete record interpretation, and every original axiom in every complete interpretation has one of the three approved structural names. -/

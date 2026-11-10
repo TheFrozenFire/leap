@@ -234,7 +234,8 @@ theorem DerivesS.step_const_class {W : World} {Δ k us c es r t}
 
 /-- A native result is a literal or a Boolean constant. -/
 theorem NativeResult.shape {W : World} {op x y r} (h : NativeResult W op x y r) :
-    (∃ k, r = .nat k) ∨ ∃ k cl, (W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k) ∧
+    (∃ k, r = .nat k) ∨ ∃ k cl, (op = .Beq ∨ op = .Ble) ∧
+      (W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k) ∧
       W.ClassFits k cl ∧ r = .neutral (.const k [] cl) [] := by
   cases op <;> simp only [NativeResult] at h
   all_goals first
@@ -242,22 +243,23 @@ theorem NativeResult.shape {W : World} {op x y r} (h : NativeResult W op x y r) 
     | exact Or.inl ⟨_, h.2⟩
     | (rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> exact Or.inl ⟨_, rfl⟩)
     | (obtain ⟨k, hk, cl, hcl, rfl⟩ := h
-       refine Or.inr ⟨k, cl, ?_, hcl, rfl⟩
+       refine Or.inr ⟨k, cl, by simp, ?_, hcl, rfl⟩
        split at hk
        · exact Or.inl hk
        · exact Or.inr hk)
 
 /-- **A native step reaches no Π**: its result is a literal or a Boolean
 constructor, neither of which reduces. -/
-theorem native_no_pi {W : World} {Δ} (hwf : ReductionWF W) {op x y r P q}
+theorem native_no_pi {W : World} {Δ} (hwf : ReductionWF W) {n op x y r P q}
+    (ha : W.authorized n) (ho : W.natOp n = some op)
     (hr : NativeResult W op x y r) (hw : DerivesS W Δ (.whnf r P) q) (hP : IsPi P) : False := by
-  rcases hr.shape with ⟨k, rfl⟩ | ⟨k, cl, hk, hcl, rfl⟩
+  rcases hr.shape with ⟨k, rfl⟩ | ⟨k, cl, hop, hk, hcl, rfl⟩
   · rw [WhnfD.of_not_neutral hw.derives (by simp [CVal.IsNeutral])] at hP
     exact hP
   · cases hw with
     | whnfRefl => exact hP
     | whnfStep hs _ =>
-      have hc := hwf.boolCtor k hk
+      have hc := hwf.boolCtor n op k ha ho hop hk
       rcases hcl with rfl | rfl
       · rcases hs.step_const_class with h | h | h | h <;> simp_all [World.cls]
       · rcases hs.step_const_class with h | h | h | h <;> cases h
@@ -278,7 +280,7 @@ theorem def_step {W : World} {Δ} (hwf : ReductionWF W) {n us c es d value hints
     (hP : IsPi P) : ∃ h₀ e a, DerivesS W Δ (.eval (CEnv.root d.params us) value h₀) e ∧
       DerivesS W Δ (.applyElims h₀ es v) a ∧ t = e + a + 1 := by
   cases hs with
-  | stepNative _ _ _ _ _ hr => exact (native_no_pi hwf hr hw hP).elim
+  | stepNative _ ho ha _ _ hr => exact (native_no_pi hwf ha ho hr hw hP).elim
   | stepDelta hd' hk' _ _ he ha =>
     rw [hd] at hd'; cases hd'
     rw [hk] at hk'; cases hk'
@@ -490,13 +492,16 @@ theorem ArgsLinked.refl {W : World} {Δ arg} (xs : List CVal) (B : Nat)
     rw [ha] at ha'; cases ha'; exact ⟨0, Nat.zero_le _, .refl this⟩⟩
 
 /-- A literal major converted to a constructor: the constructor and its
-arguments. Two conversions of one literal give one constructor and arguments
-linked without evidence. -/
-theorem iotaLit_link {W : World} {Δ arg} (hwf : ReductionWF W) {l c cus ces c' cus' ces' cargs cargs' s s'}
+arguments. The supplied constructor exposures of two expansions are compared
+below their consumed evidence. No class is imposed on the expansion head. -/
+theorem iotaLit_link {W : World} {Δ arg M} (hwf : ReductionWF W)
+    (hctor : CtorSim W Δ arg M) {l c cus ces c' cus' ces' cargs cargs' s s'}
     (hL : IsLit l) (h : DerivesS W Δ (.iotaLit l (.neutral (.const c cus .Constructor) ces)) s)
     (h' : DerivesS W Δ (.iotaLit l (.neutral (.const c' cus' .Constructor) ces')) s')
-    (hc : appArgs ces = some cargs) (hc' : appArgs ces' = some cargs') :
-    c = c' ∧ ArgsLinked W Δ arg cargs cargs' 0 := by
+    (hc : appArgs ces = some cargs) (hc' : appArgs ces' = some cargs')
+    (hM : s + s' < M) :
+    ∃ k, k < s + s' ∧ c = c' ∧ ArgsLinked W Δ arg cargs cargs' k := by
+  have := h.pos; have := h'.pos
   cases l with
   | nat k =>
     cases h with
@@ -511,7 +516,7 @@ theorem iotaLit_link {W : World} {Δ arg} (hwf : ReductionWF W) {l c cus ces c' 
           cases hz.unique hz'
           simp [appArgs] at hc hc'
           subst hc hc'
-          exact ⟨rfl, ArgsLinked.refl _ _ (fun x hx => by simp at hx)⟩
+          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _ (fun x hx => by simp at hx)⟩
         | succ k =>
           obtain ⟨sc, cl, hs, -, he⟩ := hn
           obtain ⟨sc', cl', hs', -, he'⟩ := hn'
@@ -519,34 +524,28 @@ theorem iotaLit_link {W : World} {Δ arg} (hwf : ReductionWF W) {l c cus ces c' 
           cases hs.unique hs'
           simp [appArgs] at hc hc'
           subst hc hc'
-          exact ⟨rfl, ArgsLinked.refl _ _ (fun x hx => by
+          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _ (fun x hx => by
             simp at hx; subst hx; exact fun _ _ _ _ => by simp [CVal.Fresh])⟩
   | str e =>
     cases h with
     | litStr hs hw =>
       cases h' with
       | litStr hs' hw' =>
-        obtain ⟨ol, cl, cl', L, L', rfl, rfl, hcl, hcl', hLL⟩ := strCtor_link (arg := arg) hwf hs hs'
-        cases Inert.whnf ⟨_, _, _, _, rfl, hcl⟩ hw
-        cases Inert.whnf ⟨_, _, _, _, rfl, hcl'⟩ hw'
-        simp [appArgs] at hc hc'
-        subst hc hc'
-        refine ⟨rfl, rfl, fun j a a' ha ha' => ⟨0, Nat.zero_le _, ?_⟩⟩
-        cases j with
-        | zero => simp at ha ha'; subst ha ha'; exact hLL
-        | succ j => simp at ha
+        have hlink := strCtor_link (arg := arg) hwf hs hs'
+        have corr := hctor _ _ _ _ _ _ _ hlink hw hw' trivial trivial (by omega)
+        exact ⟨_, by omega, corr.args hc hc'⟩
   | _ => exact hL.elim
 
 /-- **Iota on literal majors.** Two iota steps of one recursor with linked
 argument lists, whose majors reduce directly to literals: the literal
 simulation, below `M`, makes them one literal; both steps convert it to one
-constructor with arguments linked without evidence, select one rule and apply
+constructor with linked arguments using their supplied exposure runs, select one rule and apply
 its right-hand side, evaluated under one root environment, to linked
 arguments. The results are linked within the larger of the rule evaluations
 and the argument bound, plus both applications, less two; or run A's result is
 a literal. -/
 theorem iota_lit_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlit : LitSim W Δ arg M)
-    (hlam : LamSim W Δ arg M)
+    (hlam : LamSim W Δ arg M) (hctor : CtorSim W Δ arg M)
     {xs xs' : List CVal} {m idx pre post : Nat} {ps : List ConLeche.Name} {us : List Lvl}
     {rules : List env.Rule} {m0 m0' l l' c cus ces c' cus' ces' cargs cargs' rule rule' rhs rhs' r r'}
     {s3 s3' s4 s4' s6 s6' s7 s7'} (hl : ArgsLinked W Δ arg xs xs' m)
@@ -563,15 +562,16 @@ theorem iota_lit_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlit : LitSi
       cargs.drop (cargs.length - rule.nfields.val) ++ xs.drop post)) r) s7)
     (h7' : DerivesS W Δ (.applyElims rhs' (appElims (xs'.take pre ++
       cargs'.drop (cargs'.length - rule'.nfields.val) ++ xs'.drop post)) r') s7')
-    (hM : m + s3 + s3' + s6 + s6' + s7 + s7' < M) :
-    (∃ n', n' + 2 ≤ max (s6 + s6') m + s7 + s7' ∧ Prov W Δ arg r r' n') ∨ ∃ k, r = .nat k := by
+    (hM : m + s3 + s3' + s4 + s4' + s6 + s6' + s7 + s7' < M) :
+    (∃ n', n' + 2 ≤ max (s6 + s6') (m + s4 + s4') + s7 + s7' ∧ Prov W Δ arg r r' n') ∨ ∃ k, r = .nat k := by
   obtain ⟨k₀, hk₀, hlink⟩ := hl.2 idx m0 m0' hm0 hm0'
   cases hlit _ _ _ _ _ _ _ hlink h3 h3' hL hL' (by omega)
-  obtain ⟨rfl, hargs⟩ := iotaLit_link (arg := arg) hwf hL h4 h4' hc hc'
+  obtain ⟨k, hk, rfl, hargs⟩ := iotaLit_link (arg := arg) hwf hctor hL h4 h4' hc hc' (by omega)
   rw [hr] at hr'; cases hr'
   rw [← hargs.1] at h7'
-  have hall := ((hl.take pre).append ((hargs.drop (cargs.length - rule.nfields.val)).mono
-    (Nat.zero_le m))).append (hl.drop post)
+  have hall := (((hl.take pre).mono (Nat.le_max_left m k)).append
+    ((hargs.drop (cargs.length - rule.nfields.val)).mono (Nat.le_max_right m k))).append
+      ((hl.drop post).mono (Nat.le_max_left m k))
   rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with
     ⟨n', hle, hp⟩ | hnat
   · exact Or.inl ⟨n', by omega, hp⟩

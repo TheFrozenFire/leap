@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 /-- Keeping a world and its term storage is a terms-only world extension. -/
 theorem TermsWorldExtends.refl (W : World) (t : term.Terms) (environment : env.Environment) :
     TermsWorldExtends W W t t environment :=
-  ⟨⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ h => h⟩,
+  ⟨⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩,
     rfl, rfl, fun _ _ h => .inl h, fun _ _ h => .inl h⟩
 
 /-- The recursion guard preserves read-back's terms-only extension and exact reading. -/

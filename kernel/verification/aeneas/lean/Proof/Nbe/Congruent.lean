@@ -1,5 +1,6 @@
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.NeedsBC
+import Proof.Nbe.UnorderedCacheReplayBC
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -13,7 +14,6 @@ set_option maxHeartbeats 2000000
 theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameClosureSpec W names)
-    (hReplay : NeedsBC.OrientedCacheReplaySpec W names)
     (hRecord : NeedsBC.RecordCongruenceSpec W names) :
     Contract.congruent W names (Proof.Core.body fs) := by
   intro self x y budget out h G Δ a b hi hx hy hba hbb hux huy
@@ -26,7 +26,7 @@ theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective h
     rw [Reads.functional hx hy]
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
-      fun _ hr _ => by cases hr; exact fun _ _ _ _ _ => .congConv .convRefl⟩
+      fun _ hr _ => by cases hr; exact fun _ _ _ _ _ => .inl (.congConv .convRefl)⟩
   · split at h
     · cases Result.ok_injective h
       exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
@@ -44,9 +44,9 @@ theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
       split at h
       · rename_i hsome
         cases Result.ok_injective h
-        have hconv := hReplay self x y eager key tab hit htab hhit hsome hk G Δ a b hi hx hy
+        have hconv := NeedsBC.equalCacheReplay_spec W names self x y eager key tab hit htab hhit hsome hk G Δ a b hi hx hy hux huy
         exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
-          fun _ hr _ => by cases hr; intro Δ' hc ho hp hs; exact .congConv (hconv Δ' hc ho hp hs)⟩
+          fun _ hr _ => by cases hr; intro Δ' hc ho hp hs; exact (hconv Δ' hc ho hp hs).imp Derives.congConv Derives.congConv⟩
       · obtain ⟨⟨same, en1⟩, hsame, h⟩ := bind_eq_ok h
         obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
           hSame self x y _ hsame G Δ a b hi hx hy hba hbb hux huy
@@ -62,7 +62,7 @@ theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
             refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr _ => ?_⟩
             cases hr
             intro Δ' hc ho hp hs
-            exact .congConv (hq1 same rfl hsameTrue Δ' hc ho hp hs)
+            exact (hq1 same rfl hsameTrue Δ' hc ho hp hs).imp Derives.congConv Derives.congConv
           · obtain ⟨tab1, htab1, h⟩ := bind_eq_ok h
             obtain ⟨hit1, hhit1, h⟩ := bind_eq_ok h
             split at h
@@ -96,8 +96,7 @@ theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
                 obtain ⟨hi3, hs3⟩ := hRecord en2 eager key verdict _ store hstore G2 Δ2 x y a b hi2 hk
                   (hx.mono hs02) (hy.mono hs02) (by
                     intro ht Δ' hc ho hp hs
-                    apply Derives.convCong
-                    exact hq2 verdict rfl ht Δ' hc (hpair2 ▸ ho) hp hs)
+                    exact (hq2 verdict rfl ht Δ' hc (hpair2 ▸ ho) hp hs).imp Derives.convCong Derives.convCong)
                 refine ⟨G2, Δ2, hg02, hf02, hi3, hs02.trans hs3, fun _ hr ht => ?_⟩
                 cases hr
                 simpa only [hpair] using hq2 verdict rfl ht

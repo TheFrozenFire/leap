@@ -11,8 +11,8 @@ The kernel turns a string literal into its constructor application (`strCtor`,
 (`NatCtor`). Two such conversions of one literal build the same tree of named
 constants, possibly recorded with different fitting classes, so their results
 are linked by `tag` links with no evidence (`strList_link`, `strCtor_link`).
-A projection from a string literal takes the character list, unless a
-recorded class keeps it stuck at an inert head (`str_field_link`). -/
+Projections from the expansions retain their supplied reductions, yielding
+links within the evidence consumed by those projections (`str_field_link`). -/
 
 theorem appElims_cons (x : CVal) (xs : List CVal) : appElims (x :: xs) = .app x :: appElims xs := rfl
 
@@ -118,33 +118,11 @@ theorem strList_link {W : World} {Δ arg} (hwf : ReductionWF W) :
             | 2 => simp at ha ha'; subst ha ha'; exact hLL
             | _ + 3 => simp at ha)
 
-/-- A neutral whose head constant is recorded with a class that does not
-reduce. -/
-def Inert (v : CVal) : Prop :=
-  ∃ k us cl es, v = .neutral (.const k us cl) es ∧ (cl = .Constructor ∨ cl = .Opaque)
-
-/-- An inert neutral does not reduce. -/
-theorem Inert.whnf {W : World} {Δ v r s} (hv : Inert v) (h : DerivesS W Δ (.whnf v r) s) : r = v := by
-  obtain ⟨k, us, cl, es, rfl, hcl⟩ := hv
-  cases h with
-  | whnfRefl => rfl
-  | whnfStep hs =>
-    cases hs <;> rcases hcl with h | h <;> cases h <;> simp_all
-
-/-- The string constructor's recorded classes are inert. -/
-theorem stringCtor_inert {W : World} (hwf : ReductionWF W) {k cl} (hk : W.Known W.known.string_of_list k)
-    (hcl : W.ClassFits k cl) : cl = .Constructor ∨ cl = .Opaque := by
-  rcases hcl with rfl | rfl
-  · exact Or.inl (hwf.stringCtor k hk)
-  · exact Or.inr rfl
-
-/-- **Two conversions of one string literal** are the string constructor,
-recorded with inert classes, applied to linked character lists. -/
+/-- Two conversions of one string literal build linked applications of the
+actual `String.ofList` head, with its fitting class on each side. -/
 theorem strCtor_link {W : World} {Δ arg} (hwf : ReductionWF W) {e c c' s s'}
     (h₁ : DerivesS W Δ (.strCtor (.str e) c) s) (h₂ : DerivesS W Δ (.strCtor (.str e) c') s') :
-    ∃ ol cl cl' L L', c = .neutral (.const ol [] cl) [.app L] ∧
-      c' = .neutral (.const ol [] cl') [.app L'] ∧ (cl = .Constructor ∨ cl = .Opaque) ∧
-      (cl' = .Constructor ∨ cl' = .Opaque) ∧ Prov W Δ arg L L' 0 := by
+    Prov W Δ arg c c' 0 := by
   cases h₁ with
   | strCtor hn hL hol holN happ =>
     cases h₂ with
@@ -155,38 +133,22 @@ theorem strCtor_link {W : World} {Δ arg} (hwf : ReductionWF W) {e c c' s s'}
       obtain ⟨⟨_, _, rfl⟩, -⟩ := strList_link (arg := arg) hwf hL' hL'
       obtain ⟨cl, hcl, rfl⟩ := holN; obtain ⟨cl', hcl', rfl⟩ := holN'
       rw [happ.apply_neutral (by simp)]; rw [happ'.apply_neutral (by simp)]
-      exact ⟨_, cl, cl', _, _, rfl, rfl, stringCtor_inert hwf hol hcl, stringCtor_inert hwf hol hcl', hLL⟩
+      exact Prov.tag_apps (us := []) (xs := [_]) (xs' := [_]) hcl hcl' rfl (fun j a a' ha ha' => by
+        cases j with
+        | zero => simp at ha ha'; subst ha ha'; exact hLL
+        | succ j => simp at ha)
 
-/-- A projection of the string constructor applied to a character list takes
-the list, or is stuck at the inert head. -/
-theorem str_ctor_field {W : World} {Δ ol cl L n i F s} (hcl : cl = .Constructor ∨ cl = .Opaque)
-    (hp : DerivesS W Δ (.project (.neutral (.const ol [] cl) [.app L]) n i F) s) : F = L ∨ Inert F := by
-  rcases hp.project_inv with
-    ⟨_, _, _, _, _, _, p, _, _, he, rfl, rfl, rfl, rfl, _, _, _, hix⟩ | ⟨_, _, _, _, he, rfl, rfl, rfl, rfl, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, he, _⟩
-  · cases he
-    have key : ∀ k : Nat, [CElim.app L][k]? = some (CElim.app F) → F = L := by
-      intro k hk; cases k <;> simp at hk; exact hk.symm
-    exact Or.inl (key _ hix)
-  · cases he; exact Or.inr ⟨_, _, _, _, rfl, hcl⟩
-  · cases he
-
-/-- **Two projections of one string literal** take linked character lists,
-unless a recorded class leaves one stuck at an inert head. -/
+/-- Two projections from one string literal are linked through their actual
+kernel expansions and supplied reductions. No constructor class is imposed on
+`String.ofList`; each projection supplies its own constructor exposure. -/
 theorem str_field_link {W : World} {Δ arg} (hwf : ReductionWF W) {e n i F F' s s'}
     (h₁ : DerivesS W Δ (.project (.str e) n i F) s) (h₂ : DerivesS W Δ (.project (.str e) n i F') s') :
-    Prov W Δ arg F F' 0 ∨ Inert F ∨ Inert F' := by
+    ∃ k, k < s + s' ∧ Prov W Δ arg F F' k := by
   cases h₁ with
   | strProj hc hw hp =>
     cases h₂ with
     | strProj hc' hw' hp' =>
-      obtain ⟨ol, cl, cl', L, L', rfl, rfl, hcl, hcl', hLL⟩ := strCtor_link (arg := arg) hwf hc hc'
-      rw [Inert.whnf ⟨_, _, _, _, rfl, hcl⟩ hw] at hp
-      rw [Inert.whnf ⟨_, _, _, _, rfl, hcl'⟩ hw'] at hp'
-      rcases str_ctor_field hcl hp with rfl | hi
-      · rcases str_ctor_field hcl' hp' with rfl | hi'
-        · exact Or.inl hLL
-        · exact Or.inr (Or.inr hi')
-      · exact Or.inr (Or.inl hi)
+      have hcc := strCtor_link (arg := arg) hwf hc hc'
+      exact ⟨_, by omega, .projRel hcc hw hp hw' hp'⟩
 
 end Kernel.Proof.Nbe

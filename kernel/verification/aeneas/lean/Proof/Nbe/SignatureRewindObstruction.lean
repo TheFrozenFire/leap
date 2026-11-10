@@ -198,7 +198,7 @@ theorem completed_extends {W j} (missing : W.level j = none) : WorldExtends W (c
     · exact h
   decl _ _ h := h
   known := rfl
-  natOp := rfl
+  natOp := fun _ _ => rfl
   authorized _ h := h
 
 /-- The shadow signature obtains its proof-argument bit when scratch supplies the missing universe. -/

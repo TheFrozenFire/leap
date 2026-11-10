@@ -53,7 +53,7 @@ theorem coldNatL_spec (W : World) (names : verified_arena.Arena env.NameKey)
       rw [hg1.vals y slot hslot]
       exact LocalOrigin.Refines.join_right hux huy
     · intro T ht Δ' hcurrent ho hconv
-      exact .convNatL hctor hconv
+      exact hconv.imp (Derives.convNatL hctor) (Derives.convNatR hctor)
 
 /-- Nat expansion on the right returns a constructor comparison. -/
 noncomputable def coldNatR (self : nbe.Engine) (x y : nbe.V) :
@@ -101,7 +101,7 @@ theorem coldNatR_spec (W : World) (names : verified_arena.Arena env.NameKey)
       exact LocalOrigin.Refines.join_left _ _
     · exact huse
     · intro T ht Δ' hcurrent ho hconv
-      exact .convNatR hctor hconv
+      exact hconv.imp (Derives.convNatR hctor) (Derives.convNatL hctor)
 
 /-- Str expansion on the left returns a constructor comparison. -/
 noncomputable def coldStrL (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
@@ -169,7 +169,8 @@ theorem coldStrL_spec (W : World) (names : verified_arena.Arena env.NameKey)
         rw [hg02.vals y slot hslot]
         exact LocalOrigin.Refines.join_right hux huy
       · intro T ht Δ' hcurrent ho hconv
-        exact .convStrL (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho) hconv
+        exact hconv.imp (Derives.convStrL (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho))
+          (Derives.convStrR (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho))
 
 /-- Str expansion on the right returns a constructor comparison. -/
 noncomputable def coldStrR (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
@@ -237,6 +238,7 @@ theorem coldStrR_spec (W : World) (names : verified_arena.Arena env.NameKey)
         exact LocalOrigin.Refines.join_left _ _
       · exact hud.trans huse
       · intro T ht Δ' hcurrent ho hconv
-        exact .convStrR (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho) hconv
+        exact hconv.imp (Derives.convStrR (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho))
+          (Derives.convStrL (hctor.grow ht Δ' hcurrent ho) (hwh.grow ht Δ' hcurrent ho))
 
 end Kernel.Proof.Nbe

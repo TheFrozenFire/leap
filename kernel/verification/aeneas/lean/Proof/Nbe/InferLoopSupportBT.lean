@@ -62,7 +62,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
     match out with
     | .inl (en, it) => it = iter ∧ EnginePost W names G Δ self (.Ok (), en)
         (fun Δ' G' _ _ => AtOrigin G' o Δ' fun Δ'' => check = true →
-          ∃ D ta, Derives W Δ'' (.dom P D) ∧ InferD W Δ'' .full σ a ta ∧ ConvD W Δ'' D ta)
+          ∃ D ta, Derives W Δ'' (.dom P D) ∧ InferD W Δ'' .full σ a ta ∧ (ConvD W Δ'' D ta ∨ ConvD W Δ'' ta D))
     | .inr out => EnginePost W names G Δ self out (fun _ _ _ _ => False) := by
   unfold inferArgCheckBT at h
   cases check with
