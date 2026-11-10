@@ -94,10 +94,10 @@ theorem same_family_instance_loop_body (W : World) (names : verified_arena.Arena
                 (by rw [hfg1.depth]; exact hk) (hfg1.usable hu) (ArgsIn.grow hxs hx1 hg1)
                 (ArgsIn.grow hys hx1 hg1) (by simpa using hlen)
             have href : (G.pairOrigin a b).Refines o := LocalOrigin.Refines.join hua hub
-            have hat := (((hq1 verdict rfl htrue).restrict href).grow hg2.locals).frameGrows hfg2
+            have hat := ((hq1 verdict rfl htrue).conversionEvidence.grow hg2.locals).restrict href
             refine ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hinv2, hx1.trans hx2,
               fun v hv ht d hd ho hps hss => ?_⟩
-            obtain ⟨dir, hf, hr⟩ := (hat d hd ho hps hss).oriented
+            obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hat d hd ho)
             exact .convArgsCons (dir := dir) hf hr (hq2 v hv ht d hd ho hps hss)
           · rename_i hfalse
             repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)

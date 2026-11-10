@@ -90,8 +90,8 @@ theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hdc := (((hq3 true rfl rfl).conversionEvidence).grow hg4.locals).restrict hdoms
           intro Δ'' hcur ho hps hscope
           obtain ⟨k, B, C, hfa, hfb, hfD, hfE, hiB, hiC, hBodies, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
-          obtain ⟨dirD, hdForward, hdReverse⟩ := (hdc Δ'' hcur ho).oriented
-          obtain ⟨dirB, hbForward, hbReverse⟩ := hcBC.oriented
+          obtain ⟨dirD, hdForward, hdReverse⟩ := ConvD.oriented (hdc Δ'' hcur ho)
+          obtain ⟨dirB, hbForward, hbReverse⟩ := ConvD.oriented hcBC
           exact .convLam (dirD := dirD) (dirB := dirB) (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) hdForward hdReverse
             hfa hfb hfD hfE hiB hiC hBodies hbForward hbReverse
 

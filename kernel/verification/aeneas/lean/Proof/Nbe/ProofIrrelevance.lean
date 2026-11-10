@@ -147,7 +147,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
                     have hyc := ((haty.grow hg6.locals).reframe hf6).restrict hor
                     have hcc := (hq6 true rfl rfl).restrict hoc
                     intro Δ'' hc ho hp hs
-                    obtain ⟨dir, hf, hr⟩ := (hcc Δ'' hc ho hp hs).oriented
+                    obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hcc Δ'' hc ho hp hs)
                     exact .convProof (dir := dir) hna hnb (hxc Δ'' hc ho hp hs) (hpc Δ'' hc ho hp hs)
                       (hyc Δ'' hc ho hp hs) hf hr
 

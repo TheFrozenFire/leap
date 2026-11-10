@@ -219,7 +219,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             have hconv := (hq4 verdict hr hv).restrict
                               (LocalOrigin.Refines.join (huP3.trans hol) (huY.trans hor))
                             intro Δ'' hcur ho hps hscope
-                            obtain ⟨dir, hf, hr⟩ := (hconv Δ'' hcur ho hps hscope).oriented
+                            obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hconv Δ'' hcur ho hps hscope)
                             exact .inl (.convUnit (dir := dir) hnX hnY (hT Δ'' hcur ho) (hP Δ'' hcur ho) hnr hdi
                               (hrdi.kind.trans hkind) hctor0 hci hck (hY Δ'' hcur ho)
                               hf hr)

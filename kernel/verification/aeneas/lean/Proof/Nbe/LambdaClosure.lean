@@ -183,7 +183,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
                   (by simpa only [LocalOrigin.allows_rescope] using ho) rfl rfl
                 have hTC' := hTC (Δ''.rescope Δ3.params Δ3.scope) hcur
                   (by simpa only [LocalOrigin.allows_rescope] using ho) hf4.extends_.params.symm hf4.scope.symm
-                obtain ⟨dir, htForward, htReverse⟩ := (htypes Δ'' hcur ho).oriented
+                obtain ⟨dir, htForward, htReverse⟩ := ConvD.oriented (htypes Δ'' hcur ho)
                 exact ⟨B, C, hAppB Δ'' hcur ho, hAppC Δ'' hcur ho,
                   .bodiesTyped (dir := dir) hTB' hTC' htForward htReverse, hconv Δ'' hcur ho hps hscope⟩
 

@@ -220,11 +220,12 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                                 cases loopOut <;> cases Result.ok_injective h <;> simpa [hsame] using hr) ht
                               have hTX := ((((hatTX.evidence rfl).grow hg2.locals).grow hg3.locals).grow hg4.locals).restrict hol
                               have hTY := (((hatTY.evidence rfl).grow hg3.locals).grow hg4.locals).restrict hor
-                              have hCT := (((hq3 same rfl hsame).evidence trivial).grow hg4.locals).restrict
+                              have hCT := (((hq3 same rfl hsame).conversionEvidence).grow hg4.locals).restrict
                                 (LocalOrigin.Refines.join (huTX2.trans hol) (huTY.trans hor))
                               intro Δ'' hcur ho hps hscope
-                              exact .etaConv (dir := true) hnX hvs hdi (hrdi.kind.trans hkind) hnr hreadsLen
-                                (hTX Δ'' hcur ho) (hTY Δ'' hcur ho) (fun _ => hCT Δ'' hcur ho) (by intro h; cases h)
+                              obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hCT Δ'' hcur ho)
+                              exact .etaConv (dir := dir) hnX hvs hdi (hrdi.kind.trans hkind) hnr hreadsLen
+                                (hTX Δ'' hcur ho) (hTY Δ'' hcur ho) hf hr
                                 (by simpa only [UScalar.ofNatCore_val_eq, Nat.add_zero] using hfieldsD Δ'' hcur ho hps hscope)
                           · cases Result.ok_injective h
                             exact ⟨G3, Δ3, hg03, hf03, hi3, hs03, fun verdict hr ht => by cases hr; contradiction⟩

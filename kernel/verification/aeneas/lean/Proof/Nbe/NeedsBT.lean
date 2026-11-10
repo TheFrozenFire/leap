@@ -384,7 +384,7 @@ def ConvNamedBT (W : World) (names : verified_arena.Arena env.NameKey)
     ReadsVal (Rd.ofEngine names self) b B → W.Named n [] B →
     A.Below Δ.depth → B.Below Δ.depth → G.UsableVal Δ a → G.UsableVal Δ b →
     EnginePost W names G Δ self out (fun Δ' G' _ answer => answer = true →
-      AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ConvD W Δ'' A B)
+      AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ConvD W Δ'' A B ∨ ConvD W Δ'' B A)
 
 /-- The recursive conversion contract certifies its actual named operand. -/
 theorem convNamed_of_coreBT {W names fs} (ih : CoreSpec W names fs) : ConvNamedBT W names fs := by

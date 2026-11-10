@@ -183,7 +183,7 @@ theorem conv_cold_body (W : World) (names : verified_arena.Arena env.NameKey)
         cases hr
         intro ht
         cases ht
-        exact hq1 (some true) rfl rfl⟩
+        exact (hq1 (some true) rfl rfl).mono fun _ hd => .inl hd⟩
     | none =>
       apply convStep_prepend hx hy hg1 hf1 hs1
       exact coldRuntime_spec W names fs ih hNat en1 x y out h G1 Δ1 a b hi1

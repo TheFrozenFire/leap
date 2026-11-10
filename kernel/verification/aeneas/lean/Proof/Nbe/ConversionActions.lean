@@ -341,6 +341,6 @@ theorem proofAction_spec {W names fs} (ih : CoreSpec W names fs) :
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => by cases hr; intro ht; cases ht⟩
     | some verdict =>
       cases Result.ok_injective hc
-      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => by cases hr; intro ht; cases ht; exact hq1 _ rfl rfl⟩
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => by cases hr; intro ht; cases ht; exact (hq1 _ rfl rfl).mono fun _ hd => .inl hd⟩
 
 end Kernel.Proof.Nbe

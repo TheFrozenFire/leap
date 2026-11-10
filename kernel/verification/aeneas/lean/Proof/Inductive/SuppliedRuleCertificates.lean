@@ -60,8 +60,11 @@ theorem CheckedConversion.ruleLink {W frame terms environment locals actual expe
   obtain ⟨_, _, _, suppliedCode, generatedCode, _, _, _, suppliedEval, generatedEval, comparison⟩ := checked
   obtain ⟨generatedSize, generated⟩ := generatedEval.sized
   obtain ⟨suppliedSize, supplied⟩ := suppliedEval.sized
-  obtain ⟨comparisonSize, compared⟩ := comparison.sized
-  exact ⟨generatedSize + suppliedSize + comparisonSize, .compared generated supplied compared⟩
+  rcases comparison with comparison | comparison
+  · obtain ⟨comparisonSize, compared⟩ := comparison.sized
+    exact ⟨generatedSize + suppliedSize + comparisonSize, .compared generated supplied (.inl compared)⟩
+  · obtain ⟨comparisonSize, compared⟩ := comparison.sized
+    exact ⟨generatedSize + suppliedSize + comparisonSize, .compared generated supplied (.inr compared)⟩
 
 /-- The same successful comparison retains its actual full source check, under the formal parameters of the checking frame. -/
 theorem CheckedConversion.fullCheckTemplate {W frame terms environment locals actual expected parameters}

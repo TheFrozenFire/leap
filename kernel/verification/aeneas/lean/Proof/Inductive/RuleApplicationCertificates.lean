@@ -54,7 +54,7 @@ structure RuleApplicationEvidence (W : World) (frame : Ctx)
   expectedType : CVal
   actualEvaluated : EvalD W frame (.mk id []) actual actualType
   expectedEvaluated : EvalD W frame (.mk id []) expected expectedType
-  agreement : ConvD W frame actualType expectedType
+  agreement : ConvD W frame actualType expectedType ∨ ConvD W frame expectedType actualType
 
 private def sourceInference {names checker term result assignment type expression}
     (state : ConstructorState names checker)

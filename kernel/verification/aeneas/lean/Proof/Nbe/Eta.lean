@@ -139,9 +139,9 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
                 intro Δ'' hcur ho hps hscope
                 obtain ⟨k, B, C, TL, TC, ps, sc, hfσ, hfN, hfP, hfD, hfE, hAppL, hAppN, hInf, hCheck, hTypes, hVals⟩ :=
                   hbodies Δ'' hcur ho hps hscope
-                obtain ⟨dirD, hdForward, hdReverse⟩ := (hDE Δ'' hcur ho).oriented
-                obtain ⟨dirT, htForward, htReverse⟩ := hTypes.oriented
-                obtain ⟨dirB, hbForward, hbReverse⟩ := hVals.oriented
+                obtain ⟨dirD, hdForward, hdReverse⟩ := ConvD.oriented (hDE Δ'' hcur ho)
+                obtain ⟨dirT, htForward, htReverse⟩ := ConvD.oriented hTypes
+                obtain ⟨dirB, hbForward, hbReverse⟩ := ConvD.oriented hVals
                 exact ⟨.convEta (dirD := dirD) (dirT := dirT) (dirB := dirB) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
                     (hE Δ'' hcur ho) hdForward hdReverse hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck htForward htReverse hbForward hbReverse,
                   .convEtaR (dirD := dirD) (dirT := dirT) (dirB := dirB) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)

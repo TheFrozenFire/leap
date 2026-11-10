@@ -63,7 +63,7 @@ theorem congruentBool_spec {W names fs} (ih : CoreSpec W names fs) (budget : U32
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.congruent self x y budget _ hcall G Δ a b hi hx hy hba hbb hux huy
   exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
-    fun b hb ht Δ' hc ho hp hs => .convCong (hq1 b hb ht Δ' hc ho hp hs)⟩
+    fun b hb ht Δ' hc ho hp hs => (hq1 b hb ht Δ' hc ho hp hs).imp Derives.convCong Derives.convCong⟩
 
 /-- The head test's persistent certificate for two input codes. -/
 def MatchingHeads (a b : CVal) : Prop :=

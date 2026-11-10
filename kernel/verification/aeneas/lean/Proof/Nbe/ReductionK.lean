@@ -200,7 +200,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
                           exact ⟨C, hC.mono (hx5.trans hx6), hscC,
                             by rw [hg6.val_read (hC.mono hx5), hg5.val_read hC]; exact huC,
                             fun d hc ho hp hs => by
-                              obtain ⟨dir, hf, hr⟩ := (hconv d hc ho hp hs).oriented
+                              obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hconv d hc ho hp hs)
                               exact .kCtor (dir := dir) (htyped d hc ho hp hs)
                                 (hwhnf d hc ho hp hs) rfl (hes ▸ appArgs_appElims codes) hbound'
                                 hdi (hread.kind.trans hkind) hctor hnamed (happly d hc ho hp hs)

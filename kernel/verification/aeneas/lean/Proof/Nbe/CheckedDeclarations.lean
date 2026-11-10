@@ -42,13 +42,14 @@ theorem SourceBody.source_mono {target parameters term source source' sourcePara
   obtain ⟨arity, expression, targetRead, representativeRead, hygiene⟩ := body
   exact ⟨arity, expression, targetRead, representativeRead.mono growth, hygiene⟩
 
-/-- A rule replacement's recorded agreement in its checking world. Identical representatives use the same occurrence. A changed representative retains both actual evaluations and the positive conversion, with their exact combined derivation size. Conversion is oriented as in `check_supplied_rules`: supplied code against generated code. No comparison is asserted in the replacement world. -/
+/-- A rule replacement's recorded agreement in its checking world. Identical representatives use the same occurrence. A changed representative retains both actual evaluations and the positive conversion, with their exact combined derivation size. The comparison retains its actual cache orientation. No comparison is asserted in the replacement world. -/
 inductive RuleLink (source : World) (frame : Ctx) (generated supplied : U32) : Nat → Prop
   | same : supplied = generated → RuleLink source frame generated supplied 0
   | compared {generatedCode suppliedCode generatedSize suppliedSize comparisonSize} :
       DerivesS source frame (.eval (.mk id []) generated generatedCode) generatedSize →
       DerivesS source frame (.eval (.mk id []) supplied suppliedCode) suppliedSize →
-      DerivesS source frame (.conv suppliedCode generatedCode) comparisonSize →
+      (DerivesS source frame (.conv suppliedCode generatedCode) comparisonSize ∨
+        DerivesS source frame (.conv generatedCode suppliedCode) comparisonSize) →
       RuleLink source frame generated supplied (generatedSize + suppliedSize + comparisonSize)
 
 /-- Full checking evidence retains its own world and canonical universe instance, rather than replaying across declaration replacement. -/

@@ -61,7 +61,7 @@ theorem declared_class : declared.cls 0#u32 = .Definition := by
 
 /-- Declaring the opaque atom is a world extension. -/
 theorem class_change_world_extension : WorldExtends world declared :=
-  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => by simp [world] at h, rfl, rfl, fun _ h => h⟩
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => by simp [world] at h, rfl, fun _ _ => rfl, fun _ h => h⟩
 
 /-- The stale opaque application that an evaluation-cache hit returns is still
 the exact result of evaluation once its constant is declared with a class that
