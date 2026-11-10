@@ -358,4 +358,183 @@ theorem CtorStep.ofObj {α : Type} [Shape α] {F : σ → List (PropertyKey × S
 
 end run
 
+
+theorem recordObject_props (P : Loc) (fs : Fields) : (recordObject P fs).props = fs := rfl
+
+theorem recordObject_with (P : Loc) (fs fs' : Fields) : { recordObject P fs with props := fs' } = recordObject P fs' := rfl
+
+theorem take_set_succ {α : Type} (l : List α) (j : Nat) (x : α) (hj : j < l.length) :
+    (l.set j x).take (j + 1) = l.take j ++ [x] := by
+  rw [List.take_add_one, List.getElem?_set_self (by simpa using hj)]
+  simp [List.take_set_of_le (Nat.le_refl j)]
+
+theorem SVal.enc_valid {st : State} {v : SVal} {l : Loc} (h : v.isObj = true → l < st.objs.size) :
+    (v.enc l).Valid st := by
+  cases v <;> simp_all [SVal.enc, SVal.isObj, Value.Valid]
+
+theorem instProps_valid {st : State} {fs : List (PropertyKey × SVal)} {ls : List Loc}
+    (h : ∀ p ∈ fs.zip ls, p.1.2.isObj = true → p.2 < st.objs.size) : ∀ kp ∈ instProps fs ls, kp.2.Valid st := by
+  intro kp hkp
+  simp only [instProps, List.mem_map] at hkp
+  obtain ⟨q, hq, rfl⟩ := hkp
+  exact SVal.enc_valid (h q hq)
+
+theorem objLocs_lt {st : State} {fs : List (PropertyKey × SVal)} {ls : List Loc}
+    (h : ∀ p ∈ fs.zip ls, p.1.2.isObj = true → p.2 < st.objs.size) : ∀ m ∈ objLocs fs ls, m < st.objs.size := by
+  intro m hm
+  simp only [objLocs, List.mem_map, List.mem_filter] at hm
+  obtain ⟨q, ⟨hq, ho⟩, rfl⟩ := hm
+  exact h q hq ho
+
+section run2
+
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+/-- The field assignments of a constructor's body from the `j`-th, from a state with the first
+`j` fields of the instance at `O` assigned: the body completes normally with the instance's
+fields holding the values of the receiver's final state in its model. -/
+theorem ctor_run {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {O P : Loc} {F : σ → List (PropertyKey × SVal)}
+    {ks : List String} (hkeys : ∀ s, (F s).map Prod.fst = ks.map fun k => .string (ofString k))
+    (hnd : (ks.map fun k => PropertyKey.string (ofString k)).Nodup)
+    (hsc : ∀ (s : σ) x, Live scs x → (Vars.val s x).isObj = false) (hrecv : Δ.recv = none) (htemps : Δ.temps = [])
+    (harrow : Δ.arrow = false) (hthis : Δ.this.value = some (.object O)) (hO : Δ.s₀.objs.size ≤ O) (hPO : P < O)
+    {Q : Post Value} :
+    ∀ (rest : List (String × Expr × (σ → Option σ))) (j : Nat) (s : σ) (st : State) (ls : List Loc),
+      rest.map Prod.fst = ks.drop j → CtorSteps Δ scs F j rest →
+      RepL Δ L (E :: es) scs s st →
+      st.obj? O = some (recordObject P (ctorProps ((F s).take j) ls ((ks.drop j).map fun k => .string (ofString k)))) →
+      ls.length = j → j ≤ (F s).length →
+      (∀ p ∈ ((F s).take j).zip ls, p.1.2.isObj = true →
+        p.1.2.FieldHolds st p.2 ∧ p.1.2.fieldFrozen st p.2 = [] ∧ O < p.2) →
+      (objLocs ((F s).take j) ls).Nodup → (∀ p ∈ (F s).take j, p.2.Ok) → O < st.objs.size →
+      ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s ≠ .stuck →
+      (∀ s' st' ls', ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s = .ok () s' → RepL Δ L (E :: es) scs s' st' →
+        st'.obj? O = some (recordObject P (instProps (F s') ls')) → ls'.length = (F s').length →
+        (∀ p ∈ (F s').zip ls', p.1.2.isObj = true →
+          p.1.2.FieldHolds st' p.2 ∧ p.1.2.fieldFrozen st' p.2 = [] ∧ O < p.2) →
+        (objLocs (F s') ls').Nodup → (∀ p ∈ F s', p.2.Ok) → Q.ok (.object O) st') →
+      Total (evalStmts · E (fieldAssigns (rest.map fun p => (p.1, p.2.1)))) (StmtPost.ofCall (ctorPost Q O)).post st := by
+  have hlenF : ∀ s, (F s).length = ks.length := fun s => by simpa using congrArg List.length (hkeys s)
+  intro rest
+  induction rest with
+  | nil =>
+    intro j s st ls hks _ hr ho hls hj hfh hnodup hoks _ _ hQ
+    have hjk : ks.length ≤ j := by simpa using hks.symm
+    have hjF : (F s).length ≤ j := by rw [hlenF]; exact hjk
+    rw [List.take_of_length_le hjF] at ho hfh hnodup hoks
+    rw [List.drop_of_length_le hjk] at ho
+    refine evalStmts_nil ?_
+    show Total (fun _ => pure _) Q st
+    refine Total.pure (hQ s st ls rfl hr (by simpa [ctorProps] using ho) (by rw [hls]; omega) hfh hnodup hoks)
+  | cons step rest ih =>
+    obtain ⟨k, e, f⟩ := step
+    intro j s st ls hks hsteps hr ho hls hj hfh hnodup hoks hOlt hns hQ
+    obtain ⟨hstep, hsteps'⟩ := hsteps
+    simp only [List.map_cons] at hks
+    have hjk : j < ks.length := by
+      rcases Nat.lt_or_ge j ks.length with h | h
+      · exact h
+      · rw [List.drop_of_length_le h] at hks; cases hks
+    have hks2 := hks
+    rw [List.drop_eq_getElem_cons hjk] at hks2
+    obtain ⟨hkk, hks'⟩ := List.cons.inj hks2
+    have hdrop : ks.drop j = k :: ks.drop (j + 1) := by rw [List.drop_eq_getElem_cons hjk, ← hkk]
+    -- The model's step.
+    cases hf : f s with
+    | none => exact absurd (by simp [ctorModel, SM.seq, SM.bind, SM.step, hf]) hns
+    | some s1 =>
+    have hns' : ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s1 ≠ .stuck := by
+      simpa [ctorModel, SM.seq, SM.bind, SM.step, hf] using hns
+    obtain ⟨hvals, hrand, v, hfi, hF1⟩ := hstep s s1 hf
+    -- The keys.
+    have htake : ((F s).take j).map Prod.fst = (ks.map fun k => PropertyKey.string (ofString k)).take j := by
+      rw [List.map_take, hkeys]
+    have hknd : PropertyKey.string (ofString k) ∉ (ks.map fun k => PropertyKey.string (ofString k)).take j ∧
+        PropertyKey.string (ofString k) ∉ (ks.map fun k => PropertyKey.string (ofString k)).drop (j + 1) := by
+      have hdK : (ks.map fun k => PropertyKey.string (ofString k)).drop j =
+          PropertyKey.string (ofString k) :: (ks.map fun k => PropertyKey.string (ofString k)).drop (j + 1) := by
+        rw [← List.map_drop, hdrop, List.map_cons, List.map_drop]
+      have hK := hnd
+      rw [← List.take_append_drop j (ks.map fun k => PropertyKey.string (ofString k)), hdK, List.nodup_append] at hK
+      exact ⟨fun hm => hK.2.2 _ hm _ List.mem_cons_self rfl, (List.nodup_cons.1 hK.2.1).1⟩
+    have hkA : PropertyKey.string (ofString k) ∉ ((F s).take j).map Prod.fst := by rw [htake]; exact hknd.1
+    have hkR : PropertyKey.string (ofString k) ∉ (ks.drop (j + 1)).map fun k => PropertyKey.string (ofString k) := by
+      rw [List.map_drop]; exact hknd.2
+    have hF1take : (F s1).take (j + 1) = (F s).take j ++ [(.string (ofString k), v)] := by
+      rw [hF1]; exact take_set_succ _ _ _ (by rw [hlenF]; exact hjk)
+    -- The deep step: `this.k = e`.
+    refine evalStmts_cons (evalStmt_labeled (evalLabeled_expr (total_assign_memberE (hr.evalP_this harrow hthis)
+      (Total.mono (hfi L E es st hr) (fun w st1 hpost => ?_) (fun _ _ h => h.elim)))))
+    obtain ⟨hw1, hx1, hh1, hok, l, hwl, hl⟩ := hpost
+    have hr1 := hr.extend hw1 hx1 hh1
+    have ho1 : st1.obj? O = some (recordObject P (ctorProps ((F s).take j) ls ((ks.drop j).map fun k => .string (ofString k)))) :=
+      (hx1.obj O hOlt).trans ho
+    rw [hdrop, List.map_cons] at ho1
+    refine ⟨_, .undefined, ho1, rfl, rfl, rfl, lookup_ctorProps hkA, ?_⟩
+    simp only [recordObject_props, recordObject_with, replaceData_ctorProps hkA hkR]
+    -- The state after the write.
+    have hfh1 : ∀ p ∈ ((F s).take j).zip ls, p.1.2.isObj = true →
+        p.1.2.FieldHolds st1 p.2 ∧ p.1.2.fieldFrozen st1 p.2 = [] ∧ O < p.2 := by
+      intro p hp hob
+      obtain ⟨h1, h2, h3⟩ := hfh p hp hob
+      obtain ⟨h1', h2'⟩ := h1.kept hx1.kept
+      exact ⟨h1', h2'.trans h2, h3⟩
+    have hlt1 : ∀ p ∈ ((F s).take j).zip ls, p.1.2.isObj = true → p.2 < st.objs.size :=
+      fun p hp hob => (hfh p hp hob).1.lt
+    have hnewlt : v.isObj = true → l < st1.objs.size := fun hob => (hl hob).1.lt
+    let props := instProps ((F s).take j) ls ++ (PropertyKey.string (ofString k), Property.data w) ::
+      ((ks.drop (j + 1)).map fun k => PropertyKey.string (ofString k)).map fun k => (k, Property.data .undefined)
+    have hOWF : ObjWF st1 O (recordObject P props) := by
+      refine ⟨fun q hq => by simp only [recordObject, Option.some.injEq] at hq; subst hq; exact hPO, fun kp hkp => ?_, trivial⟩
+      simp only [recordObject, props, List.mem_append, List.mem_cons, List.mem_map] at hkp
+      rcases hkp with hkp | rfl | ⟨_, -, rfl⟩
+      · exact instProps_valid (fun p hp hob => Nat.lt_of_lt_of_le (hlt1 p hp hob) hx1.objs_size) kp hkp
+      · rw [hwl]; exact SVal.enc_valid hnewlt
+      · trivial
+    obtain ⟨hw2, hrx2⟩ := World.setObj hr1.realmWorld hr1.realm hw1.cells
+      (Nat.le_trans hr.realm_s₀.objs_size hO) hOWF
+    have hOlt1 : O < st1.objs.size := Nat.lt_of_lt_of_le hOlt hx1.objs_size
+    have hk2 := hr1.keeps.setObj (o := recordObject P props) (.inl hO) hOlt1 (fun h => absurd h (Nat.not_lt.2 hO))
+    have hr2 := hr1.scalars (hsc s) hrecv htemps (s' := s1) hvals hrand hw2 hrx2 hk2 (fun _ => rfl) rfl
+    have hneO : ∀ m, O < m → m ≠ O := fun m h e => by subst e; exact Nat.lt_irrefl _ h
+    refine ih (j + 1) s1 _ (ls ++ [l]) hks' hsteps' hr2 ?_ (by simp [hls]) (by rw [hlenF] at hj ⊢; omega) ?_ ?_ ?_ ?_ hns'
+      (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => hQ s' st' ls'
+        (by simpa [ctorModel, SM.seq, SM.bind, SM.step, hf] using hm) hr' ho' hl' hfh' hnd' hok')
+    · rw [obj?_setObj]
+      simp only [↓reduceIte, hOlt1]
+      rw [hF1take, show recordObject P props = recordObject P (ctorProps ((F s).take j ++ [(.string (ofString k), v)])
+        (ls ++ [l]) ((ks.drop (j + 1)).map fun k => .string (ofString k))) by
+          simp only [props, ctorProps, instProps_append ((F s).take j) ls (by rw [hls, List.length_take]; omega), hwl,
+            List.append_assoc, List.cons_append, List.nil_append]]
+    · rw [hF1take, List.zip_append (show ((F s).take j).length = ls.length by rw [hls, List.length_take]; omega)]
+      intro p hp hob
+      rcases List.mem_append.1 hp with hp | hp
+      · obtain ⟨h1, h2, h3⟩ := hfh1 p hp hob
+        obtain ⟨h1', h2'⟩ := h1.setObj (o := recordObject P props) (hneO _ h3) (by rw [h2]; exact List.not_mem_nil)
+        exact ⟨h1', h2'.trans h2, h3⟩
+      · simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false] at hp
+        subst hp
+        obtain ⟨h1, h2, h3⟩ := hl hob
+        have hOl : O < l := Nat.lt_of_lt_of_le hOlt h3
+        obtain ⟨h1', h2'⟩ := h1.setObj (o := recordObject P props) (hneO _ hOl) (by rw [h2]; exact List.not_mem_nil)
+        exact ⟨h1', h2'.trans h2, hOl⟩
+    · rw [hF1take, objLocs_append ((F s).take j) ls (by rw [hls, List.length_take]; omega)]
+      by_cases hob : v.isObj = true
+      · simp only [hob, ↓reduceIte]
+        refine List.nodup_append.2 ⟨hnodup, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩, fun m hm m' hm' => ?_⟩
+        simp only [List.mem_singleton] at hm'
+        subst hm'
+        have := objLocs_lt hlt1 m hm
+        have := (hl hob).2.2
+        lomega
+      · simp only [hob, Bool.false_eq_true, ↓reduceIte, List.append_nil]; exact hnodup
+    · rw [hF1take]
+      intro p hp
+      rcases List.mem_append.1 hp with hp | hp
+      · exact hoks p hp
+      · simp only [List.mem_singleton] at hp; subst hp; exact hok
+    · simpa using hOlt1
+
+end run2
+
 end JS.Shallow
