@@ -73,9 +73,25 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`): Lean's `mkSimpAttr`'s `add` for a
-    /// theorem (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    /// An attribute `apply_attr` has no case for, named `name`: a simp set a dependency registers (Lean's
+    /// `register_simp_attr`) is applied as `simp` is; any other is `unsupported_attribute`'s error.
+    pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
+        let n = self.m.st().names.str(Name::ANON, name);
+        match self.dependency_attribute(n) {
+            Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
+            _ => Err(self.unsupported_attribute(name)),
+        }
+    }
+
+    /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`).
     pub(super) fn simp_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        let simp = self.m.n("simp");
+        self.simp_attr_of(simp, decl, inst)
+    }
+
+    /// The attribute `inst` of the simp set `set` on `decl`: Lean's `mkSimpAttr`'s `add` for a theorem
+    /// (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    fn simp_attr_of(&mut self, set: Name, decl: Name, inst: &Syntax) -> R<()> {
         self.m.set_hidden(&[]);
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
@@ -91,7 +107,7 @@ impl<C: Core> Elab<C> {
         }
         let exporting = self.exporting;
         self.exporting = !self.m.st_ref().names.is_private(decl);
-        let r = self.add_simp_theorem(decl, post, inv, prio, kind);
+        let r = self.add_simp_theorem(set, decl, post, inv, prio, kind);
         self.exporting = exporting;
         r
     }
@@ -99,7 +115,7 @@ impl<C: Core> Elab<C> {
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
     /// there is no `←`, otherwise each of its preprocessed forms as an auxiliary lemma `decl._simp_i`; each one's
     /// simp set record.
-    fn add_simp_theorem(&mut self, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+    fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
@@ -124,7 +140,7 @@ impl<C: Core> Elab<C> {
             let names = &self.m.st_ref().names;
             let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
             let rec = serde_json::json!({
-                "simp": ["simp"], "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
+                "simp": crate::run::name_json(names, set), "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
                 "levelParams": [], "inv": inv, "keys": keys, "priority": prio, "post": post, "perm": perm, "rfl": rfl,
                 "scope": scope,
             });

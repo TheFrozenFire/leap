@@ -530,7 +530,7 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
-            _ => return Err(self.unsupported_attribute(&name)),
+            _ => return self.other_attr(decl, inst, &name),
         };
         if local {
             self.scope.local_red.push((decl, red));
