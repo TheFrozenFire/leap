@@ -156,6 +156,12 @@ impl<C: Core> Elab<C> {
         if k == self.k.inductive || k == self.k.structure {
             return self.file_inductive(c);
         }
+        if k == self.k.example {
+            return self.file_example(c);
+        }
+        if k == self.k.axiom {
+            return self.file_axiom(c);
+        }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
@@ -224,6 +230,8 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        // The declaration is the module's now: the commands after it see it.
+        self.m.set_hidden(&[]);
         if k == self.k.instance {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
@@ -244,7 +252,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when the name is taken.
-    fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+    pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
         let private = c.arg(0).arg(2).has_atom("private");
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
@@ -319,7 +327,7 @@ impl<C: Core> Elab<C> {
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
-    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+    pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
         self.m.add_const(c, exported);
         self.register_name_prefixes(n)?;
@@ -512,7 +520,14 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let attr = inst.arg(1);
-        let name = attr.head_token(&self.m.st().names);
+        // Lean's `elabAttr`: a simple attribute's name without macro scopes (a quotation's `irreducible`).
+        let name = match attr.arg(0).ident_name() {
+            Some(n) => {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }
+            None => attr.head_token(&self.m.st().names),
+        };
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
@@ -530,7 +545,9 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
-            _ => return Err(self.unsupported_attribute(&name)),
+            "ext" => return self.ext_attr(decl, inst),
+            "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
+            _ => return self.other_attr(decl, inst, &name),
         };
         if local {
             self.scope.local_red.push((decl, red));

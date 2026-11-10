@@ -70,6 +70,9 @@ pub struct Modules {
     form: Vec<Exported>,
     /// The axiom form of the constants exported as axioms.
     axioms: FxHashMap<u32, Const>,
+    /// Constants other modules took up as their own (`adopt`), by position: each taking module and how it exports
+    /// the constant.
+    adopted: FxHashMap<u32, Vec<(u32, Exported)>>,
 }
 
 impl Modules {
@@ -115,7 +118,7 @@ impl Modules {
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
-        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms }
+        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted: FxHashMap::default() }
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all), and whether it is a `module` file. Its index is returned.
@@ -157,6 +160,14 @@ impl Modules {
     pub fn name(&self, m: u32) -> Name {
         self.names[m as usize]
     }
+    /// Note the environment's `i`-th constant, `c`, as also a constant of module `m`, exported as `export`: a
+    /// constant Lean realizes in both modules, which import merges.
+    pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
+        if export == Exported::Axiom {
+            self.axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() });
+        }
+        self.adopted.entry(i as u32).or_default().push((m, export));
+    }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()
     }
@@ -188,13 +199,18 @@ impl Modules {
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
-        if !v.contains(m) {
-            return None;
+        if v.contains(m) {
+            return self.seen_through(v, m, self.form[i], i, c);
         }
+        let (a, f) = self.adopted.get(&(i as u32))?.iter().find(|(a, _)| v.contains(*a))?;
+        self.seen_through(v, *a, *f, i, c)
+    }
+    /// The `i`-th constant `c` as a declaration seeing `v` sees it through module `m`, which exports it as `form`.
+    fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
         if !self.is_module[m as usize] || v.private(m) {
             return Some(c);
         }
-        match self.form[i] {
+        match form {
             Exported::AsIs => Some(c),
             Exported::Axiom => Some(&self.axioms[&(i as u32)]),
             Exported::Absent => None,

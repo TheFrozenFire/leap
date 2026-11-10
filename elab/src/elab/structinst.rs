@@ -39,11 +39,7 @@ impl<C: Core> Elab<C> {
                 // `{ x }`: the field abbreviation `x := x`.
                 lval.arg(0)
             } else {
-                let def = rest.arg(rest.nargs() - 1);
-                if def.kind() != self.k.struct_inst_field_def || rest.arg(0).nargs() > 0 {
-                    return err("unsupported structure instance field binders");
-                }
-                def.arg(2)
+                self.expand_struct_inst_field(&rest)?
             };
             fields.push(Field { name: n, val });
         }
@@ -251,5 +247,44 @@ impl<C: Core> Elab<C> {
                 _ => return Ok(Some(v)),
             }
         }
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `expandStructInstField` for `x binders* (: T)? decl`: the value `fun binders* => ((v : T))`, `v` the
+    /// definition's term or the equations' `match`.
+    fn expand_struct_inst_field(&mut self, rest: &Syntax) -> R<Syntax> {
+        let decl = rest.arg(2);
+        let mut val = if decl.kind() == self.k.struct_inst_field_def {
+            if decl.arg(1).nargs() > 0 {
+                return err("private structure instance fields are not supported");
+            }
+            decl.arg(2)
+        } else if decl.kind() == self.k.struct_inst_field_eqns {
+            if decl.arg(0).nargs() > 0 {
+                return err("private structure instance fields are not supported");
+            }
+            self.expand_match_alts_into_match(&decl.arg(1), false)
+        } else {
+            return err(format!("unsupported structure instance field {}", self.m.st_ref().names.display(decl.kind())));
+        };
+        let ty = rest.arg(1);
+        if ty.nargs() > 0 {
+            let null = |e: &Self, a| Syntax::node(e.k.null, a);
+            let t = ty.arg(0).arg(1);
+            val = Syntax::node(
+                self.k.type_ascription,
+                vec![Syntax::atom("("), val, Syntax::atom(":"), null(self, vec![t]), Syntax::atom(")")],
+            );
+        }
+        let binders = rest.arg(0);
+        if binders.nargs() > 0 {
+            let bf = Syntax::node(
+                self.k.basic_fun,
+                vec![binders.clone(), Syntax::node(self.k.null, vec![]), Syntax::atom("=>"), val],
+            );
+            val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
+        }
+        Ok(val)
     }
 }

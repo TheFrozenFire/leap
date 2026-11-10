@@ -114,7 +114,7 @@ impl NameState {
 
 /// Lean's `Expr.etaExpandedStrict?`: `f` when `e` is `fun x₁ … xₙ => f x₁ … xₙ` with `n ≥ 1` and `f` not mentioning
 /// the `xᵢ`.
-fn eta_expanded_strict(st: &crate::env::Store, e: Expr) -> Option<Expr> {
+pub(super) fn eta_expanded_strict(st: &crate::env::Store, e: Expr) -> Option<Expr> {
     let mut n = 0;
     let mut b = e;
     while let E::Lam(_, _, _, body) = st.get(b) {
