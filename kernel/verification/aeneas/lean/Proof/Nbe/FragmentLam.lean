@@ -18,7 +18,10 @@ designation bound (`shiftUp`), and the fibres are compared there by inference
 coherence strictly below, with the source binder designated to the actual
 one and both bound to one value. The shifted valuations read a moved
 variable as the original and agree with the given ones below `K''`
-(`shiftVal`), so the scoped binding survives (`Binds.shift`). The fragment's
+(`shiftVal`), so the scoped binding survives (`Binds.shift`). Each binder's
+type means its domain's meaning, through its certificate's recorded binder
+conversion (conversion soundness strictly below), so the two binders' types
+mean alike (`DesigTypes.shift`). The fragment's
 completeness premises are those the semantic statements already take:
 `WorldComplete` from the world's matching (`WorldMatches.worldComplete`) and
 `FrameComplete`, the premise of `VTypeSound` and `InstSound`. -/
@@ -148,6 +151,56 @@ theorem Trace.supp_dep {T : Trace} {n m : Nat} (h : m ∈ T.deps n) : T.supp {m}
 
 end Recorded
 
+/-- A code below the shifted levels denotes at the shifted valuation what it
+denotes at the original one. -/
+theorem ValDenotes.of_shiftVal {W : World} {R : Reading V} {Δ : Ctx}
+    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {θ : Valuation V} {k K A x} {c : CVal} {X : V}
+    (hc : c.Below K) (h : ValDenotes W R Δ (shiftVal θ k K A x) c X) : ValDenotes W R Δ θ c X := by
+  have h' := Sem.agree (f := .val Δ (shiftVal θ k K A x) c X) h hfr θ.rigid fun l ty ho =>
+    shiftVal_low (by have := (ho.below_pair hc).1; omega)
+  exact h'
+
+theorem CVal.Below.rigidVar_ty {k K : Nat} {A : CVal} (h : (CVal.rigidVar k A).Below K) : A.Below K :=
+  h.1.2
+
+/-- A code below the shifted levels denotes at the original valuation what it
+denotes at the shifted one. -/
+theorem ValDenotes.to_shiftVal {W : World} {R : Reading V} {Δ : Ctx}
+    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {θ : Valuation V} {k K A x} {c : CVal} {X : V}
+    (hc : c.Below K) (h : ValDenotes W R Δ θ c X) : ValDenotes W R Δ (shiftVal θ k K A x) c X :=
+  Sem.agree (f := .val Δ θ c X) h hfr (shiftVal θ k K A x).rigid fun l ty ho =>
+    (shiftVal_low (θ := θ) (by have := (ho.below_pair hc).1; omega)).symm
+
+/-- **The designations' types survive the binder designation**, given that the
+two new binders' types mean alike. -/
+theorem DesigTypes.shift {W : World} {R : Reading V} {Δ : Ctx} {arg des K θs θ}
+    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) (hbt : DesigTypes W R Δ arg des θs θ)
+    (hK : ArgBelow arg K) {k₁ k₂ K'' A₁ A₂ x} (hKK : K ≤ K'') (hK₁ : k₁ ≤ K'') (hK₂ : k₂ ≤ K'')
+    (hA₁ : A₁.Below k₁) (hA₂ : A₂.Below k₂)
+    (hnew : ∀ X Y, ValDenotes W R Δ θs A₁ X → ValDenotes W R Δ θ A₂ Y → X = Y) :
+    DesigTypes W R Δ (desigSet arg K'' A₁ (.rigidVar K'' A₂)) (desSet des K'' A₁ .binder)
+      (shiftVal θs k₁ K'' A₁ x) (shiftVal θ k₂ K'' A₂ x) := by
+  classical
+  refine ⟨fun k A k' A' hB ha X Y hX hY => ?_, fun k D ta hd => ?_⟩
+  · by_cases hk : k = K'' ∧ A = A₁
+    · obtain ⟨rfl, rfl⟩ := hk
+      simp only [desigSet, and_self, ↓reduceIte, Option.some.injEq] at ha
+      cases ha
+      exact hnew X Y (ValDenotes.of_shiftVal hfr (hA₁.mono hK₁) hX)
+        (ValDenotes.of_shiftVal hfr (hA₂.mono hK₂) hY)
+    · simp only [desigSet, hk, ↓reduceIte] at ha
+      simp only [desSet, hk, ↓reduceIte] at hB
+      obtain ⟨-, hAK, haK⟩ := hK k A _ ha
+      exact hbt.1 k A k' A' hB ha X Y (ValDenotes.of_shiftVal hfr (hAK.mono hKK) hX)
+        (ValDenotes.of_shiftVal hfr (haK.rigidVar_ty.mono hKK) hY)
+  · by_cases hk : k = K'' ∧ D = A₁
+    · simp [desSet, hk] at hd
+    · simp only [desSet, hk, ↓reduceIte] at hd
+      obtain ⟨hs, htk, X, hX⟩ := hbt.2 k D ta hd
+      obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hs
+      have hkK := (hK k D a ha).1
+      refine ⟨by simp [desigSet, hk, ha], htk, X, ValDenotes.to_shiftVal hfr (htk.mono (by omega)) hX⟩
+
 /-! ## The fibre's captures -/
 
 section Fibre
@@ -155,14 +208,13 @@ section Fibre
 variable {W : World} {tr : Trace} {R : Reading V} {Δ : Ctx}
 
 /-- **The fibre's captures are linked**: cell by cell, and the two binders by
-the binder link over the linked domains, under the binder designation. -/
-theorem CellsLinkedT.fibre {arg : Nat → CVal → Option CVal} {M K K'' : Nat} {A₁ A₂ D₁ D₂ : CVal}
-    {SD Sσ Sc₁ Sc₂ : Finset Nat} {σ₁ σ₂ : CEnv} {b : Std.U32} (hK : ArgBelow arg K) (hMK : M ≤ K)
-    (hKK : K ≤ K'') (hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b (i + 1)) σ₁ σ₂ Sσ)
-    (hD : ProvT W tr Δ arg M D₁ D₂ SD) (hc₁ : BinderConvT W tr Δ A₁ D₁ Sc₁)
-    (hc₂ : BinderConvT W tr Δ A₂ D₂ Sc₂) :
-    CellsLinkedT W tr Δ (desigSet arg K'' A₁ (.rigidVar K'' A₂)) M (Mentions W b)
-      (σ₁.push (.rigidVar K'' A₁)) (σ₂.push (.rigidVar K'' A₂)) (Sσ ∪ (SD ∪ Sc₁ ∪ Sc₂)) := by
+the binder link, under the binder designation. -/
+theorem CellsLinkedT.fibre {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K K'' : Nat}
+    {A₁ A₂ : CVal} {Sσ : Finset Nat} {σ₁ σ₂ : CEnv} {b : Std.U32} (hK : ArgBelow arg K) (hMK : M ≤ K)
+    (hKK : K ≤ K'') (hσ : CellsLinkedT W tr Δ arg des M (fun i => Mentions W b (i + 1)) σ₁ σ₂ Sσ)
+    (hA₁ : ValComplete W A₁) (hA₂ : ValComplete W A₂) :
+    CellsLinkedT W tr Δ (desigSet arg K'' A₁ (.rigidVar K'' A₂)) (desSet des K'' A₁ .binder) M
+      (Mentions W b) (σ₁.push (.rigidVar K'' A₁)) (σ₂.push (.rigidVar K'' A₂)) Sσ := by
   refine ⟨by simpa using hσ.1, fun i hi => ?_, fun i c c' hi hc hc' => ?_⟩
   · cases i with
     | zero => simp
@@ -171,34 +223,26 @@ theorem CellsLinkedT.fibre {arg : Nat → CVal → Option CVal} {M K K'' : Nat} 
     | zero =>
       simp only [CEnv.cell_push_zero, Option.some.injEq] at hc hc'
       subst hc hc'
-      exact ⟨SD ∪ Sc₁ ∪ Sc₂, Finset.subset_union_right,
-        .binder (by simp [desigSet]) hc₁ (ProvT.extend hK hMK hKK hD) hc₂⟩
+      exact ⟨∅, Finset.empty_subset _, .binder (by simp [desSet]) (by simp [desigSet]) hA₁ hA₂⟩
     | succ i =>
       simp only [CEnv.cell_push_succ] at hc hc'
       obtain ⟨S₀, hS₀, hp⟩ := hσ.2.2 i c c' hi hc hc'
-      exact ⟨S₀, hS₀.trans Finset.subset_union_left, ProvT.extend hK hMK hKK hp⟩
+      exact ⟨S₀, hS₀, ProvT.extend hK hMK hKK (fun _ _ h => desSet_other (by omega)) hp⟩
 
-/-- **The fibre's captures are complete and denote** at the shifted valuation:
-the binder reads its value, and the captures, below the binder, read as before. -/
-theorem fibre_cells (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {σ : CEnv} {θ : Valuation V}
-    {k K'' : Nat} {A : CVal} {x : V} {b : Std.U32} (hσk : σ.Below k) (hK : k ≤ K'') (hA : ValComplete W A)
-    (hc : ∀ i c, Mentions W b (i + 1) → σ.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) :
-    ∀ i c, Mentions W b i → (σ.push (.rigidVar K'' A)).cell i = some c →
-      ValComplete W c ∧ ∃ X, ValDenotes W R Δ (shiftVal θ k K'' A x) c X := by
+/-- **The fibre's captures are complete**: the binder, a rigid variable of a
+complete type, and the captures. -/
+theorem fibre_cells {σ : CEnv} {K'' : Nat} {A : CVal} {b : Std.U32} (hA : ValComplete W A)
+    (hc : ∀ i c, Mentions W b (i + 1) → σ.cell i = some c → ValComplete W c) :
+    ∀ i c, Mentions W b i → (σ.push (.rigidVar K'' A)).cell i = some c → ValComplete W c := by
   intro i c hm h
   cases i with
   | zero =>
     simp only [CEnv.cell_push_zero, Option.some.injEq] at h
     subst h
-    exact ⟨⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩, _, Sem.rigid⟩
+    exact ⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
   | succ i =>
     simp only [CEnv.cell_push_succ] at h
-    obtain ⟨hcc, X, hX⟩ := hc i c hm h
-    have hcb := hσk.cell h
-    refine ⟨hcc, X, ?_⟩
-    have := Sem.agree (f := .val Δ θ c X) hX hfr (shiftVal θ k K'' A x).rigid fun l ty ho =>
-      (shiftVal_low (θ := θ) (by have := (ho.below_pair hcb).1; omega)).symm
-    exact this
+    exact hc i c hm h
 
 end Fibre
 
@@ -208,16 +252,18 @@ end Fibre
 through recorded Π certificates, given the fragment's claims below every
 instance recording only their links' and certificates' nodes. -/
 theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop}
+    {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
+    (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) (hb : Binds W R Δ arg M θs θ)
-    (hK : ArgBelow arg K) (hMK : M ≤ K) {D₁ D₂ : CVal} {σ₁ σ₂ : CEnv} {b : Std.U32}
-    {SD Sσ S₁ S₂ : Finset Nat} {κ₁ κ₂ : ViewCert} {X Y : V}
-    (hD : ProvT W tr Δ arg M D₁ D₂ SD) (hD₁ : ValComplete W D₁) (hD₂ : ValComplete W D₂)
-    (hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b (i + 1)) σ₁ σ₂ Sσ)
+    (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K) {D₁ D₂ : CVal} {σ₁ σ₂ : CEnv}
+    {b : Std.U32} {SD Sσ S₁ S₂ : Finset Nat} {κ₁ κ₂ : ViewCert} {X Y : V}
+    (hD : ProvT W tr Δ arg des M D₁ D₂ SD) (hD₁ : ValComplete W D₁) (hD₂ : ValComplete W D₂)
+    (hσ : CellsLinkedT W tr Δ arg des M (fun i => Mentions W b (i + 1)) σ₁ σ₂ Sσ)
     (hs₁ : ∀ i, Mentions W b (i + 1) → (σ₁.cell i).isSome)
-    (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
-    (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c)
+    (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c)
     (hfrag : FragUnder W b)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ (.lamType D₁ σ₁ b) S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ (.lamType D₂ σ₂ b) S₂)
     (hn₁ : κ₁.NoInst) (hn₂ : κ₂.NoInst) (hbc₁ : κ₁.BindersComplete W) (hbc₂ : κ₂.BindersComplete W)
@@ -248,7 +294,7 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   obtain ⟨XD₂, rfl, hXD₂⟩ := hDV₂.atom_inv
   -- The domains: a link interpreted strictly below.
   have hdom : XD₁ = XD₂ :=
-    (IH _ (hlt rankInterp SD fun i hi => ⟨i, by simp [hi], .refl⟩) arg M K θs θ).interp hb D₁' D₂' SD
+    (IH _ (hlt rankInterp SD fun i hi => ⟨i, by simp [hi], .refl⟩) arg des M K θs θ).interp hb D₁' D₂' SD
       XD₁ XD₂ hD₁ hD₂ hD rfl hXD₁ hXD₂
   -- The supports' disjointness, piece by piece.
   have hS₁ : ∀ {A}, A ⊆ insert nD₁ (insert nβ₁ (SD₁ ∪ Sβ₁ ∪ Sc₁)) → tr.supp A ⊆ tr.supp
@@ -272,6 +318,20 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     hS₂ fun i hi => by simp [hi]
   have m₂c : tr.supp Sc₂ ⊆ tr.supp (insert nD₂ (insert nβ₂ (SD₂ ∪ Sβ₂ ∪ Sc₂))) :=
     hS₂ fun i hi => by simp [hi]
+  -- The binders' types mean the domains' common meaning, through the
+  -- certificates' recorded binder conversions.
+  have hA₁D : ∀ X, ValDenotes W R Δ θs A₁ X → X = XD₁ := fun Z hZ => by
+    rcases hconv₁ with ⟨rfl, -⟩ | ⟨nc, hc, rfl⟩
+    · exact ValComplete.determinate hR hD₁.1 hD₁.2 _ _ hZ hXD₁
+    · exact (IH _ (hlt rankConv (insert nc (∅ ∪ ∅)) fun i hi => ⟨nc, by simp, by simp at hi; subst hi; exact .refl⟩)
+        arg des M K θs θ).convSource A₁ D₁' .atom .atom nc ∅ ∅ Z XD₁ (hcert _ hbc₁.1) (hcert _ hD₁) hc
+        (.atom hbc₁.1.2) (.atom hD₁.2) rfl (Interp.atom_iff.mpr hZ) (Interp.atom_iff.mpr hXD₁)
+  have hA₂D : ∀ Y, ValDenotes W R Δ θ A₂ Y → Y = XD₂ := fun Z hZ => by
+    rcases hconv₂ with ⟨rfl, -⟩ | ⟨nc, hc, rfl⟩
+    · exact ValComplete.determinate hR hD₂.1 hD₂.2 _ _ hZ hXD₂
+    · exact (IH _ (hlt rankConv (insert nc (∅ ∪ ∅)) fun i hi => ⟨nc, by simp, by simp at hi; subst hi; exact .refl⟩)
+        arg des M K θs θ).conv A₂ D₂' .atom .atom nc ∅ ∅ Z XD₂ (hcert _ hbc₂.1) (hcert _ hD₂) hc
+        (.atom hbc₂.1.2) (.atom hD₂.2) rfl (Interp.atom_iff.mpr hZ) (Interp.atom_iff.mpr hXD₂)
   -- The fibres, compared at a common level above the designation bound.
   refine (congrArg (fun A => piV A fun x => (BV₁ x).meaning) hdom).trans (piV_congr fun x hx => ?_)
   have hx₁ : x ∈ˢ XD₁ := hdom ▸ hx
@@ -309,21 +369,20 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   simp only [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, shiftUp_self hK₁, shiftUp_self hK₂,
     CEnv.shift_eq_self hσ₁k, CEnv.shift_eq_self hσ₂k, CVal.shift_eq_self hAk₁, CVal.shift_eq_self hAk₂]
     at hI₁' hI₂'
-  have hlt' := hlt rankInferCoh (insert nI₁ (insert nI₂ ((Sσ ∪ (SD ∪ Sc₁ ∪ Sc₂)) ∪ Sβ₁ ∪ Sβ₂)))
+  have hlt' := hlt rankInferCoh (insert nI₁ (insert nI₂ (Sσ ∪ Sβ₁ ∪ Sβ₂)))
     fun i hi => by
       simp only [Finset.mem_insert, Finset.mem_union] at hi
-      rcases hi with rfl | rfl | ((hi | (hi | hi) | hi) | hi) | hi
+      rcases hi with rfl | rfl | (hi | hi) | hi
       · exact ⟨nβ₁, by simp, .dep hnI₁ .refl⟩
       · exact ⟨nβ₂, by simp, .dep hnI₂ .refl⟩
       · exact ⟨i, by simp [hi], .refl⟩
       · exact ⟨i, by simp [hi], .refl⟩
       · exact ⟨i, by simp [hi], .refl⟩
-      · exact ⟨i, by simp [hi], .refl⟩
-      · exact ⟨i, by simp [hi], .refl⟩
-      · exact ⟨i, by simp [hi], .refl⟩
-  exact (IH _ hlt' (desigSet arg K'' A₁ (.rigidVar K'' A₂)) M (K'' + 1) (shiftVal θs k₁ K'' A₁ x)
-    (shiftVal θ k₂ K'' A₂ x)).inferCoh
+  exact (IH _ hlt' (desigSet arg K'' A₁ (.rigidVar K'' A₂)) (desSet des K'' A₁ .binder) M
+    (K'' + 1) (shiftVal θs k₁ K'' A₁ x) (shiftVal θ k₂ K'' A₂ x)).inferCoh
     (Binds.shift hfr hb hK hMK hK₁ hK₂ hKK hAk₁ hAk₂)
+    (DesigTypes.shift hfr hbt hK hKK hK₁ hK₂ hAk₁ hAk₂ fun X Y hX hY =>
+      (hA₁D X hX).trans (hdom.trans (hA₂D Y hY).symm))
     (fun k D a ha => by
       by_cases hk : k = K'' ∧ D = A₁
       · obtain ⟨rfl, rfl⟩ := hk
@@ -336,27 +395,21 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (by omega) _ _ b .io .io _ _ Δ.params Δ.scope Δ.params Δ.scope _ nI₁ nI₂ (bc₁.rename (shiftUp k₁ K'')) (bc₂.rename (shiftUp k₂ K''))
     Sβ₁ Sβ₂ _ _ hfrag
     (fun i hi => by cases i with | zero => simp | succ i => simpa using hs₁ i hi)
-    (fibre_cells hfr hσ₁k hK₁ hbc₁.1 hc₁) (fibre_cells hfr hσ₂k hK₂ hbc₂.1 hc₂)
-    (CellsLinkedT.fibre hK hMK hKK hσ hD hconv₁ hconv₂) hI₁' hI₂'
+    (fibre_cells hbc₁.1 hc₁) (fibre_cells hbc₂.1 hc₂)
+    (CellsLinkedT.fibre hK hMK hKK hσ hbc₁.1 hbc₂.1) hI₁' hI₂'
     (hbc₁'.rename hfr shiftUp_strictMono hn₁.2) (hbc₂'.rename hfr shiftUp_strictMono hn₂.2)
     hn₁.2.rename hn₂.2.rename hbc₁.2.2.rename hbc₂.2.2.rename
     (hwB₁.rename shiftUp_strictMono) (hwB₂.rename shiftUp_strictMono)
     (by
       simp only [Trace.supp_union', Finset.disjoint_union_right]
-      exact ⟨⟨⟨hd₁σ.mono_left (hβ₁.trans m₁β), ⟨hd₁D.mono_left (hβ₁.trans m₁β),
-        hdi₁c.mono_left hβ₁⟩, hd₁₂.mono (hβ₁.trans m₁β) m₂c⟩, hdi₁β.mono_left hβ₁⟩,
-        hd₁₂.mono (hβ₁.trans m₁β) m₂B⟩)
+      exact ⟨⟨hd₁σ.mono_left (hβ₁.trans m₁β), hdi₁β.mono_left hβ₁⟩, hd₁₂.mono (hβ₁.trans m₁β) m₂B⟩)
     (by
       simp only [Trace.supp_union', Finset.disjoint_union_right]
-      exact ⟨⟨⟨hd₂σ.mono_left (hβ₂.trans m₂β), ⟨hd₂D.mono_left (hβ₂.trans m₂β),
-        (hd₁₂.mono m₁c (hβ₂.trans m₂β)).symm⟩, hdi₂c.mono_left hβ₂⟩,
-        (hd₁₂.mono m₁B (hβ₂.trans m₂β)).symm⟩, hdi₂β.mono_left hβ₂⟩)
+      exact ⟨⟨hd₂σ.mono_left (hβ₂.trans m₂β), (hd₁₂.mono m₁B (hβ₂.trans m₂β)).symm⟩, hdi₂β.mono_left hβ₂⟩)
     (by
       simp only [Trace.supp_union', Finset.disjoint_union_right]
-      exact ⟨⟨hd₁σ.mono_left m₁B, ⟨hd₁D.mono_left m₁B, hdj₁⟩, hd₁₂.mono m₁B m₂c⟩, hd₁₂.mono m₁B m₂B⟩)
-    (by
-      simp only [Trace.supp_union', Finset.disjoint_union_right]
-      exact ⟨hd₂σ.mono_left m₂B, ⟨hd₂D.mono_left m₂B, (hd₁₂.mono m₁c m₂B).symm⟩, hdj₂⟩)
+      exact ⟨hd₁σ.mono_left m₁B, hd₁₂.mono m₁B m₂B⟩)
+    (hd₂σ.mono_left m₂B)
     rfl ⟨_, hV₁, TypeShape.meaning_mapCode _ _⟩ ⟨_, hV₂, TypeShape.meaning_mapCode _ _⟩
 
 /-! ## The λ body -/
@@ -406,9 +459,9 @@ theorem DerivesT.vtype_lam_io_inv {Δ d σ b τ n} (h : DerivesT W tr Δ (.vtype
   | _ => cases hf
 
 /-- Links carry over to environments agreeing on what they link. -/
-theorem CellsLinkedT.agree {Δ arg M m} {σ σ' τ τ' : CEnv} {S} (h : CellsLinkedT W tr Δ arg M m σ σ' S)
+theorem CellsLinkedT.agree {Δ arg des M m} {σ σ' τ τ' : CEnv} {S} (h : CellsLinkedT W tr Δ arg des M m σ σ' S)
     (h₁ : σ.subst = τ.subst ∧ ∀ i, m i → σ.cell i = τ.cell i)
-    (h₂ : σ'.subst = τ'.subst ∧ ∀ i, m i → σ'.cell i = τ'.cell i) : CellsLinkedT W tr Δ arg M m τ τ' S :=
+    (h₂ : σ'.subst = τ'.subst ∧ ∀ i, m i → σ'.cell i = τ'.cell i) : CellsLinkedT W tr Δ arg des M m τ τ' S :=
   ⟨h₁.1 ▸ h₂.1 ▸ h.1, fun i hi => by rw [← h₁.2 i hi, ← h₂.2 i hi]; exact h.2.1 i hi,
     fun i c c' hi hc hc' => h.2.2 i c c' hi (by rw [h₁.2 i hi]; exact hc) (by rw [h₂.2 i hi]; exact hc')⟩
 
@@ -423,17 +476,19 @@ with domains evaluated from one occurrence under linked captures and linked
 captures (`lamType_coherent`). Every call records the domains' evaluations,
 the links and the certificates, and drops the generic inference node. -/
 theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop}
+    {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
+    (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hb : Binds W R Δ arg M θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {σg σa : CEnv} {b d₂ b₂ : Std.U32} {bt r τ : CVal} {S : Finset Nat} {ng ne nv : Nat}
     {κbt κτ : ViewCert} {Sbt Sτ : Finset Nat} {X Y : V}
     (hn : W.node b = some (.Lam d₂ b₂)) (hfrag : FragTerm W b)
     (hsg : ∀ j, Mentions W b j → (σg.cell j).isSome)
     (hcg : ∀ j c, Mentions W b j → σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
-    (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
+    (hl : CellsLinkedT W tr Δ arg des M (Mentions W b) σg σa S)
     (hg : DerivesT W tr Δ (.infer .full σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
     (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
@@ -448,9 +503,9 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
   obtain ⟨σa', haga, rfl⟩ := he.evalLam_inv hn
   obtain ⟨σv, Da, ma, hvar, hDa, hreach, rfl⟩ := hv.vtype_lam_io_inv
   -- The actual captures, through the closure's environment and its variant.
-  have hla : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa' S :=
+  have hla : CellsLinkedT W tr Δ arg des M (Mentions W b) σg σa' S :=
     hl.agree ⟨rfl, fun _ _ => rfl⟩ ⟨haga.1, fun i hi => haga.2 i hi⟩
-  have hlv : CellsLinkedT W tr Δ arg M (Mentions W b) σg σv S := by
+  have hlv : CellsLinkedT W tr Δ arg des M (Mentions W b) σg σv S := by
     rcases hvar with rfl | hvar
     · exact hla
     · exact hla.variantR hvar
@@ -482,12 +537,12 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     ⟨fun i hi => hsg i (Mentions.lamD hn hi), fun i a hi ha => (hcg i a (Mentions.lamD hn hi) ha).1⟩
   have hDaC : ValComplete W Da := hDaS.choose_spec.complete hW hΔc
     ⟨fun i hi => hsv i (Mentions.lamD hn hi), fun i a hi ha => (hcv i a (Mentions.lamD hn hi) ha).1⟩
-  have hD : ProvT W tr Δ arg M Dg Da (insert m₃ (insert ma S)) :=
+  have hD : ProvT W tr Δ arg des M Dg Da (insert m₃ (insert ma S)) :=
     ProvT.sameOcc_of_links (ps := Δ.params) (sc := Δ.scope) (ps' := Δ.params) (sc' := Δ.scope)
       (Or.inr (hfrag.lam_dom hn)) (hlv.restrict fun i hi => Mentions.lamD hn hi) (by simpa [Ctx.rescope] using hDg)
       (by simpa [Ctx.rescope] using hDa)
   -- The inner body's captures.
-  have hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b₂ (i + 1)) σg' σv S :=
+  have hσ : CellsLinkedT W tr Δ arg des M (fun i => Mentions W b₂ (i + 1)) σg' σv S :=
     ((hlv.agree ⟨hagg.1, fun i hi => hagg.2 i hi⟩ ⟨rfl, fun _ _ => rfl⟩).restrict
       fun i hi => Mentions.lamB hn hi)
   -- Supports.
@@ -499,10 +554,10 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
   obtain ⟨⟨hvS, hvbt⟩, hvτ⟩ := hdv
   obtain ⟨hbtS, hbtτ⟩ := hdc
   have hng : ng ∈ tr.supp {ng} := Trace.mem_supp.mpr ⟨ng, Finset.mem_singleton_self _, .refl⟩
-  refine lamType_coherent IH hfr hb hK hMK hD hDgC hDaC hσ
+  refine lamType_coherent IH hR hcert hfr hb hbt hK hMK hD hDgC hDaC hσ
     (fun i hi => by rw [← hagg.2 i (Mentions.lamB hn hi)]; exact hsg i (Mentions.lamB hn hi))
-    (fun i c hi hc => hcg i c (Mentions.lamB hn hi) (by rw [hagg.2 i (Mentions.lamB hn hi)]; exact hc))
-    (fun i c hi hc => hcv i c (Mentions.lamB hn hi) hc)
+    (fun i c hi hc => (hcg i c (Mentions.lamB hn hi) (by rw [hagg.2 i (Mentions.lamB hn hi)]; exact hc)).1)
+    (fun i c hi hc => (hcv i c (Mentions.lamB hn hi) hc).1)
     (hfrag.lam_body hn) hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ ?_ ?_ ?_ hX hY
   · simp only [Trace.supp_insert', Trace.supp_union', Finset.disjoint_union_right]
     exact ⟨⟨⟨(hgbt.symm.mono_right hm₃s), (hvbt.symm.mono_right hmas), hbtS⟩, hbtS⟩, hbtτ⟩

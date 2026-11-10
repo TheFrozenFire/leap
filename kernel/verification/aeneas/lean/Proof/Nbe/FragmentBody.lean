@@ -23,14 +23,14 @@ variable {V : Type v} [SetTheory V]
 /-- **The body coherence of a bound variable**, from type coherence strictly
 below. -/
 theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
-    (hb : Binds W R Δ arg M θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
     (hn : W.node b = some (.Bound i)) (_hfrag : FragTerm W b)
     (_hsg : ∀ j, Mentions W b j → (σg.cell j).isSome)
     (hcg : ∀ j c, Mentions W b j → σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
-    (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
+    (hl : CellsLinkedT W tr Δ arg des M (Mentions W b) σg σa S)
     (hg : DerivesT W tr Δ (.infer .full σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
     (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
@@ -74,8 +74,9 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         rcases Finset.mem_insert.mp hj with rfl | hj
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
-  exact (IH _ hlt arg M K θs θ).typeCoh hb hK hMK cg r S₀ .full .io bt τ Δ.params Δ.scope Δ.params Δ.scope m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
-    (hca _ _ (Mentions.bound hn) hr).1 hp hvg hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
+  exact (IH _ hlt arg des M K θs θ).typeCoh hb hbt hK hMK cg cg r r S₀ .full .io bt τ Δ.params Δ.scope Δ.params
+    Δ.scope m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
+    (hca _ _ (Mentions.bound hn) hr).1 hp (Or.inl rfl) hvg (Or.inl rfl) hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj
       rcases hj with (hj | hj) | hj
