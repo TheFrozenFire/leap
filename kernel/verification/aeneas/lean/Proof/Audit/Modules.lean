@@ -858,6 +858,7 @@ import Proof.Nbe.FragmentLam
 import Proof.Nbe.FragmentLevels
 import Proof.Nbe.FragmentObligations
 import Proof.Nbe.FragmentRename
+import Proof.Nbe.FragmentRun
 import Proof.Nbe.FragmentTypeCoh
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE
