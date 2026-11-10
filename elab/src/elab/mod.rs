@@ -117,6 +117,8 @@ pub struct Elab<C: Core> {
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
+    /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
+    pub struct_subobjects: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// The enclosing scopes, outermost first.
@@ -220,6 +222,7 @@ impl<C: Core> Elab<C> {
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
             in_file: false,
+            struct_subobjects: Vec::new(),
             decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,

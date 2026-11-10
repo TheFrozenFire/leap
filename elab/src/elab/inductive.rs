@@ -270,6 +270,7 @@ impl<C: Core> Elab<C> {
         // type has them replaced by those values (`mkCtorLCtx`).
         let mut lets: Vec<(u32, Expr)> = Vec::new();
         let mut taken: Vec<Name> = Vec::new();
+        self.struct_subobjects.clear();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().to_vec() {
                 if p.atom_val().is_some() {
@@ -360,6 +361,7 @@ impl<C: Core> Elab<C> {
         let x = self.m.push_local(proj, t, None, bi, false);
         xs.push(x);
         taken.push(proj);
+        self.struct_subobjects.push((proj, pn));
         let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
         self.parent_fields(pn, &us, &args, x, lets, taken)
     }
@@ -503,5 +505,106 @@ impl<C: Core> Elab<C> {
         let r = self.m.normalize_level(r);
         self.m.lassign_set(m, r);
         Ok(())
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `Expr.inferImplicit n considerRange`: of the first `n` binders of `t`, the explicit ones a later
+    /// explicit binder's type, or the result, mentions made implicit.
+    pub(super) fn infer_implicit(&mut self, t: Expr, n: usize) -> Expr {
+        if n == 0 {
+            return t;
+        }
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.infer_implicit(b, n - 1);
+        let bi = if bi == BI::Default && self.loose_in_explicit_domain(b, 0) { BI::Implicit } else { bi };
+        self.m.st().pi(x, bi, d, b)
+    }
+
+    /// Lean's `hasLooseBVarInExplicitDomain e i (considerRange := true)`.
+    fn loose_in_explicit_domain(&self, e: Expr, i: u32) -> bool {
+        let st = self.m.st_ref();
+        match st.get(e) {
+            E::Pi(_, bi, d, b) => (bi == BI::Default && st.has_loose_bvar(d, i)) || self.loose_in_explicit_domain(b, i + 1),
+            _ => st.has_loose_bvar(e, i),
+        }
+    }
+
+    /// Lean's `mkProjections` for the structure `s`: per field of its constructor, `s.f : ∀ params (self : s params),
+    /// T` valued `fun params self => self.i` (the kernel projection), a theorem for a proof, a definition with
+    /// `abbrev` hints otherwise; `self` instance-implicit for a class. The later fields' types mention the earlier
+    /// projections. With each projection, whether it is reducible (data of a non-class).
+    pub(super) fn mk_projections(&mut self, s: Name, class: bool) -> R<Vec<(Const, bool)>> {
+        let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
+        let np = nparams as usize;
+        let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let lctx = self.m.lctx();
+        let mut params = Vec::new();
+        let mut t = ctor.ty;
+        for _ in 0..np {
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!("the constructor's parameters") };
+            let h = self.m.push_local(x, d, None, bi, false);
+            params.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        // The parameters' binder kinds: inferred again but for instance-implicit ones (implicit for a class) and
+        // out-parameters (implicit).
+        let mut bis = Vec::new();
+        for &p in &params {
+            let d = self.m.fdecl(self.m.fvar_id(p)).clone();
+            let head = self.m.st().app_args(d.ty).0;
+            let out = matches!(self.m.st_ref().get(head), E::Const(n, _) if self.m.st_ref().names.display(n) == "outParam");
+            bis.push(if d.bi != BI::Inst && !out {
+                BI::Default
+            } else if d.bi == BI::Inst && class {
+                BI::Implicit
+            } else {
+                d.bi
+            });
+        }
+        let k = self.m.st().cnst(s, &lvls);
+        let self_ty = self.m.st().apps(k, &params);
+        let sn = self.m.n("self");
+        let me = self.m.push_local(sn, self_ty, None, if class { BI::Inst } else { BI::Default }, false);
+        let mut args = params.clone();
+        args.push(me);
+        let mut out = Vec::new();
+        let mut i = 0u32;
+        while let E::Pi(f, _, d, b) = self.m.st_ref().get(t) {
+            let d = self.m.st().strip_mdata(d);
+            let is_prop = self.m.is_prop(d);
+            let name = self.m.st().names.append(s, f);
+            let ty = self.m.mk_forall(&args, d)?;
+            let ty = self.with_binder_infos(ty, &bis);
+            let ty = self.infer_implicit(ty, np);
+            let pv = self.m.st().mk(E::Proj(s, i, me));
+            let value = self.m.mk_lambda(&args, pv)?;
+            let value = self.with_lambda_binder_infos(value, &bis);
+            let kind = if is_prop { Kind::Thm { value } } else { Kind::Def { value, hints: crate::env::Hints::Abbrev } };
+            out.push((Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ }, !is_prop && !class));
+            let pf = self.m.st().cnst(name, &lvls);
+            let proj = self.m.st().apps(pf, &args);
+            t = self.m.st().instantiate1(b, proj);
+            i += 1;
+        }
+        self.m.set_lctx(lctx);
+        Ok(out)
+    }
+
+    /// `t` with its first binders' kinds `bis`.
+    fn with_binder_infos(&mut self, t: Expr, bis: &[BI]) -> Expr {
+        let Some((&bi, rest)) = bis.split_first() else { return t };
+        let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.with_binder_infos(b, rest);
+        self.m.st().pi(x, bi, d, b)
+    }
+
+    fn with_lambda_binder_infos(&mut self, t: Expr, bis: &[BI]) -> Expr {
+        let Some((&bi, rest)) = bis.split_first() else { return t };
+        let E::Lam(x, _, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.with_lambda_binder_infos(b, rest);
+        self.m.st().lam(x, bi, d, b)
     }
 }

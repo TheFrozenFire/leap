@@ -279,14 +279,165 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
-        if c.arg(1).kind() == self.k.structure {
-            return err("structure projections not supported yet");
+        let structure = c.arg(1).kind() == self.k.structure;
+        let class = structure && c.arg(1).arg(0).has_atom("class");
+        self.add_constructions(name, exported)?;
+        if structure {
+            self.add_structure(name, class, exported)?;
         }
         let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
         if deriving.arg(0).nargs() > 0 {
             return err("deriving not supported yet");
         }
         Ok(())
+    }
+
+    /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
+    /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
+    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+        let n = c.name;
+        self.m.add_const(c, exported);
+        self.register_name_prefixes(n)?;
+        let added = self.m.env().get(n).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
+        let nj = crate::run::name_json(&self.m.st_ref().names, n);
+        for t in tags {
+            let rec = match *t {
+                "reducible" => serde_json::json!({ "reducibility": nj, "status": "reducible", "scope": null }),
+                "protected" => serde_json::json!({ "protected": nj }),
+                "auxRecursor" => serde_json::json!({ "auxRecursor": nj }),
+                "elabAsElim" => serde_json::json!({ "elabAsElim": nj }),
+                _ => unreachable!("a construction's record"),
+            };
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// Lean's `mkAuxConstructions` for the inductive type `ind`: `casesOn`, `recOn`, `ctorIdx`, and `ctorElimType`,
+    /// `ctorElim` and the constructors' `elim`, with their records.
+    fn add_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+        let c = self.mk_cases_on(ind)?;
+        self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+        let c = self.mk_rec_on(ind)?;
+        self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
+        if let Some(c) = self.mk_ctor_idx(ind)? {
+            self.add_derived(c, exported, &["protected"])?;
+        }
+        for c in self.mk_ctor_elims(ind)? {
+            let last = self.m.st_ref().names.last_str(c.name).unwrap_or_default().to_string();
+            let tags: &[&str] = match last.as_str() {
+                "ctorElimType" => &["reducible", "protected"],
+                "ctorElim" => &["reducible", "protected", "auxRecursor"],
+                _ => &["reducible", "elabAsElim", "protected", "auxRecursor"],
+            };
+            self.add_derived(c, exported, tags)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
+    /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
+    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<()> {
+        let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
+            return err("not an inductive type");
+        };
+        let ctor = ctors[0];
+        let projs = self.mk_projections(s, class)?;
+        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
+        let subobjects = self.struct_subobjects.clone();
+        let mut fields = Vec::new();
+        let mut field_names = Vec::new();
+        // The field binder kinds, from the constructor's binders after the parameters.
+        let mut bis = Vec::new();
+        {
+            let mut t = self.m.env().get(ctor).map(|c| c.ty).expect("a constructor");
+            let mut k = 0;
+            while let crate::expr::E::Pi(_, bi, _, b) = self.m.st_ref().get(t) {
+                if k >= nparams {
+                    bis.push(bi);
+                }
+                k += 1;
+                t = b;
+            }
+        }
+        for (i, (c, reducible)) in projs.into_iter().enumerate() {
+            let pname = c.name;
+            let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
+            let fname = self.m.n(&f);
+            self.add_derived(c, exported, if reducible { &["reducible"] } else { &[] })?;
+            let rec = serde_json::json!({ "projection": names(self, pname), "ctor": names(self, ctor), "nparams": nparams, "i": i, "fromClass": class });
+            self.new_entries.push(rec);
+            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| names(self, *q));
+            let bi = match bis.get(i) {
+                Some(crate::expr::BI::Implicit) => "implicit",
+                Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
+                Some(crate::expr::BI::Inst) => "instImplicit",
+                _ => "default",
+            };
+            fields.push(serde_json::json!({
+                "autoParam": null, "binderInfo": bi, "default": null, "inheritedDefault": null,
+                "name": names(self, fname), "projFn": names(self, pname), "subobject": sub,
+            }));
+            field_names.push(names(self, fname));
+        }
+        // Lean's C3 resolution order: the structure, then its parents' orders merged.
+        let mut lists: Vec<Vec<Name>> = Vec::new();
+        let mut parents = Vec::new();
+        for &(proj, p) in &subobjects {
+            let order = self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default();
+            lists.push(if order.is_empty() { vec![p] } else { order });
+            let pj = self.m.st().names.append(s, proj);
+            parents.push(serde_json::json!({ "projFn": names(self, pj), "structName": names(self, p), "subobject": true }));
+        }
+        lists.push(subobjects.iter().map(|&(_, p)| p).collect());
+        let mut order = vec![s];
+        loop {
+            lists.retain(|l| !l.is_empty());
+            if lists.is_empty() {
+                break;
+            }
+            let Some(head) = lists.iter().map(|l| l[0]).find(|&h| !lists.iter().any(|l| l[1..].contains(&h))) else {
+                return err("structure resolution order: inconsistent parents not supported yet");
+            };
+            order.push(head);
+            for l in lists.iter_mut() {
+                if l[0] == head {
+                    l.remove(0);
+                }
+            }
+        }
+        let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
+        let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
+        self.new_entries.push(rec);
+        if class {
+            if !subobjects.is_empty() {
+                return err("class parents' instances not supported yet");
+            }
+            let out_params = self.out_params(s);
+            if !out_params.is_empty() {
+                return err("classes with out-parameters not supported yet");
+            }
+            let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": [] });
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// The positions of the binders of `c`'s type that are out-parameters (`outParam T`).
+    fn out_params(&mut self, c: Name) -> Vec<u32> {
+        let mut t = self.m.env().get(c).map(|k| k.ty).expect("a constant");
+        let mut out = Vec::new();
+        let mut i = 0;
+        while let crate::expr::E::Pi(_, _, d, b) = self.m.st_ref().get(t) {
+            let h = self.m.st().app_args(d).0;
+            if matches!(self.m.st_ref().get(h), crate::expr::E::Const(n, _) if self.m.st_ref().names.display(n) == "outParam") {
+                out.push(i);
+            }
+            i += 1;
+            t = b;
+        }
+        out
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
