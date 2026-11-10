@@ -153,7 +153,8 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().const_name(f) == Some(matcher) && args.len() == arity {
             let np = info.num_params as usize + 1;
             let nd = info.num_discrs as usize;
-            if args[np..np + nd] == *discrs {
+            // `matcherDiscr == discr`: `Expr.eqv`, up to binder names.
+            if args[np..np + nd].iter().zip(discrs).all(|(&a, &d)| self.alpha_eq(a, d)) {
                 *found = true;
                 let mut new_args = args.clone();
                 new_args[np..np + nd].copy_from_slice(vars);

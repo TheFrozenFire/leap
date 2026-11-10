@@ -1590,14 +1590,60 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `get_elem_tactic`: `first | done | assumption | get_elem_tactic_extensible`, of whose rules
-    /// `omega` is supported.
+    /// `get_elem_tactic`: `first | done | assumption | get_elem_tactic_extensible | fail`.
     fn tac_get_elem(&mut self, goals: &mut Goals) -> R<()> {
         self.prune(goals);
         if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.tac_omega(gs)).or_else(|_| err("failed to prove index is valid"))
+        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| err("failed to prove index is valid"))
+    }
+
+    /// `get_elem_tactic_extensible`: its `macro_rules` of `Init.GetElem` and `Init.Tactics`, the latest first:
+    /// `(with_reducible apply Fin.val_lt_of_le); get_elem_tactic_extensible; done`, `trivial`, `simp +arith; done`,
+    /// `omega`. The range rules of `Init.Data.Range` are not among them.
+    fn get_elem_extensible(&mut self, goals: &mut Goals) -> R<()> {
+        let fin_rule = |me: &mut Self, gs: &mut Goals| {
+            let g = me.main_goal(gs)?;
+            let mut main = vec![g];
+            let lemma = me.m.n("Fin.val_lt_of_le");
+            let old = me.m.transparency();
+            me.m.set_transparency(T::Reducible);
+            let r = me.apply_const_pub(lemma, &mut main);
+            me.m.set_transparency(old);
+            r?;
+            me.get_elem_extensible(&mut main)?;
+            me.prune(&mut main);
+            if !main.is_empty() {
+                return err("get_elem_tactic: goals left");
+            }
+            gs.remove(0);
+            Ok(())
+        };
+        if self.backtracking(goals, fin_rule).is_ok() {
+            return Ok(());
+        }
+        if self.backtracking(goals, |me, gs| me.tac_trivial(gs)).is_ok() {
+            return Ok(());
+        }
+        let simp_arith = |me: &mut Self, gs: &mut Goals| {
+            let g = me.main_goal(gs)?;
+            let none = Syntax::node(me.k.null, vec![]);
+            let mut ctx = me.simp_ctx(false, &none, &none, g)?;
+            ctx.cfg.arith = true;
+            let mut main = vec![g];
+            me.simp_location_pub(&mut ctx, &none, &mut main)?;
+            me.prune(&mut main);
+            if !main.is_empty() {
+                return err("simp +arith left a goal");
+            }
+            gs.remove(0);
+            Ok(())
+        };
+        if self.backtracking(goals, simp_arith).is_ok() {
+            return Ok(());
+        }
+        self.backtracking(goals, |me, gs| me.tac_omega(gs))
     }
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
