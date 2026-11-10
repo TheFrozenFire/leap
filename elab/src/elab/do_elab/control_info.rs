@@ -203,9 +203,29 @@ impl<C: Core> Elab<C> {
         Ok(ControlInfo { reassigns: ControlInfo::union(info.reassigns.clone(), &reassigned), ..info })
     }
 
-    /// The names of the variables of the pattern `p` (`getPatternVarsEx`).
+    /// The names of the variables of the pattern `p` (`getPatternVarsEx`): a quotation's antiquoted identifiers, else
+    /// those of the pattern with its macros expanded.
     pub(super) fn pattern_var_names(&mut self, p: &Syntax) -> R<Vec<Name>> {
-        let (_, vars) = self.collect_pattern_vars(std::slice::from_ref(p))?;
+        if self.is_quot(p) {
+            let mut out = Vec::new();
+            self.quot_pattern_vars(p, &mut out);
+            return Ok(out);
+        }
+        let p = self.expand_term_macros(p).map_err(Ex::Error)?;
+        let (_, vars) = self.collect_pattern_vars(std::slice::from_ref(&p))?;
         Ok(vars.iter().filter_map(|v| v.ident_name()).collect())
+    }
+
+    /// The identifiers antiquoted in the quotation pattern `p` (`Quotation.getPatternVars`).
+    fn quot_pattern_vars(&self, p: &Syntax, out: &mut Vec<Name>) {
+        if self.is_antiquot(p) && p.arg(1).nargs() == 0 {
+            if let Some(n) = p.arg(2).ident_name() {
+                out.push(n);
+            }
+            return;
+        }
+        for a in p.args() {
+            self.quot_pattern_vars(a, out);
+        }
     }
 }

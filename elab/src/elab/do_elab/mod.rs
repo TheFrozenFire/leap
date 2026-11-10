@@ -676,11 +676,19 @@ impl<C: Core> Elab<C> {
     fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.expr_stx, kk.elab_to_syntax, kk.match_alts].contains(k) {
+        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.expr_stx, kk.elab_to_syntax].contains(k) {
             return Ok(stx.clone());
         }
-        // Pattern positions.
-        let pat_at = if *k == kk.do_let_else { Some(3) } else if *k == kk.do_pat_decl || *k == kk.let_pat_decl { Some(0) } else { None };
+        // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).
+        let pat_at = if *k == kk.do_let_else {
+            Some(3)
+        } else if *k == kk.do_pat_decl || *k == kk.let_pat_decl {
+            Some(0)
+        } else if *k == kk.do_match || *k == kk.do_catch_match {
+            Some(stx.nargs() - 1)
+        } else {
+            None
+        };
         let compound = self.is_do_elem(stx) || [kk.do_id_decl, kk.do_pat_decl, kk.let_decl, kk.let_pat_decl, kk.let_id_decl, kk.let_id_decl_no_binders, kk.do_if_prop, kk.do_for_decl, kk.do_catch, kk.do_catch_match, kk.null].contains(k)
             || self.contains_seq(stx);
         if !compound {
@@ -693,10 +701,10 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(*k, out))
     }
 
-    /// Whether `stx` has a `do` sequence in it.
+    /// Whether `stx` has a sequence of the element in it (not one of a `do` term's).
     fn contains_seq(&self, stx: &Syntax) -> bool {
         let Node::Node(k, args) = &*stx.0 else { return false };
-        *k == self.k.do_seq_indent || *k == self.k.do_seq_bracketed || args.iter().any(|a| self.contains_seq(a))
+        *k == self.k.do_seq_indent || *k == self.k.do_seq_bracketed || *k != self.k.term_do && args.iter().any(|a| self.contains_seq(a))
     }
 
     // Nested actions.

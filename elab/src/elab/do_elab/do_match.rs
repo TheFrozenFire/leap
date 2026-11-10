@@ -94,8 +94,12 @@ impl<C: Core> Elab<C> {
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
             let mut new_alts = Vec::new();
             for a in &alts {
-                let (_, vs) = me.collect_pattern_vars(&a.arg(1).args().iter().flat_map(|g| g.args().iter().filter(|p| p.atom_val().is_none()).cloned().collect::<Vec<_>>()).collect::<Vec<_>>())?;
-                let names: Vec<_> = vs.iter().filter_map(|v| v.ident_name()).collect();
+                let mut names = Vec::new();
+                for g in a.arg(1).args() {
+                    for p in g.args().iter().filter(|p| p.atom_val().is_none()) {
+                        names.extend(me.pattern_var_names(p)?);
+                    }
+                }
                 me.check_mut_shadowing(ctx, &names)?;
                 let (seq, d) = (a.arg(3), dec.clone());
                 let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
