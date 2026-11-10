@@ -66,12 +66,15 @@ theorem RepL.redraw {L : ν → Loc} {Es : List EnvLoc} {s s' : σ} {st st' : St
   have hrecv : RecvOk Δ L scs s' st' := by
     unfold RecvOk; rw [hfun]; exact h.recvOk_kept fun _ _ hd => hd.kept hx.kept
   have hinner : InnerOk Δ L scs s' st' := by
-    unfold InnerOk; rw [hfun]; exact h.innerOk_kept hx.obj
+    unfold InnerOk; rw [hfun]; exact h.innerOk_kept hx.obj hx.intrinsics
   have hprotos : ProtosOk Δ L scs s' st' := by
     unfold ProtosOk; rw [hfun]; exact h.protosOk_kept hx.obj
+  have hfrozen : FrozenOk Δ L scs s' st' := by
+    have := h.frozenOk_kept hx.obj hx.intrinsics
+    unfold FrozenOk FrozenAt FrozenSafe at this ⊢; rw [hfun]; exact this
   refine ⟨h.realmWorld, hw, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx), h.realm_s₀, h.fresh,
     h.menv, (h.chain.congr fun sl _ => hv sl.var).extend hx.env, h.nodup, fun x hx' => ?_, fun x hx' ho => ?_,
-    fun x y hx' hy ho1 ho2 => ?_, h.pins, fun p hp => ?_, hnest, hrecv, hinner, hprotos, hh⟩
+    fun x y hx' hy ho1 ho2 => ?_, h.pins, fun p hp => ?_, hnest, hrecv, hinner, hprotos, hfrozen, hh⟩
   · rw [hv]; exact h.oks x hx'
   · rw [hv] at ho ⊢
     obtain ⟨hd, h1, h3⟩ := h.objs x hx' ho

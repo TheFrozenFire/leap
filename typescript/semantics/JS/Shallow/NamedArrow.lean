@@ -6,10 +6,12 @@ open JS.Logic
 
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 
-/-- The context of an arrow call with the module's realm and owned arguments. -/
+/-- The context of an arrow call with the module's realm, owned arguments and the pairs `shared`
+the caller lends. -/
 def namedArrowCtx (s realm : State) (cl : Closure) (owned : List Loc) (pins : List (ν × Loc))
-    (writable : List ν) : Fn ν :=
-  ⟨s, realm, s.envs.size, cl.env, ⟨none, none, .undefined⟩, s.objs.size, owned, pins, writable, [], true, none, []⟩
+    (writable : List ν) (shared : List Loc) : Fn ν :=
+  ⟨s, realm, s.envs.size, cl.env, ⟨none, none, .undefined⟩, s.objs.size, owned, pins, writable, [], true, none, [], [],
+    shared⟩
 
 /-- A module-bound arrow with its code and closure environment. -/
 def ArrowAt (s : State) (l : Loc) (f : Function) (env : EnvLoc) : Prop :=
@@ -27,7 +29,7 @@ theorem ArrowAt.keepsBut {s s' : State} {owned : List Loc} {l : Loc} {f : Functi
   have hl : l ∉ owned := fun hm => hown l hm o ho c hkd
   exact ⟨o, c, (hk.obj l (lt_of_obj? ho) hl).trans ho, hkd, hcode, henv, hkind⟩
 
-theorem link_namedArrow {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : List Stmt}
+theorem link_namedArrow {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : List Stmt} {shared : List Loc}
     (hw : World s) (hrw : World realm) (hrx : Extends realm s)
     (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
@@ -48,15 +50,16 @@ theorem link_namedArrow {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {bo
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs)
+    (hfrozen : FrozenOk (namedArrowCtx s realm cl owned pins writable shared) L [params ++ lex] s₀ s)
     (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
-    (hbody : Sims (namedArrowCtx s realm cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
-    (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (namedArrowCtx s realm cl owned pins writable) params scN (m s₀) Q) :
+    (hbody : Sims (namedArrowCtx s realm cl owned pins writable shared) [params ++ lex] body m [scN] (FnA params))
+    (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (namedArrowCtx s realm cl owned pins writable shared) params scN (m s₀) Q) :
     Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
 
   let args := params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var)
   refine callFunction_arrowFunction ho hk hc ?_
-  let Δ : Fn ν := namedArrowCtx s realm cl owned pins writable
+  let Δ : Fn ν := namedArrowCtx s realm cl owned pins writable shared
   let R := arrowEnvRec cl (params.map fun sl => VarNames.name sl.var) args (lexicalNames body)
   have hargs : paramBindings (params.map fun sl => VarNames.name sl.var) args = params.map (bindingOf L s₀) :=
     paramBindings_map params hp
@@ -97,14 +100,18 @@ theorem link_namedArrow {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {bo
     refine ⟨hrw, hw', hrx.trans hx, KeepsBut.of_extends hx, hrx, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, hpins,
       (fun p hp => by cases hp), ?_, (fun r hr => by cases hr), ?_,
-      (fun p hp => by cases hp), hhost.congr rfl⟩
+      (fun p hp => by cases hp), hfrozen.kept hx.obj hx.intrinsics (fun x hx' hob => by
+        rcases hx' with hx' | hx'
+        · obtain ⟨sl, hsl, rfl⟩ := hlive x hx'
+          exact (hobjs sl hsl hob).1
+        · cases hx'), hhost.congr rfl⟩
     · intro x hxl
       obtain ⟨sl, hsl, rfl⟩ := hlive x hxl
       exact hoks sl hsl
     · intro x hxl hob
       obtain ⟨sl, hsl, rfl⟩ := hlive x hxl
       obtain ⟨hd, h1, h2, h3⟩ := hobjs sl hsl hob
-      exact ⟨hd.kept hx.kept, h1, fun hw => .inr (h2 hw), .inr (List.mem_map.2 ⟨_, h3, rfl⟩)⟩
+      exact ⟨hd.kept hx.kept, h1, fun hw => .inr (h2 hw), fun _ => .inr (List.mem_map.2 ⟨_, h3, rfl⟩)⟩
     · intro x y hxl hyl ha hb hne
       obtain ⟨sx, hsx, rfl⟩ := hlive x hxl
       obtain ⟨sy, hsy, rfl⟩ := hlive y hyl
@@ -150,7 +157,7 @@ theorem link_namedArrow {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {bo
 
 
 theorem link_runArrow {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm : State} {l : Loc} {o : Obj}
-    {cl : Closure} {body : List Stmt}
+    {cl : Closure} {body : List Stmt} {shared : List Loc}
     (hw : World s) (hrw : World realm) (hrx : Extends realm s)
     (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
@@ -170,37 +177,39 @@ theorem link_runArrow {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s r
     (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
+    (hfrozen : FrozenOk (namedArrowCtx s realm cl owned pins writable shared) L [params ++ lex] s₀ s)
     (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
-    (hbody : Sims (namedArrowCtx s realm cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
+    (hbody : Sims (namedArrowCtx s realm cl owned pins writable shared) [params ++ lex] body m [scN] (FnA params))
     {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
     {Q : Post Value}
     (hret : ∀ r s', onRet r s' = some a → ∀ L sc st' w, sc.take params.length = params →
-      RepL (namedArrowCtx s realm cl owned pins writable) L [s.envs.size] [sc] s' st' →
+      RepL (namedArrowCtx s realm cl owned pins writable shared) L [s.envs.size] [sc] s' st' →
         Ret.rel s (pins.map Prod.snd) r w st' → Q.ok w st')
     (hthrow : ∀ r s', onRet r s' = some a → Ret.thrown r → ∀ L sc st' w, sc.take params.length = params →
-      RepL (namedArrowCtx s realm cl owned pins writable) L [s.envs.size] [sc] s' st' → Q.throw w st')
+      RepL (namedArrowCtx s realm cl owned pins writable shared) L [s.envs.size] [sc] s' st' → Q.throw w st')
     (hok : ∀ s', onOk s' = some a → ∀ L st',
-      RepL (namedArrowCtx s realm cl owned pins writable) L [s.envs.size] [scN] s' st' → Q.ok .undefined st')
+      RepL (namedArrowCtx s realm cl owned pins writable shared) L [s.envs.size] [scN] s' st' → Q.ok .undefined st')
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs := by link_flat) :
     Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
   rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
   · exact link_namedArrow hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hflat hhost hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
+      hdistinct hnest hflat hfrozen hhost hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
   · exact link_namedArrow hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hflat hhost hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+      hdistinct hnest hflat hfrozen hhost hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
 
 /-- The caller's view of a function exit: the function scope's parameters are live, and the
 pinned object parameters the function writes hold their final contents at the caller's
 locations. -/
 theorem callPost_exitArrow {s realm : State} {cl : Closure} {pins wpins : List (ν × Loc)} {writable : List ν}
-    {params : Scope ν} {L : ν → Loc} {sc : Scope ν} {s' : σ} {st' : State}
-    (h : RepL (namedArrowCtx s realm cl (wpins.map Prod.snd) pins writable) L [s.envs.size] [sc] s' st')
+    {shared : List Loc} {params : Scope ν} {L : ν → Loc} {sc : Scope ν} {s' : σ} {st' : State}
+    (h : RepL (namedArrowCtx s realm cl (wpins.map Prod.snd) pins writable shared) L [s.envs.size] [sc] s' st')
     (hpre : sc.take params.length = params) (hw : ∀ p ∈ wpins, p ∈ pins)
     (hpins : ∀ p ∈ wpins, ∃ sl ∈ params, sl.var = p.1 ∧ sl.init = true ∧ (Vars.val s' p.1).isObj = true)
-    {ret : Value → State → Prop} {thr : Prop} {v : Value} (hret : ret v st')
+    {ret : Value → State → Prop} {thr : Prop} {v : Value} (hret : ret v st') {sh : List Loc}
+    (hsh : ∀ p ∈ wpins, ∀ m ∈ (Vars.val s' p.1).frozen st' p.2, m ∈ sh)
     (hwr : ∀ p ∈ wpins, p.1 ∈ writable := by simp) :
-    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) ret thr (hostOf s.host (Vars.rand s'))).ok v st' := by
+    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) sh ret thr (hostOf s.host (Vars.rand s'))).ok v st' := by
   refine ⟨hret, h.world, h.realm, ?_, fun p hp => ?_, h.host⟩
   · have := h.keeps
     simp only [namedArrowCtx] at this
@@ -215,7 +224,13 @@ theorem callPost_exitArrow {s realm : State} {cl : Closure} {pins wpins : List (
   have hlive : Live [sc] q.1 := ⟨sl, by simpa using hmem, hv, hi⟩
   have := (h.objs q.1 hlive ho).1
   rw [h.pins q (hw q hq)] at this
-  refine ⟨this, h.oks q.1 hlive, fun m hm => .inl ?_⟩
+  refine ⟨this, h.oks q.1 hlive, fun m hm => .inl ?_, fun m hm => ?_⟩
+  rotate_left
+  · rw [← h.pins q (hw q hq)] at hm ⊢
+    obtain ⟨⟨hr, -⟩, hdis⟩ := h.frozen q.1 (.inl hlive) m (.inr hm)
+    obtain ⟨h1, -, h3⟩ := hdis q.1 (.inl hlive) ho (.inl (hwr q hq))
+    refine ⟨h1.symm, h3, hr, .inr (hsh q hq m ?_)⟩
+    rw [← h.pins q (hw q hq)]; exact hm
   rw [← h.pins q (hw q hq)] at hm
   obtain ⟨-, h2, h3, -⟩ := h.inner q.1 (.inl hlive) m hm
   rcases h2 (hwr q hq) with h' | h'
@@ -229,11 +244,11 @@ theorem callPost_exitArrow {s realm : State} {cl : Closure} {pins wpins : List (
 
 /-- The caller's view of a function exit by a thrown exception. -/
 theorem callPost_throwArrow {s realm : State} {cl : Closure} {pins : List (ν × Loc)} {writable : List ν}
-    {owned : List Loc} {L : ν → Loc} {sc : Scope ν} {s' : σ} {st' : State}
-    (h : RepL (namedArrowCtx s realm cl owned pins writable) L [s.envs.size] [sc] s' st')
-    {own : List (Loc × SVal)} (hown : own.map Prod.fst = owned)
+    {shared : List Loc} {owned : List Loc} {L : ν → Loc} {sc : Scope ν} {s' : σ} {st' : State}
+    (h : RepL (namedArrowCtx s realm cl owned pins writable shared) L [s.envs.size] [sc] s' st')
+    {own : List (Loc × SVal)} (hown : own.map Prod.fst = owned) {sh : List Loc}
     {ret : Value → State → Prop} {thr : Prop} (ht : thr) {v : Value} :
-    (CallPost s realm own ret thr (hostOf s.host (Vars.rand s'))).throw v st' := by
+    (CallPost s realm own sh ret thr (hostOf s.host (Vars.rand s'))).throw v st' := by
   refine ⟨ht, h.world, h.realm, ?_, h.host⟩
   have := h.keeps
   simp only [namedArrowCtx] at this

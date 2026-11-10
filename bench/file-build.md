@@ -27,55 +27,60 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails blocks its importers; each failed module counts once, under its first blocker. The board on main:
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or equation lemma under another name); its importers are blocked. The board on main:
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| failed first | 22 | 29 | 10 |
-| blocked by an import that was not built | 248 | 430 | 196 |
+| failed | 22 | 29 | 10 |
+| measured on stand-ins (not ours) | 248 | 430 | 196 |
 | built | 0 | 7 | 1 |
 | built and equal to stock up to hygienic names | 0 | 2 | 0 |
 | built and equal to stock exactly | 0 | 1 | 1 |
 | **first blockers** | | | |
 | command elaboration | 22 | 29 | 10 |
-| **first failures by stage** | | | |
+| **failures by stage** | | | |
 | elaborate | 22 | 29 | 10 |
-| **first failures by command kind or reason** | | | |
-| declaration not supported: Lean.Parser.Command.structure | 3 | 12 | 4 |
-| Lean.Parser.Command.initialize | 8 | 0 | 0 |
-| attribute not supported: simp | 3 | 4 | 0 |
-| declaration not supported: Lean.Parser.Command.inductive | 1 | 2 | 1 |
-| elaboration: unsupported syntax Lean.Parser.Term.do | 2 | 0 | 0 |
-| unsafe and partial declarations not supported yet | 2 | 0 | 0 |
-| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
-| tactic not supported: null | 1 | 0 | 0 |
-| contradiction: failed | 0 | 1 | 0 |
-| elaborated term mentions free variables toListLE | 0 | 1 | 0 |
-| attribute not supported: grind | 0 | 1 | 0 |
-| unsupported syntax Lean.Parser.Term.clear | 0 | 1 | 0 |
-| aesop: internal error: extracted proof has metavariables. | 0 | 1 | 0 |
-| attribute not supported: extern | 0 | 1 | 0 |
-| unsupported declaration body | 0 | 1 | 0 |
-| elaborated term mentions free variables prefixProducts | 0 | 1 | 0 |
-| elaborated term mentions free variables joinGo | 0 | 1 | 0 |
-| declaration not supported: Lean.Parser.Command.instance | 0 | 1 | 0 |
-| elaborated term mentions free variables powLazy | 0 | 1 | 0 |
-| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 1 |
-| elaborated term mentions free variables absorb | 0 | 0 | 1 |
-| auto-param tactic arguments are not supported | 0 | 0 | 1 |
-| unsupported syntax Lean.Parser.Term.do | 0 | 0 | 1 |
-| elaborated term mentions free variables gateExtractor | 0 | 0 | 1 |
+| **on stand-ins** | | | |
+| built | 55 | 75 | 8 |
+| failed | 193 | 278 | 68 |
+| blocked | 0 | 77 | 120 |
+| **on stand-ins: failures of all modules by command kind or reason** | | | |
+| declaration not supported: Lean.Parser.Command.structure | 33 | 50 | 24 |
+| declaration not supported: Lean.Parser.Command.instance | 13 | 44 | 1 |
+| attribute not supported: simp | 9 | 47 | 1 |
+| unsupported syntax Lean.Parser.Term.do | 20 | 5 | 7 |
+| Lean.Parser.Command.initialize | 22 | 0 | 0 |
+| unsupported declaration body | 0 | 16 | 5 |
+| Aeneas.Std.ScalarElab.uscalarCommand | 18 | 0 | 0 |
+| declaration not supported: Lean.Parser.Command.inductive | 8 | 3 | 4 |
+| invalid field on a function | 2 | 5 | 2 |
+| declaration not supported: Lean.Parser.Command.example | 8 | 1 | 0 |
+| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 2 | 7 |
+| unsupported syntax Aeneas.term_⦃_=>_⦄ | 8 | 0 | 0 |
+| auto-param tactic arguments are not supported | 1 | 6 | 1 |
+| attribute not supported: rust_fun | 7 | 0 | 0 |
+| tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
+| unsafe and partial declarations not supported yet | 5 | 0 | 0 |
+| attribute not supported: rust_type | 5 | 0 | 0 |
+| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
+| Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
+| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 4 | 0 | 0 |
+| `grind` failed | 0 | 4 | 0 |
+| attribute not supported: instance | 0 | 4 | 0 |
+| attribute not supported: scalar_tac_simps | 3 | 0 | 0 |
+| Aeneas.Simp.Parser.Command.registerSimpAttr | 3 | 0 | 0 |
+| unsupported syntax Aeneas.Std.term__#usize | 3 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 0.00 | 0.20 | 0.07 |
+| load | 0.00 | 0.14 | 0.07 |
 | parse | 0.00 | 0.06 | 0.04 |
 | elaborate | 0.00 | 0.06 | 0.01 |
-| check | 0.00 | 0.03 | 0.02 |
+| check | 0.00 | 0.01 | 0.00 |
 | write | 0.00 | 0.00 | 0.00 |
 | stock | 0.00 | 5.76 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 0.0x | 14.4x | 31.1x |
+| geomean of stock over ours | 0.0x | 19.0x | 35.3x |
 
 ## The parser
 
