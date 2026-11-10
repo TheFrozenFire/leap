@@ -64,6 +64,13 @@ impl<C: Core> Elab<C> {
                 let lparams = self.m.find(c).unwrap().lparams.clone();
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
+                let pos = self.m.info().structural_rec[&c] as usize;
+                if self.in_file && !rfl
+                    && let Some(value) = self.structural_unfold_proof(ty, pos)?
+                {
+                    self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    return Ok(Some(name));
+                }
                 self.realize_unfold_eqn(name, lparams, ty, rfl)?;
                 return Ok(Some(name));
             }
