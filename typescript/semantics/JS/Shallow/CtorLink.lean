@@ -537,4 +537,135 @@ theorem ctor_run {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {O P : Loc} {F
 
 end run2
 
+
+theorem fieldAssigns_decls (as : List (String × Expr)) :
+    varNames (fieldAssigns as) = [] ∧ functionDecls (fieldAssigns as) = [] ∧ lexicalNames (fieldAssigns as) = [] := by
+  induction as with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | cons a as ih =>
+    obtain ⟨k, e⟩ := a
+    obtain ⟨h1, h2, h3⟩ := ih
+    refine ⟨?_, ?_, ?_⟩
+    · simp only [fieldAssigns, varNames, varNames.stmt, h1]; rfl
+    · simp only [fieldAssigns, functionDecls, List.filterMap_cons] at h2 ⊢; exact h2
+    · simp only [fieldAssigns, lexicalNames, List.flatMap_cons] at h3 ⊢; exact h3
+
+theorem KeepsBut.toExtends {s s' : State} (h : KeepsBut s s' []) : Extends s s' :=
+  ⟨h.objs_size, h.envs_size, fun l hl => h.obj l hl List.not_mem_nil, h.env, h.intrinsics, h.globalEnv⟩
+
+theorem SVal.fieldFrozen_scalar {st : State} {l : Loc} {v : SVal} (h : v.isObj = false) : v.fieldFrozen st l = [] := by
+  cases v <;> simp_all [SVal.isObj, SVal.fieldFrozen]
+
+/-- The fixed parts of the run of a constructor's body started by `new` from `s`, with the
+constructor `F`, the class environment `cenv` and the earlier world `realm`: the body owns no
+object of the caller, and `this` is the instance at `s.objs.size`. -/
+def ctorCtx {ν : Type} (s realm : State) (F : Loc) (cenv : EnvLoc) : Fn ν :=
+  ⟨s, realm, s.envs.size, cenv, ctorThis s F, s.objs.size + 1, [], [], [], [], false, none, [], [], []⟩
+
+section link
+
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν]
+
+/-- `new C(args)` for a base class `C` whose fields, with the keys `ks` and without initializers,
+the constructor assigns in order from its scalar parameters: the new instance, at `s.objs.size`,
+holds the fields of the receiver's final state in the model of the body, which runs from the
+shallow state `s₀` of the arguments. -/
+theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Function} {ks : List String}
+    {params : Scope ν} {rest : List (String × Expr × (σ → Option σ))}
+    (hw : World s) (hrw : World realm) (hx : Extends realm s)
+    (hctor : CtorAt realm F P (plainFields (ks.map fun k => .string (ofString k))) (.function fn) cenv)
+    (hfn : fn = .mk none (params.map fun sl => .ident (VarNames.name sl.var)) none
+      (fieldAssigns (rest.map fun p => (p.1, p.2.1))) .classConstructor)
+    (hks : rest.map Prod.fst = ks) (hnd : (ks.map fun k => PropertyKey.string (ofString k)).Nodup)
+    (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
+    (hnames : ("arguments" :: "this" :: names [params]).Nodup)
+    (L : ν → Loc) (s₀ : σ) (hsc : ∀ (s : σ) x, Live [params] x → (Vars.val s x).isObj = false)
+    (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok) (hhost : HostRep s (Vars.rand s₀) s)
+    (G : σ → List (PropertyKey × SVal)) (hkeys : ∀ s, (G s).map Prod.fst = ks.map fun k => .string (ofString k))
+    (hsteps : CtorSteps (ctorCtx s realm F cenv) [params] G 0 rest)
+    (hns : ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ ≠ .stuck) :
+    Total (construct · (.object F) (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var)) (.object F))
+      ⟨fun v st' => ∃ s', ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ = .ok () s' ∧ v = .object s.objs.size ∧
+        InstAt st' realm s.objs.size P (G s') ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s := by
+  let Δ : Fn ν := ctorCtx s realm F cenv
+  obtain ⟨hvar, hfun, hlex⟩ := fieldAssigns_decls (rest.map fun p => (p.1, p.2.1))
+  have hPlt : P < s.objs.size := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, po, hpo, -⟩ := hctor
+    exact Nat.lt_of_lt_of_le (lt_of_obj? hpo) hx.objs_size
+  have hlive : ∀ x, Live [params] x → ∃ sl ∈ params, sl.var = x := by
+    rintro x ⟨sl, hsl, rfl, -⟩
+    exact ⟨sl, by simpa using hsl, rfl⟩
+  have hsc0 : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false := fun sl hsl =>
+    hsc s₀ sl.var ⟨sl, by simpa using hsl, rfl, (hp sl hsl).1⟩
+  refine construct_frame (names := params.map fun sl => VarNames.name sl.var) hw hx hctor
+    (by rw [hfn]; simp [List.map_map, Function.comp_def]) hvar hfun
+    (by
+      rw [hlex]
+      have := (List.nodup_cons.1 (List.nodup_cons.1 hnames).2).2
+      simpa [names, List.map_map, Function.comp_def] using this)
+    (by
+      rw [hlex]
+      have := (List.nodup_cons.1 hnames).1
+      simp only [names, List.flatten_cons, List.flatten_nil, List.append_nil, List.mem_cons, not_or] at this
+      simpa [List.map_map, Function.comp_def] using this.2)
+    (by simpa [plainFields, List.map_map, Function.comp_def] using hnd)
+    (fun a ha => by
+      obtain ⟨sl, hsl, rfl⟩ := List.mem_map.1 ha
+      have h0 := hsc0 sl hsl
+      cases hv : Vars.val s₀ sl.var <;> rw [hv] at h0 <;> simp_all [SVal.isObj, SVal.enc, Value.Valid])
+    (fun σ' hF hσh hO => ?_)
+  have hrec : σ'.env? Δ.fenv = some (Δ.record ([params].flatten.map (bindingOf L s₀))) := by
+    have := hF.record
+    simp only [Ctx.record, bodyVars, paramBindings_map params hp, hlex, List.map_nil, List.append_nil] at this
+    show σ'.env? s.envs.size = _
+    rw [this]
+    simp [Δ, ctorCtx, Fn.record, Fn.pre]
+  have hr : RepL Δ L [Δ.fenv] [params] s₀ σ' := by
+    refine ⟨hrw, hF.world, hx.trans hF.ext, KeepsBut.of_extends hF.ext, hx, Nat.le_refl _, hF.menv,
+      .fn (by simpa using hrec), hnames, ?_, ?_, ?_, fun p hp => (by cases hp), fun p hp => (by cases hp), ?_, ?_, ?_, ?_, ?_,
+      hhost.congr hσh⟩
+    · intro x hx'; obtain ⟨sl, hsl, rfl⟩ := hlive x hx'; exact hoks sl hsl
+    · intro x hx' ho; rw [hsc s₀ x hx'] at ho; cases ho
+    · intro x y hx' _ ho; rw [hsc s₀ x hx'] at ho; cases ho
+    · intro x hx'
+      rw [SVal.inner_scalar (hsc s₀ x hx')]
+      exact ⟨fun m hm => (by cases hm), fun _ => by simp⟩
+    · intro r hr; cases hr
+    · rintro x (hx' | hx') m hm
+      · rw [SVal.fieldLocs_nil (hsc s₀ x hx')] at hm; cases hm
+      · cases hx'
+    · intro p hp; cases hp
+    · rintro x (hx' | hx') m hm
+      · rcases hm with ⟨hm, -⟩ | hm
+        · cases hm
+        · rw [SVal.frozen_of_not_obj (hsc s₀ x hx')] at hm; cases hm
+      · cases hx'
+  have hOlt : s.objs.size < σ'.objs.size := lt_of_obj? hO
+  refine ctor_run (Δ := Δ) hkeys hnd hsc rfl rfl rfl rfl (Nat.le_refl _) hPlt rest 0 s₀ σ' [] (by simpa using hks)
+    hsteps hr (by rw [hO]; simp [newInst, recordObject, ctorProps, instProps]) rfl (Nat.zero_le _)
+    (fun p hp => by simp at hp) (by simp [objLocs]) (fun p hp => by simp at hp) hOlt hns
+    (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => ⟨s', hm, rfl, ?_, hr'.world, hr'.keeps.toExtends⟩)
+  have hfnd : ((G s').map Prod.fst).Nodup := by rw [hkeys]; exact hnd
+  refine ⟨⟨P, ls', hl', ho', fun p hp hob => ⟨(hfh' p hp hob).1, fun e => ?_⟩, hnd', hfnd⟩, ?_, ?_,
+    hx.objs_size, ?_, ?_⟩
+  · have := (hfh' p hp hob).2.2; rw [e] at this; exact Nat.lt_irrefl _ this
+  · intro p hp k hk
+    have := hok' p hp
+    rw [hk] at this
+    exact this
+  · simp [protoOf, ho', recordObject]
+  · intro m hm
+    simp only [SVal.fieldLocs, ho', recordObject, propLocs_instProps] at hm
+    simp only [objLocs, List.mem_map, List.mem_filter] at hm
+    obtain ⟨q, ⟨hq, hob⟩, rfl⟩ := hm
+    exact Nat.le_of_lt (Nat.lt_of_le_of_lt hx.objs_size (hfh' q hq hob).2.2)
+  · intro m hm
+    rw [SVal.frozen_inst ho', List.mem_flatMap] at hm
+    obtain ⟨q, hq, hm⟩ := hm
+    cases hob : q.1.2.isObj
+    · rw [SVal.fieldFrozen_scalar hob] at hm; cases hm
+    · rw [(hfh' q hq hob).2.1] at hm; cases hm
+
+end link
+
 end JS.Shallow
