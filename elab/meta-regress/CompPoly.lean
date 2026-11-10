@@ -1,5 +1,6 @@
 /-
 meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses a theorem the module registers, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and a core attribute the elaborator lacks is reported as not supported.
+Apply and rewrite retry instances after out-parameters resolve; array patterns split lengths and expose elements for nested, polymorphic and dependent matches; a failed rewrite restores implicit-variable errors.
 -/
 module
 
@@ -7,6 +8,7 @@ public import Mathlib.Tactic.IrreducibleDef
 public import Mathlib.Data.ENat.Basic
 public import Mathlib.Tactic.Lift
 public import Mathlib.FieldTheory.Finite.Basic
+public import Mathlib.GroupTheory.GroupAction.Hom
 
 @[expose] public section
 namespace LeapRegress
@@ -30,6 +32,54 @@ theorem leapMapProd {Fq : Type*} [Field Fq] [Fintype Fq]
   rw [Polynomial.map_prod]
   congr! with c
   rw [Polynomial.map_sub, Polynomial.map_X, Polynomial.map_C]
+
+namespace InstanceRetry
+
+axiom marker {F M N X Y : Type} {φ : M → N} [SMul M X] [SMul N Y]
+    [FunLike F X Y] [MulActionSemiHomClass F φ X Y] (f : F) : f = f
+
+variable {F M N X Y : Type} {φ : M → N} [SMul M X] [SMul N Y]
+    [FunLike F X Y] [MulActionSemiHomClass F φ X Y]
+
+include M N X Y φ in
+theorem applyMarker (f : F) : f = f := by
+  apply marker
+
+theorem rewriteSmul (f : F) (c : M) (x : X) : f (c • x) = φ c • f x := by
+  rw [@map_smulₛₗ]
+
+end InstanceRetry
+
+def arrayCases (a : Array Nat) : Nat :=
+  match a with
+  | #[] => 0
+  | #[x] => x
+  | #[0, y] => y
+  | #[x, 0] => x
+  | _ => 42
+
+theorem arrayEmpty : arrayCases #[] = 0 := by rfl
+theorem arraySingle : arrayCases #[7] = 7 := by rfl
+theorem arrayFirstZero : arrayCases #[0, 9] = 9 := by rfl
+theorem arraySecondZero : arrayCases #[9, 0] = 9 := by rfl
+theorem arrayFallback : arrayCases #[2, 3] = 42 := by rfl
+
+def arrayPoly {α : Type} (a : Array α) : Option α :=
+  match a with
+  | #[x] => some x
+  | _ => none
+
+theorem arrayPolySingle {α : Type} (x : α) : arrayPoly #[x] = some x := by rfl
+
+def arrayDependent (a : Array Nat) : a.size = a.size :=
+  match a with
+  | #[] => rfl
+  | #[x] => rfl
+  | _ => rfl
+
+theorem failedRewrite : (0 : Nat) = 0 := by
+  try rw [Unknown.foo]
+  rfl
 
 @[extern "leap_regress_extern"] opaque leapExtern : Nat → Nat
 
