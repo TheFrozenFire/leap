@@ -33,60 +33,60 @@ Wall time is not recorded. A module that is not built is reported with the first
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| failed | 19 | 27 | 11 |
-| measured on stand-ins (not ours) | 248 | 410 | 189 |
-| built | 3 | 16 | 4 |
-| built and equal to stock up to hygienic names | 1 | 3 | 0 |
+| built | 8 | 18 | 4 |
+| failed | 15 | 25 | 11 |
+| measured on stand-ins (not ours) | 247 | 410 | 189 |
+| built and equal to stock up to hygienic names | 1 | 4 | 0 |
 | blocked by an import stock's export could not stand in for | 0 | 13 | 3 |
 | built and equal to stock exactly | 0 | 2 | 1 |
 | **first blockers** | | | |
-| command elaboration | 19 | 27 | 11 |
+| command elaboration | 15 | 25 | 11 |
 | **failures by stage** | | | |
-| elaborate | 19 | 27 | 11 |
+| elaborate | 15 | 25 | 11 |
 | **on stand-ins** | | | |
-| built | 21 | 84 | 13 |
+| built | 23 | 89 | 19 |
 | blocked | 174 | 197 | 123 |
-| failed | 53 | 129 | 53 |
+| failed | 50 | 124 | 47 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
-| unsupported syntax Lean.Parser.Term.do | 6 | 7 | 12 |
-| auto-param tactic value has `Lean.mkAtom` where a Syntax is expected | 19 | 2 | 0 |
-| structure field defaults not supported yet | 7 | 5 | 1 |
-| @[grind] with a pattern kind runs through the meta layer's grind bridge, not on main yet | 0 | 12 | 0 |
+| structure field defaults not supported yet | 10 | 5 | 1 |
+| Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
+| `grind` failed | 0 | 7 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
-| `grind` failed | 0 | 5 | 0 |
 | invalid field on a function | 0 | 2 | 3 |
 | section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
 | section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
+| unsafe and partial declarations not supported yet | 3 | 0 | 1 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
 | failed to prove index is valid | 0 | 4 | 0 |
 | class parents' instances not supported yet | 0 | 2 | 2 |
-| unsafe and partial declarations not supported yet | 3 | 0 | 0 |
-| Aeneas.Simp.Parser.Command.registerSimpAttr | 3 | 0 | 0 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
+| attribute not supported: norm_cast | 0 | 3 | 0 |
 | omega could not prove the goal | 0 | 2 | 1 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
 | unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
-| elaboration: unsupported syntax Lean.Parser.Term.do | 2 | 0 | 0 |
+| unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
 | attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
 | tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
 | attribute not supported: simp_lists_safe | 2 | 0 | 0 |
 | attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
 | Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 2 | 0 | 0 |
+| aesop: internal error: extracted proof has metavariables. | 0 | 2 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 0.05 | 0.25 | 0.07 |
-| parse | 0.02 | 0.11 | 0.04 |
-| elaborate | 0.01 | 0.06 | 0.01 |
-| check | 0.00 | 0.01 | 0.00 |
+| load | 0.05 | 0.39 | 0.07 |
+| parse | 0.02 | 0.13 | 0.04 |
+| elaborate | 0.01 | 0.09 | 0.01 |
+| check | 0.00 | 0.02 | 0.00 |
 | write | 0.00 | 0.00 | 0.00 |
-| stock | 1.46 | 10.32 | 4.37 |
+| stock | 1.46 | 12.12 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 18.2x | 22.0x | 35.3x |
+| geomean of stock over ours | 18.1x | 19.1x | 35.1x |
 | **interpreted core tactics** | | | |
-| modules | 1 | 17 | 1 |
-| runs | 1 | 20 | 8 |
-| instructions (G) | 0.00 | 4.51 | 0.00 |
-| share of elaboration (%) | 0.7 | 0.9 | 0.0 |
+| modules | 1 | 30 | 1 |
+| runs | 1 | 67 | 8 |
+| instructions (G) | 0.00 | 6.22 | 0.00 |
+| share of elaboration (%) | 0.4 | 1.2 | 0.0 |
 
 ## The parser
 
