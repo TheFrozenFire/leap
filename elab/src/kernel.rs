@@ -391,7 +391,8 @@ fn binders(st: &Store, mut ty: Expr, n: usize) -> Vec<(Name, crate::expr::BI)> {
 }
 
 /// `e` with its first `names.len()` binders (`Π`s, or `λ`s when `lam`) named and kinded as `names` says, the domain
-/// of the `i`-th rewritten by `inner(i, domain)`.
+/// of the `i`-th without its type annotations (Lean's kernel makes each such local with `consume_type_annotations`)
+/// and rewritten by `inner(i, domain)`.
 fn name_binders(
     st: &mut Store,
     e: Expr,
@@ -411,7 +412,8 @@ fn name_binders(
         }
     }
     for i in (0..doms.len()).rev() {
-        let t = inner(st, i, doms[i]);
+        let d = consume_annotations(st, doms[i]);
+        let t = inner(st, i, d);
         let (x, bi) = names[i];
         cur = if lam { st.lam(x, bi, t, cur) } else { st.pi(x, bi, t, cur) };
     }
@@ -546,9 +548,10 @@ impl Minor {
             if i < nf {
                 copy_names(st, d, self.fields[i].1)
             } else {
-                // `(xs : …) → motive … (field xs)`: the field's own binders.
-                let field = self.fields[self.recursive[i - nf]].1;
-                copy_names(st, d, field)
+                // `(xs : …) → motive … (field xs)`, `xs` named as the field's own binders.
+                let field = consume_annotations(st, self.fields[self.recursive[i - nf]].1);
+                let (n, ds) = (binders(st, field, usize::MAX), domains(st, field, usize::MAX));
+                name_binders(st, d, false, &n, &mut |st, j, d| copy_names(st, d, ds[j]))
             }
         })
     }
@@ -743,7 +746,7 @@ impl Kernel {
         let args: Vec<Expr> = (args.iter().enumerate())
             .map(|(j, &a)| match j.checked_sub(nf).and_then(|r| minor.recursive.get(r)) {
                 Some(&field) => {
-                    let dom = minor.fields[field].1;
+                    let dom = consume_annotations(st, minor.fields[field].1);
                     let n = binders(st, dom, usize::MAX);
                     let ds = domains(st, dom, usize::MAX);
                     name_binders(st, a, true, &n, &mut |st, i, d| copy_names(st, d, ds[i]))
@@ -753,7 +756,7 @@ impl Kernel {
             .collect();
         cur = st.apps(f, &args);
         for i in (0..doms.len()).rev() {
-            let d = doms[i];
+            let d = consume_annotations(st, doms[i]);
             let t = if i < np {
                 copy_names(st, d, param_doms[i])
             } else if i < np + nm {
