@@ -1,5 +1,7 @@
 import Proof.Nbe.SemanticSupport
 import Proof.Nbe.FrozenJudgments
+import Proof.Nbe.Readback
+import Proof.Inductive.LocalRenamingSupport
 
 open Aeneas Aeneas.Std
 
@@ -48,6 +50,7 @@ inductive LocOcc (W : World) : CVal → Nat → Prop
   | lamTypeTerm {d σ b j} : FreeMentions W b j → LocOcc W (.lamType d σ b) j
   | lamTypeEnv {d σ b i a j} : Mentions W b (i + 1) → σ.cell i = some a → LocOcc W a j →
       LocOcc W (.lamType d σ b) j
+  | strTerm {e j} : FreeMentions W e j → LocOcc W (.str e) j
 
 inductive LocOccHead (W : World) : CHead → Nat → Prop
   | rigid {k ty j} : LocOcc W ty j → LocOccHead W (.rigid k ty) j
@@ -150,7 +153,10 @@ theorem locIn_named {n us c} (h : W.Named n us c) : LocIn W S c := by
 
 theorem locIn_sort {u} : LocIn W S (.sort u) := by intro j h; cases h
 theorem locIn_nat {k} : LocIn W S (.nat k) := by intro j h; cases h
-theorem locIn_str {e} : LocIn W S (.str e) := by intro j h; cases h
+theorem locIn_str {e s} (node : W.node e = some (.Str s)) : LocIn W S (.str e) := by
+  intro j h
+  cases h with
+  | strTerm h => cases h <;> simp_all
 theorem locIn_unused : LocIn W S .unused := by intro j h; cases h
 
 theorem locIn_natCtor {k c} (h : NatCtor W k c) : LocIn W S c := by
@@ -358,6 +364,7 @@ theorem LocOcc.tagBack {W : World} :
     cases hv with
     | lamType hd _ => exact .lamTypeDom (LocOcc.tagBack hd ho)
   | _, _, _, hv, .lamTypeTerm h => by cases hv; exact .lamTypeTerm h
+  | _, _, _, hv, .strTerm h => by cases hv; exact .strTerm h
   | _, _, _, hv, .lamTypeEnv hm hcell ho => by
     cases hv with
     | lamType _ hσ =>
@@ -431,7 +438,7 @@ theorem Derives.locIn {W Δ f} (h : Derives W Δ f) (frozen : DeclarationsFrozen
   | sort _ _ hv => intro _ _; subst hv; exact locIn_sort
   | const _ _ _ hv => intro _ _; subst hv; exact locIn_const_nil
   | nat => intro _ _; exact locIn_nat
-  | str => intro _ _; exact locIn_str
+  | str hn => intro _ _; exact locIn_str hn
   | lam hn hA =>
     intro _ inputs
     exact locIn_lam_of inputs hA (fun _ h => h.elim (.lamD hn) (.lamB hn)) (fun _ h => h.elim (.lamD hn) (.lamB hn))
@@ -548,7 +555,7 @@ theorem Derives.locIn {W Δ f} (h : Derives W Δ f) (frozen : DeclarationsFrozen
   | inferSort _ _ _ hτ => intro _ _; subst hτ; exact locIn_sort
   | inferConst _ _ _ ihh => intro frame _; exact ihh frame headLocIn_const
   | inferNat _ _ hnm => intro _ _; exact locIn_named hnm
-  | inferStr _ _ ihst => intro frame _; exact ihst frame locIn_str
+  | inferStr hn _ ihst => intro frame _; exact ihst frame (locIn_str hn)
   | appIOUses hn _ _ _ _ _ _ ihf ihw iha ihinst =>
     intro frame inputs
     exact ihinst frame (ihw frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h))))
@@ -624,5 +631,153 @@ theorem Derives.locIn {W Δ f} (h : Derives W Δ f) (frozen : DeclarationsFrozen
     intro frame vs vT
     exact ihrest frame vs (ihinst frame (ihw frame vT) locIn_unused)
   | _ => intro _; trivial
+
+open Kernel.Proof.Inductive (LocalSupport)
+
+/-- The free local `j` occurs in an expression outside local annotations. -/
+def LocalFreeIn (j : Nat) : ConLeche.Expr → Prop
+  | .fvar i _ => j = i
+  | .app a b | .lam a b | .forallE a b => LocalFreeIn j a ∨ LocalFreeIn j b
+  | .letE a v b => LocalFreeIn j a ∨ LocalFreeIn j v ∨ LocalFreeIn j b
+  | .proj _ _ a => LocalFreeIn j a
+  | _ => False
+
+theorem LocalSupport.freeIn {allowed : List Nat} {j : Nat} {x : ConLeche.Expr}
+    (support : LocalSupport allowed x) (free : LocalFreeIn j x) : j ∈ allowed := by
+  induction x with
+  | fvar _ _ => simp only [LocalFreeIn] at free; subst free; exact support.1
+  | app _ _ iha ihb | lam _ _ iha ihb | forallE _ _ iha ihb =>
+    rcases free with free | free
+    · exact iha support.1 free
+    · exact ihb support.2 free
+  | letE _ _ _ iha ihv ihb =>
+    rcases free with free | free | free
+    · exact iha support.1 free
+    · exact ihv support.2.1 free
+    · exact ihb support.2.2 free
+  | proj _ _ _ ih => exact ih support free
+  | _ => exact free.elim
+
+theorem Spec.LocallyScoped.freeIn {bound j : Nat} {x : ConLeche.Expr}
+    (bounded : Spec.LocallyScoped bound x) (free : LocalFreeIn j x) : j < bound := by
+  induction x with
+  | fvar _ _ => simp only [LocalFreeIn] at free; subst free; exact bounded.1
+  | app _ _ iha ihb | lam _ _ iha ihb | forallE _ _ iha ihb =>
+    rcases free with free | free
+    · exact iha bounded.1 free
+    · exact ihb bounded.2 free
+  | letE _ _ _ iha ihv ihb =>
+    rcases free with free | free | free
+    · exact iha bounded.1 free
+    · exact ihv bounded.2.1 free
+    · exact ihb bounded.2.2 free
+  | proj _ _ _ ih => exact ih bounded free
+  | _ => exact free.elim
+
+/-- A stored term's free locals are free in its reading, when the reading's arena agrees with the world's syntax. -/
+theorem FreeMentions.reads {W : World} {t : term.Terms} {environment locals}
+    (nodes : ∀ (e : Std.U32) n, (Spec.arenaData t.scope.nodes)[e.val]? = some n → W.node e = some n) :
+    ∀ {e j x}, FreeMentions W e j → Spec.ExprReads t environment locals e x → LocalFreeIn j x := by
+  intro e j x mentions reading
+  induction mentions generalizing x with
+  | free node =>
+    obtain ⟨_, stored, shape⟩ := Terms.exprReads_node reading
+    cases (nodes _ _ stored).symm.trans node
+    cases shape; rfl
+  | appF node _ ih | appA node _ ih | lamD node _ ih | lamB node _ ih | piD node _ ih | piB node _ ih
+    | letT node _ ih | letV node _ ih | letB node _ ih | proj node _ ih =>
+    obtain ⟨_, stored, shape⟩ := Terms.exprReads_node reading
+    cases (nodes _ _ stored).symm.trans node
+    cases shape <;> simp only [LocalFreeIn] <;> first
+      | exact .inl (ih ‹_›)
+      | exact .inr (ih ‹_›)
+      | exact .inr (.inl (ih ‹_›))
+      | exact .inr (.inr (ih ‹_›))
+      | exact ih ‹_›
+
+/-- A reading supported locals-wise exactly when its stored term's free locals are. -/
+theorem Spec.ExprReads.localSupport {W : World} {t : term.Terms} {environment locals} {allowed : List Nat}
+    (nodes : ∀ (e : Std.U32) n, (Spec.arenaData t.scope.nodes)[e.val]? = some n → W.node e = some n)
+    (types : ∀ (raw : Std.U32) type, raw.val ∈ allowed → locals raw = some type → LocalSupport allowed type) :
+    ∀ {e x}, Spec.ExprReads t environment locals e x → (∀ j, FreeMentions W e j → j ∈ allowed) →
+      LocalSupport allowed x := by
+  intro e x reading free
+  induction reading with
+  | free node local_ =>
+    have member := free _ (.free (nodes _ _ node))
+    exact ⟨member, types _ _ member local_⟩
+  | app node _ _ ihf iha =>
+    exact ⟨ihf fun j h => free j (.appF (nodes _ _ node) h), iha fun j h => free j (.appA (nodes _ _ node) h)⟩
+  | lam node _ _ ihd ihb =>
+    exact ⟨ihd fun j h => free j (.lamD (nodes _ _ node) h), ihb fun j h => free j (.lamB (nodes _ _ node) h)⟩
+  | pi node _ _ ihd ihb =>
+    exact ⟨ihd fun j h => free j (.piD (nodes _ _ node) h), ihb fun j h => free j (.piB (nodes _ _ node) h)⟩
+  | letE node _ _ _ iht ihv ihb =>
+    exact ⟨iht fun j h => free j (.letT (nodes _ _ node) h), ihv fun j h => free j (.letV (nodes _ _ node) h),
+      ihb fun j h => free j (.letB (nodes _ _ node) h)⟩
+  | proj node _ _ ih => exact ih fun j h => free j (.proj (nodes _ _ node) h)
+  | _ => trivial
+
+section Readback
+
+variable {W : World} {t : term.Terms} {environment : env.Environment} {locals : U32 → Option ConLeche.Expr}
+  {allowed : List Nat}
+
+mutual
+
+/-- **Read-back reaches only reached locals**: the read-back of a code reaching only locals in `allowed` is supported in `allowed`, when the locals' annotation types are. -/
+theorem CodeReadback.localSupport (frozen : DeclarationsFrozen W)
+    (nodes : ∀ (e : Std.U32) n, (Spec.arenaData t.scope.nodes)[e.val]? = some n → W.node e = some n)
+    (types : ∀ (raw : Std.U32) type, raw.val ∈ allowed → locals raw = some type → LocalSupport allowed type) :
+    ∀ {Δ v x}, CodeReadback W t environment locals Δ v x → FrameLocIn W (· ∈ allowed) Δ →
+      LocIn W (· ∈ allowed) v → LocalSupport allowed x
+  | _, _, _, .neutral hh hs, frame, v =>
+    SpineReadback.localSupport frozen nodes types hs frame (HeadReadback.localSupport types hh v)
+      (locIn_neutral_elims v)
+  | _, _, _, .sort _, _, _ => trivial
+  | _, _, _, .nat, _, _ => trivial
+  | _, _, _, .str read, _, v => Spec.ExprReads.localSupport nodes types read fun j h => v j (.strTerm h)
+  | _, _, _, .lam hdom hA happ hB, frame, v => by
+    have vD := Derives.locIn hdom frozen _ frame v
+    have vR := Derives.locIn happ frozen _ frame v (locIn_rigidVar vD)
+    exact ⟨CodeReadback.localSupport frozen nodes types hA frame vD,
+      CodeReadback.localSupport frozen nodes types hB frame vR⟩
+  | _, _, _, .pi hdom hA hinst hB, frame, v => by
+    have vD := Derives.locIn hdom frozen _ frame v
+    have vR := Derives.locIn hinst frozen _ frame v (locIn_rigidVar vD)
+    exact ⟨CodeReadback.localSupport frozen nodes types hA frame vD,
+      CodeReadback.localSupport frozen nodes types hB frame vR⟩
+  | _, _, _, .lamType hdom hA hinst hB, frame, v => by
+    have vD := Derives.locIn hdom frozen _ frame v
+    have vR := Derives.locIn hinst frozen _ frame v (locIn_rigidVar vD)
+    exact ⟨CodeReadback.localSupport frozen nodes types hA frame vD,
+      CodeReadback.localSupport frozen nodes types hB frame vR⟩
+
+theorem HeadReadback.localSupport
+    (types : ∀ (raw : Std.U32) type, raw.val ∈ allowed → locals raw = some type → LocalSupport allowed type) :
+    ∀ {Δ head es x}, HeadReadback W t environment locals Δ head x → LocIn W (· ∈ allowed) (.neutral head es) →
+      LocalSupport allowed x
+  | _, _, _, _, .rigid _, _ => trivial
+  | _, _, _, _, .local raw type, v => by
+    have member := v _ .head
+    exact ⟨member, types _ _ (by rw [raw]; exact member) type⟩
+  | _, _, _, _, .constant _ _, _ => trivial
+
+theorem SpineReadback.localSupport (frozen : DeclarationsFrozen W)
+    (nodes : ∀ (e : Std.U32) n, (Spec.arenaData t.scope.nodes)[e.val]? = some n → W.node e = some n)
+    (types : ∀ (raw : Std.U32) type, raw.val ∈ allowed → locals raw = some type → LocalSupport allowed type) :
+    ∀ {Δ head spine x}, SpineReadback W t environment locals Δ head spine x → FrameLocIn W (· ∈ allowed) Δ →
+      LocalSupport allowed head → ElimsLocIn W (· ∈ allowed) spine → LocalSupport allowed x
+  | _, _, _, _, .nil, _, head, _ => head
+  | _, _, _, _, .app hA rest, frame, head, elims => by
+    obtain ⟨va, vrest⟩ := elimsLocIn_cons_app elims
+    exact SpineReadback.localSupport frozen nodes types rest frame
+      ⟨head, CodeReadback.localSupport frozen nodes types hA frame va⟩ vrest
+  | _, _, _, _, .proj _ rest, frame, head, elims =>
+    SpineReadback.localSupport frozen nodes types rest frame head (elimsLocIn_cons_proj elims)
+
+end
+
+end Readback
 
 end Kernel.Proof.Nbe
