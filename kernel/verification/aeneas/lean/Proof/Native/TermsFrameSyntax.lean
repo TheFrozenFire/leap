@@ -11,41 +11,26 @@ set_option maxRecDepth 20000
 
 /-- An occupied arena handle returns its stored node. -/
 theorem arena_index_of_read {α : Type} {arena : verified_arena.Arena α} {i : Usize} {node : α}
-    (h : (arenaData arena)[i.val]? = some node) :
+    (storage : ArenaWF arena) (h : (arenaData arena)[i.val]? = some node) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index arena i = ok node := by
   unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
   simp only [lift, bind_ok]
-  split
-  · rename_i hi
-    have hi' : i.val < (alloc.sync.Arc.deref arena.base).val.length := by scalar_tac
-    rw [arenaData, List.getElem?_append_left hi'] at h
-    simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, h]
-  · rename_i hi
-    have hi' : (alloc.sync.Arc.deref arena.base).val.length ≤ i.val := by scalar_tac
-    rw [arenaData, List.getElem?_append_right hi'] at h
-    have sub : ∃ j, i - (alloc.sync.Arc.deref arena.base).len = ok j ∧
-        j.val = i.val - (alloc.sync.Arc.deref arena.base).val.length := by
-      have hs := UScalar.sub_equiv i (alloc.sync.Arc.deref arena.base).len
-      split at hs
-      next j eq => exact ⟨j, by simpa using eq, by scalar_tac⟩
-      next => exfalso; scalar_tac
-      next => exact hs.elim
-    obtain ⟨j, sub, hj⟩ := sub
-    rw [sub]
-    simp only [bind_ok, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
-      alloc.vec.Vec.getElem?_Nat_eq, hj, h]
+  rw [Levels.base_get_with_tail storage.base _ _
+    (by simpa [arenaData, alloc.vec.Vec.deref, Slice.from_val] using storage.bounded)]
+  simp only [alloc.vec.Vec.deref, Slice.from_val, ← arenaData, h, bind_ok,
+    core.option.Option.expect, Result.ofOption]
 
 private theorem arena_index_u32_of_read {α : Type} {arena : verified_arena.Arena α}
-    {i : U32} {node : α} (h : (arenaData arena)[i.val]? = some node) :
+    {i : U32} {node : α} (storage : ArenaWF arena) (h : (arenaData arena)[i.val]? = some node) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index arena (UScalar.cast .Usize i) = ok node :=
-  arena_index_of_read (by simpa only [U32.cast_Usize_val_eq] using h)
+  arena_index_of_read storage (by simpa only [U32.cast_Usize_val_eq] using h)
 
 def LevelTermsFrame (t t' : term.Terms) (a : U32) : Prop :=
   ∀ (m : native.Match) b out,
     native.Match.level {m with actual := t'} a b = ok out →
     native.Match.level {m with actual := t} a b = ok (out.1, {out.2 with actual := t})
 
-macro "level_frame_start " root:ident growth:ident call:ident m:ident memo:ident : tactic => `(tactic|
+macro "level_frame_start " root:ident growth:ident source:ident target:ident call:ident m:ident memo:ident : tactic => `(tactic|
   (intro $m:ident b out $call:ident
    rw [native.Match.level] at $call:ident ⊢
    obtain ⟨⟨fresh, $memo:ident⟩, inserted, $call:ident⟩ := bind_eq_ok $call:ident
@@ -59,8 +44,8 @@ macro "level_frame_start " root:ident growth:ident call:ident m:ident memo:ident
       rfl)
    all_goals
      simp only [↓reduceIte, lift, bind_ok] at $call:ident ⊢
-     have before := arena_index_u32_of_read $root:ident
-     have after := arena_index_u32_of_read ($growth:ident _ _ $root:ident)
+     have before := arena_index_u32_of_read $source:ident $root:ident
+     have after := arena_index_u32_of_read $target:ident ($growth:ident _ _ $root:ident)
      rw [after] at $call:ident
      rw [before]
      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at $call:ident ⊢
@@ -73,12 +58,13 @@ macro "level_frame_start " root:ident growth:ident call:ident m:ident memo:ident
 
 /-- Appended universe nodes do not change a comparison rooted in a source reading. -/
 theorem match_level_terms {t t' : term.Terms} {names a u}
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (growth : ArenaExtends t.u.levels t'.u.levels)
     (read : LevelReads names t.u.levels a u) : LevelTermsFrame t t' a := by
   induction read with
-  | zero root => level_frame_start root growth call m memo
+  | zero root => level_frame_start root growth sourceLevels targetLevels call m memo
   | param root named =>
-    level_frame_start root growth call m memo
+    level_frame_start root growth sourceLevels targetLevels call m memo
     all_goals
       repeat' first
       | dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
@@ -91,7 +77,7 @@ theorem match_level_terms {t t' : term.Terms} {names a u}
       all_goals simp_all only
       all_goals cases Result.ok_injective call; rfl
   | succ root child ih =>
-    level_frame_start root growth call m memo
+    level_frame_start root growth sourceLevels targetLevels call m memo
     obtain ⟨⟨answer, next⟩, compared, call⟩ := bind_eq_ok call
     have replay := ih {m with levels := memo} _ _ compared
     rw [replay]
@@ -101,7 +87,7 @@ theorem match_level_terms {t t' : term.Terms} {names a u}
     cases Result.ok_injective call
     rfl
   | max root left right ihl ihr | imax root left right ihl ihr =>
-    level_frame_start root growth call m memo
+    level_frame_start root growth sourceLevels targetLevels call m memo
     obtain ⟨⟨answer, next⟩, compared, call⟩ := bind_eq_ok call
     have replay := ihl {m with levels := memo} _ _ compared
     rw [replay]
@@ -129,31 +115,33 @@ theorem actual_update_self {m : native.Match} {t : term.Terms} (h : m.actual = t
 
 /-- A source universe reading replays a returning comparison in the source store. -/
 theorem match_level_terms_replay {t t' : term.Terms} {names a u m b out}
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (growth : ArenaExtends t.u.levels t'.u.levels)
     (read : LevelReads names t.u.levels a u)
     (call : native.Match.level m a b = ok out) (actual : m.actual = t') :
     native.Match.level {m with actual := t} a b = ok (out.1, {out.2 with actual := t}) :=
-  match_level_terms growth read m b out (by simpa only [actual_update_self actual] using call)
+  match_level_terms sourceLevels targetLevels growth read m b out (by simpa only [actual_update_self actual] using call)
 
 /-- Constant universe-argument comparisons replay every returning verdict in the source store. -/
 theorem match_expr_loop_terms {t t' : term.Terms} {names}
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (growth : ArenaExtends t.u.levels t'.u.levels)
     (actual expected a us b vs s s1 s2 s3 target e t1 e1 im im1 im2 i nz
-      v v1 v2 s4 v3 hm hm1) : ∀ iter m out,
+      v v1 v2 s4 v3 checkpoint captures capturing hm hm1) : ∀ iter m out,
     native.Match.expr_loop iter m actual expected a us b vs s s1 s2 s3 target e t1 e1 im im1 im2
-      i nz v v1 v2 s4 v3 hm hm1 = ok out →
+      i nz v v1 v2 s4 v3 checkpoint captures capturing hm hm1 = ok out →
     m.actual = t' →
     (∀ p ∈ universePairs iter, ∃ u, LevelReads names t.u.levels p.1 u) →
     ∀ sourceScope source,
     native.Match.expr_loop iter {m with actual := t} actual expected a us b vs sourceScope s1 s2 s3 source e t1 e1 im im1 im2
-      i nz v v1 v2 s4 v3 hm hm1 =
+      i nz v v1 v2 s4 v3 checkpoint captures capturing hm hm1 =
         ok (out.map (fun m => {m with actual := t}) (fun m => {m with actual := t})) := by
   intro iter m out call ha reads sourceScope source
   have ghost :
       native.Match.expr_loop iter {m with actual := t} actual expected a us b vs sourceScope s1 s2 s3 source e t1 e1 im im1 im2
-        i nz v v1 v2 s4 v3 hm hm1 =
+        i nz v v1 v2 s4 v3 checkpoint captures capturing hm hm1 =
       native.Match.expr_loop iter {m with actual := t} actual expected a us b vs s s1 s2 s3 target e t1 e1 im im1 im2
-        i nz v v1 v2 s4 v3 hm hm1 := by
+        i nz v v1 v2 s4 v3 checkpoint captures capturing hm hm1 := by
     delta native.Match.expr_loop native.Match.expr_loop.mutual
     rfl
   rw [ghost]
@@ -174,7 +162,7 @@ theorem match_expr_loop_terms {t t' : term.Terms} {names}
       obtain ⟨⟨yes, mid⟩, hc, call⟩ := bind_eq_ok call
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
       obtain ⟨u, hu⟩ := reads pair (by rw [hnext]; exact List.mem_cons_self)
-      rw [match_level_terms_replay growth hu hc ha]
+      rw [match_level_terms_replay sourceLevels targetLevels growth hu hc ha]
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
       simp only [bind_ok]
       cases yes with
@@ -194,7 +182,7 @@ def ExprTermsFrame (t t' : term.Terms) (a : U32) : Prop :=
     out.2.actual = t' ∧
     native.Match.expr {m with actual := t} a b = ok (out.1, {out.2 with actual := t})
 
-macro "expr_frame_start " root:ident nodes:ident call:ident ha:ident : tactic => `(tactic|
+macro "expr_frame_start " root:ident nodes:ident source:ident target:ident call:ident ha:ident : tactic => `(tactic|
   (intro m b out $call:ident $ha:ident
    rw [native.Match.expr] at $call:ident ⊢
    obtain ⟨⟨fresh, memo⟩, inserted, $call:ident⟩ := bind_eq_ok $call:ident
@@ -208,8 +196,8 @@ macro "expr_frame_start " root:ident nodes:ident call:ident ha:ident : tactic =>
       exact ⟨$ha:ident, rfl⟩)
    all_goals
      simp only [↓reduceIte, lift, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at $call:ident ⊢
-     have before := arena_index_u32_of_read $root:ident
-     have after := arena_index_u32_of_read ($nodes:ident _ _ $root:ident)
+     have before := arena_index_u32_of_read $source:ident $root:ident
+     have after := arena_index_u32_of_read $target:ident ($nodes:ident _ _ $root:ident)
      rw [← $ha:ident] at after
      rw [after] at $call:ident
      rw [before]
@@ -228,12 +216,14 @@ macro "frame_reduce " h:ident : tactic => `(tactic|
 
 /-- Appended expression and universe nodes preserve returning expression comparisons. -/
 theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
+    (sourceNodes : ArenaWF t.scope.nodes) (targetNodes : ArenaWF t'.scope.nodes)
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (nodes : ArenaExtends t.scope.nodes t'.scope.nodes)
     (levels : ArenaExtends t.u.levels t'.u.levels)
     (read : ExprReads t e locals a expr) : ExprTermsFrame t t' a := by
   induction read with
   | bound root | free root localRead | nat root natural | str root =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     all_goals
       repeat' first
       | dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
@@ -245,15 +235,15 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
       | split at call
       all_goals cases Result.ok_injective call; exact ⟨ha, rfl⟩
   | sort root level =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     obtain ⟨⟨yes, mid⟩, compared, call⟩ := bind_eq_ok call
-    rw [match_level_terms_replay levels level compared ha]
+    rw [match_level_terms_replay sourceLevels targetLevels levels level compared ha]
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
     frame_reduce call
     cases Result.ok_injective call
     exact ⟨(match_level_frame _ _ _ _ compared).1.trans ha, rfl⟩
   | app root left right ihl ihr | lam root left right ihl ihr | pi root left right ihl ihr =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     obtain ⟨⟨yes, mid⟩, compared, call⟩ := bind_eq_ok call
     obtain ⟨hm, replay⟩ := ihl _ _ _ compared ha
     rw [replay]
@@ -266,7 +256,7 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
       exact ⟨hm, rfl⟩
     | true => exact ihr _ _ _ call hm
   | letE root first second third ih1 ih2 ih3 =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     obtain ⟨⟨yes, mid⟩, compared, call⟩ := bind_eq_ok call
     obtain ⟨hm, replay⟩ := ih1 _ _ _ compared ha
     rw [replay]
@@ -298,7 +288,7 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
         cases Result.ok_injective call
         exact ⟨hl, rfl⟩
   | proj root named child ih =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     repeat' first
     | dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
     | simp only [bind_ok, Aeneas.Std.bind_assoc, native.Match.name] at call ⊢
@@ -313,7 +303,7 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
     all_goals simp_all only [bind_ok, Bool.false_eq_true, ↓reduceIte]
     all_goals cases Result.ok_injective call; exact ⟨by first | rfl | exact hm | exact ha, rfl⟩
   | const root named universes =>
-    expr_frame_start root nodes call ha
+    expr_frame_start root nodes sourceNodes targetNodes call ha
     repeat' first
     | dsimp! (config := {zeta := true, iota := true, proj := true}) only at call ⊢
     | simp only [bind_ok, Aeneas.Std.bind_assoc, native.Match.name, core.slice.Slice.iter,
@@ -324,8 +314,8 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
     | (guard_cursor_bind call
        obtain ⟨value, equation, call⟩ := bind_eq_ok call
        first
-       | (have hf := match_expr_loop_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation
-          have replay := match_expr_loop_terms levels _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation ha
+       | (have hf := match_expr_loop_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation
+          have replay := match_expr_loop_terms sourceLevels targetLevels levels _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation ha
             (by
               intro p hp
               dsimp only [universePairs] at hp

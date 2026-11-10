@@ -212,7 +212,7 @@ private theorem name_commit_spec {before after : env.Environment} {key : env.Nam
   have hkw := Levels.ArenaWF.push_full hw.storage hk hbound
   have hnw := Levels.ArenaWF.push_full hw.displayStorage hn (by simpa [hw.aligned] using hbound)
   exact ⟨hw.append hf ha (Levels.arena_push hk) (Levels.arena_push hn) hb
-    (by intro s; unfold displayLookup; rw [Terms.overlay_insert_get _ _ _ _ display_eq_spec hd, contents]; split <;> rfl) hread hkw hnw, he, hread⟩
+    (by intro s; unfold displayLookup; rw [Terms.overlay_insert_get _ _ _ _ display_eq_spec hd, contents]; by_cases same : s = text <;> simp only [same, ↓reduceIte]) hread hkw hnw, he, hread⟩
 
 /-- Name interning preserves coherent structural identity and reads the requested component. -/
 theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}

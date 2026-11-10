@@ -30,7 +30,7 @@ theorem constructor_callback_field_checked
   obtain ⟨sortedState, sortingGrowth, code, level, typing, reduced, levelRead⟩ :=
     constructorState_infer_sort_checked core gate state domainRead sorting
   have resultRead' := resultRead.mono sortingGrowth.reading.names sortingGrowth.reading.levels
-  have bound := constructor_field_level_guard levelRead resultRead' sortedState.store.terms.levels.zero_reads guard
+  have bound := constructor_field_level_guard sortedState.store.terms.levels levelRead resultRead' sortedState.store.terms.levels.zero_reads guard
   obtain ⟨positiveState, positivityGrowth⟩ := positive_constructorState names core readback gate
     inds params levels _ _ _ _ _ positivity sortedState _ (sortingGrowth.expr domainRead)
   obtain ⟨target, allocationGrowth, handleRead⟩ := constructorState_local gate positiveState

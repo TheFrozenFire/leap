@@ -14,6 +14,8 @@ private noncomputable def sourceKindLoop := native.Match.kind_loop
 
 /-- Recursor-rule matching replays in the arena containing the source rule bodies. -/
 theorem match_kind_loop_terms {t t' : term.Terms} {e}
+    (sourceNodes : ArenaWF t.scope.nodes) (targetNodes : ArenaWF t'.scope.nodes)
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (nodes : ArenaExtends t.scope.nodes t'.scope.nodes)
     (levels : ArenaExtends t.u.levels t'.u.levels) :
     ∀ iter m a b ap ai am an ar ak i bp bi bm bn br bk j s target environment r out,
@@ -55,7 +57,7 @@ theorem match_kind_loop_terms {t t' : term.Terms} {e}
         frame_reduce call
         obtain ⟨⟨yes, mid⟩, compared, call⟩ := bind_eq_ok call
         obtain ⟨expr, read⟩ := reads pair (by rw [hnext]; exact List.mem_cons_self)
-        obtain ⟨hm, replay⟩ := match_expr_terms nodes levels read _ _ _ compared ha
+        obtain ⟨hm, replay⟩ := match_expr_terms sourceNodes targetNodes sourceLevels targetLevels nodes levels read _ _ _ compared ha
         rw [replay]
         frame_reduce call
         cases yes with
@@ -67,6 +69,8 @@ theorem match_kind_loop_terms {t t' : term.Terms} {e}
 
 /-- Declaration-kind matching reads only definition and recursor bodies that already have source readings. -/
 theorem match_kind_terms {t t' : term.Terms} {e cv a ci m b out}
+    (sourceNodes : ArenaWF t.scope.nodes) (targetNodes : ArenaWF t'.scope.nodes)
+    (sourceLevels : ArenaWF t.u.levels) (targetLevels : ArenaWF t'.u.levels)
     (nodes : ArenaExtends t.scope.nodes t'.scope.nodes)
     (levels : ArenaExtends t.u.levels t'.u.levels)
     (read : KindReads t e cv a ci)
@@ -94,7 +98,7 @@ theorem match_kind_terms {t t' : term.Terms} {e cv a ci m b out}
   all_goals frame_reduce call
   all_goals first
   | exact match_names_terms t call
-  | exact (match_expr_terms nodes levels (by assumption) _ _ _ call ha).2
+  | exact (match_expr_terms sourceNodes targetNodes sourceLevels targetLevels nodes levels (by assumption) _ _ _ call ha).2
   | (cases Result.ok_injective call; rfl)
   | skip
 

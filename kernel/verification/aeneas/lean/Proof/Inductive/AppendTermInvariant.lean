@@ -113,7 +113,9 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
         exact ⟨image, installer_terms_mono installer growth⟩
       · intro n hn
         exact h.world.authorized n (gate en.t t' en.env n
-          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩ nodes levels hn)
+          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          h.termStore.choose_spec.1.nodes hw.nodes h.termStore.choose_spec.1.levels.storage hw.levels.storage
+          nodes levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · intro v e slot
       obtain ⟨str, old⟩ := h.store.strings v e slot

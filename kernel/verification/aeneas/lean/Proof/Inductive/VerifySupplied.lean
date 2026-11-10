@@ -113,9 +113,10 @@ theorem verify_recs_spec {input after recs generated names}
         have removed := verify_recs_removal_spec _ _ _ removal handle
         change storage.Map.get _ _ _ _ _ _ _ remaining handle = _
         rw [List.drop_zero] at removed
+        change storage.Map.get _ _ _ _ _ _ _ remaining handle = _ at removed
         rw [removed]
         congr 1
-        unfold lookupDecl
+        unfold Spec.lookupDecl
         rw [contents, frame]
 
 end Kernel.Proof.Inductive

@@ -167,6 +167,7 @@ theorem readback {names} (quote : ∀ W, QuoteCore W names) : Readback names := 
 def NativeTermsFrame : Prop :=
   ∀ (t t' : term.Terms) (e : env.Environment) n,
     (∃ image, EnvironmentReads t e image) →
+    ArenaWF t.scope.nodes → ArenaWF t'.scope.nodes → ArenaWF t.u.levels → ArenaWF t'.u.levels →
     arenaData t.scope.nodes <+: arenaData t'.scope.nodes → arenaData t.u.levels <+: arenaData t'.u.levels →
     native.authorized t' e n = ok true → native.authorized t e n = ok true
 

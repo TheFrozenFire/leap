@@ -116,6 +116,7 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       · intro n hn
         exact h.world.authorized n (gate en.t t' en.env n
           ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          h.termStore.choose_spec.1.nodes hw.nodes h.termStore.choose_spec.1.levels.storage hw.levels.storage
           (by rw [scope]) levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · exact HandlesOK.congr (W := W) (W' := worldWithLevels W en t') rfl h.handles
@@ -135,15 +136,15 @@ theorem checker_export_level {W names} (gate : Needs.NativeTermsFrame)
     (reading : LevelReads before.env.name_keys before.s.u.levels level value) :
     CheckerPost W names G Δ before (.Ok result, after) locals
       (fun _ _ _ _ index => LevelReads after.env.name_keys after.t.u.levels index value) := by
-  obtain ⟨frame, wf, growth, levelRead⟩ := export_level_terms_spec locals _ _ _ _ _ hw reading h
-  have scope := export_level_scope locals _ _ _ _ _ hw reading h
+  obtain ⟨frame, wf, growth, levelRead⟩ := export_level_terms_spec locals _ _ _ _ _ hw inv.store.universes.storage reading h
+  have scope := export_level_scope locals _ _ _ _ _ hw inv.store.universes.storage reading h
   have levels := prefix_of_arenaExtends growth.levels
   obtain ⟨extends_, invariant⟩ := inv_withLevels gate inv scope levels wf
   intro index positive
   cases positive
   have carry : Needs.StoreInvariantPreserved before after := by
     intro assignment _ source
-    obtain ⟨state, preserved, _, _⟩ := export_level_spec assignment _ _ _ _ _ source reading h
+    obtain ⟨state, preserved, _, _⟩ := export_level_spec assignment _ _ _ _ _ source inv.store.universes.storage reading h
     simpa only [congrArg nbe.Engine.env state] using preserved
   rw [frame] at invariant carry ⊢
   refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, carry, wf,

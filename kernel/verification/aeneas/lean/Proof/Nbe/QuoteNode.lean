@@ -57,6 +57,6 @@ theorem quote_node {W G Δ names self node e t'}
   · intro result returned
     cases returned
     intro assignment expr read
-    exact (Terms.node_spec read call).2
+    exact (Terms.node_spec wf.nodes read call).2
 
 end Kernel.Proof.Nbe

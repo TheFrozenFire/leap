@@ -85,6 +85,8 @@ theorem structural_world_withLevels {W names engine terms assignment}
   · intro handle authorized
     exact matching.authorized handle (Native.nativeTermsFrame _ _ _ handle
       ⟨matching.installer.choose, matching.installer.choose_spec.reading⟩
+      (by simpa only [scope] using wellformed.nodes) wellformed.nodes
+      matching.installer.choose_spec.lookup.levelStorage wellformed.levels.storage
       (by rw [scope]) levels authorized)
   · exact NeedsBE.levelsComplete_of_construction wellformed.levels rfl
   · let target := worldWithLevels W engine terms

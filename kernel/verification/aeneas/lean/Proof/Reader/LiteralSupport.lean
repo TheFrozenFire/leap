@@ -30,6 +30,16 @@ def LiteralDeclared (input : parse.Input) (text : Str) : Prop :=
 /-- Literal-support lookup uses the exact mathematical display-map binding. -/
 theorem literalNameLookup_eq (input : parse.Input) (text : Str) :
     literalNameLookup input text = displayLookup input.env text := by
+  have stable : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash =
+      Str.Insts.Leap_kernelStorageStableHash := by
+    unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      Str.Insts.Leap_kernelStorageStableHash
+    congr 1
+    funext key
+    simp only [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash,
+      alloc.sync.Arc.deref, lift, bind_ok]
+  unfold literalNameLookup displayLookup
+  rw [stable]
   rfl
 
 /-- Escape-free support displays identify their structural names, rather than only a rendered spelling. -/
@@ -155,13 +165,14 @@ theorem string_literal_structural {input text nm}
 /-- A successful generated string-node visit establishes structural support for its complete constructor expansion. -/
 theorem string_node_dependencies {before after : parse.Input} {todo rest handle bytes text nm}
     (coherent : NamesCoherent before.env) (rendered : NamesRendered before.env)
+    (storage : ArenaWF before.t.scope.nodes)
     (popped : alloc.vec.Vec.pop alloc.alloc.Global todo = ok (some handle, rest))
     (stored : (arenaData before.t.scope.nodes)[handle.val]? = some (.Str bytes))
     (called : parse.Input.check_dependencies_loop todo before = ok (.inl after))
     (used : ExprUses (.lit (.strVal text)) nm) :
     ∃ id declaration, env.Environment.get before.env id = ok (.Ok declaration) ∧
       CNameReads before.env id nm :=
-  string_literal_structural coherent rendered (string_literal_dependency_check popped stored called) used
+  string_literal_structural coherent rendered (string_literal_dependency_check storage popped stored called) used
 
 end
 

@@ -22,6 +22,26 @@ theorem environment_insert_names_coherent {before after : env.Environment} {decl
     cases Result.ok_injective h
     exact hw.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
 
+/-- Repacking both arenas preserves name coherence when their logical contents and map lookups agree. -/
+theorem NamesCoherent.transport_data {before after : env.Environment} (hw : NamesCoherent before)
+    (hk : arenaData after.name_keys = arenaData before.name_keys)
+    (hn : arenaData after.names = arenaData before.names)
+    (hi : ∀ key, nameLookup after key = nameLookup before key)
+    (hd : ∀ text, displayLookup after text = displayLookup before text)
+    (keys : ArenaWF after.name_keys) (texts : ArenaWF after.names) : NamesCoherent after := by
+  have growth : ArenaExtends before.name_keys after.name_keys := fun _ _ h => by simpa only [hk] using h
+  refine ⟨by simpa only [hk] using hw.root, by simpa only [hk, hn] using hw.aligned,
+    ?_, ?_, ?_, ?_, keys, texts⟩
+  · intro key id; simpa only [hi, hk] using hw.intern key id
+  · intro id key slot
+    obtain ⟨nm, reading⟩ := hw.readable id key (by simpa only [hk] using slot)
+    exact ⟨nm, reading.mono growth⟩
+  · intro text id lookup
+    simpa only [hn] using hw.displaySound text id (by simpa only [hd] using lookup)
+  · intro id text slot
+    obtain ⟨owner, lookup⟩ := hw.displayComplete id text (by simpa only [hn] using slot)
+    exact ⟨owner, by simpa only [hd] using lookup⟩
+
 /-- A worker snapshot leaves the parser's name interner intact, including all frozen arena slots. -/
 theorem snapshot_names_coherent {before snapshot after : env.Environment}
     (hw : NamesCoherent before)
@@ -33,7 +53,9 @@ theorem snapshot_names_coherent {before snapshot after : env.Environment}
   repeat' dependency_step h
   all_goals
     cases Result.ok_injective h
-    exact hw.congr (Terms.arena_freeze hk) (Terms.arena_freeze hn) (fun _ => rfl) (fun _ => rfl)
+    exact hw.transport_data (Terms.arena_freeze hk) (Terms.arena_freeze hn)
+      (fun _ => rfl) (fun _ => rfl)
+      (Terms.arena_freeze_wf hw.storage hk) (Terms.arena_freeze_wf hw.displayStorage hn)
 
 /-- Joining workers preserves the complete reader environment. -/
 theorem finish_env_frame {before after : parse.Input} {result}

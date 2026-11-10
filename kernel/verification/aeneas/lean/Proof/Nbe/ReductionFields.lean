@@ -39,7 +39,7 @@ theorem fields_are_proofs_closure_body (W : World) (names : verified_arena.Arena
 theorem proof_only_structure_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.proof_only_structure_loop W names (Proof.Core.body fs) := by
-  intro iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s
+  intro iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s
     s1 s2 e e1 s3 s4 e2 out h G Δ T args key o hinv hr hb hus hk hu hargs
   dsimp only [Proof.Core.proof_only_structure_loop, Proof.Core.body] at h
   obtain ⟨⟨arg, iter'⟩, hi, h⟩ := bind_eq_ok h

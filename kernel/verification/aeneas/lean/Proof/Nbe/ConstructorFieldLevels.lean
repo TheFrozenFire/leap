@@ -81,6 +81,7 @@ theorem ConstructorFieldLevels.empty {W} (empty : ∀ handle, W.decl handle = no
 
 /-- The accepted zero-or-inequality guard has the same mathematical consequence as the constructor certificate. Both levels are read in the store where the guard executes. -/
 theorem constructor_field_level_guard {terms : term.Terms} {names field result fieldLevel resultLevel}
+    (storage : Levels.UniversesWF names terms.u)
     (fieldRead : LevelReads names terms.u.levels field fieldLevel)
     (resultRead : LevelReads names terms.u.levels result resultLevel)
     (zeroRead : LevelReads names terms.u.levels 0#u32 .zero)
@@ -89,7 +90,7 @@ theorem constructor_field_level_guard {terms : term.Terms} {names field result f
     ¬ LevelEq resultLevel .zero → LevelLE fieldLevel resultLevel := by
   intro nonzero
   rcases accepted with zero | bounded
-  · exact (nonzero (Levels.terms_level_eq_sound resultRead zeroRead zero)).elim
-  · exact Levels.terms_level_le_sound fieldRead resultRead bounded
+  · exact (nonzero (Levels.terms_level_eq_sound storage resultRead zeroRead zero)).elim
+  · exact Levels.terms_level_le_sound storage fieldRead resultRead bounded
 
 end Kernel.Proof.Nbe
