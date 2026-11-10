@@ -690,7 +690,7 @@ impl<C: Core> Elab<C> {
                     self.scope.expose = true;
                 }
                 // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
-                if c.arg(1).has_atom("public") {
+                if c.arg(0).arg(1).has_atom("public") {
                     self.scope.public = true;
                 }
             }
