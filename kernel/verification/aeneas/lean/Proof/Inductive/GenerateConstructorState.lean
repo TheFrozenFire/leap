@@ -240,16 +240,16 @@ theorem generate_constructor_state
           ⟨by simpa only [ctorTerms] using firstReading.nodes,
             by simpa only [ctorTerms] using firstReading.levels,
             by rw [ctorEnvironment, nameKeys]; exact .refl _⟩
-        have parameterRead : ∀ parameter ∈ parameterHandles.val, ∃ expression,
-            ExprReads initialCtor.en.t initialCtor.en.env (localTypes restarted.context) parameter expression := by
+        have parameterRead : ∀ parameter ∈ parameterHandles.val, ∃ binder,
+            OpenedLocal restarted parameter binder := by
           intro parameter member
-          obtain ⟨expression, reading⟩ := parameterReadings parameter member
+          obtain ⟨binder, opened⟩ := parameterReadings parameter member
           have targetNames : ReadingExtends formerChecker.en.t initialCtor.en.t
               formerChecker.en.env initialCtor.en.env :=
             ⟨by rw [ctorTerms]; exact .refl _, by rw [ctorTerms]; exact .refl _, by
               rw [ctorEnvironment, formerGrowth.environment, snapshot.2.1, nameKeys]; exact .refl _⟩
-          exact ⟨expression, by
-            simpa only [sameContext, context] using reading.mono targetNames⟩
+          exact ⟨binder, by simpa only [sameContext, context] using opened.1.mono targetNames,
+            by simpa only [sameContext, context] using opened.2⟩
         obtain ⟨sourceImage, sourceInstaller⟩ := formerState.invariant.world.installer
         have entryInstaller : InstallerInvariant initialCtor.en.t before.env sourceImage := by
           simpa only [ctorTerms, formerGrowth.environment, snapshot.2.1] using sourceInstaller
@@ -322,9 +322,10 @@ theorem generate_constructor_state
           flag, _, installed, head, checking, constructors, rfl, ctorEnvironment.symm, rfl,
           target, total, targetBounds, outputGrowth, ?_, ?_, ?_⟩
         · intro parameter member
-          obtain ⟨expression, reading⟩ := parameterRead parameter member
-          exact ⟨expression, by
-            simpa only [targetContext] using (checkingGrowth.expr reading).mono finalReading⟩
+          obtain ⟨binder, opened⟩ := parameterRead parameter member
+          have current := opened.extend checkingGrowth
+          exact ⟨binder, by simpa only [targetContext] using current.1.mono finalReading,
+            by simpa only [targetContext] using current.2⟩
         · intro former member
           obtain ⟨certificate⟩ := formerSources former member
           exact ⟨certificate.mono targetNames⟩

@@ -8,19 +8,18 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 open Nbe
 
-/-- Parameter handles retain their exact readings in the active checking telescope. -/
+/-- Parameter handles read as opened locals of the active checking telescope. -/
 def ConstructorParametersRead {names checker} (state : ConstructorState names checker)
     (parameters : alloc.vec.Vec U32) : Prop :=
-  ∀ parameter ∈ parameters.val, ∃ expression,
-    ExprReads checker.en.t checker.en.env (localTypes state.context) parameter expression
+  ∀ parameter ∈ parameters.val, ∃ binder, OpenedLocal state parameter binder
 
 theorem ConstructorParametersRead.mono {names before after parameters}
     {source : ConstructorState names before} {target : ConstructorState names after}
     (readings : ConstructorParametersRead source parameters)
     (extension : ConstructorStateExtension source target) : ConstructorParametersRead target parameters := by
   intro parameter member
-  obtain ⟨expression, reading⟩ := readings parameter member
-  exact ⟨expression, extension.expr reading⟩
+  obtain ⟨binder, opened⟩ := readings parameter member
+  exact ⟨binder, opened.extend extension⟩
 
 private def OpeningState {names before} (state : ConstructorState names before)
     (tail : U32) (after : check.Checker) (parameters : alloc.vec.Vec U32) : Prop :=
@@ -97,10 +96,10 @@ private theorem type_former_telescope_loop_state (names : verified_arena.Arena e
     all_goals first
       | (cases Result.ok_injective run; trivial)
       | (guard_hyp allocation : _
-         obtain ⟨allocated, allocationGrowth, handleRead⟩ :=
-           constructorState_local gate state domainRead allocation
+         obtain ⟨allocated, allocationGrowth, _, handleOpened⟩ :=
+           constructorState_local_opened gate state domainRead allocation
          obtain ⟨substituted, substitutionGrowth, substitutedRead⟩ :=
-           constructorState_subst gate allocated (allocationGrowth.expr bodyRead) handleRead (by assumption)
+           constructorState_subst gate allocated (allocationGrowth.expr bodyRead) handleOpened.1 (by assumption)
          obtain ⟨normalized, normalizationGrowth, resultExpr, resultRead⟩ :=
            constructorState_whnf core readback substituted substitutedRead (by assumption)
          have growth := (allocationGrowth.trans substitutionGrowth).trans normalizationGrowth
@@ -114,7 +113,7 @@ private theorem type_former_telescope_loop_state (names : verified_arena.Arena e
             · exact inputs.mono growth parameter member
             · simp only [List.mem_singleton] at member
               subst parameter
-              exact ⟨_, (substitutionGrowth.trans normalizationGrowth).expr handleRead⟩))
+              exact ⟨_, handleOpened.extend (substitutionGrowth.trans normalizationGrowth)⟩))
       | (guard_hyp selection : _
          have member : parameter ∈ parameters.val := by
            have selected := selection
@@ -125,7 +124,8 @@ private theorem type_former_telescope_loop_state (names : verified_arena.Arena e
            · next found entry =>
              cases Result.ok_injective selected
              exact List.mem_of_getElem? entry
-         obtain ⟨parameterExpr, parameterRead⟩ := inputs _ member
+         obtain ⟨parameterBinder, parameterOpened⟩ := inputs _ member
+         have parameterRead := parameterOpened.1
          obtain ⟨inferred, inferenceGrowth, typeExpr, typeRead⟩ :=
            constructorState_infer core readback state parameterRead (by assumption)
          obtain ⟨compared, comparisonGrowth⟩ := constructorState_defeq core inferred

@@ -242,10 +242,10 @@ theorem param_locals_loop_state (names : verified_arena.Arena env.NameKey)
       obtain ⟨⟨handle, allocated⟩, allocation, run⟩ := Proof.Fixpoint.bind_eq_ok run
       obtain ⟨pushed, push, run⟩ := Proof.Fixpoint.bind_eq_ok run
       obtain ⟨⟨substituted, terms⟩, substitution, run⟩ := Proof.Fixpoint.bind_eq_ok run
-      obtain ⟨allocatedState, allocationGrowth, localRead⟩ :=
-        constructorState_local gate state domain allocation
+      obtain ⟨allocatedState, allocationGrowth, _, localOpened⟩ :=
+        constructorState_local_opened gate state domain allocation
       obtain ⟨substitutedState, substitutionGrowth, resultRead⟩ :=
-        constructorState_subst gate allocatedState (allocationGrowth.expr body) localRead substitution
+        constructorState_subst gate allocatedState (allocationGrowth.expr body) localOpened.1 substitution
       have growth := allocationGrowth.trans substitutionGrowth
       obtain ⟨target, remaining, outputRead⟩ := ih _ _ _ _ _ _ run substitutedState
         ⟨_, resultRead⟩ (by
@@ -255,7 +255,7 @@ theorem param_locals_loop_state (names : verified_arena.Arena env.NameKey)
           · exact inputs.mono growth parameter member
           · simp only [List.mem_singleton] at member
             subst parameter
-            exact ⟨_, substitutionGrowth.expr localRead⟩)
+            exact ⟨_, localOpened.extend substitutionGrowth⟩)
       exact ⟨target, growth.trans remaining, outputRead⟩
     | _ =>
       obtain ⟨_, _, run⟩ := Proof.Fixpoint.bind_eq_ok run
