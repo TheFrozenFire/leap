@@ -130,10 +130,12 @@ theorem clean_of_approved_bytes {bytes history finalState}
     (installed : HistoryInstalled history finalState) {entry}
     (member : entry ∈ history.installed) (safe : entry.declaration.Safe) :
     Clean history entry.declaration.name := by
-  apply clean_of_axiom_free ⟨entry, member, rfl⟩
-  · rintro m ⟨d, hd, rfl, hk, hbad⟩
+  have noForbidden : ∀ m, ¬ ForbiddenAxiom history m := by
+    rintro m ⟨d, hd, rfl, hk, hbad⟩
     exact hbad (approved_history_axioms approved preserved installed d hd hk)
-  · exact fun _ path => installed.safe_dependencies member safe path
+  apply clean_of_axiom_free ⟨entry, member, rfl⟩
+  · exact noForbidden
+  · exact fun _ path => installed.safe_dependencies member safe (fun m _ => noForbidden m) path
 
 /-- Exact source and installed coverage preserve a theorem's declared `False` type in every denotation image. -/
 theorem false_record_survives_safe {bytes history finalState env}

@@ -121,6 +121,11 @@ def ApprovedAxiom (n : ConLeche.Name) : Prop :=
 def ForbiddenAxiom (history : DeclHistory) (n : ConLeche.Name) : Prop :=
   ∃ d ∈ history.installed, d.declaration.name = n ∧ d.declaration.kind = .axiomK ∧ ¬ ApprovedAxiom n
 
+/-- Every axiom in a declaration's dependency cone has an approved name.
+This qualification permits excluded axioms with reserved literal names. -/
+def ApprovedDependencies (history : DeclHistory) (n : ConLeche.Name) : Prop :=
+  ∀ m, DependsOn history n m → ¬ ForbiddenAxiom history m
+
 /-- An unsafe or partial installed entry, independently of its name or kind. -/
 def Flagged (history : DeclHistory) (n : ConLeche.Name) : Prop :=
   ∃ d ∈ history.installed, d.declaration.name = n ∧ d.declaration.Flagged
@@ -375,9 +380,11 @@ structure GuardedUse (history : DeclHistory) (constantName : ConLeche.Name) wher
   flags : ∀ entry ∈ history.installed, entry.declaration.name = constantName →
     decl.unsafe_ = entry.declaration.unsafeFlag ∧ decl.partial = entry.declaration.partialFlag
 
-/-- Every dependency of a safe installed name has successful constant-use safety evidence. Intrinsic literal and package dependencies use the installer's canonical package certificates. -/
+/-- Every dependency of a safe installed name with approved axiom dependencies
+has successful constant-use safety evidence. Intrinsic literal and package
+dependencies use the installer's canonical package certificates. -/
 def HistoryUseGuards (history : DeclHistory) : Prop :=
-  ∀ n, Installed history n → ¬ Flagged history n → ∀ m,
+  ∀ n, Installed history n → ¬ Flagged history n → ApprovedDependencies history n → ∀ m,
     DirectDependency history n m → Nonempty (GuardedUse history m)
 
 /-- Exact final installed coverage and source association: no installed declaration is omitted or invented, names are unique, boundaries count all preceding installed declarations, and every original declaration survives with its name, parameters and type. -/

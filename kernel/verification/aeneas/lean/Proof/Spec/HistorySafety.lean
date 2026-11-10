@@ -63,12 +63,13 @@ theorem GuardedUse.not_flagged {history constantName} (use : GuardedUse history 
 /-- Safety established for each direct use propagates through the entire dependency cone. -/
 theorem HistoryUseGuards.dependencies {history} (guards : HistoryUseGuards history)
     {constantName} (present : Installed history constantName) (safe : ¬ Flagged history constantName)
+    (approved : ApprovedDependencies history constantName)
     {dependency} (path : DependsOn history constantName dependency) : ¬ Flagged history dependency := by
   induction path with
   | refl => exact safe
   | @step n m k direct tail ih =>
-    obtain ⟨use⟩ := guards n present safe m direct
-    exact ih use.present use.not_flagged
+    obtain ⟨use⟩ := guards n present safe approved m direct
+    exact ih use.present use.not_flagged (fun dependency path => approved dependency (.step direct path))
 
 /-- An individual safe retained declaration identifies a safe installed name under history name uniqueness. -/
 theorem HistoryInstalled.not_flagged {history finalState}
@@ -97,14 +98,17 @@ theorem HistoryInstalled.not_flagged {history finalState}
   subst other
   exact safe.not_flagged flagged
 
-/-- The use-guard invariant makes the flagged-dependency exclusion vacuous for a safe installed declaration. Flagged entries themselves remain excluded. -/
+/-- Successful use guards exclude flagged dependencies of a safe installed
+declaration whose axiom dependencies are approved. Flagged entries and
+declarations depending on forbidden axioms remain outside the clean fragment. -/
 theorem HistoryInstalled.safe_dependencies {history finalState}
     (installed : HistoryInstalled history finalState) {entry}
     (member : entry ∈ history.installed) (safe : entry.declaration.Safe)
+    (approved : ApprovedDependencies history entry.declaration.name)
     {dependency} (path : DependsOn history entry.declaration.name dependency) :
     ¬ Flagged history dependency :=
   installed.useGuards.dependencies ⟨entry, member, rfl⟩
-    (installed.not_flagged member safe) path
+    (installed.not_flagged member safe) approved path
 
 end
 end Kernel.Proof.Spec
