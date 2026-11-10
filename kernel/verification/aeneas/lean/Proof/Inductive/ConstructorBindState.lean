@@ -42,14 +42,9 @@ private theorem bind_loop1_bound (v : alloc.vec.Vec (U32 × Option U32)) (lambda
       try dsimp only at call
       obtain ⟨⟨abstracted, terms⟩, abstraction, call⟩ := bind_eq_ok call
       have abstractedBound := Terms.abstract_free_count_bound bounded.1 bounded.2 abstraction
-      try dsimp only at call
-      try simp only [lift, bind_ok] at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
-      try dsimp only at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
-      try dsimp only at call
       obtain ⟨⟨closed, terms'⟩, construction, call⟩ := bind_eq_ok call
-      try dsimp only at call
       exact ih _ _ _ _ call (node_bound abstractedBound construction)
     all_goals simp at call
 
@@ -67,7 +62,6 @@ private theorem bind_loop0_bound (environment : env.Environment) (store : nbe.St
   | some index =>
     try simp only [lift, bind_ok] at call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
-    try dsimp only at call
     obtain ⟨⟨terms, type'⟩, abstraction, call⟩ := bind_eq_ok call
     have abstractedBound : CountBound terms := by
       split at abstraction
@@ -77,11 +71,8 @@ private theorem bind_loop0_bound (environment : env.Environment) (store : nbe.St
         exact Terms.abstract_range_count_bound bounded.1 bounded.2 ranged
       · cases Result.ok_injective abstraction
         exact bounded
-    try dsimp only at call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
-    try dsimp only at call
     obtain ⟨⟨closed, terms'⟩, construction, call⟩ := bind_eq_ok call
-    try dsimp only at call
     exact ih _ _ _ _ call (node_bound abstractedBound construction)
 
 /-- Binder closure keeps the syntax representation and the reserved source-index bound. -/
@@ -140,12 +131,10 @@ theorem checker_bind_count_bound {before after vars body lambda closed}
         obtain ⟨hi, _, innerCall⟩ := bind_eq_ok innerCall
         obtain ⟨⟨abstracted, terms⟩, ranged, innerCall⟩ := bind_eq_ok innerCall
         have rangedBound := Terms.abstract_range_count_bound bounded.1 bounded.2 ranged
-        try dsimp only at innerCall
         try simp only [lift, bind_ok] at innerCall
         obtain ⟨_, _, innerCall⟩ := bind_eq_ok innerCall
         obtain ⟨_, _, innerCall⟩ := bind_eq_ok innerCall
         obtain ⟨⟨terms', closed'⟩, loop, innerCall⟩ := bind_eq_ok innerCall
-        try dsimp only at innerCall
         cases Result.ok_injective innerCall
         cases Result.ok_injective choice
         cases Result.ok_injective call
@@ -298,8 +287,8 @@ theorem checker_bind_spec_counted {before after vars handle out lambda locals ex
     rw [List.head?_eq_getElem?, List.getElem?_eq_getElem nonempty]
   have last : vars.val.getLast? = some (vars.val[vars.val.length - 1]'(by omega)) := by
     rw [List.getLast?_eq_getElem?, List.getElem?_eq_getElem (by omega)]
-  simp only [first, last, bind_ok] at h
-  simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+  simp only [first, last] at h
+  simp only [Aeneas.Std.bind_assoc] at h
   obtain ⟨flag, hc, h⟩ := bind_eq_ok h
   cases flag with
   | false => exact checker_bind_nonconsecutive_spec hi hw hr readings hc accepted

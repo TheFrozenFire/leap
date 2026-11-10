@@ -88,20 +88,18 @@ theorem constructor_callback_raw_calls {np params opened result inds levels recu
     cases verdict with
     | Err e => simp at call
     | Ok type =>
-      try dsimp only at call
       obtain ⟨compared, comparison, call⟩ := bind_eq_ok call
       rcases compared with ⟨verdict, checker'⟩
       cases verdict with
       | Err e => simp at call
       | Ok same =>
-        try dsimp only at call
         cases same with
         | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at call
+          simp only at call
           obtain ⟨_, _, call⟩ := bind_eq_ok call
           simp at call
         | true =>
-          simp only [↓reduceIte] at call
+          simp only at call
           obtain ⟨opened', push, call⟩ := bind_eq_ok call
           have equal := Result.ok_injective call
           simp only [Prod.mk.injEq] at equal
@@ -119,7 +117,6 @@ theorem constructor_callback_raw_calls {np params opened result inds levels recu
     cases verdict with
     | Err e => simp at call
     | Ok level =>
-      try dsimp only at call
       obtain ⟨eqFlag, eqCall, call⟩ := bind_eq_ok call
       obtain ⟨guarded, guardCall, call⟩ := bind_eq_ok call
       have guard : (universe.Terms.level_eq checker.en.t result 0#u32 = ok true ∨
@@ -150,7 +147,6 @@ theorem constructor_callback_raw_calls {np params opened result inds levels recu
       cases positiveVerdict with
       | Err e => simp at call
       | Ok shape =>
-        try dsimp only at call
         simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at call
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         obtain ⟨_, _, call⟩ := bind_eq_ok call
