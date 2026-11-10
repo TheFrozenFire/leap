@@ -23,7 +23,7 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(et, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx() });
+        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name });
         Ok(mv)
     }
 

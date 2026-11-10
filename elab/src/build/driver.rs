@@ -242,6 +242,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             break;
         }
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
+        e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
