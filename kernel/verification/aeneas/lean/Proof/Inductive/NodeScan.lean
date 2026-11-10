@@ -25,6 +25,11 @@ def nodeChildren : expr_ast.Node → List U32
   | .Proj _ _ a => [a]
   | _ => []
 
+/-- The nodes with children, which a scan descends through. -/
+def compoundNode : expr_ast.Node → Prop
+  | .App .. | .Lam .. | .Pi .. | .Let .. | .Proj .. => True
+  | _ => False
+
 /-- One examined handle: it passes the leaf test, or it is a node the scan descends through whose children are all known. -/
 def ScanStep (t : term.Terms) (leaf : U32 → Prop) (descends : expr_ast.Node → Prop) (known : U32 → Prop)
     (handle : U32) : Prop :=

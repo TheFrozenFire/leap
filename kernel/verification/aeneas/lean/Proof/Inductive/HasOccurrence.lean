@@ -21,14 +21,9 @@ def occLeaf (t : term.Terms) (names : Slice U32) (handle : U32) : Prop :=
   ∃ node, (arenaData t.scope.nodes)[handle.val]? = some node ∧ nodeChildren node = [] ∧
     ∀ n us, node = .Const n us → n ∉ names.val
 
-/-- The nodes the occurrence scan descends through. -/
-def occDescends : expr_ast.Node → Prop
-  | .App .. | .Lam .. | .Pi .. | .Let .. | .Proj .. => True
-  | _ => False
-
 private theorem occ_loop_certificate (names : Slice U32) (t : term.Terms) (nodes : ArenaWF t.scope.nodes) :
     ∀ todo seen, inductive.has_occ_loop names todo t seen = ok false →
-      ScanCertificate t (occLeaf t names) occDescends todo seen := by
+      ScanCertificate t (occLeaf t names) compoundNode todo seen := by
   partial_induct inductive.has_occ_loop
   intro rec ih todo seen run
   dsimp only at run
@@ -47,8 +42,8 @@ private theorem occ_loop_certificate (names : Slice U32) (t : term.Terms) (nodes
     have finish : ∀ next nextSeen,
         (∀ i ∈ rest.val, i ∈ next.val) →
         (∀ i, scanMember nextSeen i → i = handle ∨ scanMember seen i) →
-        ScanStep t (occLeaf t names) occDescends (fun i => i ∈ next.val ∨ scanMember nextSeen i) handle →
-        rec next nextSeen = ok false → ScanCertificate t (occLeaf t names) occDescends todo seen := by
+        ScanStep t (occLeaf t names) compoundNode (fun i => i ∈ next.val ∨ scanMember nextSeen i) handle →
+        rec next nextSeen = ok false → ScanCertificate t (occLeaf t names) compoundNode todo seen := by
       intro next nextSeen retained seenGrowth current call
       obtain ⟨known, coverage, steps⟩ := ih next nextSeen call
       let enlarged := fun i => known i ∨ i = handle
@@ -97,7 +92,7 @@ private theorem occ_loop_certificate (names : Slice U32) (t : term.Terms) (nodes
       have stored : (arenaData t.scope.nodes)[handle.val]? = some node := by
         simpa using Terms.node_index nodeCall nodes
       have leaf : ∀ (h : nodeChildren node = []), (∀ n us, node = .Const n us → n ∉ names.val) →
-          ScanStep t (occLeaf t names) occDescends (fun i => i ∈ rest.val ∨ scanMember nextSeen i) handle :=
+          ScanStep t (occLeaf t names) compoundNode (fun i => i ∈ rest.val ∨ scanMember nextSeen i) handle :=
         fun h hc => .inl ⟨node, stored, h, hc⟩
       cases node <;> dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
       all_goals simp only [Aeneas.Std.bind_assoc, bind_ok] at run
@@ -147,7 +142,7 @@ def MemberHandlesRead (environment : env.Environment) (names : Slice U32) (membe
 
 private theorem occurs_closed {t environment locals names members}
     (read : MemberHandlesRead environment names members) {known : U32 → Prop}
-    (steps : ∀ handle, known handle → ScanStep t (occLeaf t names) occDescends known handle) :
+    (steps : ∀ handle, known handle → ScanStep t (occLeaf t names) compoundNode known handle) :
     ∀ {handle expression}, ExprReads t environment locals handle expression → known handle →
       occurs members expression = false := by
   intro handle expression reading

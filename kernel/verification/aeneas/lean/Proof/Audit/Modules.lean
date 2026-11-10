@@ -120,6 +120,7 @@ import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.HasOccurrence
 import Proof.Inductive.HistoryBridge
+import Proof.Inductive.Independence
 import Proof.Inductive.IndependentPositive
 import Proof.Inductive.InductiveMetadataInstallation
 import Proof.Inductive.InputPreparationFrame
