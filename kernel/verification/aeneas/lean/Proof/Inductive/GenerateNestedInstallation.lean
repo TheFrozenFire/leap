@@ -6,6 +6,7 @@ import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.ComputationCheckingFrame
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.NestedPreparationFrame
+import Proof.Inductive.IteratorQuantifiers
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -201,5 +202,44 @@ theorem generate_nested_declarations {before after inds ctors recnames decls rec
     intro n
     unfold lookupDecl
     rw [← baseline, ← snapshot]
+
+/-- Accepted exported nested counts agree with the expansion count returned by generation. -/
+theorem generate_nested_export_count {before after inds ctors recnames decls recursive reflexive nestedCount supplied}
+    (h : inductive.generate_nested before inds ctors recnames (.Export supplied) =
+      ok (.Ok (decls, recursive, reflexive, nestedCount), after)) :
+    ∀ i ∈ inds.val, i.nested = nestedCount := by
+  unfold inductive.generate_nested at h
+  obtain ⟨⟨created, expanded⟩, _, h⟩ := bind_eq_ok h
+  cases created with
+  | Err error => simp at h
+  | Ok initial =>
+    dsimp! only at h
+    obtain ⟨⟨replaced, nested, translated⟩, _, h⟩ := bind_eq_ok h
+    dsimp! only at h
+    cases replaced with
+    | Err error => simp at h
+    | Ok unit =>
+      dsimp! only at h
+      simp only [Aeneas.Std.bind_assoc] at h
+      obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
+      cases Result.ok_injective iteration
+      obtain ⟨⟨mismatch, rest⟩, comparison, h⟩ := bind_eq_ok h
+      dsimp! only at h
+      cases mismatch with
+      | true =>
+        simp only [↓reduceIte, Aeneas.Std.bind_assoc] at h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        simp at h
+      | false =>
+        have flags := slice_any_spec
+          inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
+          nested.mapping.len (fun i : inductive.Ind => i.nested != nested.mapping.len)
+          (fun _ => rfl) _ _ _ comparison
+        have agreed : ∀ i ∈ inds.val, i.nested = nested.mapping.len := by
+          intro i member
+          have equal := List.any_eq_false.mp flags.symm i (by simpa using member)
+          exact UScalar.eq_of_val_eq (by simpa using equal)
+        repeat' dependency_step h
+        all_goals cases Result.ok_injective h <;> exact agreed
 
 end Kernel.Proof.Inductive

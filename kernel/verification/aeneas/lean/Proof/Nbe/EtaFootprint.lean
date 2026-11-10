@@ -370,7 +370,7 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
                           obtain ⟨tail, htail, h⟩ := bind_eq_ok h
                           obtain ⟨foot7, prefixes7, bounded7⟩ :=
                             loop ⟨0#usize, fields⟩ en6 induct major ty tyw induct ls sp params ctors
-                              decl.name decl.params decl.ty params ni recursive reflexive nested all decl.unsafe_ decl.partial ctor fields
+                              decl.name decl.params decl.ty params ni recursive reflexive nested all decl.unsafe_ decl.partial decl.identity ctor fields
                               args c acc self.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env
                               en4.nodes en4.meta en4.env en4.nodes en4.meta en4.env en5.nodes en5.meta en5.env
                               tail htail G6 Δ6 m ACC m.Below (G.handles.val major) hinv6 (hm.mono hx123456)

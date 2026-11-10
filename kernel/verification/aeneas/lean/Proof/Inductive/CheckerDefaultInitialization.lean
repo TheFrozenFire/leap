@@ -89,7 +89,6 @@ theorem checker_new_store_shape {terms environment store params checker}
   unfold nbe.Store.new_local_context at context
   obtain ⟨_, _, context⟩ := bind_eq_ok context
   cases Result.ok_injective context
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   obtain ⟨scopes, shape⟩ := engine_new_store_shape call
@@ -168,7 +167,10 @@ theorem engine_new_first_scope {terms nodes metadata environment store params un
     obtain ⟨⟨scope, orBack⟩, inserted, created⟩ := bind_eq_ok created
     simp only [std.collections.hash.map.Entry.or_insert] at inserted
     cases Result.ok_injective inserted
-    obtain ⟨_, _, created⟩ := bind_eq_ok created
+    repeat' (first
+      | dsimp! only at created
+      | simp only [lift, bind_ok] at created
+      | (guard_cursor_bind created; obtain ⟨_, _, created⟩ := bind_eq_ok created))
     cases Result.ok_injective created
     intro ps u p scope found
     by_cases equal : (ps, u, p) = (params, unsafe_, partial_)
@@ -201,7 +203,6 @@ theorem checker_new_default_scope_cache {terms environment store params checker 
     obtain ⟨_, _, context⟩ := bind_eq_ok context
     cases Result.ok_injective context
     rfl
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   intro ps u p scope found
@@ -298,7 +299,6 @@ theorem checker_new_empty_views {terms environment store params checker}
     checker.en.nodes.val = [] ∧ checker.en.meta.val = [] := by
   unfold check.Checker.new at created
   obtain ⟨_, _, created⟩ := bind_eq_ok created
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   obtain ⟨_, nodes, metadata, _⟩ := engine_new_shape call

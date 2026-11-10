@@ -289,8 +289,10 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
       ∀ state : ConstructorState names before, ∀ expression,
         ExprReads before.en.t before.en.env (localTypes state.context) term expression →
         ∃ target : ConstructorState names after, ConstructorStateExtension state target := by
+  intro before term earlier
+  revert before term
   partial_induct inductive.positive
-  intro rec ih before term earlier recursive after call state expression reading
+  intro rec ih before term recursive after call state expression reading
   dsimp only at call
   obtain ⟨⟨verdict, normalized⟩, normalization, call⟩ := bind_eq_ok call
   cases verdict with
@@ -323,7 +325,7 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
       | dependency_step call
     all_goals first
       | (guard_hyp substitutedRead : _
-         obtain ⟨target, tail⟩ := ih _ _ _ _ _ call current _ substitutedRead
+         obtain ⟨target, tail⟩ := ih _ _ _ _ call current _ substitutedRead
          exact ⟨target, chain.trans tail⟩)
       | (cases Result.ok_injective call; exact ⟨current, chain⟩)
       | cases Result.ok_injective call
