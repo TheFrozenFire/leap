@@ -472,7 +472,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// A discrimination tree key as `TermElab.lean`'s `keyToString` writes it.
-    fn key_string(&self, k: crate::meta::discr::Key) -> R<String> {
+    pub(super) fn key_string(&self, k: crate::meta::discr::Key) -> R<String> {
         use crate::meta::discr::Key;
         let names = &self.m.st_ref().names;
         let name = |n: Name| crate::pretty::names::to_string(names, n);
