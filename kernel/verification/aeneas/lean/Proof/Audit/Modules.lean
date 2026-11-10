@@ -1309,6 +1309,7 @@ import Proof.Spec.ExecutionMany
 import Proof.Spec.ExecutionMemo
 import Proof.Spec.ExecutionMemoBody
 import Proof.Spec.ExecutionMemoHit
+import Proof.Spec.ExecutionNatural
 import Proof.Spec.ExecutionNeutral
 import Proof.Spec.ExecutionProjection
 import Proof.Spec.ExecutionSupport
