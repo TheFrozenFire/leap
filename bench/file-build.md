@@ -51,9 +51,9 @@ Wall time is not recorded. A module that is not built is reported with the first
 | unsupported syntax Lean.Parser.Term.do | 6 | 7 | 12 |
 | auto-param tactic value has `Lean.mkAtom` where a Syntax is expected | 19 | 2 | 0 |
 | structure field defaults not supported yet | 7 | 5 | 1 |
-| attribute not supported: grind | 0 | 11 | 0 |
-| `grind` failed | 0 | 6 | 0 |
+| @[grind] with a pattern kind runs through the meta layer's grind bridge, not on main yet | 0 | 12 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
+| `grind` failed | 0 | 5 | 0 |
 | invalid field on a function | 0 | 2 | 3 |
 | section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
 | section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
@@ -77,16 +77,16 @@ Wall time is not recorded. A module that is not built is reported with the first
 | load | 0.05 | 0.25 | 0.07 |
 | parse | 0.02 | 0.11 | 0.04 |
 | elaborate | 0.01 | 0.06 | 0.01 |
-| check | 0.00 | 0.02 | 0.00 |
+| check | 0.00 | 0.01 | 0.00 |
 | write | 0.00 | 0.00 | 0.00 |
 | stock | 1.46 | 10.32 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 18.1x | 21.9x | 35.3x |
+| geomean of stock over ours | 18.2x | 22.0x | 35.2x |
 | **interpreted core tactics** | | | |
-| modules | 1 | 18 | 1 |
-| runs | 1 | 22 | 8 |
-| instructions (G) | 0.00 | 4.97 | 0.00 |
-| share of elaboration (%) | 0.8 | 0.9 | 0.0 |
+| modules | 1 | 17 | 1 |
+| runs | 1 | 20 | 8 |
+| instructions (G) | 0.00 | 4.51 | 0.00 |
+| share of elaboration (%) | 0.7 | 0.9 | 0.0 |
 
 ## The parser
 
