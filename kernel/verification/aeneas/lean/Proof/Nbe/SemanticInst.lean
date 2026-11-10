@@ -187,11 +187,10 @@ theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : R
   have hfr : ∀ i c, σ.cell i = some c → c.Fresh k := fun _ _ hc => hσk.cell hc
   have hFS₂ := hFS.bind hFI k dc x
   have hLdc₂ : LeafSat W R Δ (θ.bind k dc x) dc := ((hFI Δ θ k dc x dc hrf hdck).2.2.2).mp hLdc
-  have hHS : HeadSat W R Δ (θ.bind k dc x) (.rigid k dc) := fun T' hT' => by
+  have hHS : HeadSat W R Δ (θ.bind k dc x) (.rigid k dc) := by
+    show TypeMem W R Δ (θ.bind k dc x) dc ((θ.bind k dc x).rigid k dc)
     rw [Valuation.bind_rigid]
-    have hT'θ := ((hFI Δ θ k dc x dc hrf hdck).2.1 T').mpr hT'
-    rw [hRD Δ θ dc T' yd hSW hFS hLdc hgdc hRTdc hdcL hT'θ hvdc, ← hDm]
-    exact hxD
+    exact ⟨yd, ((hFI Δ θ k dc x dc hrf hdck).1 yd).mp hvdc, hDm ▸ hxD⟩
   have hLv₂ := LeafSat.rigidVar hHS hLdc₂
   have hRv : ReadyVal W Δ (.rigidVar k dc) ⟨.term σ d, []⟩ := readyVal_rigidVar hd hdcL
   have hvv₂ : ValDenotes W R Δ (θ.bind k dc x) (.rigidVar k dc) x := by

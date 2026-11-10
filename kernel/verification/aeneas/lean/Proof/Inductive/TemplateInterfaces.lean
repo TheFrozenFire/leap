@@ -102,9 +102,9 @@ universe v
 def CheckedTypeEvaluationReady {V : Type v} [ConLeche.SetTheory V]
     (W : World) (R : Reading V) : Prop :=
   DefinitionBodiesChecked W → RecursorRulesTyped W →
-  ∀ {history : Spec.DeclHistory} Δ θ captured term type level value values,
+  ∀ {history : Spec.DeclHistory} Δ θ captured term type level value values origins,
     SemWorld history W R → FrameSat W R Δ θ →
-    CapturesSat W R Δ θ .full captured term values → TypedCaptures W R Δ θ captured term values →
+    EnvSat W R Δ θ (Mentions W term) captured values origins → TypedCaptures W R Δ θ captured term values →
     (∀ i a, captured.cell i = some a → a.Below 0) →
     InferD W Δ .full captured term type → WhnfD W Δ type (.sort level) →
     EvalD W Δ captured term value → ReadyLocalType W R Δ θ value
@@ -126,8 +126,9 @@ theorem typedTermSubstitution (W : World) : Needs.TypedTermSubstitution W := by
 theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
     {W : World} {R : Reading V} (realization : RealizeFull W R) (evaluation : EvalSound W R) :
     Needs.CheckedTypeEvaluationReady W R := by
-  intro _ _ _ Δ θ captured term type level value values semWorld frame captures typed rigidFree checked sort evaluated
-  obtain ⟨_, denotation, denotes⟩ := realization Δ θ captured term type values semWorld frame captures checked
+  intro _ _ _ Δ θ captured term type level value values origins semWorld frame captures typed rigidFree checked sort
+    evaluated
+  obtain ⟨_, denotation, denotes⟩ := realization Δ θ captured term type values origins semWorld frame captures checked
   have ready : ReadyTerm W Δ captured term type [] :=
     ⟨captured, Δ.params, Δ.scope, .nil, checked, envInst_self⟩
   obtain ⟨_, ⟨entries, _, satisfied, bounded, readyValue⟩, _⟩ :=

@@ -268,6 +268,14 @@ theorem graded_lT : ValGraded world (reading (V := V)) frame val lT.ty := by
   subst hy'
   exact IsTy_univ _
 
+theorem denotes_lT : ValDenotes world (reading (V := V)) frame val lT.ty (piV unitSet fun _ => univ 1) := by
+  have hn : ∀ i : Nat, (Spec.arenaData (reading (V := V)).t.scope.nodes)[i]? = nodeList[i]? := by
+    simp [reading_nodes]
+  exact .pi (ρ := fun _ => pt) (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    ⟨_, .free (j := 0#u32) (hn 2) rfl, .fvar⟩ fun x _ =>
+      ⟨_, .sort (j := 1#u32) (hn 1) (.succ (j := 0#u32) (by simp [reading_levels])
+        (.zero (by simp [reading_levels]))), .sort⟩
+
 theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   intro i l hl
   by_cases h0 : i = 0
@@ -275,8 +283,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
     simp only [frame, ↓reduceIte] at hl
     cases hl
     refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, .gSort⟩,
-      fun T hT => ?_, fun _ h => by cases h⟩
-    rw [TypeRealizes.sort_inv hT]
+      ⟨_, .sort, IsTy_univ _, ?_⟩, fun _ h => by cases h⟩
     show (unitSet : V) ∈ˢ univ 0
     rw [univ_zero]
     exact unitSet_mem
@@ -285,21 +292,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
     refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, graded_lT⟩,
-      fun T hT => ?_, fun _ h => by cases h⟩
-    cases hT with
-    | @rPi _ _ _ _ _ dc D K β Bk B hd hD _ _ hβ hB he =>
-      obtain rfl := eval_free0 rfl hd
-      obtain ⟨X, rfl, hX⟩ := TypeRealizes.neutral_inv hD
-      rw [ValDenotes.loc_inv hX] at hB he ⊢
-      have hB' : ∀ x, x ∈ˢ (unitSet : V) → B x = .atom (univ 1) := fun x hx => by
-        have h1 := hB K le_rfl x hx
-        rw [eval_type (hβ K le_rfl)] at h1
-        have h2 := he K le_rfl x hx
-        rw [TypeRealizes.sort_inv h1] at h2
-        exact h2.atom_left
-      simp only [TypeShape.meaning]
-      rw [piV_congr fun x hx => by rw [hB' x hx]]
-      exact tFam_mem
+      ⟨_, denotes_lT, IsTy_piV, tFam_mem⟩, fun _ h => by cases h⟩
   · simp [frame, h0, h1] at hl
 
 /-! ### The subject -/
@@ -346,9 +339,8 @@ theorem termWD {ρ} : TermWD (reading (V := V)) (σ0.subst (val (V := V)).φ) ((
     rw [lamId_eq_pt, app_pt]
     exact pt_mem_unitSet
 
-theorem capturesSat {ρ} : CapturesSat world (reading (V := V)) frame val .io σ0 7#u32 ρ :=
-  ⟨fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h, fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h,
-   fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h⟩
+theorem envSat {ρ Γ} : EnvSat world (reading (V := V)) frame val (Mentions world 7#u32) σ0 ρ Γ :=
+  fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h
 
 theorem frame_l1 : frame.locals 1 = some lT := rfl
 
@@ -389,26 +381,26 @@ theorem stuck_not_graded : ¬ ValGraded world (reading (V := V)) frame val stuck
 infers at the infer-only grade and does not denote the point evaluates to an
 ungraded value. -/
 theorem counterexample :
-    let R := reading (V := V); let θ := val (V := V); let ρ := fun _ => (pt : V)
-    SemWorld [] world R ∧ FrameSat world R frame θ ∧ CapturesSat world R frame θ .io σ0 7#u32 ρ ∧
+    let R := reading (V := V); let θ := val (V := V); let ρ := fun _ => (pt : V); let Γ := fun _ => Origin.binder 0 .unused
+    SemWorld [] world R ∧ FrameSat world R frame θ ∧ EnvSat world R frame θ (Mentions world 7#u32) σ0 ρ Γ ∧
       InferD world frame .io σ0 7#u32 (.sort (Lvl.under (σ0.push .unused) fun _ => 1)) ∧
       TermDen R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 (univ 0) ∧
       TermWD R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 ∧ (univ 0 : V) ≠ pt ∧
       EvalD world frame σ0 7#u32 stuck ∧ ¬ ValGraded world R frame θ stuck :=
-  ⟨semWorld, frameSat, capturesSat, infer, termDen_eq (V := V) ▸ termDen, termWD, univ0_ne_pt,
+  ⟨semWorld, frameSat, envSat, infer, termDen_eq (V := V) ▸ termDen, termWD, univ0_ne_pt,
    eval, stuck_not_graded⟩
 
 /-- **The infer-only premise does not license evaluation**: infer-only typing,
 infer-only captures and con-leche's grading do not make the value of a term
 graded. -/
 theorem inferOnly_eval_unsound :
-    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ y, SemWorld [] world (reading (V := V)) → FrameSat world reading Δ θ →
-      CapturesSat world reading Δ θ .io σ e ρ → InferD world Δ .io σ e τ →
+    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ Γ y, SemWorld [] world (reading (V := V)) → FrameSat world reading Δ θ →
+      EnvSat world reading Δ θ (Mentions world e) σ ρ Γ → InferD world Δ .io σ e τ →
       TermDen reading (σ.subst θ.φ) (θ.free Δ) ρ e y → TermWD reading (σ.subst θ.φ) (θ.free Δ) ρ e →
       EvalD world Δ σ e v → ValGraded world reading Δ θ v := by
   intro h
   obtain ⟨hw, hf, hc, hi, hd, hwd, -, he, hng⟩ := counterexample (V := V)
-  exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd hwd he)
+  exact hng (h _ _ _ _ _ _ _ _ _ hw hf hc hi hd hwd he)
 
 /-! ### β past the domain -/
 
@@ -469,8 +461,10 @@ theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
     rcases hl' with rfl | rfl
     · exact ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
     · exact ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
+  obtain ⟨X, hX, hXt, hx⟩ := hm
   refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hrj, ?_⟩,
-    fun T hT => hm T (back hb hT), hv⟩
+    ⟨X, hX.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
+      fun _ _ ho => absurd ho (Occ.not_below_zero hb), hXt, hx⟩, hv⟩
   exact hg.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
     fun _ _ ho => absurd ho (Occ.not_below_zero hb)
 
@@ -487,7 +481,8 @@ theorem eval_unmentioned_leaf :
   refine ⟨junk_frameSat, .lam node5 ⟨rfl, fun i hi => absurd hi (lam_mentions_none i)⟩, rfl,
     fun h => ?_⟩
   have hs := h (.rigid 0 (.sort Lvl.zero)) .head
-  have hm := hs (.atom (univ 0)) .rSort
+  obtain ⟨X, hX, hm⟩ := hs
+  rw [ValDenotes.sort_inv hX] at hm
   have hn := univ_not_mem_univZero (V := V) 0
   rw [← univ_zero] at hn
   exact hn hm

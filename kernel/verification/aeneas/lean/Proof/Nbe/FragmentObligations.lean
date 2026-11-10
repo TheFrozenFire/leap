@@ -17,8 +17,8 @@ coherence of value types across a link (`TypeCohT`), the coherence of
 inferred types across linked environments (`InferCohT`) and the coherence of
 closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`), the soundness of full inference
-(`InferSoundT`) and the denotations of instantiated types (`InstDenotesT`)
-are the hypothesis families: stated at instances of the same order, so that a step of the same
+(`InferSoundT`) and of instantiation (`InstSoundT`) are the hypothesis
+families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -200,35 +200,88 @@ def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat →
     o = ⟨rankInferCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
-/-- A certificate whose Π binders are typed by their own domains, with no
-instantiation certificate: the recorded form of a directly witnessed
-certificate. -/
-def ViewCert.DirectT : ViewCert → Prop
-  | .atom => True
-  | .pi D _ A _ dc bc => A = D ∧ dc.DirectT ∧ bc.DirectT
-  | .inst .. => False
+/-- **A type code's recorded source descriptor**, a certificate selecting its
+meaning (`Interp`), with the trace nodes it records: the atom for a code that
+is not a λ type; for a λ type, the checked source template its λ or closure
+check records (`lamFull`, `vLamFull`): the domain, a binder level above the
+code, and the full inference of the body under the binder at that level,
+with its result's descriptor; for an instantiation result that is a λ type,
+the recorded instantiation of a described λ type at an argument that is not
+a λ type. -/
+inductive TypeObsT (W : World) (tr : Trace) (Δ : Ctx) : CVal → ViewCert → Finset Nat → Prop
+  | atom {τ} : ¬ τ.IsLamType → TypeObsT W tr Δ τ .atom ∅
+  | lam {d : CVal} {σ σ' : CEnv} {b : Std.U32} {k : Nat} {bt : CVal} {B : ViewCert} {nb : Nat}
+      {SB : Finset Nat} :
+      ¬ d.IsLamType → σ.Below k → d.Below k →
+      (∀ i, Mentions W b (i + 1) → σ.cell i = σ'.cell i) →
+      DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k d)) b bt) nb → TypeObsT W tr Δ bt B SB →
+      TypeObsT W tr Δ (.lamType d σ' b) (.pi d k d bt .atom B) (insert nb SB)
+  | inst {P : CVal} {cP : ViewCert} {a τ : CVal} {SP : Finset Nat} {n : Nat} :
+      τ.IsLamType → P.IsLamType → TypeObsT W tr Δ P cP SP → ¬ a.IsLamType →
+      DerivesT W tr Δ (.inst P a τ) n → TypeObsT W tr Δ τ (.inst P cP a) (insert n SP)
 
-/-- **Full inference at instance `o`** (hypothesis family): under satisfied
-captures in a satisfied frame, a recorded full inference's type has a
-selected view through every recorded directly witnessed certificate, and a
-denotation of the inferred term is well-denoted and a member of every such
-view, which is graded. -/
+/-- **A cell's origin recorded in the trace**, with the nodes it records: a
+binder assumption is a rigid variable at its complete domain and records
+nothing; a produced value is the recorded evaluation of a source term whose
+full inference and result descriptor are recorded, its mentioned cells having
+recorded origins; a compared origin adds the recorded comparison of the
+origin's type with the slot's domain. -/
+inductive OriginT (W : World) (tr : Trace) (Δ : Ctx) : Origin → CVal → Finset Nat → Prop
+  | binder {k D} : ValComplete W D → OriginT W tr Δ (.binder k D) (.rigidVar k D) ∅
+  | produced {σ₀ : CEnv} {t : Std.U32} {ta : CVal} {κ : ViewCert} {Γ₀ : Nat → Origin} {a : CVal}
+      {ni ne : Nat} {Sκ S₀ : Finset Nat} (Sc : Nat → Finset Nat) :
+      DerivesT W tr Δ (.infer .full σ₀ t ta) ni → DerivesT W tr Δ (.eval σ₀ t a) ne →
+      TypeObsT W tr Δ ta κ Sκ →
+      (∀ j c, Mentions W t j → σ₀.cell j = some c → ValComplete W c) →
+      (∀ j c, Mentions W t j → σ₀.cell j = some c → OriginT W tr Δ (Γ₀ j) c (Sc j)) →
+      (∀ j, Mentions W t j → Sc j ⊆ S₀) →
+      OriginT W tr Δ (.produced σ₀ t ta κ Γ₀) a (insert ni (insert ne (Sκ ∪ S₀)))
+  | compared {o D a S n} : OriginT W tr Δ o a S → ConvEitherT W tr Δ D o.type n →
+      OriginT W tr Δ (.compared o D) a (insert n S)
+
+/-- **Recorded environment evidence**: each cell a computation demands is
+complete and has a recorded origin in `Γ`, within the support `S`. -/
+def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (demand : Nat → Prop) (σ : CEnv) (Γ : Nat → Origin)
+    (S : Finset Nat) : Prop :=
+  ∃ Sc : Nat → Finset Nat, (∀ i c, demand i → σ.cell i = some c → ValComplete W c ∧ OriginT W tr Δ (Γ i) c (Sc i)) ∧
+    ∀ i, demand i → Sc i ⊆ S
+
+/-- **Full inference at instance `o`** (hypothesis family): under recorded,
+satisfied environment evidence in a satisfied frame, a recorded full
+inference's type has a source descriptor recorded below the inference, whose
+selected view exists, and a denotation of the inferred term is well-denoted
+and a member of every selected view of it, which is graded. The instance
+records the inference and its environment's origins. -/
 def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ {history : Spec.DeclHistory} σ e τ ρ n κ Sκ, SemWorld history W R → FrameSat W R Δ θ →
-    CapturesSat W R Δ θ .full σ e ρ → DerivesT W tr Δ (.infer .full σ e τ) n →
-    ViewCertT.OK W tr Δ κ τ Sκ → κ.DirectT → o = ⟨rankInfer, insert n Sκ⟩ →
-    (∃ T, ViewDen W R Δ κ θ τ T) ∧
+  ∀ {history : Spec.DeclHistory} σ e τ ρ n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvOriginT W tr Δ (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
+    DerivesT W tr Δ (.infer .full σ e τ) n → o = ⟨rankInfer, insert n Sσ⟩ →
+    ∃ κ Sκ, TypeObsT W tr Δ τ κ Sκ ∧ tr.supp Sκ ⊆ tr.supp {n} ∧ (∃ T, ViewDen W R Δ κ θ τ T) ∧
       ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
         TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ ∀ T, ViewDen W R Δ κ θ τ T → IOMem T y
 
-/-- **A recorded instantiation's type means something** at instance `o`
-(hypothesis family), for a Π-like code and an argument that mean something. -/
-def InstDenotesT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+/-- **Instantiation at instance `o`** (hypothesis family): a recorded
+instantiation at an argument with a recorded, satisfied origin, denoting `x`
+in the instantiated code's domain, in a satisfied frame. An ordinary Π
+closure, with recorded and satisfied captures for the cells its terms
+mention, instantiates to a type denoting its body term's denotation at `x`;
+a described λ type instantiates to a type that is not a λ type denoting its
+descriptor's fibre at `x`. The instance records the instantiation, the
+argument's origin and the closure's captures or the λ type's descriptor. -/
+def InstSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ P x τ n κP SP κ Sκ, DerivesT W tr Δ (.inst P x τ) n → ViewCertT.OK W tr Δ κP P SP →
-    ViewCertT.OK W tr Δ κ τ Sκ → o = ⟨rankInst, insert n (SP ∪ Sκ)⟩ →
-    (∃ X, Interp W R Δ κP θ P X) → (∃ X, ValDenotes W R Δ θ x X) → ∃ Y, Interp W R Δ κ θ τ Y
+  ∀ {history : Spec.DeclHistory} P a τ n oa Sa x, SemWorld history W R → FrameSat W R Δ θ →
+    DerivesT W tr Δ (.inst P a τ) n → OriginT W tr Δ oa a Sa → ValDenotes W R Δ θ a x →
+    LeafSat W R Δ θ a → OriginSat W R Δ θ oa a x →
+    (∀ d σ b ρ Γ Sσ, P = .pi d σ b → EnvOriginT W tr Δ (ClosureMentions W d b) σ Γ Sσ →
+      EnvSat W R Δ θ (ClosureMentions W d b) σ ρ Γ →
+      (∃ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧ x ∈ˢ D) → o = ⟨rankInst, insert n (Sa ∪ Sσ)⟩ →
+      (∃ Y, ValDenotes W R Δ θ τ Y) ∧
+        ∀ Y, ValDenotes W R Δ θ τ Y → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b Y) ∧
+    ∀ d σ b cP SP code D B, P = .lamType d σ b → TypeObsT W tr Δ P cP SP →
+      ViewDen W R Δ cP θ P (.pi code D B) → x ∈ˢ D → ¬ τ.IsLamType → o = ⟨rankInst, insert n (Sa ∪ SP)⟩ →
+      (∃ Y, ValDenotes W R Δ θ τ Y) ∧ ∀ Y, ValDenotes W R Δ θ τ Y → Y = (B x).meaning
 
 /-- **Typing coherence of a closure body at instance `o`**: a recorded
 generic inference of the body, of either grade and in any universe-parameter
@@ -278,7 +331,7 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   typeJoin : TypeJoinT W R Δ tr θ cert o
   typeJoinSource : TypeJoinT W R Δ tr θs cert o
   infer : InferSoundT W R Δ tr θs o
-  inst : InstDenotesT W R Δ tr θs o
+  inst : InstSoundT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of
