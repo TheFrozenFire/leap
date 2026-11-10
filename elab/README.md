@@ -20,8 +20,7 @@ cargo build --release && ./target/release/leap-elab build-env MODULES META ENV_D
 | [`src/meta/`](src/meta) | Lean's `MetaM` on the store: local contexts and metavariables (`mod.rs`), instantiation and abstraction (`inst.rs`), `whnf`, `inferType`, `isDefEq` and level unification, the discrimination tree and tabled instance synthesis |
 | [`src/elab/`](src/elab) | Lean's `TermElabM`: postponement and synthetic metavariables (`mod.rs`), applications and field notation (`app.rs`), binders (`binders.rs`), notations (`notation.rs`), name resolution (`resolve.rs`), scope commands and declarations (`decl.rs`) |
 | [`src/elab/predef/`](src/elab/predef) | Lean's `Elab/PreDefinition`: definitions from their elaborated bodies to kernel constants (structural recursion through `.brecOn`, well-founded recursion with GuessLex, `partial`, smart unfolding, nested proofs as auxiliary lemmas), equation lemmas, match equations and functional induction principles realized on demand, and a development corpus of stock pre-definitions (`leap-elab predef-lines ENV OUT`) |
-| [`src/export.rs`, `src/run.rs`](src) | the corpus driver and the fragments it writes for the gate |
+| [`src/run.rs`, `src/gate.rs`, `src/kernel.rs`](src) | the corpus driver and the benchmark's gate: leap-kernel, in the driver's process, checks each elaborated declaration against Mathlib through its typed interface, within a budget of CPU time per declaration (verdict `timeout` over it) |
 | [`score.sh`, `score.py`, `verif.sh`, `verif.py`](.) | the term-elab benchmark's scoreboard, and a verification corpus's (`corpus.jsonl`, `baseline.jsonl` and each project's `P-env/` with its export and `TermElab.lean` meta) |
-| [`gate/`](gate) | the benchmark's gate: leap-kernel's sources, unchanged, checking each elaborated declaration against Mathlib, within a budget of CPU time per declaration (verdict `timeout` over it) |
 
 [REPORT.md](REPORT.md) has the current numbers and the design.

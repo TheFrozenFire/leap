@@ -4,14 +4,6 @@ open Aeneas Aeneas.Std Result
 
 namespace Kernel.Proof.Native
 
-/-- A finite set of checked declarations, closed under every dependency
-recorded by their comparisons and every member of their loader groups. -/
-def CheckedPackage (t : term.Terms) (e : env.Environment) (r : native.Reference)
-    (members : List U32) : Prop :=
-  ∀ n ∈ members, ∃ out, DeclarationCheck t e r n out ∧
-    (∀ k ∈ out.dependencies.val, k ∈ members) ∧
-    (∀ group, r.group.contents.lookup n = some group → ∀ k ∈ group.val, k ∈ members)
-
 private def covered (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher
     alloc.alloc.Global) (members : List U32) (n : U32) : Prop :=
   n ∈ cacheKeys seen ∨ n ∈ members

@@ -106,6 +106,7 @@ impl<C: Core> Elab<C> {
         self.decl_name = decl;
         self.aux_name_base = decl;
         self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
         self.exporting = !private && self.scope.expose;
         let ty = self.m.st().cnst(ty, &[]);

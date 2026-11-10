@@ -5,9 +5,8 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
 
-/-- Generated declaration jobs preserve their full invariant and return exact type/body certificates under the evaluator's remaining named obligations. -/
+/-- Generated declaration jobs preserve their full invariant and return exact type/body certificates. -/
 theorem declarationCheckingSequence {names before after jobs}
-    (obligations : CoreObligations names)
     (run : Inductive.DeclarationCheckingSequence before jobs after)
     (state : Inductive.ConstructorState names before)
     (bounds : Inductive.CheckerPhaseBounds state.ghost before.en.s)
@@ -16,11 +15,10 @@ theorem declarationCheckingSequence {names before after jobs}
     ∃ target : Inductive.ConstructorState names after, Inductive.CheckingJobExtension state target ∧
       Inductive.CheckerPhaseBounds target.ghost after.en.s ∧
       List.Forall (fun job => job.Checked target.world) jobs :=
-  run.refines (fun world => coreSpec world names obligations) state bounds known readings
+  run.refines (fun world => coreSpec world names) state bounds known readings
 
-/-- Successful generated declaration jobs complete an installed arena history under the evaluator's named obligations and the installer's initialization and package-certificate handoffs. -/
+/-- Successful generated declaration jobs complete an installed arena history under the installer's initialization and package-certificate handoffs. -/
 theorem declarationsCheckedHistory {names sourceNames before installed after batches jobs history source}
-    (obligations : CoreObligations names)
     (installations : Inductive.ArenaInstallations before batches installed.en)
     (checks : Inductive.DeclarationCheckingSequence installed jobs after)
     (state : Inductive.ConstructorState names installed)
@@ -41,7 +39,7 @@ theorem declarationsCheckedHistory {names sourceNames before installed after bat
       List.Forall (fun job => job.Checked target.world) jobs ∧
       Inductive.ArenaHistorySnapshot (history ++ batches) after.en.t after.en.env ∧
       WorldMatches target.world names after.en := by
-  apply installations.checkedAfterJobs (fun world => coreSpec world names obligations) checks state bounds known
+  apply installations.checkedAfterJobs (fun world => coreSpec world names) checks state bounds known
     readings initialMatching initialHistory worldExtension
   intro target extension checked raw member
   by_cases ordinary : Inductive.OrdinaryDeclaration raw

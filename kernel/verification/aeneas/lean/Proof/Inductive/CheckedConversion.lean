@@ -14,7 +14,7 @@ def CheckedConversion (W : World) (Δ : Ctx) (σ : CEnv) (t : term.Terms)
     InferD W Δ .full σ actual typeCode ∧
     ExprReads t environment locals typeHandle typeExpr ∧
     CodeReadback W t environment locals Δ typeCode typeExpr ∧
-    EvalD W Δ σ actual value ∧ EvalD W Δ σ expected expectedValue ∧ ConvD W Δ value expectedValue
+    EvalD W Δ σ actual value ∧ EvalD W Δ σ expected expectedValue ∧ (ConvD W Δ value expectedValue ∨ ConvD W Δ expectedValue value)
 
 /-- Checking a term and then accepting its comparison with an expected body establishes `CheckedConversion` in the final world. This is the composition used for every nonstructural supplied-rule comparison. -/
 theorem checker_checked_conversion {W names}
@@ -77,6 +77,7 @@ theorem CheckedConversion.transport {W W' Δ Δ' σ t t' environment environment
     reification.transport world closed growth frame,
     world.derives closed (evaluation.locals_mono frame.extends_),
     world.derives closed (expectedEvaluation.locals_mono frame.extends_),
-    world.derives closed (conversion.locals_mono frame.extends_)⟩
+    conversion.imp (fun h => world.derives closed (h.locals_mono frame.extends_))
+      (fun h => world.derives closed (h.locals_mono frame.extends_))⟩
 
 end Kernel.Proof.Inductive

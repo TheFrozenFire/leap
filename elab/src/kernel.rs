@@ -200,7 +200,7 @@ impl ToKernel {
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
     /// among `cs`; the kernel makes the recursors), where its first type is. A definition's, theorem's or opaque's
     /// mutual block is not kept and is declared as itself alone.
-    fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
+    pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
         for c in cs {
@@ -371,7 +371,7 @@ impl FromKernel {
                     let i = st.ex.strs.intern(s.as_str().into());
                     st.mk(E::Str(i))
                 }
-                Node::Bound(_) | Node::Free(_) => unreachable!("bound variables above, no free ones in the kernel's recursors"),
+                Node::Free(_) => unreachable!("no free variables in the kernel's recursors"),
             };
             self.exprs.insert(x, r);
         }
@@ -582,6 +582,50 @@ impl Kernel {
         let r = self.to.constants(st, &mut self.input, cs);
         self.to.reset();
         r
+    }
+
+    /// A gate block (`crate::gate`) as one transaction of the kernel's input: `f`'s declarations are kept when it
+    /// returns `Ok` and every check they queued passes, and otherwise the input and the memos are back where they
+    /// were. A failure of the transaction itself (to begin, or a queued check at the commit) is `commit_error`'s.
+    pub fn block<T>(&mut self, f: impl FnOnce(&mut Kernel) -> Result<(), T>, commit_error: impl Fn(String) -> T) -> Result<(), T> {
+        let cp = self.input.checkpoint().map_err(|e| commit_error(e.to_string()))?;
+        let memo = self.to.checkpoint();
+        let r = f(self).and_then(|()| self.input.commit_checkpoint(&cp).map_err(|e| commit_error(e.to_string())));
+        let r = match r {
+            Err(x) => {
+                let back = self.input.rollback(cp);
+                self.to.rollback(memo);
+                back.map_err(|e| commit_error(e.to_string())).and(Err(x))
+            }
+            ok => ok,
+        };
+        self.to.reset();
+        r
+    }
+    /// Declare `c`, a gate block's part, its terms converted afresh; its checks are queued.
+    pub fn part(&mut self, st: &Store, c: &Const) -> Result<(), String> {
+        self.to.part();
+        self.to.declare(st, &mut self.input, &[c])
+    }
+    /// Declare the constant `from` as `to` in the block's later parts.
+    pub fn rename(&mut self, from: Name, to: Name) {
+        self.to.rename(from, to);
+    }
+    /// Read export records (lean4export's, numbered apart from the input's) into the input.
+    pub fn read(&mut self, records: &str) -> Result<(), String> {
+        let text = format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{records}");
+        self.input.read(text.as_bytes(), None).map_err(|e| e.to_string())
+    }
+    /// Whether the kernel's environment has a constant named `n`.
+    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
+        let h = self.to.name(st, &mut self.input, n);
+        self.input.env.get(h).is_ok()
+    }
+    /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
+    pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
+        let h = self.to.name(st, &mut self.input, n);
+        let c = self.input.env.get(h).ok()?.clone();
+        Some(c.params.iter().map(|p| self.input.env.names[*p as usize].to_string()).collect())
     }
 
     /// Lean's `addDecl` of an inductive block: its types and constructors (`block`) declared and checked, and the

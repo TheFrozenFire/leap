@@ -127,6 +127,22 @@ impl Modules {
         self.is_module.push(is_module);
         m
     }
+    /// A module standing in for module `m`, of its name, imports and kind, which every import of `m` names from here
+    /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
+    pub fn stand_in(&mut self, m: u32) -> u32 {
+        let n = self.imports.len() as u32;
+        let name = self.names[m as usize];
+        self.names.push(name);
+        self.by_name.insert(name, n);
+        self.imports.push(self.imports[m as usize].clone());
+        self.is_module.push(self.is_module[m as usize]);
+        for i in self.imports.iter_mut().flatten() {
+            if i.module == m {
+                i.module = n;
+            }
+        }
+        n
+    }
     /// Note the environment's `i`-th constant, `c`, just added, as a constant of module `m` that importers not
     /// seeing `m`'s private part see as `export` says.
     pub fn push_const(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
@@ -136,6 +152,10 @@ impl Modules {
         if export == Exported::Axiom {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
+    }
+    /// The name of module `m`.
+    pub fn name(&self, m: u32) -> Name {
+        self.names[m as usize]
     }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()

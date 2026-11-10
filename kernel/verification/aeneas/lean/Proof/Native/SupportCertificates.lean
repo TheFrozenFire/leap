@@ -1,5 +1,5 @@
 import Proof.Native.ConLeche
-import Proof.Native.SupportSemantics
+import Proof.Native.ModelProperties
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
@@ -9,11 +9,6 @@ open Nbe
 
 universe v
 variable {V : Type v} [SetTheory V]
-
-/-- The interpreted source leaves used by con-leche's certificates. The
-source carrier fixes these leaves; they are not free choices for operations. -/
-noncomputable def certificateVal {image : Env} (m : Model.EnvModel V image) (ρ : Nat → V) :
-    Name → (Name → Nat) → V := fun n φ => Semantics.interp V ρ (m.acval n φ)
 
 /-- Transport of a parameter-free source head to its placed auxiliary name.
 The source and copied declaration may bind different universe names. -/
@@ -38,9 +33,10 @@ theorem support_head_denotes {source extended : Env} {place : Name → Name}
 Its use is necessarily at zero universe arguments. Actual lookups win every
 clash, and the auxiliary model must agree with that preserved lookup. -/
 theorem constDen_eq_support_head {source extended : Env} {place : Name → Name}
-    {R : Reading V} (m : Model.EnvModel V source) (ρ : Nat → V)
-    (hi : SupportInterpretation source extended place (certificateVal m ρ) R.cval)
+    {R : Reading V} {auxiliary : Name → (Name → Nat) → V} (m : Model.EnvModel V source) (ρ : Nat → V)
+    (hi : SupportInterpretation source extended place (certificateVal m ρ) auxiliary)
     (hext : LookupExtension R.image extended)
+    (agreement : ActualValuationAgreement R.image auxiliary R.cval)
     {n nm ci us φ C} (hn : Spec.CNameReads R.env n nm)
     (hf : source.find? nm = some ci) (hp : ci.toConstantVal.levelParams = [])
     (hplace : place nm = nm) (hC : R.ConstDen n us φ C) :
@@ -57,15 +53,18 @@ theorem constDen_eq_support_head {source extended : Env} {place : Name → Name}
   have hus : us = [] := List.length_eq_zero_iff.mp (by simpa only [hactual, List.length_nil] using hu)
   subst us
   have hvalue := hv [] φ (by simp [hp])
-  simpa only [certificateVal, hp, hactual, Level.substFn, substOf_nil, hplace] using hvalue.symm
+  have value : auxiliary nm φ = Semantics.interp V ρ (m.acval nm φ) := by
+    simpa only [certificateVal, hp, hactual, Level.substFn, hplace] using hvalue.symm
+  simpa only [hactual, substOf_nil, Level.substFn] using (agreement nm actual ha φ).symm.trans value
 
 /-- Constructor agreement follows from the auxiliary interpretation and lookup
 conservation. Arithmetic can use freshly named Boolean support; Boolean
 operations retain the actual named result constructors. -/
 theorem conLecheAgreement_of_support {source extended : Env} {place : Name → Name}
-    {R : Reading V} (m : Model.EnvModel V source) (ρ : Nat → V)
-    (hi : SupportInterpretation source extended place (certificateVal m ρ) R.cval)
+    {R : Reading V} {auxiliary : Name → (Name → Nat) → V} (m : Model.EnvModel V source) (ρ : Nat → V)
+    (hi : SupportInterpretation source extended place (certificateVal m ρ) auxiliary)
     (hext : LookupExtension R.image extended)
+    (agreement : ActualValuationAgreement R.image auxiliary R.cval)
     (hz : place natZeroName = natZeroName) (hs : place natSuccName = natSuccName)
     {zero succ : ConstantInfo}
     (hfz : source.find? natZeroName = some zero) (hpz : zero.toConstantVal.levelParams = [])
@@ -83,25 +82,25 @@ theorem conLecheAgreement_of_support {source extended : Env} {place : Name → N
     induction k with
     | zero =>
       intro x hx
-      exact Denotes_functional (hext.denotes hx) hzero
+      exact Denotes_functional (hext.denotes (agreement.symm.denotes hx)) hzero
     | succ k ih =>
       intro x hx
       cases hx with
       | app hf ha =>
         cases ha with
         | natLit hk =>
-          rw [Denotes_functional (hext.denotes hf) hsucc, ih _ hk]
+          rw [Denotes_functional (hext.denotes (agreement.symm.denotes hf)) hsucc, ih _ hk]
           rfl
   · intro hop x hx
     obtain ⟨hplace, ci, hf, hp⟩ := hb hop boolTrueName (by simp)
     have hd := support_head_denotes m ρ hi hf hp φ (fun _ => pt)
     rw [hplace] at hd
-    exact Denotes_functional (hext.denotes hx) hd
+    exact Denotes_functional (hext.denotes (agreement.symm.denotes hx)) hd
   · intro hop x hx
     obtain ⟨hplace, ci, hf, hp⟩ := hb hop boolFalseName (by simp)
     have hd := support_head_denotes m ρ hi hf hp φ (fun _ => pt)
     rw [hplace] at hd
-    exact Denotes_functional (hext.denotes hx) hd
+    exact Denotes_functional (hext.denotes (agreement.symm.denotes hx)) hd
 
 /-- Con-leche's installed certificates yield all fourteen operation meanings
 in the restricted actual reading. The model-construction package supplies
@@ -111,10 +110,12 @@ that `Spec.DeclReads` does not assert. This transport does not assume any
 native equation of the actual model. -/
 theorem binaryMeaning_of_support {source : Env} {μ : CheckMode}
     (model : Model.EnvModelM V μ source) (ρ : Nat → V)
-    {extended : Env} {place : Name → Name} {W : World} {R : Reading V}
+    {extended : Env} {place : Name → Name}
+    {auxiliary : Name → (Name → Nat) → V} {W : World} {R : Reading V}
     (hR : ReadingMatches W R)
-    (hi : SupportInterpretation source extended place (certificateVal model.base2 ρ) R.cval)
+    (hi : SupportInterpretation source extended place (certificateVal model.base2 ρ) auxiliary)
     (hext : LookupExtension R.image extended)
+    (agreement : ActualValuationAgreement R.image auxiliary R.cval)
     (hz : place natZeroName = natZeroName) (hs : place natSuccName = natSuccName)
     {zero succ : ConstantInfo}
     (hfz : source.find? natZeroName = some zero) (hpz : zero.toConstantVal.levelParams = [])
@@ -126,9 +127,9 @@ theorem binaryMeaning_of_support {source : Env} {μ : CheckMode}
     (hp : cv.levelParams = []) (hplace : place (operationName op) = operationName op)
     {n us φ C} (hn : Spec.CNameReads R.env n (operationName op))
     (hC : R.ConstDen n us φ C) : BinaryMeaning W R φ C op := by
-  rw [constDen_eq_support_head model.base2 ρ hi hext hn hf hp hplace hC]
+  rw [constDen_eq_support_head model.base2 ρ hi hext agreement hn hf hp hplace hC]
   exact binaryMeaning_of_conLeche hR model.base2 φ ρ (model.nat_ops φ) (model.nat_heads φ)
     (model.div_mod φ) op
-    (conLecheAgreement_of_support model.base2 ρ hi hext hz hs hfz hpz hfs hps op hb φ) hf
+    (conLecheAgreement_of_support model.base2 ρ hi hext agreement hz hs hfz hpz hfs hps op hb φ) hf
 
 end Kernel.Proof.Native

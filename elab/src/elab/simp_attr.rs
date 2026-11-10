@@ -1,0 +1,211 @@
+//! Lean's `simp` and `defeq` attributes in a file build: the simp theorems `addSimpTheorem` makes of a theorem (its
+//! preprocessed forms as `_simp` auxiliary lemmas, their discrimination tree keys, `post`, `←`, permutation and
+//! `rfl` flags and priority) and the `defeq` tags (`@[defeq]`, and the one `:= rfl` implies), as the
+//! elaboration-data records stock writes (`TermElab.lean meta`), which importers' `simp` and `dsimp` read.
+use super::Elab;
+use super::instances::AttrKind;
+use crate::core::Core;
+use crate::env::{Const, Kind};
+use crate::expr::{E, Expr};
+use crate::meta::{Ex, R, Transparency, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// Lean's `elabMutualDef`: a declaration other than an `example` whose value is `:= rfl` gets `@[defeq]`
+    /// before its attributes (hook in `file_declaration`).
+    pub(super) fn implicit_defeq(&mut self, c: &Syntax, decl: Name) -> R<()> {
+        let d = c.arg(1);
+        let val = if d.kind() == self.k.instance { d.arg(5) } else { d.arg(3) };
+        let rfl = val.kind() == self.k.decl_val_simple
+            && val.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && val.arg(2).args().iter().all(|a| a.nargs() == 0)
+            && val.arg(3).nargs() == 0;
+        if rfl { self.defeq_attr(decl) } else { Ok(()) }
+    }
+
+    /// The `defeq` attribute on `decl` (hook in `apply_attr`): `validateDefEqAttr` (the conclusion an equation
+    /// whose sides are definitionally equal at default transparency, or else at all), then the tag.
+    pub(super) fn defeq_attr(&mut self, decl: Name) -> R<()> {
+        self.m.set_hidden(&[]);
+        let ty = self.const_type(decl)?;
+        let ok = self.with_eq_sides(ty, |me, l, r| {
+            let s = me.m.save();
+            let mut ok = me.m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)).unwrap_or(false);
+            me.m.restore(s);
+            if !ok {
+                let s = me.m.save();
+                ok = me.m.with_transparency(Transparency::All, |m| m.is_def_eq(l, r)).unwrap_or(false);
+                me.m.restore(s);
+            }
+            Ok(ok)
+        })?;
+        if !ok {
+            return err(format!("Not a definitional equality: {}", self.m.st_ref().names.display(decl)));
+        }
+        self.tag_defeq(decl);
+        Ok(())
+    }
+
+    fn tag_defeq(&mut self, decl: Name) {
+        self.m.info_mut().defeq.insert(decl);
+        self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
+    }
+
+    fn const_type(&self, n: Name) -> R<Expr> {
+        self.m.find(n).map(|c| c.ty).ok_or_else(|| Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(n))))
+    }
+
+    /// `withEqLhsRhs`: `k` on the sides of `ty`'s conclusion, an equation after its binders at all transparency.
+    fn with_eq_sides<T>(&mut self, ty: Expr, k: impl FnOnce(&mut Self, Expr, Expr) -> R<T>) -> R<T> {
+        let lctx = self.m.lctx();
+        let r = (|| {
+            let (_, body) = self.m.with_transparency(Transparency::All, |m| m.forall_telescope_reducing(ty));
+            let body = self.m.with_transparency(Transparency::All, |m| m.whnf(body));
+            let eq = self.m.k().eq;
+            let (f, args) = self.m.st_ref().app_args(body);
+            if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 {
+                return err("Not a definitional equality: the conclusion should be an equality");
+            }
+            k(self, args[1], args[2])
+        })();
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`): Lean's `mkSimpAttr`'s `add` for a
+    /// theorem (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    pub(super) fn simp_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        self.m.set_hidden(&[]);
+        let attr = inst.arg(1);
+        let kind = AttrKind::of(&inst.arg(0));
+        if kind == AttrKind::Local {
+            return err("local simp attribute not supported yet");
+        }
+        let post = attr.arg(1).nargs() == 0 || attr.arg(1).arg(0).kind() == self.m.n("Lean.Parser.Tactic.simpPost");
+        let inv = attr.arg(2).nargs() > 0;
+        let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
+        let ty = self.const_type(decl)?;
+        if !self.m.is_prop(ty) {
+            return err("simp attribute on a definition (equation lemmas of file builds) not supported yet");
+        }
+        let exporting = self.exporting;
+        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let r = self.add_simp_theorem(decl, post, inv, prio, kind);
+        self.exporting = exporting;
+        r
+    }
+
+    /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
+    /// there is no `←`, otherwise each of its preprocessed forms as an auxiliary lemma `decl._simp_i`; each one's
+    /// simp set record.
+    fn add_simp_theorem(&mut self, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+        let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
+        let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let val = self.m.st().cnst(decl, &us);
+        let preprocess = inv || !self.concludes_with_eq(c.ty);
+        let proofs = if preprocess {
+            let mut out = Vec::new();
+            for p in self.preprocess(val, inv)? {
+                let t = self.m.infer(p)?;
+                let t = self.m.instantiate_mvars(t);
+                let defeq = inv && self.m.info().defeq.contains(&decl);
+                out.push(self.mk_simp_aux_lemma(decl, c.lparams.clone(), t, p, defeq)?);
+            }
+            out
+        } else {
+            vec![decl]
+        };
+        for proof in proofs {
+            let pv = self.m.st().cnst(proof, &us);
+            let Some((keys, perm)) = self.thm_keys(pv)? else { return err("Unexpected kind of simp theorem") };
+            let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
+            let rfl = self.m.info().defeq.contains(&proof);
+            let names = &self.m.st_ref().names;
+            let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
+            let rec = serde_json::json!({
+                "simp": ["simp"], "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
+                "levelParams": [], "inv": inv, "keys": keys, "priority": prio, "post": post, "perm": perm, "rfl": rfl,
+                "scope": scope,
+            });
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// `shouldPreprocess`'s negation: whether `ty`'s conclusion after its binders is an equation.
+    fn concludes_with_eq(&mut self, ty: Expr) -> bool {
+        let lctx = self.m.lctx();
+        let (_, body) = self.m.with_transparency(Transparency::Reducible, |m| m.forall_telescope_reducing(ty));
+        let eq = self.m.k().eq;
+        let r = self.m.st_ref().is_app_of(body, eq, 3);
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// `mkAuxLemma (kind := _simp) (inferRfl := true) (forceExpose := true)`: the module's auxiliary lemma of the
+    /// same statement, universe parameters, privacy and `defeq` flag, or a new theorem `decl._simp_i`, a constant of
+    /// the module tagged `@[defeq]` when its proof is a `rfl` proof of an equation definitionally true at implicit
+    /// transparency (`inferDefEqAttr`).
+    fn mk_simp_aux_lemma(&mut self, decl: Name, lparams: Vec<Name>, ty: Expr, value: Expr, defeq: bool) -> R<Name> {
+        let ty = self.m.st().strip_mdata(ty);
+        for n in self.module_aux_lemmas.clone().into_iter().rev() {
+            if self.exporting && self.m.st_ref().names.is_private(n) {
+                continue;
+            }
+            let Some(k) = self.m.find(n) else { continue };
+            if k.lparams == lparams && self.alpha_eq(k.ty, ty) && self.m.info().defeq.contains(&n) == defeq {
+                return Ok(n);
+            }
+        }
+        // A fresh name generator for `decl` (the attribute's, not the elaboration's), past the names already taken.
+        let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
+        let value = self.m.instantiate_mvars(value);
+        let value = self.m.st().strip_mdata(value);
+        self.m.add_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, crate::modules::Exported::AsIs);
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
+        self.module_aux_lemmas.push(name);
+        if defeq || (self.is_rfl_proof(ty, value) && self.strict_defeq(ty)?) {
+            self.tag_defeq(name);
+        }
+        Ok(name)
+    }
+
+    /// `isRflProofCore`: a proof of an equation by `Eq.refl` or `rfl`, `Eq.symm` of one, or an application of a
+    /// `defeq` theorem, under the type's binders.
+    fn is_rfl_proof(&mut self, ty: Expr, proof: Expr) -> bool {
+        let (st, eq) = (self.m.st_ref(), self.m.k().eq);
+        match (st.get(ty), st.get(proof)) {
+            (E::Pi(_, _, _, t), E::Lam(_, _, _, p)) => self.is_rfl_proof(t, p),
+            (E::Pi(..), _) => false,
+            _ if st.is_app_of(ty, eq, 3) => {
+                let f = st.app_fn(proof);
+                let n = st.app_nargs(proof);
+                match st.const_name(f).map(|c| st.names.display(c)) {
+                    Some(c) if (c == "Eq.refl" || c == "rfl") && n == 2 => true,
+                    Some(c) if c == "Eq.symm" && n == 4 => {
+                        let a = st.app_arg(proof, 3);
+                        self.is_rfl_proof(ty, a)
+                    }
+                    Some(_) => {
+                        let c = st.const_name(f).expect("a constant");
+                        self.m.info().defeq.contains(&c)
+                    }
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// `inferDefEqAttr`'s strict check: the equation's sides definitionally equal at implicit transparency.
+    fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
+        self.with_eq_sides(ty, |me, l, r| {
+            let s = me.m.save();
+            let ok = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false);
+            me.m.restore(s);
+            Ok(ok)
+        })
+    }
+}

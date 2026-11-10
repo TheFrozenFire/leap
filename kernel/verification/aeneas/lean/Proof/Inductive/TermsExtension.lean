@@ -13,7 +13,7 @@ theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.refl (W : World) (terms : term
   level := fun _ _ h => h
   decl := fun _ _ h => h
   known := rfl
-  natOp := rfl
+  natOp := fun _ _ => rfl
   authorized := fun _ h => h
   declarations := rfl
   authorization := rfl
@@ -32,7 +32,7 @@ theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.trans {W W' W'' source middle 
   level := fun _ _ h => second.level _ _ (first.level _ _ h)
   decl := fun _ _ h => second.decl _ _ (first.decl _ _ h)
   known := second.known.trans first.known
-  natOp := second.natOp.trans first.natOp
+  natOp := fun n h => (second.natOp n (first.toWorldExtends.classIs h)).trans (first.natOp n h)
   authorized := fun _ h => second.authorized _ (first.authorized _ h)
   declarations := second.declarations.trans first.declarations
   authorization := second.authorization.trans first.authorization

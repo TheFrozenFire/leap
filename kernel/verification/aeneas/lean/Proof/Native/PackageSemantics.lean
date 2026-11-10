@@ -31,11 +31,10 @@ this theorem assumes no native equation of the actual reading. The syntax
 premise `NativePackagesRead` must be supplied by matcher/loader correctness. -/
 theorem native_of_conservative_support {W : World} {R : Reading V}
     (hR : ReadingMatches W R) (pins : ∀ version, VersionReading version)
-    (sources : ∀ version, VersionCertificateSource (pins version))
+    (sources : ∀ version, (pin : VersionReading version) → VersionCertificateSource pin)
     (hl : ∀ version, NativeReferenceLayout (pins version).image)
     (clean : Name → Prop)
-    (hc : ∀ version members,
-      ConservativeSupportConstruction (pins version) (sources version) R clean members)
+    (hc : ModelConstructionHypothesis sources R.image R.cval clean)
     (hp : NativePackagesRead W R pins) :
     ∀ n d op a b r (us : List Lvl), W.authorized n → W.natOp n = some op →
       W.decl n = some d → d.params.length = us.length → NativeResult W op a b r →
@@ -44,7 +43,7 @@ theorem native_of_conservative_support {W : World} {R : Reading V}
   apply native_of_binaryMeaning
   intro n d op us φ C ha ho _ _ hC
   obtain ⟨hn, version, members, hread, hop, hz, hs, hb⟩ := hp n op ha ho
-  exact binaryMeaning_of_conservative_support hR (hl version) (hc version members)
+  exact binaryMeaning_of_conservative_support hR (hl version) hc
     hread hz hs op hop hb hn hC
 
 end Kernel.Proof.Native

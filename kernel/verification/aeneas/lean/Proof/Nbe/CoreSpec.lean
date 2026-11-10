@@ -194,12 +194,6 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
   have heq : a = .str e := by cases heval <;> simp_all
   exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => heq⟩
 
-/-- Query-oriented conversion-cache replay required by directional conversion contracts. -/
-structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  /-- The conversion traversal and congruence cache-hit branches return query-oriented
-  conversion evidence. Unordered cache evidence alone supplies either orientation. -/
-  bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
-
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
   unfold CoreSpec
@@ -209,7 +203,7 @@ private theorem coreSpec_of_no_inv {W names fs}
     | intro
 
 /-- Every evaluator body satisfies its contract under the simultaneous recursive contracts. -/
-theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObligations names)
+theorem core_body_cases (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (W : World) (ih : CoreSpec W names fs)
     (typing : TypingFootprints W names fs) (reduction : ReductionFootprints W names fs) : CoreSpec W names (Proof.Core.body fs) := by
   classical
@@ -261,7 +255,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
     conv_types_body W names fs ih,
     conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
-    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W),
+    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) ,
     conv_closure_body W names fs ih,
     conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
     conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
@@ -301,7 +295,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_spines_loop1_body W names fs ih,
     probe_spines_body W names fs ih,
     probe_spines_loop1_body W names fs ih,
-    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W) (NeedsBC.recordCongruence_spec W names),
+    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names)  (NeedsBC.recordCongruence_spec W names),
     congruent_step_body W names fs ih,
     congruent_step_loop_body W names fs ih,
     conv_pis_body W names fs ih,
@@ -350,7 +344,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     lam_domain_footprint_body W names fs ih⟩
 
 private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) :
+    :
     ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions ∧
       TypingFootprints W names Proof.Core.functions ∧ ReductionFootprints W names Proof.Core.functions ∧
       ConversionFootprints W names Proof.Core.functions := by
@@ -369,7 +363,7 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
           · exact conversionFootprints_admissible W names
   · intro fs all W
     obtain ⟨ih, core, typing, reduction, conversion⟩ := all W
-    have next := core_body_cases names h fs W ih typing reduction
+    have next := core_body_cases names fs W ih typing reduction
     have hwhnf := reduction.whnfFootprint
     exact ⟨next,
       core_footprint_body_cases W names fs ih core (NeedsBR.substRoot_spec W names)
@@ -387,37 +381,37 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
 
 /-- The generated evaluator satisfies all its contracts in every declaration world. -/
 theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions :=
-  (coreSpec_and_footprints names h W).1
+    : CoreSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names W).1
 
 /-- The generated helpers preserve local prefixes in the evaluator's simultaneous induction. -/
 theorem coreFootprints (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : CoreFootprints W names Proof.Core.functions :=
-  (coreSpec_and_footprints names h W).2.1
+    : CoreFootprints W names Proof.Core.functions :=
+  (coreSpec_and_footprints names W).2.1
 
 /-- Weak-head reduction preserves the local prefix of its input, including memo replay. -/
 theorem whnfFootprint (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : NeedsBE.WhnfFootprintSpec W names Proof.Core.functions :=
-  (coreSpec_and_footprints names h W).2.2.2.1.whnfFootprint
+    : NeedsBE.WhnfFootprintSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names W).2.2.2.1.whnfFootprint
 
 /-- Checked type inference preserves the local prefix of its input, including memo replay. -/
 theorem checkedTypeFootprint (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions :=
-  (coreSpec_and_footprints names h W).2.2.1.checked
+    : NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names W).2.2.1.checked
 
-/-- Read-back for the generated evaluator and quotation blocks uses only the external obligations. -/
-theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : QuoteCore W names :=
-  quoteCore W names (fun W => coreSpec W names h)
+/-- Read-back for the generated evaluator follows from its simultaneous contracts. -/
+theorem quoteCore_spec (W : World) (names : verified_arena.Arena env.NameKey)
+    : QuoteCore W names :=
+  quoteCore W names (fun W => coreSpec W names)
 
 /-- The generated quotation block's simultaneous contracts, with evaluator contracts discharged. -/
-theorem quoteSpec_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : QuoteSpec W names Proof.Quote.functions :=
-  quote_functions_spec names (fun W => coreSpec W names h) W
+theorem quoteSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    : QuoteSpec W names Proof.Quote.functions :=
+  quote_functions_spec names (fun W => coreSpec W names) W
 
 /-- Successful installer read-back follows from the generated evaluator and quotation proofs. -/
-theorem readback_of_obligations (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : Inductive.Needs.Readback names :=
-  Inductive.Needs.readback (fun W => quoteCore_of_obligations W names h)
+theorem readback_spec (names : verified_arena.Arena env.NameKey)
+    : Inductive.Needs.Readback names :=
+  Inductive.Needs.readback (fun W => quoteCore_spec W names)
 
 end Kernel.Proof.Nbe
