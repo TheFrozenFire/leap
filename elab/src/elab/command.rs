@@ -24,6 +24,8 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
+    /// Commands the command elaborates next, as source text in its scope (a deriving handler's `elabCommand`).
+    pub commands: Vec<String>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -106,6 +108,9 @@ impl<C: Core> Elab<C> {
         }
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
+        }
+        if c.kind() == self.k.deriving_cmd {
+            return self.derive_command(&c);
         }
         if c.kind() == self.k.initialize {
             return self.elab_initialize(&c);
@@ -305,10 +310,7 @@ impl<C: Core> Elab<C> {
         if structure {
             self.add_structure(name, class, exported)?;
         }
-        let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
-        if deriving.arg(0).nargs() > 0 {
-            return err("deriving not supported yet");
-        }
+        self.derive_clause(c, &[name])?;
         Ok(())
     }
 

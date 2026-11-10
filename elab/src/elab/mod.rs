@@ -8,6 +8,7 @@ mod inductive;
 pub mod congr;
 pub mod conv;
 pub mod decl;
+pub mod deriving;
 pub mod dep_rw;
 pub mod elim;
 pub mod ext;

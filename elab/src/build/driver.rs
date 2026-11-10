@@ -242,42 +242,69 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             break;
         }
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
-        let i0 = crate::instr::count();
-        e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
-        let stx = match expand_command(e, fe.scope(), &stx) {
-            Ok(s) => s,
-            Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
-        };
-        let r = e.elab_command(&stx);
-        stages.elaborate += crate::instr::count() - i0;
-        if let Err(x) = r {
-            return Status::Failed { stage: "elaborate", command: Some(k), kind, reason: message(e, x) };
-        }
-        let effects = e.take_effects();
-        for p in effects.parser {
-            match p {
-                ParserEffect::Register(entry, scope) => {
-                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
-                    let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
-                        Ok(added) => added,
-                        Err(x) => return Status::Failed { stage: "parse", command: Some(k), kind, reason: x },
-                    };
-                    // What importers see: the global and scoped entries.
-                    for entry in added {
-                        match scope {
-                            crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
-                            crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
-                            crate::parse::module::Kind::Local => {}
+        // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
+        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
+        while let Some((stx, text)) = todo.pop_front() {
+            let i0 = crate::instr::count();
+            e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text });
+            let stx = match expand_command(e, fe.scope(), &stx) {
+                Ok(s) => s,
+                Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
+            };
+            let r = e.elab_command(&stx);
+            stages.elaborate += crate::instr::count() - i0;
+            if let Err(x) = r {
+                return Status::Failed { stage: "elaborate", command: Some(k), kind, reason: message(e, x) };
+            }
+            let effects = e.take_effects();
+            for p in effects.parser {
+                match p {
+                    ParserEffect::Register(entry, scope) => {
+                        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+                        let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
+                            Ok(added) => added,
+                            Err(x) => return Status::Failed { stage: "parse", command: Some(k), kind, reason: x },
+                        };
+                        // What importers see: the global and scoped entries.
+                        for entry in added {
+                            match scope {
+                                crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
+                                crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
+                                crate::parse::module::Kind::Local => {}
+                            }
                         }
                     }
+                    ParserEffect::PushScope => fe.push_scope(),
+                    ParserEffect::PopScope => fe.pop_scope(),
+                    ParserEffect::Activate(ns) => fe.activate(ns),
                 }
-                ParserEffect::PushScope => fe.push_scope(),
-                ParserEffect::PopScope => fe.pop_scope(),
-                ParserEffect::Activate(ns) => fe.activate(ns),
+            }
+            consts.extend(effects.consts);
+            entries.extend(effects.entries);
+            let mut at = 0;
+            for text in effects.commands {
+                let i0 = crate::instr::count();
+                let parsed = {
+                    let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
+                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+                    fe.commands_of(&cx.ps, &mut src, &ns, &text)
+                };
+                stages.parse += crate::instr::count() - i0;
+                match parsed {
+                    Ok(cmds) => {
+                        let text: std::rc::Rc<str> = text.into();
+                        for c in cmds {
+                            todo.insert(at, (c, text.clone()));
+                            at += 1;
+                        }
+                    }
+                    Err(pos) => {
+                        let reason = format!("a deriving handler's command does not parse at {pos}: {text}");
+                        return Status::Failed { stage: "parse", command: Some(k), kind, reason };
+                    }
+                }
             }
         }
-        consts.extend(effects.consts);
-        entries.extend(effects.entries);
     }
     if let Err(x) = e.end_file() {
         return Status::Failed { stage: "elaborate", command: None, kind: None, reason: message(e, x) };
