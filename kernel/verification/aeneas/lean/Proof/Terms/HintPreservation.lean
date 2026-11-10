@@ -15,10 +15,11 @@ structure HintFrame (s s' : scope_backend.Storage) : Prop where
 theorem HintFrame.refl (s) : HintFrame s s := ⟨.refl _, rfl, rfl⟩
 
 theorem CanonicalRepresentative.hint_frame {s s' node index}
-    (hc : CanonicalRepresentative s node index) (hf : HintFrame s s') :
+    (hc : CanonicalRepresentative s node index) (hf : HintFrame s s')
+    (hw : ArenaWF s'.nodes) :
     CanonicalRepresentative s' node index :=
   hc.frame hf.nodes (by intro; simp [localBucket, hf.hints])
-    (by intro; simp [baseBucket, hf.hints]) hf.base
+    (by intro; simp [baseBucket, hf.hints]) hf.base hw
 
 /-- Free-local requests leave compound representatives and their routing intact. -/
 theorem free_variable_hint_frame {s var out}
@@ -91,9 +92,11 @@ theorem CanonicalRepresentative.storage_node {s node index newNode leaf useHints
     (h : scope_backend.Storage.node s newNode leaf useHints = ok out) :
     CanonicalRepresentative out.2 node index := by
   have original := h
+  have hw := hc.storage
+  have storage := storage_node_arena_wf hc.storage original
   unfold scope_backend.Storage.node at h
   split at h
-  · exact hc.hint_frame (free_variable_hint_frame h)
+  · exact hc.hint_frame (free_variable_hint_frame h) storage
   · obtain ⟨length, hl, h⟩ := bind_eq_ok h
     obtain ⟨fits, _, h⟩ := bind_eq_ok h
     cases fits with
@@ -136,7 +139,7 @@ theorem CanonicalRepresentative.storage_node {s node index newNode leaf useHints
             cases hint with
             | none =>
               cases Result.ok_injective h
-              exact hc.hint_frame ⟨Kernel.Proof.Levels.arena_push_extends hn, rfl, rfl⟩
+              exact hc.hint_frame ⟨Kernel.Proof.Levels.arena_push_extends hn, rfl, rfl⟩ storage
             | some bucket =>
               obtain ⟨hints, hinsert, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
@@ -152,18 +155,21 @@ theorem CanonicalRepresentative.storage_node {s node index newNode leaf useHints
                 cases Result.ok_injective hhint
                 unfold scope_backend.Storage.node.closure.Insts.CoreOpsFunctionFnOnceTupleHintBucket.call_once at hb
                 change (do let previous ← verified_interner.Interner.get_for_insert
-                              U64.Insts.CoreHashHash core.cmp.EqU64 s.hints hash
+                              U64.Insts.CoreHashHash core.cmp.EqU64 U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 s.hints hash
                            verified_interner.HintBucket.extend previous index') = ok bucket at hb
-                rw [get_for_insert_contents, bind_ok, hint_extend_eq] at hb
+                obtain ⟨previous, hprevious, hb⟩ := bind_eq_ok hb
+                rw [hint_extend_eq] at hb
                 cases Result.ok_injective hb
-                apply hc.insert_other (Kernel.Proof.Levels.arena_push_extends hn) ?_ heq rfl hinsert
+                have previousEq := get_for_insert_contents (s := s) hprevious
+                subst previous
+                apply hc.insert_other (Kernel.Proof.Levels.arena_push_extends hn) storage ?_ heq rfl hinsert
                 have hindex : index'.val = (arenaData s.nodes).length := by
-                  exact (next_index_some.mp hconvert).2.trans (Kernel.Proof.Levels.arena_len hl)
+                  exact (next_index_some.mp hconvert).2.trans (Kernel.Proof.Levels.arena_len hl hw.base)
                 simp [Kernel.Proof.Levels.arena_push hn, hindex]
 
 /-- A successful interned construction either retains storage or installs a canonical representative. Imported compound append operations have no corresponding canonicality claim. -/
 theorem storage_node_canonical_or_retained {s next : scope_backend.Storage} {node leaf first}
-    (hn : ScopeNode node) (ho : s.base_len = 0#usize ∨ s.hints.private = true)
+    (hw : ArenaWF s.nodes) (hn : ScopeNode node) (ho : s.base_len = 0#usize ∨ s.hints.private = true)
     (hfirst : scope_backend.Storage.node s node leaf true = ok (some first, next)) :
     next = s ∨ CanonicalRepresentative next node first := by
   have original := hfirst
@@ -217,13 +223,13 @@ theorem storage_node_canonical_or_retained {s next : scope_backend.Storage} {nod
               obtain ⟨previous, _, hbucket⟩ := bind_eq_ok hbucket
               exact hint_extend_id hbucket
             have hf : first.val = (arenaData s.nodes).length := by
-              exact (next_index_some.mp hconvert).2.trans (Kernel.Proof.Levels.arena_len hl)
+              exact (next_index_some.mp hconvert).2.trans (Kernel.Proof.Levels.arena_len hl hw.base)
             have hi : (arenaData nodes)[bucket.id.val]? = some node := by
               simp [hid, Kernel.Proof.Levels.arena_push hnodes, hf]
-            have hb : verified_interner.Interner.get_local U64.Insts.CoreHashHash core.cmp.EqU64 hints hash = ok (some bucket) ∨
+            have hb : verified_interner.Interner.get_local U64.Insts.CoreHashHash core.cmp.EqU64 U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 hints hash = ok (some bucket) ∨
                 (s.base_len = 0#usize ∧
-                 verified_interner.Interner.get_local U64.Insts.CoreHashHash core.cmp.EqU64 hints hash = ok none ∧
-                 verified_interner.Interner.get_base U64.Insts.CoreHashHash core.cmp.EqU64 hints hash = ok (some bucket)) := by
+                 verified_interner.Interner.get_local U64.Insts.CoreHashHash core.cmp.EqU64 U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 hints hash = ok none ∧
+                 verified_interner.Interner.get_base U64.Insts.CoreHashHash core.cmp.EqU64 U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 hints hash = ok (some bucket)) := by
               rcases interner_insert_lookup hinsert with hlocal | ⟨hprivate, hlocal, hbase⟩
               · exact .inl hlocal
               · right
@@ -233,7 +239,7 @@ theorem storage_node_canonical_or_retained {s next : scope_backend.Storage} {nod
                 · have he := (interner_insert_segments u64_eq_spec hinsert).1
                   simp_all
             right
-            refine ⟨hn, hash, hh, ?_⟩
+            refine ⟨hn, storage_node_arena_wf hw original, hash, hh, ?_⟩
             rcases hb with hlocal | ⟨hzero, hlocal, hbase⟩
             · have hlocal' : localBucket {s with nodes := nodes, «meta» := metas, hints := hints} hash = some bucket := by
                 simpa [verified_interner.Interner.get_local, map_get_lookup u64_eq_spec, localBucket] using hlocal
@@ -242,8 +248,7 @@ theorem storage_node_canonical_or_retained {s next : scope_backend.Storage} {nod
             · have hlocal' : localBucket {s with nodes := nodes, «meta» := metas, hints := hints} hash = none := by
                 simpa [verified_interner.Interner.get_local, map_get_lookup u64_eq_spec, localBucket] using hlocal
               have hbase' : baseBucket {s with nodes := nodes, «meta» := metas, hints := hints} hash = some bucket := by
-                simpa [verified_interner.Interner.get_base, lift, alloc.sync.Arc.deref,
-                  map_get_lookup u64_eq_spec, baseBucket] using hbase
+                exact baseBucket_read hbase
               exact .inr ⟨hlocal' ▸ .nil, .inl hzero, hbase' ▸ .head hi hid⟩
 
 

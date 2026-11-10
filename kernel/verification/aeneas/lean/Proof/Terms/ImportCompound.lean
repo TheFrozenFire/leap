@@ -21,8 +21,8 @@ theorem import_compound_append_spec {t t' env locals node x result}
     simp only [term.Terms.import_compound, lift, bind_ok] at h
     obtain ⟨a, ham, h⟩ := bind_eq_ok h
     obtain ⟨b, hbm, h⟩ := bind_eq_ok h
-    have hA := hw.metadata.index ha ham
-    have hB := hw.metadata.index hb hbm
+    have hA := hw.metadata.index hw.metas ha ham
+    have hB := hw.metadata.index hw.metas hb hbm
     obtain ⟨mb, hmb, h⟩ := bind_eq_ok h
     obtain ⟨loose, hl, h⟩ := bind_eq_ok h
     obtain ⟨mask, hm, h⟩ := bind_eq_ok h
@@ -69,6 +69,6 @@ theorem CanonicalRepresentative.import_compound {t t' env locals node x result c
     (hc : CanonicalRepresentative t.scope canonical index)
     (h : term.Terms.import_compound t node = ok (result, t')) : CanonicalRepresentative t'.scope canonical index := by
   obtain ⟨_, hs, _, _, _, _⟩ := import_compound_append_spec hw hr hf h
-  exact hc.hint_frame (append_hint_frame hs)
+  exact hc.hint_frame (append_hint_frame hs) (append_node_arena_wf hw.nodes hs)
 
 end Kernel.Proof.Terms

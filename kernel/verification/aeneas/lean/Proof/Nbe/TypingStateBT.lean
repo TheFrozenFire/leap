@@ -27,7 +27,7 @@ theorem SpineArgBT.locals_mono {W Δ Δ' g P a} (h : SpineArgBT W Δ g P a)
     (hf : FrameExtends Δ Δ') : SpineArgBT W Δ' g P a := by
   intro hg
   obtain ⟨D, ta, hd, ht, hc⟩ := h hg
-  exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hc.locals_mono hf⟩
+  exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hc.imp (·.locals_mono hf) (·.locals_mono hf)⟩
 
 /-- A neutral's checked traversal prefix persists when local declarations grow. -/
 theorem SpineTrailBT.locals_mono {W Δ Δ' g h done tc} (ht : SpineTrailBT W Δ g h done tc)
@@ -65,8 +65,8 @@ private theorem spine_append_auxBT {W Δ f} (h : Derives W Δ f) :
     exact .spineAppIO hw hi hinst (by
       apply ih _ _ _ _ _ _ _ _ rfl
       simpa [CVal.snoc, List.append_assoc] using ht)
-  · rename_i hw hi hd ha hc hinst hsp ihw ihd iha ihc ihi ih
-    exact .spineAppFull hw hi hd ha hc hinst (by
+  · rename_i hw hi hd ha hc hc' hinst hsp ihw ihd iha ihc ihc' ihi ih
+    exact .spineAppFull hw hi hd ha hc hc' hinst (by
       apply ih _ _ _ _ _ _ _ _ rfl
       simpa [CVal.snoc, List.append_assoc] using ht)
   · rename_i hp hsp ihp ih
@@ -96,7 +96,8 @@ theorem SpineTrailBT.materializes {W Δ g ch done tc T}
     | io => exact .spineAppIO hw hi hinst .spineNil
     | full =>
       obtain ⟨D, ta, hd, hta, hc⟩ := ha rfl
-      exact .spineAppFull hw hi hd hta hc hinst .spineNil
+      obtain ⟨_, hc₁, hc₂⟩ := ConvD.oriented hc
+      exact .spineAppFull hw hi hd hta hc₁ hc₂ hinst .spineNil
   | proj ht hmat hp ih =>
     cases hm
     obtain ⟨T0, hh, hs⟩ := ih hmat
@@ -219,11 +220,10 @@ noncomputable def spineFinishBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 
 /-- The initialized traversal discharges the spine loop's empty-prefix invariant. -/
 theorem spineFinish_specBT {W names fs} (ih : CoreSpec W names fs)
-    (helims : NeutralElimsBT W names)
-    {self h sp check t cur nodes metas env prior out G Δ v ch es T}
+    {self h sp check t cur nodes metas env prior out G Δ v ch sourceHead es T}
     (hcall : spineFinishBT fs self h sp check t cur nodes metas env prior = ok out)
     (hi : Inv W G Δ names self) (hv : (Rd.ofEngine names self).slotVal v = some (.Neutral h sp))
-    (hh : Reads (Rd.ofEngine names self) .head h ch) (hsp : Reads (Rd.ofEngine names self) .spine sp es)
+    (hh : Reads (Rd.ofEngine names self) .head h sourceHead) (hsp : Reads (Rd.ofEngine names self) .spine sp es)
     (hb : (CVal.neutral ch es).Below Δ.depth) (hu : G.UsableVal Δ v)
     (ht : ReadsVal (Rd.ofEngine names self) t T) (hsc : ScopedBy (CVal.neutral ch es).Below T)
     (hut : (G.handles.val t).Refines (G.handles.val v))
@@ -234,7 +234,7 @@ theorem spineFinish_specBT {W names fs} (ih : CoreSpec W names fs)
   unfold spineFinishBT at hcall
   obtain ⟨view, hvw, hcall⟩ := bind_eq_ok hcall
   obtain ⟨elims, he, hcall⟩ := bind_eq_ok hcall
-  have her := helims self view v h sp es elims G Δ hvw he hi hv hsp
+  have her := neutralElims_of_invBT W names self view v h sp es elims G Δ hvw he hi hv hsp
   obtain ⟨iter, hit, hcall⟩ := bind_eq_ok hcall
   simp only [smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter] at hit
   cases Result.ok_injective hit
@@ -269,7 +269,7 @@ noncomputable def spineRestBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- Initializing the optional prefix preserves the typed head and the original
 neutral before traversal begins. -/
 theorem spineRest_specBT {W names fs} (ih : CoreSpec W names fs)
-    (helims : NeutralElimsBT W names) (hheadValue : HeadValueBT W names)
+    (hheadValue : HeadValueBT W names)
     {self h sp check t env out G Δ v ch es T}
     (hcall : spineRestBT fs self h sp check t env = ok out)
     (hi : Inv W G Δ names self) (hv : (Rd.ofEngine names self).slotVal v = some (.Neutral h sp))
@@ -287,25 +287,29 @@ theorem spineRest_specBT {W names fs} (ih : CoreSpec W names fs)
   cases proj with
   | false =>
     cases Result.ok_injective hcur
-    exact spineFinish_specBT ih helims hcall hi hv hh hsp hb hu ht hsc hut trivial hhead
+    exact spineFinish_specBT ih hcall hi hv hh hsp hb hu ht hsc hut trivial hhead
   | true =>
     obtain ⟨⟨c, en1⟩, hhv, hcur⟩ := bind_eq_ok hcur
     cases Result.ok_injective hcur
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hheadValue self h c _ G Δ v ch hhv hi hh
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hheadValue self h c _ G Δ v ch sp hhv hi hv hh
       (hi.slotOriginsBT hv).2.2 ⟨hb.1, trivial⟩ hu
     obtain ⟨C, hC, hscC, huC, hatC⟩ := hq1 c rfl
-    have he := hatC.here hi1.current (LocalOrigin.allows_frameBT hu hf1)
-    subst C
+    obtain ⟨ch', materialized, fitting, rfl⟩ := hatC.here hi1.current (LocalOrigin.allows_frameBT hu hf1)
     have hread : ReadsVal (Rd.ofEngine names self) v (.neutral ch es) := .neutral hv hh hsp
-    have hhead1 := (hhead.grow hg1.locals).frameBT hf1
+    have variant := materialized.neutralVariant fitting (hread.tagsFit hi.store.classes)
+    have hhead1 := ((hhead.grow hg1.locals).frameBT hf1).mono
+      fun _ typed => typed.headTy_materializesBT materialized
     have ho : G1.handles.val v = G.handles.val v := hg1.valBT hread
-    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineFinish_specBT ih helims hcall hi1 (hs1.vals _ _ hv)
-      (hh.mono hs1) (hsp.mono hs1) (hf1.depth ▸ hb)
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineFinish_specBT ih hcall hi1 (hs1.vals _ _ hv)
+      (hh.mono hs1) (hsp.mono hs1) (hf1.depth ▸ (variant.below_iff _).mp hb)
       (by change (G1.handles.val v).Allows Δ1; rw [ho]; exact LocalOrigin.allows_frameBT hu hf1)
-      (ht.mono hs1) hsc (by rw [hg1.valBT ht, ho]; exact hut)
+      (ht.mono hs1) (fun k hk => hsc k ((variant.below_iff k).mpr hk)) (by rw [hg1.valBT ht, ho]; exact hut)
       ⟨hC, by rw [ho]; exact huC⟩ (by rwa [ho])
     rw [ho] at hq2
-    exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, hq2⟩
+    refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun result returned => ?_⟩
+    obtain ⟨type, reading, scope, origin, checked⟩ := hq2 result returned
+    exact ⟨type, reading, fun k hk => scope k ((variant.below_iff k).mp hk), origin,
+      checked.mono fun _ typed => .vtypeVariant variant typed⟩
 
 /-- Readable Π views retain their constructor and readings as the store grows. -/
 theorem PiReadsBT.monoBT {R R' p P} (h : PiReadsBT R p P) (hs : StoreExtends R R') : PiReadsBT R' p P := by

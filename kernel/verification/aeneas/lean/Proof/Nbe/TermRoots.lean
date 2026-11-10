@@ -227,7 +227,7 @@ theorem SlotTermScoped.replay {W W' n val} (h : SlotTermScoped W n val)
 theorem HandlesOK.replay {W W' R Δ} {G : Ghost} (h : HandlesOK W G.handles R)
     (growth : WorldExtends W W') (closed : W.Closed) (roots : TermRoots W R Δ) :
     HandlesOK W' G.handles R := by
-  refine ⟨?_, h.envs, h.spines, h.root, h.empty, h.localHeads⟩
+  refine ⟨?_, h.envs, h.spines, h.root, h.empty, h.localHeads, h.unused, h.substRoots⟩
   intro v slot raw
   apply (h.slots v slot raw).replay growth closed
   exact roots.slots _ _ (Option.map_eq_some_iff.mpr ⟨slot, raw, rfl⟩)

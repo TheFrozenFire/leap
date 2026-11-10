@@ -60,9 +60,8 @@ for p in projects:
             count(('modules', 'failed first'), p)
             count(('first blockers', blocker(s)), p)
             count(('first failures by stage', s['stage']), p)
-            # A declaration's reason says what to build next; another command's kind does.
-            decl = s['kind'] in ('Lean.Parser.Command.declaration', 'Lean.Parser.Command.mutual')
-            count(('first failures by command kind or reason', s['reason'][:100] if decl or not s['kind'] else s['kind']), p)
+            # The reason says what to build next; for a command the elaborator has no case for, its kind does.
+            count(('first failures by command kind or reason', s['reason'].removeprefix('command not supported: ').split('\n')[0][:100]), p)
         else:
             count(('modules', 'blocked by an import that was not built'), p)
     if logs:

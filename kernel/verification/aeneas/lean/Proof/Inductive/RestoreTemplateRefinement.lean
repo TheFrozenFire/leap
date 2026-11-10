@@ -48,7 +48,7 @@ theorem restore_template_loop_refines {locals nested recmap m}
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok, Aeneas.Std.bind_assoc] at h
       obtain ⟨node, indexed, h⟩ := bind_eq_ok h
       have stored : (arenaData before.t.scope.nodes)[current.val]? = some node := by
-        simpa using Terms.node_index indexed
+        simpa using Terms.node_index indexed hw.terms.nodes
       obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node templateRead
       have equal := Option.some.inj (entry.symm.trans stored)
       subst node
@@ -122,7 +122,9 @@ theorem restore_template_loop_refines {locals nested recmap m}
         simpa only [middleEnvironment] using templateRead.mono firstGrowth
       have suffixRead' : List.Forall₂ (ExprReads middle.t middle.env locals) restored.val restoredSuffix := by
         simpa only [middleEnvironment] using suffixRead
-      obtain ⟨applicationGrowth, resultRead⟩ := Terms.apps_spec (args := restored.deref) templateRead'
+      have middleTerms : Terms.TermsWF middle.t middle.env locals := by
+        simpa only [middleEnvironment] using middleInvariant.terms
+      obtain ⟨applicationGrowth, resultRead⟩ := Terms.apps_spec (args := restored.deref) middleTerms templateRead'
         (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using suffixRead') application
       have applicationInvariant :=
         (by simpa only [middleEnvironment] using middleInvariant : Terms.StoreInvariant middle.t middle.env locals).apps

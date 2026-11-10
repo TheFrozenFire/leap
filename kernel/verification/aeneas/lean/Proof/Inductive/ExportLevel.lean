@@ -16,7 +16,7 @@ private theorem term_level {before after environment locals node level result}
   unfold term.Terms.level at h
   obtain ⟨⟨index, universes⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨growth, read⟩ := Levels.level_spec hr hu
+  obtain ⟨growth, read⟩ := Levels.level_spec hw.terms.levels.storage hr hu
   exact ⟨hw.levels (Levels.level_wf hw.terms.levels hr hu) growth,
     ⟨.refl _, growth, .refl _⟩, read⟩
 
@@ -30,6 +30,7 @@ private theorem export_level_refines
         LevelReads environment.name_keys after.u.levels result level) :
     ∀ (before : nbe.Engine) level result (after : nbe.Engine) value,
       Invariant before.t before.env →
+      ArenaWF before.s.u.levels →
       LevelReads before.env.name_keys before.s.u.levels level value →
       nbe.Engine.export_level before level = ok (result, after) →
       after = {before with t := after.t} ∧
@@ -37,12 +38,12 @@ private theorem export_level_refines
       ReadingExtends before.t after.t before.env before.env ∧
       LevelReads before.env.name_keys after.t.u.levels result value := by
   partial_induct nbe.Engine.export_level
-  intro rec ih before level result after value hw hr h
+  intro rec ih before level result after value hw storage hr h
   dsimp only at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
   have indexed : (arenaData before.s.u.levels)[level.val]? = some node := by
-    simpa using Terms.node_index hn
+    simpa using Terms.node_index hn storage
   cases hr with
   | zero stored =>
     have eq := Option.some.inj (indexed.symm.trans stored)
@@ -60,7 +61,7 @@ private theorem export_level_refines
     have eq := Option.some.inj (indexed.symm.trans stored)
     subst node
     obtain ⟨⟨index, intermediate⟩, hc, h⟩ := bind_eq_ok h
-    obtain ⟨frame, hw', growth, read⟩ := ih _ _ _ _ _ hw child hc
+    obtain ⟨frame, hw', growth, read⟩ := ih _ _ _ _ _ hw storage child hc
     obtain ⟨⟨out, terms⟩, hl, h⟩ := bind_eq_ok h
     obtain ⟨invariant, more, read'⟩ := construct hw' (.succ read) hl
     cases Result.ok_injective h
@@ -70,7 +71,7 @@ private theorem export_level_refines
     have eq := Option.some.inj (indexed.symm.trans stored)
     subst node
     obtain ⟨⟨a, first⟩, ha, h⟩ := bind_eq_ok h
-    obtain ⟨frame1, hw1, growth1, read1⟩ := ih _ _ _ _ _ hw left ha
+    obtain ⟨frame1, hw1, growth1, read1⟩ := ih _ _ _ _ _ hw storage left ha
     obtain ⟨⟨b, second⟩, hb, h⟩ := bind_eq_ok h
     have environment1 := congrArg nbe.Engine.env frame1
     have storage1 := congrArg nbe.Engine.s frame1
@@ -79,7 +80,8 @@ private theorem export_level_refines
     have right' := right
     rw [← environment1, ← storage1] at right'
     obtain ⟨frame2, hw2, growth2, read2⟩ := ih _ _ _ _ _
-      (by simpa only [environment1] using hw1) right' hb
+      (by simpa only [environment1] using hw1)
+      (by simpa only [storage1] using storage) right' hb
     have growth2' : ReadingExtends first.t second.t before.env before.env := by
       simpa only [environment1] using growth2
     have read2' := read2
@@ -94,7 +96,7 @@ private theorem export_level_refines
     have eq := Option.some.inj (indexed.symm.trans stored)
     subst node
     obtain ⟨⟨a, first⟩, ha, h⟩ := bind_eq_ok h
-    obtain ⟨frame1, hw1, growth1, read1⟩ := ih _ _ _ _ _ hw left ha
+    obtain ⟨frame1, hw1, growth1, read1⟩ := ih _ _ _ _ _ hw storage left ha
     obtain ⟨⟨b, second⟩, hb, h⟩ := bind_eq_ok h
     have environment1 := congrArg nbe.Engine.env frame1
     have storage1 := congrArg nbe.Engine.s frame1
@@ -103,7 +105,8 @@ private theorem export_level_refines
     have right' := right
     rw [← environment1, ← storage1] at right'
     obtain ⟨frame2, hw2, growth2, read2⟩ := ih _ _ _ _ _
-      (by simpa only [environment1] using hw1) right' hb
+      (by simpa only [environment1] using hw1)
+      (by simpa only [storage1] using storage) right' hb
     have growth2' : ReadingExtends first.t second.t before.env before.env := by
       simpa only [environment1] using growth2
     have read2' := read2
@@ -120,6 +123,7 @@ private theorem export_level_refines
 theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
     ∀ before level result after value,
       Terms.StoreInvariant before.t before.env locals →
+      ArenaWF before.s.u.levels →
       LevelReads before.env.name_keys before.s.u.levels level value →
       nbe.Engine.export_level before level = ok (result, after) →
       after = {before with t := after.t} ∧
@@ -133,6 +137,7 @@ theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
 theorem export_level_terms_spec (locals : U32 → Option ConLeche.Expr) :
     ∀ before level result after value,
       Terms.TermsWF before.t before.env locals →
+      ArenaWF before.s.u.levels →
       LevelReads before.env.name_keys before.s.u.levels level value →
       nbe.Engine.export_level before level = ok (result, after) →
       after = {before with t := after.t} ∧
@@ -146,13 +151,14 @@ theorem export_level_terms_spec (locals : U32 → Option ConLeche.Expr) :
 theorem export_level_scope (locals : U32 → Option ConLeche.Expr) :
     ∀ before level result after value,
       Terms.TermsWF before.t before.env locals →
+      ArenaWF before.s.u.levels →
       LevelReads before.env.name_keys before.s.u.levels level value →
       nbe.Engine.export_level before level = ok (result, after) →
       after.t.scope = before.t.scope := by
-  intro before level result after value hw hr h
+  intro before level result after value hw storage hr h
   refine (export_level_refines
     (fun terms environment => Terms.TermsWF terms environment locals ∧ terms.scope = before.t.scope)
-    ?_ before level result after value ⟨hw, rfl⟩ hr h).2.1.2
+    ?_ before level result after value ⟨hw, rfl⟩ storage hr h).2.1.2
   intro t t' environment node level' result' invariant reading call
   obtain ⟨wf, growth, read⟩ := Terms.terms_level_wf invariant.1 reading call
   refine ⟨⟨wf, ?_⟩, growth, read⟩
@@ -163,9 +169,9 @@ theorem export_level_scope (locals : U32 → Option ConLeche.Expr) :
 
 /-- The named level-export obligation follows from the concrete term-store invariant without an evaluator assumption. -/
 theorem export_level_contract (locals : U32 → Option ConLeche.Expr) :
-    Needs.ExportLevel (fun before => Terms.StoreInvariant before.t before.env locals) := by
+    Needs.ExportLevel (fun before => Terms.StoreInvariant before.t before.env locals ∧ ArenaWF before.s.u.levels) := by
   intro before level result after value ready read execution
-  obtain ⟨frame, _, growth, reading⟩ := export_level_spec locals _ _ _ _ _ ready read execution
+  obtain ⟨frame, _, growth, reading⟩ := export_level_spec locals _ _ _ _ _ ready.1 ready.2 read execution
   have environment := congrArg nbe.Engine.env frame
   refine ⟨?_, value, ?_, fun _ => rfl⟩
   · simpa only [environment] using growth

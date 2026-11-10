@@ -52,9 +52,11 @@ if [[ "$pinned_rev" != "$aeneas_rev"* ]]; then
   exit 1
 fi
 
+# Borrow-specialized Result::and_then calls carry mutable closure state; their
+# Rust bodies provide the bind and backward-borrow definitions.
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
-  "${opaque[@]/#/--opaque=}" --dest-file "$llbc"
+  "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.
 "${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \

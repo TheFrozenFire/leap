@@ -27,6 +27,56 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails blocks its importers; each failed module counts once, under its first blocker. The board on main:
+
+| | aeneas | comppoly | compstark |
+| --- | ---: | ---: | ---: |
+| **modules** | | | |
+| all | 270 | 466 | 207 |
+| failed first | 22 | 29 | 10 |
+| blocked by an import that was not built | 248 | 430 | 196 |
+| built | 0 | 7 | 1 |
+| built and equal to stock up to hygienic names | 0 | 2 | 0 |
+| built and equal to stock exactly | 0 | 1 | 1 |
+| **first blockers** | | | |
+| command elaboration | 22 | 29 | 10 |
+| **first failures by stage** | | | |
+| elaborate | 22 | 29 | 10 |
+| **first failures by command kind or reason** | | | |
+| declaration not supported: Lean.Parser.Command.structure | 3 | 12 | 4 |
+| Lean.Parser.Command.initialize | 8 | 0 | 0 |
+| attribute not supported: simp | 3 | 4 | 0 |
+| declaration not supported: Lean.Parser.Command.inductive | 1 | 2 | 1 |
+| elaboration: unsupported syntax Lean.Parser.Term.do | 2 | 0 | 0 |
+| unsafe and partial declarations not supported yet | 2 | 0 | 0 |
+| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
+| tactic not supported: null | 1 | 0 | 0 |
+| contradiction: failed | 0 | 1 | 0 |
+| elaborated term mentions free variables toListLE | 0 | 1 | 0 |
+| attribute not supported: grind | 0 | 1 | 0 |
+| unsupported syntax Lean.Parser.Term.clear | 0 | 1 | 0 |
+| aesop: internal error: extracted proof has metavariables. | 0 | 1 | 0 |
+| attribute not supported: extern | 0 | 1 | 0 |
+| unsupported declaration body | 0 | 1 | 0 |
+| elaborated term mentions free variables prefixProducts | 0 | 1 | 0 |
+| elaborated term mentions free variables joinGo | 0 | 1 | 0 |
+| declaration not supported: Lean.Parser.Command.instance | 0 | 1 | 0 |
+| elaborated term mentions free variables powLazy | 0 | 1 | 0 |
+| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 1 |
+| elaborated term mentions free variables absorb | 0 | 0 | 1 |
+| auto-param tactic arguments are not supported | 0 | 0 | 1 |
+| unsupported syntax Lean.Parser.Term.do | 0 | 0 | 1 |
+| elaborated term mentions free variables gateExtractor | 0 | 0 | 1 |
+| **instructions of the equivalent modules (G)** | | | |
+| load | 0.00 | 0.20 | 0.07 |
+| parse | 0.00 | 0.06 | 0.04 |
+| elaborate | 0.00 | 0.06 | 0.01 |
+| check | 0.00 | 0.03 | 0.02 |
+| write | 0.00 | 0.00 | 0.00 |
+| stock | 0.00 | 5.76 | 4.37 |
+| **speed** | | | |
+| geomean of stock over ours | 0.0x | 14.4x | 31.1x |
+
 ## The parser
 
 `elab/src/parse/` ports Lean 4.35's parser: the combinators natively, and every parser, builtin or declared by a module, read from its definition in the environment. The builtin categories and tables are rebuilt by replaying the registrations of Lean's builtin initializers in initialization order. Its reference is stock's parse of every file of the three projects: `file-build/parse.sh PROJECT OUT` writes `ParseExport.lean`'s builtin state and imported parser entries, and per file `ParseDump.lean`'s trees with their source information and the user instructions `parseCommand` took. `leap-elab parse-diff OUT PROJECT=ROOT=ENV...` parses every file with leap's parser in the environment snapshot ENV and compares each command's tree with stock's, the rebuilt builtin tables with stock's, and the instructions with stock's parse. With `--stock-state-scaffold` it applies the parser-state change stock's elaboration of each command made, measurement scaffolding until the elaborator registers a file's own syntax.

@@ -80,7 +80,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
       obtain ⟨bothLam, hBoth, h⟩ := bind_eq_ok h
       cases bothLam with
       | true =>
-        have hBLam : IsLam B := (isLam_runtime (hb.mono hs2) hvB).mpr (by
+        have hBLam : IsLam B := (isLam_runtime (hb.mono hs2.toStoreExtends) hvB).mpr (by
           cases valB <;> cases valC <;>
             simp only [Result.ok.injEq] at hBoth <;> cases hBoth
           all_goals rfl)
@@ -89,7 +89,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
             simp only [Result.ok.injEq] at hBoth <;> cases hBoth
           all_goals rfl)
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.conv en2 b c out h G2 Δ2 B C hi2
-          (hb.mono hs2) hc
+          (hb.mono hs2.toStoreExtends) hc
           (by rw [hf02.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
           (by rw [hf02.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
           (huB2 Δ2 (hf02.allows ho)) (huC2 Δ2 (hf02.allows ho))
@@ -165,7 +165,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
                 have huC5 : UsableBy o (G5.handles.val c) := by
                   rw [hg25.vals c cv hcv]; exact huC2
                 obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := ih.conv en5 b c out h G5 Δ5 B C hi5
-                  ((hb.mono hs2).mono hs25) (hc.mono hs25)
+                  ((hb.mono hs2.toStoreExtends).mono hs25) (hc.mono hs25)
                   (by rw [hf05.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
                   (by rw [hf05.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
                   (huB5 Δ5 (hf05.allows ho)) (huC5 Δ5 (hf05.allows ho))

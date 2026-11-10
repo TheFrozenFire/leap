@@ -44,7 +44,7 @@ theorem appArgs_length {es vs} (h : appArgs es = some vs) : vs.length = es.lengt
 field against the corresponding projection. -/
 theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hArgs : NeedsBC.NeutralArgumentsSpec W names) :
+    :
     Contract.conv_structure_eta W names (Proof.Core.body fs) := by
   intro self x y out h G Δ a b hi hx hy hba hbb hux huy
   dsimp only [Proof.Core.conv_structure_eta, Proof.Core.body] at h
@@ -53,14 +53,14 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b)) := by
     intro out heq
     cases Result.ok_injective heq
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   have herr : ∀ err out, ok (.Err err, self) = ok out →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b)) := by
     intro err out heq
     cases Result.ok_injective heq
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr⟩
   repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
@@ -136,7 +136,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                     repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
                     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-                      ih.value_type self x _ hc1 G Δ a hi hx hba hux
+                      (ih.value_type.exact) self x _ hc1 G Δ a hi hx hba hux
                     cases r1 with
                     | Err err =>
                       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -147,7 +147,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                       obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
                       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-                        ih.value_type en1 y _ hc2 G1 Δ1 _ hi1 (hy.mono hs1)
+                        (ih.value_type.exact) en1 y _ hc2 G1 Δ1 _ hi1 (hy.mono hs1)
                           (by rw [hf1.depth]; exact hbb) (hg1.usableVal hf1 hy huy)
                       have hg02 := hg1.trans hg2 hs1
                       have hf02 := hf1.trans hf2
@@ -193,7 +193,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                             let o := G.pairOrigin x y
                             have hol : (G.handles.val x).Refines o := LocalOrigin.Refines.join_left _ _
                             have hor : (G.handles.val y).Refines o := LocalOrigin.Refines.join_right hux huy
-                            obtain ⟨vs, hvs, hreads⟩ := hArgs en3 y _ sp _ es args
+                            obtain ⟨vs, hvs, hreads⟩ := NeedsBC.neutralArguments_spec W names en3 y _ sp _ es args
                               (hs03.vals _ _ hslot) (hy.mono hs03) hargs G3 Δ3 key o hi3
                               (fun k hk => hk.2)
                               (by rw [hg03.vals y yslot hyslot]; exact hor)

@@ -80,7 +80,7 @@ theorem Needs.TermsEnginePost.of_verdict {α W names G Δ self en locals Q}
   obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := post
   obtain ⟨ht, he, hl⟩ := inv_same_storage inv hi hf
   rw [hout]
-  refine ⟨W, ?_, he, hl, ?_, ?_, ?_, G', Δ', hg, hf, hi, hs, hq v rfl⟩
+  refine ⟨W, ?_, he, hl, ?_, ?_, Needs.StoreInvariantPreserved.of_storage ht he, ?_, G', Δ', hg, hf, hi, hs, hq v rfl⟩
   · rw [ht]
     exact TermsWorldExtends.refl W self.t self.env
   · rw [ht]

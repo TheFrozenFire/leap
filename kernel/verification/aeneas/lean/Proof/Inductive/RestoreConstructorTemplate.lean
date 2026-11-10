@@ -33,14 +33,14 @@ theorem restore_constructor_template_refines {before original base result terms 
     ExprReads terms before.env locals result (apps (.const nm family.levels) family.parameters) := by
   unfold restoreConstructorTemplate at h
   obtain ⟨⟨head, args⟩, spine, h⟩ := bind_eq_ok h
-  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec baseRead spine
+  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec invariant.terms.nodes baseRead spine
   simp only [NestedFamily.body, apps_head, ConLeche.Expr.getAppFn,
     apps_arguments, ConLeche.Expr.getAppArgs, List.nil_append] at headRead argumentReads
   generalize headExpr : ConLeche.Expr.const family.original family.levels = exprHead at headRead
   simp only [lift, bind_ok, Terms.clone_node] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.t.scope.nodes)[head.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed invariant.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node headRead
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node
@@ -56,7 +56,7 @@ theorem restore_constructor_template_refines {before original base result terms 
     obtain ⟨arguments, viewArgs, h⟩ := bind_eq_ok h
     have reads : List.Forall₂ (ExprReads middle before.env locals) arguments.val family.parameters := by
       simpa only [arguments_slice argsWF viewArgs] using argumentReads.imp (fun _ _ r => r.mono growth1)
-    obtain ⟨growth2, output⟩ := Terms.apps_spec constantRead reads h
+    obtain ⟨growth2, output⟩ := Terms.apps_spec invariant1.terms constantRead reads h
     exact ⟨invariant1.apps names constantRead reads h, Terms.readingExtends_trans growth1 growth2,
       by simpa only [apps] using output⟩
 

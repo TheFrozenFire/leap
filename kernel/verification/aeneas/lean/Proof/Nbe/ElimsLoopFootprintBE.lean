@@ -83,9 +83,9 @@ theorem apply_elims_loop_footprint_body (W : World) (names : verified_arena.Aren
             subst prep
             obtain ⟨⟨rproj, self3⟩, hproject, hstep⟩ := bind_eq_ok hstep
             obtain ⟨hfp3, hp3, hpr3⟩ := ih.project_footprint self2 val2 k i _ hproject G2 Δ2 b'
-              hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.trans hx2).cname h) n hinv2.prefixes hbp'
+              hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.toStoreExtends.trans hx2).cname h) n hinv2.prefixes hbp'
             obtain ⟨G3, Δ3, hg3, hf3, hinv3, hx3, hq3⟩ :=
-              ih.project self2 val2 k i _ hproject G2 Δ2 b' hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.trans hx2).cname h)
+              ih.project self2 val2 k i _ hproject G2 Δ2 b' hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.toStoreExtends.trans hx2).cname h)
             cases rproj with
             | Err err =>
               cases Result.ok_injective hstep
@@ -98,7 +98,7 @@ theorem apply_elims_loop_footprint_body (W : World) (names : verified_arena.Aren
               have heq := Reads.functional hc0 hc
               subst c0
               have hge := hg1.trans (hg2.trans hg3 hx2) hx1
-              have hxe := hx1.trans (hx2.trans hx3)
+              have hxe := hx1.toStoreExtends.trans (hx2.trans hx3.toStoreExtends)
               obtain ⟨hfp4, hp4, hpr4⟩ := ih.apply_elims_loop_footprint _ self3 val3 args1 out h
                 G3 Δ3 c [] _ o hinv3 hc (by rw [hargs1]; exact .nil) (readsElims_mono hes hxe)
                 (by rw [hf3.depth]; exact hscc _ hbr) (by simp)

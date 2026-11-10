@@ -62,13 +62,13 @@ theorem eval_lam_args_loop_footprint_body (W : World) (names : verified_arena.Ar
         obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
           extend_spec names self1 lenv val lenv1 self2 τ a hinv1.store.extended hext (hτ.mono hs1) ha
         obtain ⟨G2, hinv2, hg2, -, -, -, hulenv2, href2⟩ :=
-          hinv1.extend hs2 hok2 hold hnew hext2 hret
+          hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret
             (EnvRep.isSome (hτ.mono hs1)) (Reads.isSome ha) hulenv1 huval1
         have huenv2 : G2.UsableEnv Δ1 env := by
           change (G2.handles.env env).Allows Δ1
           rw [(hg1.trans hg2 hs1).envOrigin hσ]; exact hf1.allows huσ
         obtain ⟨hfp3, hp3, hpr3⟩ := ih.eval_lam_args_loop_footprint args _ env i1 lenv1 b out h
-          G2 Δ1 σ (τ.push a) hinv2 (hσ.mono (hs1.trans hs2)) hr2
+          G2 Δ1 σ (τ.push a) hinv2 (hσ.mono (hs1.toStoreExtends.trans hs2)) hr2
           (by rw [hf1.depth]; exact hbσ) (by rw [hf1.depth]; exact hbτ.push (hsc _ hbσ))
           huenv2 hulenv2 (by omega)
           (by rw [hf1.termLocals]; exact hbody.sub hW (by simp [nodeChildren]))

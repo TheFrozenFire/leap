@@ -102,14 +102,15 @@ theorem reserve_frames {t t' : term.Terms} {n}
   cases Result.ok_injective h
   refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, ?_⟩
   intro hw
-  exact hw.frame rfl (fun _ _ hi => by simpa only [arena_reserve hn] using hi)
+  exact hw.frame (by simpa only [arena_reserve_eq hn] using hw.storage) rfl
+    (fun _ _ hi => by simpa only [arena_reserve hn] using hi)
 
 /-- Extending well-formed universes preserves the existing expression store and metadata. -/
 theorem TermsWF.extend_universes {t env locals u'} (hw : TermsWF t env locals)
     (hu : Kernel.Proof.Levels.UniversesWF env.name_keys u')
     (he : ArenaExtends t.u.levels u'.levels) : TermsWF {t with u := u'} env locals := by
   have hg : ReadingExtends t {t with u := u'} env env := ⟨.refl _, he, .refl _⟩
-  refine ⟨hu, hw.lengths, hw.earlier, ?_, ?_⟩
+  refine ⟨hu, hw.lengths, hw.earlier, ?_, ?_, hw.nodes, hw.metas⟩
   · intro index node hi
     obtain ⟨x, hr⟩ := hw.reads index node hi
     exact ⟨x, hr.mono hg⟩

@@ -127,7 +127,7 @@ private theorem same_proj {t environment locals a b n i x y}
 
 /-- The structural comparison's memo remains justified for either verdict. A positive verdict transports every mathematical reading from the first handle to the second. -/
 theorem same_term_spec (t : term.Terms) (environment : env.Environment)
-    (locals : U32 → Option ConLeche.Expr) :
+    (locals : U32 → Option ConLeche.Expr) (storage : ArenaWF t.scope.nodes) :
     ∀ a b seen answer after, TermPairsSound t environment locals seen →
       inductive.same_term t a b seen = ok (answer, after) →
       TermPairsSound t environment locals after ∧
@@ -151,8 +151,8 @@ theorem same_term_spec (t : term.Terms) (environment : env.Environment)
         term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
       obtain ⟨na, ha, h⟩ := bind_eq_ok h
       obtain ⟨nb, hb, h⟩ := bind_eq_ok h
-      have ha : (arenaData t.scope.nodes)[a.val]? = some na := by simpa using Terms.node_index ha
-      have hb : (arenaData t.scope.nodes)[b.val]? = some nb := by simpa using Terms.node_index hb
+      have ha : (arenaData t.scope.nodes)[a.val]? = some na := by simpa using Terms.node_index ha storage
+      have hb : (arenaData t.scope.nodes)[b.val]? = some nb := by simpa using Terms.node_index hb storage
       have finish : ∀ current flag, TermPairsSound t environment locals current →
           (flag = true → SameTerms t environment locals a b) →
           (do
@@ -290,10 +290,11 @@ theorem term_pairs_default_sound {t environment locals seen}
 
 /-- A successful equality fast path begun with the actual default memo transports the source term's complete mathematical reading. -/
 theorem same_term_from_default {t environment locals a b seen after x}
+    (storage : ArenaWF t.scope.nodes)
     (initial : std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default (U32 × U32)
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = ok seen)
     (h : inductive.same_term t a b seen = ok (true, after))
     (hr : ExprReads t environment locals a x) : ExprReads t environment locals b x :=
-  (same_term_spec t environment locals a b seen true after (term_pairs_default_sound initial) h).2 rfl x hr
+  (same_term_spec t environment locals storage a b seen true after (term_pairs_default_sound initial) h).2 rfl x hr
 
 end Kernel.Proof.Inductive

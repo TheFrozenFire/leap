@@ -5,7 +5,7 @@ namespace Kernel.Proof.Native
 open Aeneas.Std Nbe
 
 /-- Native dispatch identifies the operation's structural name. This belongs
-to the engine's `WorldMatches` invariant and is established by the engine and
+to the engine's `StructuralWorldMatches` invariant and is established by the engine and
 reader proof packages from the rendering of names. `NamesCoherent` relates
 `name_map` to the display arena and `name_intern` to structural keys, but does
 not assert that a display string renders the corresponding structural name. -/

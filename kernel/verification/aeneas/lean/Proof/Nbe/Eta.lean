@@ -23,7 +23,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨head, es, rfl⟩ := (isNeutral_iff b).mp hnb
   dsimp only [Proof.Core.conv_eta, Proof.Core.body] at h
   obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self other _ hc1 G Δ _ hi hb hbb huy
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self other _ hc1 G Δ _ hi hb hbb huy
   cases r1 with
   | Err err =>
     cases Result.ok_injective h

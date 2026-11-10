@@ -1,3 +1,4 @@
+import Proof.Inductive.SuppliedUniverseGuard
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.SuppliedChecking
 import Proof.Inductive.SuppliedFlags
@@ -22,9 +23,10 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
     term.Terms.instantiate_levels levelTerms type params.deref levels.deref = ok (actualType, renamedTerms) ∧
     inductive.verify_rec_loop0_loop0 {slice := rules.slice, i := 0}
       {before with t := renamedTerms} params levels (alloc.vec.Vec.new U32) = ok (prepared, rhss) ∧
-    (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
-    flags.val.length = rhss.val.length ∧
-    RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val ∧
+    (ArenaWF prepared.t.scope.nodes →
+      (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
+      flags.val.length = rhss.val.length ∧
+      RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val) ∧
     ((tySame = true ∧ flags.val.all id = true ∧ after = prepared) ∨
       ∃ checker checked,
         check.Checker.new prepared.t prepared.env prepared.checks expected.params = ok checker ∧
@@ -34,14 +36,14 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
 
 /-- The supplied-recursor comparison loop establishes the complete body-comparison protocol after its rule metadata guards. The structural fast paths are justified by the shared comparison memo, including every positive rule flag. -/
 theorem verify_rec_loop0_comparison :
-    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out,
-      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1
-        i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok out →
+    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out,
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1
+        i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 = ok out →
       out.elim Prod.fst Prod.fst = .Ok () →
       SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) v i1 ar
-        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3⟩ er := by
+        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3, expectedIdentity⟩ er := by
   partial_induct inductive.verify_rec_loop0
-  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out h success
+  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out h success
   dsimp only at h
   obtain ⟨⟨item, next⟩, _, h⟩ := bind_eq_ok h
   cases item with
@@ -59,7 +61,7 @@ theorem verify_rec_loop0_comparison :
         cases Result.ok_injective h
         cases success
       · simp only [bind_ok] at h
-        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
+        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
   | none =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨levels, levelTerms⟩, hl, h⟩ := bind_eq_ok h
@@ -71,16 +73,22 @@ theorem verify_rec_loop0_comparison :
     obtain ⟨seen, initial, h⟩ := bind_eq_ok h
     obtain ⟨⟨sameType, seen'⟩, typeComparison, h⟩ := bind_eq_ok h
     obtain ⟨flags, flagComparison, h⟩ := bind_eq_ok h
-    have memo := same_term_spec prepared.t prepared.env noLocals _ _ _ _ _
-      (term_pairs_default_sound initial) typeComparison
-    obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared er rhss
-      _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
-      (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
-      (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
-      flagComparison
+    have comparison : ArenaWF prepared.t.scope.nodes →
+        (sameType = true → SameTerms prepared.t prepared.env noLocals actualType i4) ∧
+        flags.val.length = rhss.val.length ∧
+        RuleFlagsSound prepared.t prepared.env noLocals rhss.val er.val flags.val := by
+      intro storage
+      have memo := same_term_spec prepared.t prepared.env noLocals storage _ _ _ _ _
+        (term_pairs_default_sound initial) typeComparison
+      obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared storage er rhss
+        _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+        (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
+        (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
+        flagComparison
+      exact ⟨memo.2, flagCount, flagsSound⟩
     obtain ⟨branch, hb, h⟩ := bind_eq_ok h
     refine ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, sameType,
-      hl, ht, hr, memo.2, flagCount, flagsSound, ?_⟩
+      hl, ht, hr, comparison, ?_⟩
     cases branch with
     | inr result =>
       cases sameType with
@@ -94,7 +102,7 @@ theorem verify_rec_loop0_comparison :
           cases Result.ok_injective hb
           cases Result.ok_injective h
           have eq := slice_all_spec
-            inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
+            inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
             () id (fun _ => rfl) _ _ _ allCheck
           cases Result.ok_injective iteratorRead
           exact .inl ⟨rfl, by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using eq.symm, rfl⟩
@@ -163,40 +171,51 @@ theorem verify_rec_comparison {input after actual generated names}
           simp at h
         · cases actualKind : actual.d.kind <;> simp only [actualKind] at h <;> try {simp at h}
           case Recursor ap ai am an ar ak parent =>
-            cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
-            case Recursor ep ei em en er ek expectedParent =>
-              obtain ⟨different, _, h⟩ := bind_eq_ok h
-              cases different with
-              | true =>
-                simp only [↓reduceIte] at h
-                obtain ⟨_, _, h⟩ := bind_eq_ok h
-                simp at h
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                split at h
-                · obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨different, _, h⟩ := bind_eq_ok h
+            obtain ⟨guarded, guardCall, h⟩ := bind_eq_ok h
+            have guardCall : suppliedUniverseGuard input actual ar different = ok guarded := by
+              simpa only [suppliedUniverseGuard, core.slice.Slice.iter, bind_ok, core.convert.IntoFrom.into] using guardCall
+            have preserved := suppliedUniverseGuard_frame (input := input) (actual := actual) (rules := ar)
+              (different := different) guardCall
+            rcases preserved with same | ⟨error, rejected⟩
+            · subst guarded
+              dsimp! only at h
+              cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
+              case Recursor ep ei em en er ek expectedParent =>
+                obtain ⟨different, _, h⟩ := bind_eq_ok h
+                cases different with
+                | true =>
+                  simp only [↓reduceIte] at h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
                   simp at h
-                · simp only [core.slice.Slice.iter,
-                    core.iter.traits.iterator.Iterator.zip.trait_default,
-                    core.iter.traits.iterator.Iterator.zip.default,
-                    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-                    bind_ok] at h
-                  obtain ⟨out, loop, h⟩ := bind_eq_ok h
-                  have success : out.elim Prod.fst Prod.fst = .Ok () := by
-                    cases out <;> cases Result.ok_injective h <;> rfl
-                  have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
-                  obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
-                  have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
-                  subst matched
-                  refine ⟨expected, member, find, metadata, ?_⟩
-                  have expectedRecord : {expected with kind := .Recursor ep ei em en er ek expectedParent} = expected := by
-                    rw [← expectedKind]
-                  change SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) actual.d.params actual.d.ty ar
-                    {expected with kind := .Recursor ep ei em en er ek expectedParent} er at comparison
-                  rw [expectedRecord] at comparison
-                  cases out <;> cases Result.ok_injective h <;>
-                    simpa [SuppliedBodyAgreement, actualKind, expectedKind] using comparison
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  split at h
+                  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    simp at h
+                  · simp only [core.slice.Slice.iter,
+                      core.iter.traits.iterator.Iterator.zip.trait_default,
+                      core.iter.traits.iterator.Iterator.zip.default,
+                      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+                      bind_ok] at h
+                    obtain ⟨out, loop, h⟩ := bind_eq_ok h
+                    have success : out.elim Prod.fst Prod.fst = .Ok () := by
+                      cases out <;> cases Result.ok_injective h <;> rfl
+                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
+                    have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
+                    subst matched
+                    refine ⟨expected, member, find, metadata, ?_⟩
+                    have expectedRecord : {expected with kind := .Recursor ep ei em en er ek expectedParent} = expected := by
+                      rw [← expectedKind]
+                    change SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) actual.d.params actual.d.ty ar
+                      {expected with kind := .Recursor ep ei em en er ek expectedParent} er at comparison
+                    rw [expectedRecord] at comparison
+                    cases out <;> cases Result.ok_injective h <;>
+                      simpa [SuppliedBodyAgreement, actualKind, expectedKind] using comparison
 
+            · subst guarded
+              simp at h
 /-- A structurally equal target inherits an instantiated source expression's reading at every universe valuation. -/
 theorem SameTerms.evalReads {t environment locals a b expr}
     (same : SameTerms t environment locals a b)
@@ -227,7 +246,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
       flags.val.length = rhss.val.length ∧
       RuleFlagsSound prepared.t before.env noLocals rhss.val expectedRules.val flags.val := by
   obtain ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, tySame,
-    levelCall, typeCall, rulesCall, same, count, sound, protocol⟩ := comparison
+    levelCall, typeCall, rulesCall, comparisons, protocol⟩ := comparison
   obtain ⟨invariant1, growth1, levelsRead⟩ := parameter_levels_spec hw
     (by simpa [alloc.vec.Vec.deref] using generatedParamsRead) levelCall
   obtain ⟨_, growth2, _, read2⟩ := Terms.instantiate_levels_of_memo (ks := keys) (vs := generatedKeys.map .param) hi invariant1.terms invariant1.instances
@@ -244,6 +263,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
     .nil rulesCall
   have environment := congrArg parse.Input.env frame
   change prepared.env = before.env at environment
+  obtain ⟨same, count, sound⟩ := comparisons invariant3.terms.nodes
   refine ⟨prepared, actualType, rhss, flags, tySame, invariant3,
     Terms.readingExtends_trans both growth3, read2.mono growth3, ?_, ?_, count, ?_⟩
   · simpa using read3

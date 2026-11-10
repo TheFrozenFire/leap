@@ -25,7 +25,7 @@ theorem check_ctor_parent {before after ctor inds params levels result names ref
   cases checked with
   | Err error => simp at h
   | Ok sort =>
-    obtain ⟨⟨checked, checker, closure⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨checked, checker, _, closure⟩, _, h⟩ := bind_eq_ok h
     cases checked with
     | Err error => simp at h
     | Ok pair =>

@@ -89,26 +89,36 @@ theorem freshInvariant {W : World} {R : Reading V} : FreshInvariant W R := by
       TypeRealizes W Δ R θ c T ↔ TypeRealizes W Δ R (θ.bind k d x) c T := fun hc T =>
     ⟨fun h => h.agree hfr _ (bind_agree hc),
      fun h => h.agree hfr _ fun l ty ho => (bind_agree hc l ty ho).symm⟩
+  have val_iff : ∀ {c : CVal}, c.Fresh k → ∀ y,
+      ValDenotes W R Δ θ c y ↔ ValDenotes W R Δ (θ.bind k d x) c y := fun hc y =>
+    ⟨fun h => h.agree hfr _ (bind_agree hc),
+     fun h => h.agree hfr _ fun l ty ho => (bind_agree hc l ty ho).symm⟩
   refine ⟨fun y => ⟨fun h => hto h rfl rfl rfl, fun h => hback h rfl rfl rfl⟩,
     fun T => ⟨fun h => hto h rfl rfl rfl, fun h => hback h rfl rfl rfl⟩,
     ⟨fun h => hto h rfl rfl rfl, fun h => hback h rfl rfl rfl⟩, ⟨fun h hd hin => ?_, fun h hd hin => ?_⟩⟩
   · have hf := hin.fresh ha
     cases hd with
     | rigid l ty =>
-      intro T hT
       have hv : (θ.bind k d x).rigid l ty = θ.rigid l ty := by simp [Valuation.bind, hf.1]
+      show TypeMem W R Δ (θ.bind k d x) ty ((θ.bind k d x).rigid l ty)
       rw [hv]
-      exact h _ hin T ((realize_iff hf.2 T).mpr hT)
-    | loc id i ty v => exact ⟨fun T hT => (h _ hin).1 T ((realize_iff hf T).mpr hT), (h _ hin).2⟩
+      obtain ⟨X, hX, hm⟩ := h _ hin
+      exact ⟨X, (val_iff hf.2 X).mp hX, hm⟩
+    | loc id i ty v =>
+      obtain ⟨⟨X, hX, hm⟩, hl⟩ := h _ hin
+      exact ⟨⟨X, (val_iff hf X).mp hX, hm⟩, hl⟩
     | const => trivial
   · have hf := hin.fresh ha
     cases hd with
     | rigid l ty =>
-      intro T hT
       have hv : (θ.bind k d x).rigid l ty = θ.rigid l ty := by simp [Valuation.bind, hf.1]
+      show TypeMem W R Δ θ ty (θ.rigid l ty)
       rw [← hv]
-      exact h _ hin T ((realize_iff hf.2 T).mp hT)
-    | loc id i ty v => exact ⟨fun T hT => (h _ hin).1 T ((realize_iff hf T).mp hT), (h _ hin).2⟩
+      obtain ⟨X, hX, hm⟩ := h _ hin
+      exact ⟨X, (val_iff hf.2 X).mpr hX, hm⟩
+    | loc id i ty v =>
+      obtain ⟨⟨X, hX, hm⟩, hl⟩ := h _ hin
+      exact ⟨⟨X, (val_iff hf X).mpr hX, hm⟩, hl⟩
     | const => trivial
 
 end Kernel.Proof.Nbe

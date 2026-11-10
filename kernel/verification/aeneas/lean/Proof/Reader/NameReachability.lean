@@ -74,10 +74,10 @@ def RecordNamesReadable (record : ingest.Record) : Prop :=
   ∀ ix arg part, record = .Name ix arg part → NamePartReadable part
 
 /-- Successful decoded records preserve the name interner through term dispatch, declaration checking and term rewinding. -/
-theorem commit_names_coherent {before after : parse.Input} {record : ingest.Record}
+private theorem commit_inner_names_coherent {before after : parse.Input} {record : ingest.Record}
     (hw : NamesCoherent before.env) (hr : RecordNamesReadable record)
-    (h : parse.Input.commit before record = ok (.Ok (),after)) : NamesCoherent after.env := by
-  unfold parse.Input.commit at h
+    (h : parse.Input.commit_inner before record = ok (.Ok (),after)) : NamesCoherent after.env := by
+  unfold parse.Input.commit_inner at h
   obtain ⟨⟨status,state⟩, hc, h⟩ := bind_eq_ok h
   cases status with
   | Err error => simp at h
@@ -96,6 +96,20 @@ theorem commit_names_coherent {before after : parse.Input} {record : ingest.Reco
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         exact hw''
+
+/-- Transaction status checks retain canonical names around a successful decoded record. -/
+theorem commit_names_coherent {before after : parse.Input} {record : ingest.Record}
+    (hw : NamesCoherent before.env) (hr : RecordNamesReadable record)
+    (h : parse.Input.commit before record = ok (.Ok (), after)) : NamesCoherent after.env := by
+  unfold parse.Input.commit at h
+  obtain ⟨ready, _, h⟩ := bind_eq_ok h
+  cases ready with
+  | Err error => simp at h
+  | Ok unit =>
+    obtain ⟨⟨verdict, middle⟩, call, h⟩ := bind_eq_ok h
+    cases verdict <;> simp [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at h
+    cases h
+    exact commit_inner_names_coherent hw hr call
 
 /-- Actual successful reader operations. Decoded string components carry their UTF-8 representation proof. -/
 inductive NameReaderStep : parse.Input → parse.Input → Prop where

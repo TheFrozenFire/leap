@@ -37,9 +37,9 @@ structure RuleReading (t : term.Terms) (e : env.Environment) (raw : env.Rule) (r
 
 /-- A stored package declaration reads as its mathematical signature and complete final metadata. Safety flags are retained separately from the denotation image. -/
 inductive DeclarationReading (t : term.Terms) (e : env.Environment) : env.Decl → PackageDeclaration → Prop
-  | former {raw i np ni ctors all} :
+  | former {raw i np ni ctors reflexive nested all} :
       ConstantValReads t e raw i.signature →
-      raw.kind = .Inductive np ni ctors i.recursive all →
+      raw.kind = .Inductive np ni ctors i.recursive reflexive nested all →
       np.val = i.nparams → ni.val = i.nindices →
       List.Forall₂ (CNameReads e) ctors.val i.ctors → List.Forall₂ (CNameReads e) all.val i.all →
       raw.unsafe_ = i.isUnsafe → raw.partial = false → DeclarationReading t e raw (.former i)

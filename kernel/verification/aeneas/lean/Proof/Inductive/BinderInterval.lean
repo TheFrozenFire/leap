@@ -10,6 +10,7 @@ theorem consecutive_binder_interval {checker vars locals binders}
     (types : Nat → ConLeche.Expr)
     (readings : List.Forall₂
       (BinderReading checker.en.t checker.en.env locals checker.en.locals) vars.val binders)
+    (storage : ArenaWF checker.en.t.scope.nodes)
     (nonempty : 0 < binders.length)
     (agreement : ∀ binder ∈ binders, types binder.id = binder.type)
     (h : check.Checker.consecutive checker vars = ok true) :
@@ -18,7 +19,7 @@ theorem consecutive_binder_interval {checker vars locals binders}
       var.val < (binders[0]'nonempty).id + binders.length →
       ∃ ty value, checker.en.locals.val[var.val]? = some (ty, value) ∧
         ExprReads checker.en.t checker.en.env locals ty (types var.val) := by
-  have ids := checker_consecutive_spec readings nonempty h
+  have ids := checker_consecutive_spec readings storage nonempty h
   constructor
   · apply List.ext_getElem (by simp [intervalLocals])
     intro index hi hi'

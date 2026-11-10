@@ -90,3 +90,27 @@ elab "partial_induct" func:ident : tactic => do
   setGoals [gStep]
 
 end Proof.Fixpoint
+
+open Lean Elab Tactic Meta in
+/-- Inspect the first call of a generated monadic computation without unfolding it. -/
+elab "guard_cursor_call" h:ident fn:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let args := ht.getAppArgs
+  unless ht.getAppFn.isConstOf ``Eq && args.size == 3 do throwError "expected an equality"
+  let lhs := args[1]!
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a bind"
+  let args := lhs.getAppArgs
+  let call := args[args.size - 2]!
+  unless call.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
+    throwError "different cursor call"
+
+open Lean Elab Tactic Meta in
+/-- Recognize a generated monadic bind without unfolding its computation. -/
+elab "guard_cursor_bind" h:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let args := ht.getAppArgs
+  unless ht.getAppFn.isConstOf ``Eq && args.size == 3 do throwError "expected an equality"
+  let lhs := args[1]!
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a bind"

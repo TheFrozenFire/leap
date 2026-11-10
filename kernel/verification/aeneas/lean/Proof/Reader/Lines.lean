@@ -125,7 +125,7 @@ theorem lineConsumerLength_of_fast_paths (fast : FastLineLength)
   have h := hcall
   clear hcall
   rcases c with ⟨lineCount, input, doc⟩
-  unfold parse.Input.read.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut at h
+  unfold parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut at h
   dsimp! (config := { zeta := true, iota := true, proj := true }) at h
   split at h
   · obtain ⟨⟨o, input2⟩, ho, h⟩ := Shell.bind_eq_ok h

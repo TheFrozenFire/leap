@@ -26,7 +26,7 @@ theorem piUses_instantiation_without_domainBT {W Δ e} (A : CVal)
     let P := CVal.pi e (.mk id []) e
     IsPi P ∧ PiUses W P ∧ InstD W Δ P A A ∧
       ∀ D, ¬ Derives W Δ (.dom P D) := by
-  refine ⟨trivial, Mentions.bound hn, .instPi (.bound hn ?_), ?_⟩
+  refine ⟨trivial, ⟨_, .bound hn, .inr (.bound hn)⟩, .instPi (.bound hn ?_), ?_⟩
   · rfl
   · intro D
     exact unbound_pi_no_domainBT hn

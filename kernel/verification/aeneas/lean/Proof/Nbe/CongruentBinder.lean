@@ -20,12 +20,12 @@ theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
   refine ⟨⟨rfl, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩,
     h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩,
     h.store, h.cache, h.handles,
     ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu), fun v lid sp hv hu => h.termScopes.localHeads v lid sp hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu)⟩,
-    h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   intro i l hl
   obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
   exact ⟨info, term, ht, hi, hidx, hv, hr, he.unscoped trivial (fun _ _ hh => hh)⟩
@@ -38,7 +38,7 @@ theorem under01Boolcongruent_stepclosure_body (W : World) (names : verified_aren
   intro self dom useApply p q budget out h G Δ P Q D hi hp hq hd hbP hbQ hbD hup huq hud
   dsimp only [Proof.Core.under01Boolcongruent_stepclosure, Proof.Core.body] at h
   obtain ⟨⟨v, en1⟩, hfresh, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := fresh_spec W names self self.d dom v en1 hfresh G Δ D hi hd
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := fresh_spec W names self self.d dom v en1 hfresh G Δ D hi hd hud
   obtain ⟨hv, huv⟩ := hq1 v rfl
   obtain ⟨up, hupCall, h⟩ := bind_eq_ok h
   have hupVal : up.val = Δ.depth + 1 := by

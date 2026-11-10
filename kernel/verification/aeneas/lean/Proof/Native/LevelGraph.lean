@@ -33,6 +33,7 @@ reading equality at every common universe instantiation. This justifies
 memo reuse without a circular assumption about freshly inserted pairs. -/
 theorem LevelGraph.reads {m : native.Match} {pairs : List (U32 × U32)}
     (hg : LevelGraph m pairs) {ps qs : List Name}
+    (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (hia : ∀ a b nm, Spec.CNameReads m.env a nm → Spec.CNameReads m.env b nm → a = b)
     (hib : ∀ a b nm, Spec.CNameReads m.reference.input.env a nm →
       Spec.CNameReads m.reference.input.env b nm → a = b)
@@ -57,7 +58,7 @@ theorem LevelGraph.reads {m : native.Match} {pairs : List (U32 × U32)}
     cases hs with
     | param halign =>
       cases hb <;> simp_all only [Option.some.injEq, reduceCtorEq, level_ast.Univ.Param.injEq]
-      exact parameterAlignment_subst hia hib hp hq ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ halign us hu
+      exact parameterAlignment_subst hw hw' hia hib hp hq ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ halign us hu
   | succ hA _ ih =>
     obtain ⟨u, v, hU, hV, hs⟩ := hg _ _ hm
     rw [hA] at hU

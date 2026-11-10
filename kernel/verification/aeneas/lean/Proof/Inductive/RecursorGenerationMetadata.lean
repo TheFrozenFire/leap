@@ -13,7 +13,7 @@ theorem recursor_generation_metadata {before after inds ctors recnames recps lev
       arguments.val.length = ctors.val.length ∧
       List.Forall₂ (ConstructorFieldsExtracted params) ctors.val arguments.val ∧
       ∀ declaration ∈ declarations.val,
-        RecursorDeclarationMetadata inds inds.val ctors arguments.deref (Slice.len ctors) declaration := by
+        RecursorDeclarationMetadata inds inds.val ctors arguments.deref (Slice.len ctors) k declaration := by
   unfold inductive.recursor_declarations at h
   iterate 2
     obtain ⟨_, _, h⟩ := bind_eq_ok h

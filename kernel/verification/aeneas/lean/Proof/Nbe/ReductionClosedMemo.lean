@@ -20,7 +20,7 @@ theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Op
     (hinv : Inv W G Δ names en) :
     Inv W G Δ names { en with s := { en.s with closed := memo } } := by
   have hx := StoreExtends.setClosed (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.memoPrefixes | exact hinv.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), hinv.localFresh⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
@@ -30,11 +30,11 @@ theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Op
       obtain ⟨l, hl, hr⟩ := hinv.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨hinv.world.nameKeys, ?_, hinv.world.levels, hinv.world.decls,
-      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete, hinv.world.natConstructors, hinv.world.storage, hinv.world.environment⟩
+      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete, hinv.world.natConstructors, hinv.world.storage, hinv.world.environment, hinv.world.constructorFields, hinv.world.declarationUniverses⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, (by first | exact hinv.store.emptyLevels | exact hx.lvls hinv.store.emptyLevels), hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩, hinv.store.frameStorage⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by
@@ -140,7 +140,7 @@ theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Op
       exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused, hinv.handles.substRoots⟩
 
 
 open Lean Elab Tactic Meta in

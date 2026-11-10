@@ -93,7 +93,7 @@ theorem predecessorAction_spec {W names} (hPred : NeedsBC.NatPredecessorSpec W n
         (hf2.allows (hg1.usableVal hf1 hy huy)) rfl rfl
       refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ hr => ?_⟩
       cases hr
-      refine ⟨a', b', hvx.mono hs2, hvy, fun k hk => hscx k hk.1, fun k hk => hscy k hk.2, ?_, ?_,
+      refine ⟨a', b', hvx.mono hs2.toStoreExtends, hvy, fun k hk => hscx k hk.1, fun k hk => hscy k hk.2, ?_, ?_,
         fun _ _ _ _ _ hc => .convNatSucc hpx hpy hc⟩
       · obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome hvx)
         rw [hg2.vals _ _ hslot]
@@ -111,7 +111,7 @@ noncomputable def zeroAction : ConvAction := fun self x y => do
     if zy then ok (.inr (.Ok (.Done true), self)) else passAction self x y
   else passAction self x y
 
-theorem zeroAction_spec {W names} (hZero : NeedsBC.NatZeroSpec W names) :
+theorem zeroAction_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     ActionContract W names zeroAction := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   unfold zeroAction at hc
@@ -125,10 +125,10 @@ theorem zeroAction_spec {W names} (hZero : NeedsBC.NatZeroSpec W names) :
     | false => exact passAction_spec W names self x y out hc G Δ a b hi hx hy hba hbb hux huy
     | true =>
       cases Result.ok_injective hc
-      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, ?_⟩
+      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, ?_⟩
       intro result hr
       cases hr
       exact fun _ _ _ _ _ _ =>
-        .convNatZero (hZero self view x a hv hx G Δ hi hzx) (hZero self view y b hv hy G Δ hi hzy)
+        .convNatZero (NeedsBC.natZero_spec W names self view x a hv hx G Δ hi hzx) (NeedsBC.natZero_spec W names self view y b hv hy G Δ hi hzy)
 
 end Kernel.Proof.Nbe

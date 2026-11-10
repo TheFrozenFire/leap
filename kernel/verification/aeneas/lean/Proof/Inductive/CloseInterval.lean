@@ -58,7 +58,7 @@ theorem checker_bind_loop0_spec (environment : env.Environment)
       · exact .pi domainRead (hr.mono growth)
       · exact .lam domainRead (hr.mono growth)
     obtain ⟨⟨closed, final⟩, hc, h⟩ := bind_eq_ok h
-    obtain ⟨more, reading⟩ := Terms.node_spec nodeRead hc
+    obtain ⟨more, reading⟩ := Terms.node_spec invariant.terms.nodes nodeRead hc
     have total := Terms.readingExtends_trans growth more
     obtain ⟨invariant', growth', read⟩ := ih next final closed after out _
       (invariant.node hi nodeRead hc) reading (start.trans hlow) (by rw [stop]; exact lower)

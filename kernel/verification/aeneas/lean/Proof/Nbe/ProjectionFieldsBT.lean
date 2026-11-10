@@ -1,4 +1,5 @@
 import Proof.Nbe.ProjectionSelectBT
+import Proof.Nbe.BinderMaskBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -13,9 +14,9 @@ set_option maxSynthPendingDepth 128
 Prop fields, and checks the selected field's final domain. -/
 theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (huses : PiUsesBinderBT W names) (hunused : UnusedValueBT W names) :
+    (hunused : UnusedValueBT W names) :
     Contract.projection_type_loop0_loop0 W names (Proof.Core.body fs) := by
-  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G Δ S key o tc hi hS hscS hos hk hu ht hend hle hnm
+  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G Δ S key o tc hi hS hscS hos hk hu ht hend hle hnm
   dsimp only [Proof.Core.projection_type_loop0_loop0, Proof.Core.body] at h
   obtain ⟨⟨next, iter1⟩, hn, h⟩ := bind_eq_ok h
   have hnext := core.iter.range.IteratorRange.next_UScalar_spec
@@ -66,7 +67,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
       obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
       obtain ⟨res, hr, h⟩ := bind_eq_ok h
       obtain ⟨⟨uses, en2⟩, hc2, hr⟩ := bind_eq_ok hr
-      obtain ⟨hen2, hyes, hno⟩ := huses en1 p uses en2 G1 Δ1 P hc2 hi1 hP
+      obtain ⟨hen2, hyes, hno⟩ := piUsesBinder_of_invBT W names en1 p uses en2 G1 Δ1 P hc2 hi1 hP
       subst en2
       obtain ⟨select, hselect, hr⟩ := bind_eq_ok hr
       change projectionSelectBT fs en1 p s n iter.start prop uses iter1 = ok select at hselect
@@ -107,7 +108,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
           cases Result.ok_injective hr'
           cases Result.ok_injective hr
           obtain ⟨tc', ht', hatInst⟩ := hq3 ty' rfl
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.projection_type_loop0_loop0 iter1 en3 s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty' type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G3 Δ3 S key o tc'
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.projection_type_loop0_loop0 iter1 en3 s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty' type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G3 Δ3 S key o tc'
             hi3 (hS.mono hs03) hscS (by rw [hg03.valBT hS]; exact hos)
             (hf03.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf03) ht'
             (hend1.trans hend) (by omega) (hnm.imp fun _ h => hs03.cname h)

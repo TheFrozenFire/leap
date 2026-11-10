@@ -1,6 +1,8 @@
+import Proof.Nbe.TypingPrefixDefs
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
+import Proof.Nbe.CheckConstantBT
 import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.UnderProp
 
@@ -30,9 +32,10 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨⟨env2, self1⟩, hx, h⟩ := bind_eq_ok h
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self envId a env2 self1 σ ca hinv.store.extended hx henv ha
-    obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
+    obtain ⟨G1, hinv1, hg1, scopes1, locals1, hval1, huse1, href1⟩ :=
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
         (hco Δ hup) hua
+    have hs1 := hs1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl hval1 rfl)
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.eval _ env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hbp.push hba) huse1 ((hinv.termScopes.closures p _ hv hup).2)
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
@@ -61,7 +64,7 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
 reduction, and preserves the engine invariant on errors as well as success. -/
 theorem sort_level_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.sort_level W names (Proof.Core.body fs) := by
+    Contract.sort_level_semantics W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.sort_level, Proof.Core.body] at h
   obtain ⟨⟨r, self1⟩, hw, h⟩ := bind_eq_ok h
@@ -105,11 +108,11 @@ theorem infer_closure_call_once_body (W : World) (names : verified_arena.Arena e
 captured term. Both branches preserve the engine invariant. -/
 theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.ty_value W names (Proof.Core.body fs) := by
+    Contract.ty_value_semantics W names (Proof.Core.body fs) := by
   constructor
   · intro self v out h G Δ a hinv ha hb hu
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv; exact ⟨a, ha, fun _ h => h, fun _ h => h, fun _ _ _ _ _ => rfl⟩⟩
   · exact ih.eval_contract
 
@@ -117,7 +120,7 @@ theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
 its derived domain, using the domain memo when present. -/
 theorem pi_domain_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.pi_domain W names (Proof.Core.body fs) := by
+    Contract.pi_domain_semantics W names (Proof.Core.body fs) := by
   refine ⟨?_, ?_, ?_⟩
   · intro b
     exact ih.eval_contract
@@ -138,8 +141,9 @@ theorem infer_compound_closure_call_once_body (W : World)
   obtain ⟨⟨inner, self1⟩, hx, h⟩ := bind_eq_ok h
   obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner self1 σ ca hinv.store.extended hx henv ha
-  obtain ⟨G1, hinv1, hg1, -, -, _, huse1, href1⟩ :=
-    hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  obtain ⟨G1, hinv1, hg1, scopes1, locals1, vals1, huse1, href1⟩ :=
+    hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  have hs1 := hs1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl)
   obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
     ih.infer _ true inner body out h G1 Δ (σ.push ca) hinv1 hr1 (hb.push hba) huse1 hterms
   refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
@@ -200,7 +204,7 @@ theorem type_level_closure_closure_call_once_body (W : World)
 /-- The level closure derives the level of neutral, sort and binder types. -/
 theorem type_level_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names) :
+    (ih : CoreSpec W names fs) :
     Contract.type_level_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once,
@@ -240,7 +244,7 @@ theorem type_level_closure_call_once_body (W : World)
       subst slot
       obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-        ih.value_type en p _ ht G1 Δ1 _ hi1 hp0 hbp hup1
+        (ih.value_type.exact) en p _ ht G1 Δ1 _ hi1 hp0 hbp hup1
       cases r1 with
       | Err e =>
         cases Result.ok_injective h
@@ -262,14 +266,14 @@ theorem type_level_closure_call_once_body (W : World)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | sort hv hl =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -278,7 +282,7 @@ theorem type_level_closure_call_once_body (W : World)
       subst slot
       obtain ⟨⟨i, u'⟩, hsucc, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨hi2, hs2, hlu⟩ := huniv.1 en _ i u' G1 Δ1 _ hsucc hi1 hl
+      obtain ⟨hi2, hs2, hlu⟩ := (universeConstructors_of_invBT W names).1 en _ i u' G1 Δ1 _ hsucc hi1 hl
       exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi2, hs2,
         fun _ he => by cases he; exact ⟨_, hlu, fun _ _ _ _ _ => .levelSort .whnfRefl⟩⟩
     | lam hv | nat hv | str hv | unused hv =>
@@ -289,20 +293,20 @@ theorem type_level_closure_call_once_body (W : World)
       subst slot
       obtain ⟨e, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, EngineExtends.refl _,
         fun _ h => by cases h⟩
 
 /-- Rigid and local heads return their stored type; constant heads use
 constant typing, retaining the containing neutral's origin. -/
 theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.head_type W names (Proof.Core.body fs) := by
+    Contract.head_type_semantics W names (Proof.Core.body fs) := by
   intro self h out hcall G Δ ch v hinv hh hb ho hu
   dsimp only [Proof.Core.head_type, Proof.Core.body] at hcall
   cases hh with
   | rigid hty =>
     cases Result.ok_injective hcall
-    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨_, hty, fun _ h => h.1.2, ho.2, fun _ _ _ _ _ => .headRigid⟩
   | @loc i info τ hi hty =>
@@ -315,10 +319,10 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     rw [hi] at hinfo'
     cases Option.some.inj hinfo'
     cases Result.ok_injective hcall
-    obtain ⟨info'', hi'', hex, href⟩ := ho
+    obtain ⟨info'', hi'', hex, href, _⟩ := ho
     rw [hi] at hi''
     cases Option.some.inj hi''
-    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨τ, hty, fun _ h => h.1, href, fun _ _ _ _ _ => .headLoc⟩
   | const hnm hlevels =>
@@ -429,7 +433,7 @@ theorem checked_type_closure_closure_2_call_once_body (W : World)
       hu _ (LocalOrigin.allows_frameBT (LocalOrigin.join_allows hup hua) hf1)
     obtain ⟨⟨r2, en2⟩, ht, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-      ih.checked_type en b _ ht G1 Δ1 B hi1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hub
+      (ih.checked_type.exact) en b _ ht G1 Δ1 B hi1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hub
     cases r2 with
     | Err err =>
       cases Result.ok_injective h
@@ -463,8 +467,8 @@ theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
     exact hi.levelStore self.s.u self.s.lists self.s.list_ids en.s.level_eqs (.refl _)
       hi.store.universes (fun _ _ h => h) hi.cache.listIds hw' hi.store.bounds.lists
   · rw [hstate]
-    exact StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
-      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)
+    exact (StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
+      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)).issued
   · rw [hz]
     exact ⟨fun h => funext h, fun h φ => congrFun h φ⟩
 
@@ -489,7 +493,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
     obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self p _ ht G Δ _ hinv hp0 hb hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self p _ ht G Δ _ hinv hp0 hb hu
     cases r1 with
     | Err e =>
       cases Result.ok_injective h
@@ -535,7 +539,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ => .propSort .whnfRefl⟩
   | lam hv | nat hv | str hv | unused hv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
@@ -545,7 +549,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     subst slot
     obtain ⟨e, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
 
 /-- The proposition-test wrapper replays justified cache hits and records
 fresh verdicts with evidence at the queried value's origin. -/
@@ -584,7 +588,7 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨P', hp', hev⟩ := hi1.cache.props p b hlookup
       have he := Reads.functional hp hp'
       subst P'
-      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, EngineExtends.refl _,
         fun _ he => by cases he; exact fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩
     | none =>
       obtain ⟨⟨r2, en2⟩, hguard, h⟩ := bind_eq_ok h
@@ -602,19 +606,19 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         have hprop := hq2 b rfl
         obtain ⟨⟨old, props⟩, hins, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hp2 := hp.mono hs2
+        have hp2 := hp.mono hs2.toStoreExtends
         have hev : Evidence W G2.locals (G2.handles.val p) (.isProp P b) := by
           rw [hg2.valBT hp]
           exact hprop.evidence trivial
         have hi3 := hi2.insertPropBT hp2 hev hins
-        exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props),
+        exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props).issued,
           fun _ he => by cases he; exact hprop⟩
 
 /-- Checked head typing additionally checks constant safety and its universe
 arguments; rigid and local heads keep their stored types. -/
 theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (hcheck : CheckConstantBT W names) :
-    Contract.checked_head_type W names (Proof.Core.body fs) := by
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.checked_head_type_semantics W names (Proof.Core.body fs) := by
   intro self h out hcall G Δ ch v hinv hh hb ho hu
   dsimp only [Proof.Core.checked_head_type, Proof.Core.body] at hcall
   have hh0 := hh
@@ -629,13 +633,13 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
     first | exact .headRigid | exact .headLoc
   | @const n l c us hnm hl =>
     obtain ⟨⟨r, en1⟩, hcc, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨he, hsafe⟩ := hcheck self n l _ hcc G Δ us hinv hl
+    obtain ⟨he, hsafe⟩ := checkConstant_of_invBT W names self n l _ hcc G Δ us hinv hl
     change en1 = self at he
     subst en1
     cases r with
     | Err err =>
       cases Result.ok_injective hcall
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | Ok unit =>
       cases unit
       obtain ⟨d, hd, hsafe, hallowed⟩ := hsafe rfl
@@ -666,9 +670,9 @@ theorem pi_apply_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective h
     obtain ⟨hs, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
-    obtain ⟨G1, hi1, hg1, -, -, _, _, href1⟩ :=
-      hinv.extend hs hok hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
-    exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs, fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
+    obtain ⟨G1, hi1, hg1, scopes1, locals1, vals1, _, href1⟩ :=
+      hinv.extend hs hok ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+    exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl), fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
   refine ⟨hterm, ?_, ?_⟩
   · intro p self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
     exact hterm 0#u32 self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
@@ -768,7 +772,7 @@ theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
         unfold Ghost.termOrigin termOrigin
         rw [if_pos hefree]
         cases G.handles.env env <;> simp [LocalOrigin.join]
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
         fun _ he => by
           cases he
           exact ⟨_, .term henv, fun _ h => h,
@@ -787,10 +791,11 @@ theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
 types and sorts, and derives literal and Π types from their checked operations. -/
 theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
-    (hpush : PushLamTypeBT W names) (hnamed : NamedEmptyBT W names)
-    :
+    (hnamed : NamedEmptyBT W names)
+    (spinePrefix : SpineTypeFootprintContractBT W names false (fun self h sp =>
+      Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (h, sp) self)) :
     Contract.value_type W names (Proof.Core.body fs) := by
+  apply ValContract.variant
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.value_type, Proof.Core.body] at h
   obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
@@ -821,8 +826,8 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨A, T, hA, hT, hsc, huse, hev⟩ := hinv.cache.types v t hlookup
         have he := Reads.functional ha0 hA
         subst A
-        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
-          fun _ he => by cases he; exact ⟨T, hT, hsc, huse, fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩⟩
+        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
+          fun _ he => by cases he; exact ⟨T, hT, hsc, huse, fun Δ'' hc ho _ _ => (hev Δ'' hc ho).exact⟩⟩
       | none =>
         obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
         have hpost : EnginePost W names G Δ self (r, en) (fun Δ' G' =>
@@ -830,7 +835,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
               (fun Δ'' T => VTypeD W Δ'' .io (.neutral ch es) T) Δ' G') := by
           apply guarded_postBT hinv hguard
           intro depth out hc
-          exact ih.value_type_closure_call_once _ hhead sp out hc G Δ v ch es
+          exact (ih.value_type_closure_call_once.exact) _ hhead sp out hc G Δ v ch es
             (hinv.setDepthBT depth) hv hh hsp hb hu
         obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
         cases r with
@@ -844,10 +849,21 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
           have huse' : UsableBy (G1.handles.val v) (G1.handles.val t) := by rwa [hg1.valBT ha0]
           have hev : TypeEvidence W G1.locals (G1.handles.val v) (.neutral ch es) T := by
             rw [hg1.valBT ha0]
-            exact hat.evidence rfl
-          have hi2 := hi1.insertTypeBT (ha0.mono hs1) hT hsc huse' hev hins
+            exact (hat.evidence rfl).variant (ha0.tagsFit hinv.store.classes)
+          have bounded := guarded_read_property
+            { call_once := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
+            (fun n => (CVal.neutral ch es).LocalPrefix W n)
+            (fun n R t => PrefixValReads W n R t) hguard (by
+              intro depth result callback n within r hr
+              exact (spinePrefix {self with depth} hhead sp result callback G Δ v ch es
+                (hinv.recursionDepth depth) hv hh hsp hb hu n hinv.prefixes within).2.2 r hr)
+          have bound : ∀ n, (CVal.neutral ch es).LocalPrefix W n → T.LocalPrefix W n := by
+            intro n within
+            obtain ⟨T', read, pref⟩ := bounded n within t rfl
+            exact Reads.functional read hT ▸ pref
+          have hi2 := hi1.insertTypeBT (ha0.mono hs1) hT hsc huse' hev ⟨_, _, ha0.mono hs1, hT, bound⟩ hins
           have hs2 := types_store_extendsBT (Rd.ofEngine names en) types
-          exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
+          exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2.issued,
             fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, huse, hat⟩⟩
   | @lam _ dom env body σ hv henv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
@@ -864,7 +880,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
     | Ok d =>
       obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
-      have henv1 := henv.mono hs1
+      have henv1 := henv.mono hs1.toStoreExtends
       have hrefenv1 : (G1.handles.env env).Refines (G.handles.val v) := by
         rw [hg1.envBT henv]
         exact hrefenv
@@ -872,8 +888,8 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hue : G1.UsableEnv Δ1 env := hrefenv1 _ (LocalOrigin.allows_frameBT hu hf1)
       obtain ⟨⟨t, en2⟩, hp, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hpush en1 d env body t en2 G1 Δ1 D σ hp hi1
-        hD henv1 (hscD _ (hf1.depth ▸ hb)) (hf1.depth ▸ hb) hud hue (by rw [hf1.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2)
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := pushLamType_of_invBT W names en1 d env body t en2 G1 Δ1 D σ hp hi1
+        hD henv1 (hscD _ (hf1.depth ▸ hb)) (hf1.depth ▸ hb) hud hue (by rw [hf1.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2) (hinv.termRoots.slots v _ hv).2
       obtain ⟨T, hT, hscT, huT, hatT⟩ := hq2 t rfl
       have ho : (((G1.handles.val d).join (G1.handles.env env)).join (termOrigin W Δ1 body)).Refines
           (G.handles.val v) := LocalOrigin.Refines.join
@@ -894,10 +910,10 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
     obtain ⟨⟨l, u'⟩, hsucc, h⟩ := bind_eq_ok h
-    obtain ⟨hi1, hs1, hlu⟩ := huniv.1 self _ l u' G Δ _ hsucc hinv hl
+    obtain ⟨hi1, hs1, hlu⟩ := (universeConstructors_of_invBT W names).1 self _ l u' G Δ _ hsucc hinv hl
     obtain ⟨⟨t, en⟩, hs, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨G1, Δ1, hg1, hf1, hi2, hs2, hq2⟩ := hsort _ l t en G Δ _ hs hi1 hlu
+    obtain ⟨G1, Δ1, hg1, hf1, hi2, hs2, hq2⟩ := sortValue_of_invBT W names _ l t en G Δ _ hs hi1 hlu
     obtain ⟨T, hT, hscT, huT, hatT⟩ := hq2 t rfl
     have he := hatT.here hi2.current trivial
     subst T
@@ -916,7 +932,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases r with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | Ok n =>
       have hkn := (knownConstant_of_worldBT W names) self view self.known.nat _ n G Δ hv1 hk hinv
       have hkn' : W.Known W.known.nat n := by simpa only [hinv.world.known] using hkn
@@ -951,7 +967,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     subst slot
     obtain ⟨err, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
   | pi hv henv | lamType hv hd henv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -968,7 +984,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨u, hlu, hatu⟩ := hq1 l rfl
       obtain ⟨⟨t, en2⟩, hs, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hsort en1 l t en2 G1 Δ1 u hs hi1 hlu
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := sortValue_of_invBT W names en1 l t en2 G1 Δ1 u hs hi1 hlu
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq2 t rfl
       have he := hat.here hi2.current trivial
       subst T
@@ -981,8 +997,11 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Full value typing replays checks only in their issued scope and records
 fresh checks with the same scope and origin. -/
 theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (closurePrefix : ValFootprintContract W names (fun self v =>
+      Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)) :
     Contract.checked_type W names (Proof.Core.body fs) := by
+  apply ValContract.variant
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type, Proof.Core.body] at h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
@@ -1000,18 +1019,18 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       rw [← hinv.frame.scope, hinv.scope.1] at hps
       exact Option.some.inj hps.symm
     subst ps
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by
         cases he
-        exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => hev Δ'' hc hp
-          (hs.trans hinv.frame.scope) ho⟩⟩
+        exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => (hev Δ'' hc hp
+          (hs.trans hinv.frame.scope) ho).exact⟩⟩
   | none =>
     obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
     have hpost : EnginePost W names G Δ self (r, en) (fun Δ' G' =>
         ValOut a.Below (G.handles.val v) (fun Δ'' T => VTypeD W Δ'' .full a T) Δ' G') := by
       apply guarded_postBT hinv hguard
       intro depth out hc
-      exact ih.checked_type_closure_call_once _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
+      exact (ih.checked_type_closure_call_once.exact) _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
     cases r with
     | Err err =>
@@ -1025,9 +1044,19 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hut' : UsableBy (G1.handles.val v) (G1.handles.val t) := by rwa [hg1.valBT ha]
       have hat' : AtOrigin G1 (G1.handles.val v) Δ1 fun Δ'' => VTypeD W Δ'' .full a T := by
         rwa [hg1.valBT ha]
-      have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' hkey1 hc
+      have bounded := guarded_read_property
+        { call_once := Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs }
+        (fun n => a.LocalPrefix W n) (fun n R t => PrefixValReads W n R t) hguard (by
+          intro depth result callback n within r hr
+          exact (closurePrefix {self with depth} v result callback G Δ a (hinv.recursionDepth depth)
+            ha hb hu n hinv.prefixes within).2.2 r hr)
+      have bound : ∀ n, a.LocalPrefix W n → T.LocalPrefix W n := by
+        intro n within
+        obtain ⟨T', read, pref⟩ := bounded n within t rfl
+        exact Reads.functional read hT ▸ pref
+      have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' bound hkey1 hc
       have hs2 := checked_store_extendsBT (Rd.ofEngine names en) checked
-      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
+      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2.issued,
         fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, hut, hat⟩⟩
 
 end Kernel.Proof.Nbe

@@ -30,12 +30,12 @@ theorem body_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨⟨env2, self1⟩, he, h⟩ := bind_eq_ok h
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self envId a env2 self1 σ ca hinv.store.extended he henv ha
-    obtain ⟨G1, hinv1, hg1, -, -, -, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
+    obtain ⟨G1, hinv1, hg1, scopes1, locals1, hval1, huse1, href1⟩ :=
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable he).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ true env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hcp.push hca) huse1
         (hinv.termScopes.closures p _ hv hup).2
-    refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
+    refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', (hs1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl hval1 rfl)).trans hs2, fun t ht => ?_⟩
     obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
     have hpair : ((G.handles.env envId).join (G.handles.val a)).Refines (G.pairOrigin p a) :=
       LocalOrigin.Refines.join (hco.trans (LocalOrigin.Refines.join_left _ _))
@@ -57,8 +57,8 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
       h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
-    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩,
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
 
 /-- Type conversion preserves the invariant while saving and restoring the
  probe controls, and derives conversion on every positive return. -/
@@ -74,7 +74,7 @@ theorem conv_types_body (W : World) (names : verified_arena.Arena env.NameKey)
     subst y
     cases Result.ok_injective h
     rw [Reads.functional ha hb]
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv _ => by cases hv; exact fun _ _ _ _ _ => .convRefl⟩
   · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -96,12 +96,12 @@ theorem static_proof_body (W : World) (names : verified_arena.Arena env.NameKey)
       split at h
       · cases Result.ok_injective h
         exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
-          StoreExtends.refl _, fun _ _ => trivial⟩
+          EngineExtends.refl _, fun _ _ => trivial⟩
       · obtain ⟨hasProj, -, h⟩ := bind_eq_ok h
         split at h
         · cases Result.ok_injective h
           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
-            StoreExtends.refl _, fun _ _ => trivial⟩
+            EngineExtends.refl _, fun _ _ => trivial⟩
         · obtain ⟨⟨sig, self1⟩, hs, h⟩ := bind_eq_ok h
           obtain ⟨i, -, h⟩ := bind_eq_ok h
           obtain ⟨i1, -, h⟩ := bind_eq_ok h
@@ -112,9 +112,9 @@ theorem static_proof_body (W : World) (names : verified_arena.Arena env.NameKey)
           exact ⟨G1, Δ1, hg, hfg, hi, hx, fun _ _ => trivial⟩
     · cases Result.ok_injective h
       exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
-        StoreExtends.refl _, fun _ _ => trivial⟩
+        EngineExtends.refl _, fun _ _ => trivial⟩
   · cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
-      StoreExtends.refl _, fun _ _ => trivial⟩
+      EngineExtends.refl _, fun _ _ => trivial⟩
 
 end Kernel.Proof.Nbe

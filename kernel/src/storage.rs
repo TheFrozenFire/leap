@@ -303,16 +303,29 @@ impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
     }
 }
 impl<K: Hash + Eq + StableHash + Clone, V: Clone> Map<K, V> {
+    #[inline]
     pub(crate) fn entry(&mut self, key: K) -> Entry<'_, K, V> {
-        if self.flat.is_some() || self.undo.is_some() {
-            if let Some(value) = self.get(&key) { return Entry::Occupied(value.clone()); }
-            return Entry::Vacant(VacantEntry::Overlay(self, key));
+        if self.flat.is_none() && self.undo.is_none() {
+            self.local_entry(key)
+        } else {
+            self.overlay_entry(key)
         }
+    }
+    #[inline]
+    fn local_entry(&mut self, key: K) -> Entry<'_, K, V> {
         match self.local.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => Entry::Occupied(entry.get().clone()),
             std::collections::hash_map::Entry::Vacant(entry) => Entry::Vacant(VacantEntry::Local(entry)),
         }
     }
+    #[inline]
+    fn overlay_entry(&mut self, key: K) -> Entry<'_, K, V> {
+        match self.get(&key) {
+            Some(value) => Entry::Occupied(value.clone()),
+            None => Entry::Vacant(VacantEntry::Overlay(self, key)),
+        }
+    }
+
 }
 impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     pub fn from_flat(entries: Base<(K, V)>, slots: Arc<Vec<u64>>) -> Self {
