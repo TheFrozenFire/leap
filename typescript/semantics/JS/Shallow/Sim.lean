@@ -80,17 +80,18 @@ class Shape (α : Type) where
   obj : ∀ a, (toS a).isObj = true
   flat : ∀ a st l, (toS a).inner st l = []
   noInst : ∀ a fs, toS a ≠ .inst fs
+  noFrozen : ∀ a st l, (toS a).frozen st l = []
 
 instance {α : Type} [Prim α] : Shape (Array α) :=
-  ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => (by cases h), fun _ _ _ => rfl⟩
 
 /-- A record, as a variable's value. -/
 instance (priority := low) Record.shape {α : Type} [Record α] : Shape α :=
-  ⟨fun a => .record (Record.fields a), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .record (Record.fields a), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => (by cases h), fun _ _ _ => rfl⟩
 
 /-- An array of records, as a variable's value. -/
 instance (priority := low) Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
-  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => (by cases h), fun _ _ _ => rfl⟩
 
 /-- How a returned value relates to the deep value of the call, from the call's state `s₀`, with
 the locations `ps` of the object parameters and the final state: a scalar is its encoding; an

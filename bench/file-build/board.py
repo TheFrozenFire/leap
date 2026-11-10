@@ -2,12 +2,13 @@
 """board.py OUT BASELINE...: the file-build board of `leap-elab build` runs, one column per project (OUT/P/status.jsonl,
 stock's per-module baseline from baseline.sh in BASELINE/P/baseline.jsonl).
 
-Rows: modules built, of them equal to stock's exactly and equal only up to the renaming of hygienic names, modules that failed first (by the kind of their first blocker:
-the parser, a command the elaborator does not build yet, the kernel check, or code of the project itself that would
-have to run; by stage; and by the command kind or reason that stopped them: the list of what to build next), modules
-blocked by an import that was not built, and the
-user instructions of each stage over the built modules against stock's for the same modules, with the geometric mean
-of stock's over ours."""
+Rows: the modules that are ours (no stock stand-in in their import closure): built, of them equal to stock's exactly
+and equal only up to the renaming of hygienic names, failed, and the modules measured on stand-ins; the failed
+modules by the kind of their first blocker (the parser, a command the elaborator does not build yet, the kernel
+check, or code of the project itself that would have to run) and by stage; the measurement on stand-ins, every
+module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
+each stage over our equal modules against stock's for the same modules, with the geometric mean of stock's over
+ours."""
 import collections, json, math, os, sys
 
 out, baselines = sys.argv[1], sys.argv[2:]
@@ -41,10 +42,21 @@ def blocker(s):
     if 'project IR' in s['reason']:
         return 'project code'
     return 'command elaboration'
+def reason(s):
+    """What a failure says to build next: its reason, or for a command the elaborator has no case for, its kind."""
+    return s['reason'].removeprefix('command not supported: ').split('\n')[0][:100]
+
+
 for p in projects:
     logs = []
     for s in map(json.loads, open(f'{out}/{p}/status.jsonl')):
         count(('modules', 'all'), p)
+        if s['status'] == 'failed':
+            count(('on stand-ins: failures of all modules by command kind or reason', reason(s)), p)
+        if s['onStandIns']:
+            count(('modules', 'measured on stand-ins (not ours)'), p)
+            count(('on stand-ins', s['status']), p)
+            continue
         if s['status'] == 'built':
             count(('modules', 'built'), p)
             if s['equivalent']:
@@ -57,22 +69,22 @@ for p in projects:
                     count(('instructions of the equivalent modules (G)', 'stock'), p, st['instructions'])
                     logs.append(math.log(st['instructions'] / max(ours, 1)))
         elif s['status'] == 'failed':
-            count(('modules', 'failed first'), p)
+            count(('modules', 'failed'), p)
             count(('first blockers', blocker(s)), p)
-            count(('first failures by stage', s['stage']), p)
-            # The reason says what to build next; for a command the elaborator has no case for, its kind does.
-            count(('first failures by command kind or reason', s['reason'].removeprefix('command not supported: ').split('\n')[0][:100]), p)
+            count(('failures by stage', s['stage']), p)
         else:
-            count(('modules', 'blocked by an import that was not built'), p)
+            count(('modules', "blocked by an import stock's export could not stand in for"), p)
     if logs:
         count(('speed', 'geomean of stock over ours'), p, math.exp(sum(logs) / len(logs)))
 
 print('| | ' + ' | '.join(projects) + ' |')
 print('| --- |' + ' ---: |' * len(projects))
-for section in dict.fromkeys(s for s, _ in order):
+SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
+            'instructions of the equivalent modules (G)', 'speed')
+for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
     print(f'| **{section}** |' + ' |' * len(projects))
     keys = [k for s, k in order if s == section]
-    if section.startswith('first failures by command'):
+    if section.startswith('on stand-ins: failures'):
         keys.sort(key=lambda k: -sum(rows[(section, k)].values()))
         keys = keys[:25]
     for k in keys:

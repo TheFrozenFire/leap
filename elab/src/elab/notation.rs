@@ -376,6 +376,9 @@ impl<C: Core> Elab<C> {
         if k == kk.delta_stx {
             return self.elab_delta(stx, expected);
         }
+        if let Some(r) = self.lean_meta_term(stx, expected) {
+            return r;
+        }
         err(format!("unsupported syntax {}", self.m.st().names.display(k)))
     }
 
