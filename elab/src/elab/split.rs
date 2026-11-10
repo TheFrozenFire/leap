@@ -346,7 +346,8 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(e);
         if let Some(c) = self.m.st_ref().const_name(f) {
             let n = self.m.st_ref().names.display(c);
-            if (n == "ite" || n == "dite") && args.len() == 5 && args[1] == cond && self.m.st_ref().ex.lbr(e) == 0 {
+            // The condition up to binder names (`Expr.eqv`, Lean's `==`).
+            if (n == "ite" || n == "dite") && args.len() == 5 && self.alpha_eq(args[1], cond) && self.m.st_ref().ex.lbr(e) == 0 {
                 return Some(e);
             }
         }

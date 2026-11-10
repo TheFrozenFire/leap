@@ -1091,13 +1091,18 @@ impl<C: Core> Elab<C> {
         if changes.is_empty() {
             return Ok(SRes::same(self.m.st().apps(f, &cur)));
         }
-        self.congr_steps(f, cur, infos, kinds, changes)
+        // Lean's `tryAutoCongrTheorem?` gives up where a dependent instance cannot be synthesized at the new
+        // arguments; `congrDefault` then simplifies by `congrArgs`.
+        match self.congr_steps(f, cur, infos, kinds, changes)? {
+            Some(r) => Ok(r),
+            None => self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos)),
+        }
     }
 
     /// `f cur = f next`, rewriting the arguments of `changes` one at a time, by `congrArg`, or by
     /// `Eq.ndrec` with the dependent instances equated by `Subsingleton.elim` (resynthesized at the
     /// new argument) and the dependent proofs cast along.
-    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<SRes> {
+    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<Option<SRes>> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
         for (i, r) in changes {
@@ -1126,7 +1131,7 @@ impl<C: Core> Elab<C> {
                 } else {
                     match self.m.synth_instance(d)? {
                         Some(v) => v,
-                        None => return err("simp: failed to synthesize a dependent instance"),
+                        None => return Ok(None),
                     }
                 };
             }
@@ -1142,7 +1147,7 @@ impl<C: Core> Elab<C> {
             });
             cur = next;
         }
-        Ok(SRes { expr: self.m.st().apps(f, &cur), proof })
+        Ok(Some(SRes { expr: self.m.st().apps(f, &cur), proof }))
     }
 
     /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
@@ -1202,7 +1207,7 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let r = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)?;
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
         }
@@ -1265,7 +1270,7 @@ impl<C: Core> Elab<C> {
             goals.push(h);
             changes.push((i, SRes { expr: r, proof: Some(h) }));
         }
-        let r = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)?;
+        let Some(r) = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)? else { return err("congruence: failed to synthesize a dependent instance") };
         Ok((r, goals))
     }
 
