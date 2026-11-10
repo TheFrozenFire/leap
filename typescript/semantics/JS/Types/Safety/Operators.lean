@@ -110,7 +110,24 @@ theorem ValueHasType.prim_of_sub {s : Ty} (hv : ValueHasType W v (s.subst σ))
   rcases this with rfl | rfl | ⟨b, rfl⟩ | ⟨n, rfl⟩ | ⟨str, rfl⟩ | h
   all_goals first | trivial | exact h.elim
 
+theorem ValueHasType.nullish_of_sub {s : Ty} (hv : ValueHasType W v (s.subst σ))
+    (h : sub s nullishTy = true) : v = .undefined ∨ v = .null := by
+  have := hv.of_subtype (sub_subst σ _ _ h)
+  simp only [nullishTy, Ty.subst_union, List.map_cons, List.map_nil, Ty.subst_undefined,
+    Ty.subst_null, ValueHasType, AnyHasType] at this
+  rcases this with h | h | h
+  · exact .inl h
+  · exact .inr h
+  · exact h.elim
+
 end values
+
+/-- Loose equality with `null` or `undefined` compares without converting. -/
+theorem run_looselyEqual_nullish {call : CallFn} {x y : Value} {st : State}
+    (h : (x = .undefined ∨ x = .null) ∨ (y = .undefined ∨ y = .null)) :
+    ∃ b, run (isLooselyEqual call x y) st = (.ok b, st) := by
+  rcases h with (rfl | rfl) | (rfl | rfl)
+  all_goals first | (cases y <;> exact ⟨_, rfl⟩) | (cases x <;> exact ⟨_, rfl⟩)
 
 theorem run_toPrimitive_prim {call : CallFn} {v : Value} {hint : Hint} {s : State}
     (hv : PrimValue v) : run (toPrimitive call v hint) s = (.ok v, s) := by
@@ -173,6 +190,20 @@ theorem run_binaryOp {W : StoreTy} {σ : List (String × Ty)} {call : CallFn} {o
           obtain ⟨str, hr⟩ := run_add_string (call := call) (st := st) px py hone
           exact ⟨_, hr, by rw [Ty.subst_string]; exact ⟨_, rfl⟩, trivial⟩
         · cases hop
+  case looseEq =>
+    obtain ⟨h, rfl⟩ := hop
+    simp only [Bool.or_eq_true] at h
+    obtain ⟨b, hb⟩ := run_looselyEqual_nullish (call := call) (st := st)
+      (h.imp hx.nullish_of_sub hy.nullish_of_sub)
+    exact ⟨.bool b, by simp [binaryOp, Logic.run_map, hb],
+      by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, trivial⟩
+  case looseNe =>
+    obtain ⟨h, rfl⟩ := hop
+    simp only [Bool.or_eq_true] at h
+    obtain ⟨b, hb⟩ := run_looselyEqual_nullish (call := call) (st := st)
+      (h.imp hx.nullish_of_sub hy.nullish_of_sub)
+    exact ⟨.bool !b, by simp [binaryOp, Logic.run_map, hb],
+      by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, trivial⟩
   case strictEq =>
     cases hop
     exact ⟨_, rfl, by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, trivial⟩

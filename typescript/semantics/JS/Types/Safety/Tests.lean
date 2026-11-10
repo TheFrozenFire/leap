@@ -96,6 +96,50 @@ theorem safe_eqLit {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ u :
           Bool.not_false, ↓reduceIte, Bool.false_eq_true] <;>
         exact hf.narrowEq hx hτ hb hv hw' heq
 
+/-- A loose equality with `null` or `undefined` tests for both. -/
+theorem run_binaryOp_loose {call : CallFn} {op : BinaryOp} {eq : Bool} (hop : looseSense op = some eq)
+    {v w : Value} (hw : w = .null ∨ w = .undefined) {s : State} :
+    run (binaryOp call op v w) s =
+      (.ok (.bool ((isStrictlyEqual v .null || isStrictlyEqual v .undefined) == eq)), s) := by
+  cases op <;> simp [looseSense] at hop <;> subst hop <;>
+    rcases hw with rfl | rfl <;> cases v <;> rfl
+
+theorem nullishLit_eval {l : Expr} (h : isNullishLit l = true) :
+    ∃ w, (∀ k env s, run (evalExpr (k + 1) env l) s = (.ok w, s)) ∧ (w = .null ∨ w = .undefined) := by
+  cases l <;> simp [isNullishLit] at h
+  · exact ⟨.null, fun _ _ _ => rfl, .inl rfl⟩
+  · exact ⟨.undefined, fun _ _ _ => rfl, .inr rfl⟩
+
+theorem safe_eqNullish {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ : Ty} {l : Expr}
+    (hop : looseSense op = some eq) (hx : Γ.lookup x = some vt) (hτ : Φ.typeOf Γ x = some τ)
+    (hl : isNullishLit l = true) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.binary op (.ident x) l).summary []
+      (ExprR env Γ σ .boolean (Φ.refine x (τ.narrowNullish eq)) (Φ.refine x (τ.narrowNullish !eq)))
+      (run (evalExpr (k + 1) env (.binary op (.ident x) l)) s) := by
+  have hne : op ≠ .instanceof ∧ op ≠ .in := by
+    constructor <;> rintro rfl <;> simp [looseSense] at hop
+  rw [Operators.evalExpr_binary hne.1 hne.2]
+  cases k with
+  | zero => rw [run_bind, run_evalExpr_zero]; trivial
+  | succ k =>
+    obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
+    rw [evalExpr_ident]
+    cases hv : bindingValue s lb x b with
+    | none => exact Out.tdz ht hb hbs hv
+    | some v =>
+      obtain ⟨w, hw, hwn⟩ := nullishLit_eval hl
+      rw [run_bind, run_getBinding_some ht.store hb hv]
+      dsimp only
+      rw [run_bind, hw]
+      dsimp only
+      rw [run_binaryOp_loose hop hwn]
+      refine ⟨W, Step.refl ht.store env _ [], trivial, by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, ?_⟩
+      have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow
+      cases heq : (isStrictlyEqual v .null || isStrictlyEqual v .undefined) <;> cases eq <;>
+        simp only [toBoolean, beq_self_eq_true, Bool.false_beq, Bool.true_beq, Bool.not_true,
+          Bool.not_false, ↓reduceIte, Bool.false_eq_true] <;>
+        exact hf.narrowNullish hx hτ hb hv heq
+
 theorem evalExpr_unary {op : UnaryOp} {e : Expr} :
     evalExpr (k + 1) env (.unary op e) = (do unaryOp (callFunction k) op (← evalExpr k env e)) := by
   simp only [evalExpr]

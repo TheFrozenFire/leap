@@ -191,9 +191,26 @@ macro "check_decreasing" : tactic => `(tactic| ((try simp_wf); all_goals first
   | omega
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp at this; omega)))
 
+/-- The type assertions on an expression, innermost first, applied to its synthesized type: each
+is an up-cast, possibly of a type narrowed by the flow facts. -/
+def applyCasts {Γ Φ e} : List Ty → {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2} → Path →
+    CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2}
+  | [], r, _ => pure r
+  | τ :: τs, ⟨(s, t, f), h⟩, p => do
+    let ⟨hs⟩ ← need (sub s τ = true) p s!"the type assertion to '{τ}' is not justified: {explain s τ}"
+    applyCasts τs ⟨(τ, t, f), .subsume h hs⟩ p
+
 mutual
 
-def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
+/-- An expression's type, after its type assertions. -/
+def synth (Γ : Ctx) (Φ : Fl) (e : Expr) (p : Path) :
+    CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2} := do
+  let r ← synthExpr Γ Φ e p
+  applyCasts (((← read).casts.lookup p).getD []) r p
+termination_by 16 * sizeOf e + 1
+decreasing_by all_goals check_decreasing
+
+def synthExpr (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
     CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2}
   | none, e, p => do
     let ⟨h⟩ ← need (e.inFragment = true) p "unreachable code must lie in the typed language"
@@ -322,7 +339,7 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
   | some _, .regexp .., p => fail p "regular expressions are unsupported in typed code"
   | some _, .yield _, p | some _, .yieldStar _, p | some _, .await _, p =>
     fail p "generators and async functions are unsupported in typed code"
-termination_by _ e => 8 * sizeOf e
+termination_by _ e => 16 * sizeOf e
 decreasing_by all_goals check_decreasing
 
 def synthNumeric (Γ : Ctx) (Φ : Flow) (op : UnaryOp) (e : Expr)
@@ -331,7 +348,7 @@ def synthNumeric (Γ : Ctx) (Φ : Flow) (op : UnaryOp) (e : Expr)
   let ⟨⟨τ, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
   let ⟨hs⟩ ← need (sub τ .number = true) (p ++ [1]) s!"an arithmetic operand must be a number, not '{τ}'"
   pure (ok (.numeric hop h hs))
-termination_by 8 * sizeOf e + 1
+termination_by 16 * sizeOf e + 9
 decreasing_by all_goals check_decreasing
 
 def synthBinaryGeneral (Γ : Ctx) (Φ : Flow) (op : BinaryOp) (a b : Expr) (p : Path) :
@@ -342,11 +359,11 @@ def synthBinaryGeneral (Γ : Ctx) (Φ : Flow) (op : BinaryOp) (a b : Expr) (p : 
   | some τ => pure (ok (.binary ha hb hτ))
   | none =>
     match op with
-    | .looseEq | .looseNe => fail p "loose equality is unsupported in typed code; use === or !=="
+    | .looseEq | .looseNe => fail p "loose equality is supported only with an operand of type null or undefined; use === or !=="
     | .exp => fail p "'**' is unsupported: the semantics does not model exponentiation exactly"
     | .instanceof | .in => fail p "'instanceof' and 'in' are unsupported in typed code"
     | _ => fail p s!"operator cannot be applied to types '{s}' and '{t}'"
-termination_by 8 * (sizeOf a + sizeOf b) + 1
+termination_by 16 * (sizeOf a + sizeOf b) + 9
 decreasing_by all_goals check_decreasing
 
 /-- A binary expression, with the rules that establish facts tried first. -/
@@ -377,7 +394,11 @@ def synthBinary (Γ : Ctx) (Φ : Flow) : (op : BinaryOp) → (a b : Expr) → Pa
   | op, .ident x, l, p =>
     match he : eqSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x, hl : litExprTy l with
     | some eq, some vt, false, some τ, some v => pure (ok (.eqLit he hvt hu hτ hl))
-    | _, _, _, _, _ => synthBinaryGeneral Γ Φ op (.ident x) l p
+    | _, _, _, _, _ =>
+      match he : looseSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x,
+        hl : isNullishLit l with
+      | some eq, some vt, false, some τ, true => pure (ok (.eqNullish he hvt hu hτ hl))
+      | _, _, _, _, _ => synthBinaryGeneral Γ Φ op (.ident x) l p
   | op, .member (.ident x) fname, l, p =>
     match he : eqSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x, hl : litExprTy l with
     | some eq, some vt, false, some τ, some v =>
@@ -386,7 +407,7 @@ def synthBinary (Γ : Ctx) (Φ : Flow) : (op : BinaryOp) → (a b : Expr) → Pa
       | none => synthBinaryGeneral Γ Φ op (.member (.ident x) fname) l p
     | _, _, _, _, _ => synthBinaryGeneral Γ Φ op (.member (.ident x) fname) l p
   | op, a, b, p => synthBinaryGeneral Γ Φ op a b p
-termination_by _ a b => 8 * (sizeOf a + sizeOf b) + 2
+termination_by _ a b => 16 * (sizeOf a + sizeOf b) + 10
 decreasing_by all_goals check_decreasing
 
 def synthIndexGeneral (Γ : Ctx) (Φ : Flow) (o k : Expr) (p : Path) :
@@ -395,7 +416,7 @@ def synthIndexGeneral (Γ : Ctx) (Φ : Flow) (o k : Expr) (p : Path) :
   let ⟨⟨u, _, _⟩, hk⟩ ← synth Γ (Fl.val ot of) k (p ++ [1])
   let ⟨τ, hτ⟩ ← needSome (indexTy s u) p s!"type '{s}' cannot be indexed by type '{u}'"
   pure (ok (.index ho hk hτ))
-termination_by 8 * (sizeOf o + sizeOf k) + 1
+termination_by 16 * (sizeOf o + sizeOf k) + 9
 decreasing_by all_goals check_decreasing
 
 def synthIndex (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
@@ -409,7 +430,7 @@ def synthIndex (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
       else synthIndexGeneral Γ Φ (.ident a) k p
     | _, _, _ => synthIndexGeneral Γ Φ (.ident a) k p
   | o, k, p => synthIndexGeneral Γ Φ o k p
-termination_by o k => 8 * (sizeOf o + sizeOf k) + 2
+termination_by o k => 16 * (sizeOf o + sizeOf k) + 10
 decreasing_by all_goals check_decreasing
 
 def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayElem) → Path →
@@ -446,7 +467,7 @@ def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayEle
         pure (ok (.call hp hf hl hw hav hr ha hc))
       | τf, _ => fail (p ++ [0]) s!"type '{τf}' is not a function type"
     else fail p "calling a computed property is unsupported in typed code"
-termination_by callee args => 8 * (sizeOf callee + sizeOf args) + 3
+termination_by callee args => 16 * (sizeOf callee + sizeOf args) + 11
 decreasing_by all_goals check_decreasing
 
 /-- An expression checked against an expected type when it is a literal that the expected type
@@ -457,7 +478,7 @@ def synthOrCheck (Γ : Ctx) (Φ : Fl) (e : Expr) (τ : Ty) (p : Path) :
     let ⟨⟨t, f⟩, h⟩ ← check Γ Φ e τ p
     pure ⟨(τ, t, f), h⟩
   else synth Γ Φ e p
-termination_by 8 * sizeOf e + 4
+termination_by 16 * sizeOf e + 12
 decreasing_by all_goals check_decreasing
 
 /-- An expression against an expected type. -/
@@ -466,7 +487,7 @@ def checkBySynth (Γ : Ctx) (Φ : Fl) (e : Expr) (τ : Ty) (p : Path) :
   let ⟨⟨s, t, f⟩, h⟩ ← synth Γ Φ e p
   let ⟨hs⟩ ← needSub s τ p
   pure (okC (.subsume h hs))
-termination_by 8 * sizeOf e + 2
+termination_by 16 * sizeOf e + 10
 decreasing_by all_goals check_decreasing
 
 def check (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → (p : Path) →
@@ -518,7 +539,7 @@ def check (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → (p : Path) →
     let ⟨hs⟩ ← needSub (Ty.join s.nonNullish τ) τ p
     pure (okC (.subsume (.nullish ha hb) hs))
   | Φ, e, τ, p => checkBySynth Γ Φ e τ p
-termination_by _ e => 8 * sizeOf e + 3
+termination_by _ e => 16 * sizeOf e + 11
 decreasing_by all_goals check_decreasing
 
 def synthSubs (Γ : Ctx) (Φ : Fl) : (es : List Expr) → Path → Nat → CheckM {Φ' // HasSubs Γ Φ es Φ'}
@@ -528,7 +549,7 @@ def synthSubs (Γ : Ctx) (Φ : Fl) : (es : List Expr) → Path → Nat → Check
     let ⟨hp⟩ ← need (τ.isPrimitive = true) (p ++ [i]) s!"a template substitution must be primitive, not '{τ}'"
     let ⟨Φ', hs⟩ ← synthSubs Γ (Fl.val t f) es p (i + 1)
     pure ⟨Φ', .cons h hp hs⟩
-termination_by es => 8 * sizeOf es + 2
+termination_by es => 16 * sizeOf es + 10
 decreasing_by all_goals check_decreasing
 
 def checkElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (τ : Ty) → Path → Nat →
@@ -546,7 +567,7 @@ def checkElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (τ : Ty) → Pa
     let ⟨Φ', hes⟩ ← checkElems Γ (Fl.val t f) es τ p (i + 1)
     pure ⟨Φ', .spread h hu hs hes⟩
   | .hole :: _, _, p, i => fail (p ++ [i]) "array holes are unsupported in typed code"
-termination_by es => 8 * sizeOf es + 2
+termination_by es => 16 * sizeOf es + 10
 decreasing_by all_goals check_decreasing
 
 def checkTupleElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (ts : List Ty) → Path → Nat →
@@ -558,7 +579,7 @@ def checkTupleElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (ts : List 
     let ⟨Φ', hes⟩ ← checkTupleElems Γ (Fl.val t f) es ts p (i + 1)
     pure ⟨Φ', .expr h hs hes⟩
   | _, _, p, i => fail (p ++ [i]) "the array literal does not match the tuple type"
-termination_by es => 8 * sizeOf es + 2
+termination_by es => 16 * sizeOf es + 10
 decreasing_by all_goals check_decreasing
 
 /-- Object literal properties, checked against the property types of `fs` where it has them. -/
@@ -585,7 +606,7 @@ def synthProps (Γ : Ctx) (Φ : Fl) : (ps : List PropDef) → List Field → Pat
   | .method _ _ _ :: _, _, p, i => fail (p ++ [i]) "getters, setters and computed method names are unsupported in typed code"
   | .init (.computed _) _ :: _, _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
   | .spread _ :: _, _, p, i => fail (p ++ [i]) "object spread is unsupported in typed code: it copies properties the type does not mention"
-termination_by ps => 8 * sizeOf ps + 2
+termination_by ps => 16 * sizeOf ps + 10
 decreasing_by all_goals check_decreasing
 
 def checkArgs (Γ : Ctx) (Φ : Fl) : (args : List ArrayElem) → (ps : List Ty) → (rest : Option Ty) →
@@ -613,7 +634,7 @@ def checkArgs (Γ : Ctx) (Φ : Fl) : (args : List ArrayElem) → (ps : List Ty) 
     let ⟨Φ', ha⟩ ← checkArgs Γ (Fl.val t f) es [] (some r) p (i + 1) pc
     pure ⟨Φ', .spread h hu hs ha⟩
   | _ :: _, _, _, p, i, _ => fail (p ++ [i]) "a spread argument must fill a rest parameter"
-termination_by args => 8 * sizeOf args + 2
+termination_by args => 16 * sizeOf args + 10
 decreasing_by all_goals check_decreasing
 
 /-- An assignment target. -/
@@ -643,7 +664,7 @@ def place (Γ : Ctx) : (Φ : Fl) → (target : Expr) → Path →
     | _ => placeTuple Γ Φ (.ident a) k p
   | some Φ, .index o k, p => placeTuple Γ Φ o k p
   | some _, _, p => fail p "an assignment target must be a variable, a property or an array element"
-termination_by _ e => 8 * sizeOf e + 2
+termination_by _ e => 16 * sizeOf e + 10
 decreasing_by all_goals check_decreasing
 
 /-- A target of an assignment pattern. -/
@@ -676,7 +697,7 @@ def assignTarget (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path �
     let ⟨hs⟩ ← needSub τ w p
     pure ⟨Φ', .place hp hnv hs⟩
   | some _, _, _, p => fail p "a destructuring target must be a variable, a property, an element or a nested pattern"
-termination_by _ e => 8 * sizeOf e + 3
+termination_by _ e => 16 * sizeOf e + 11
 decreasing_by all_goals check_decreasing
 
 /-- An element of an assignment pattern: a target with an optional default. -/
@@ -696,7 +717,7 @@ def assignElem (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path →
   | Φ, e, τ, p => do
     let ⟨Φ', h⟩ ← assignTarget Γ Φ e τ p
     pure ⟨Φ', .target h⟩
-termination_by _ e => 8 * sizeOf e + 6
+termination_by _ e => 16 * sizeOf e + 14
 decreasing_by all_goals check_decreasing
 
 def assignElems (Γ : Ctx) (Φ : Fl) (src : Ty) : (i : Nat) → (es : List ArrayElem) → Path →
@@ -715,7 +736,7 @@ def assignElems (Γ : Ctx) (Φ : Fl) (src : Ty) : (i : Nat) → (es : List Array
     let ⟨Φ', h⟩ ← assignTarget Γ Φ e (.array u false) (p ++ [i, 0])
     pure ⟨Φ', .rest hu h⟩
   | i, .spread _ :: _, p => fail (p ++ [i]) "a rest element must be last"
-termination_by _ es => 8 * sizeOf es + 2
+termination_by _ es => 16 * sizeOf es + 10
 decreasing_by all_goals check_decreasing
 
 def assignProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List PropDef) → Path → Nat →
@@ -728,7 +749,7 @@ def assignProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List PropDef) → Path �
     let ⟨Φ', hps⟩ ← assignProps Γ Φ₁ τ ps p (i + 1)
     pure ⟨Φ', .cons hn hρ he hps⟩
   | _ :: _, p, i => fail (p ++ [i]) "a destructuring property must have a literal key and a target"
-termination_by ps => 8 * sizeOf ps + 2
+termination_by ps => 16 * sizeOf ps + 10
 decreasing_by all_goals check_decreasing
 
 def placeTuple (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
@@ -743,7 +764,7 @@ def placeTuple (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
       pure ⟨(.prop, τ, τ, _), .tupleElem h hl hi hτ⟩
     | s, _ => fail p s!"cannot assign to an element of type '{s}'"
   | _, _, p => fail p "an array element must be written through a variable, with a variable or literal index within bounds"
-termination_by o k => 8 * (sizeOf o + sizeOf k) + 1
+termination_by o k => 16 * (sizeOf o + sizeOf k) + 9
 decreasing_by all_goals check_decreasing
 
 
@@ -769,7 +790,7 @@ def bindPattern (Γ : Ctx) : (Φ : Fl) → (q : Pattern) → (τ : Ty) → (n : 
     let ⟨Φ', h⟩ ← bindProps Γ (some Φ) τ props (p ++ [0]) 0
     pure ⟨Φ', .object h⟩
   | some _, .object _ (some _), _, _, p => fail p "object rest patterns are unsupported in typed code"
-termination_by _ q => 8 * sizeOf q + 2
+termination_by _ q => 16 * sizeOf q + 10
 decreasing_by all_goals check_decreasing
 
 def bindElems (Γ : Ctx) (Φ : Fl) (src : Ty) (n : Nat) : (i : Nat) → (es : List (Option Pattern)) →
@@ -787,7 +808,7 @@ def bindElems (Γ : Ctx) (Φ : Fl) (src : Ty) (n : Nat) : (i : Nat) → (es : Li
     let ⟨Φ₁, hq⟩ ← bindPattern Γ Φ q τ 0 (p ++ [0, i])
     let ⟨Φ', hes⟩ ← bindElems Γ Φ₁ src n (i + 1) es rest p
     pure ⟨Φ', .elem hτ hq hes⟩
-termination_by _ es rest => 8 * (sizeOf es + sizeOf rest) + 2
+termination_by _ es rest => 16 * (sizeOf es + sizeOf rest) + 10
 decreasing_by all_goals check_decreasing
 
 def bindProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List (PropName × Pattern)) → Path → Nat →
@@ -800,7 +821,7 @@ def bindProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List (PropName × Pattern))
     let ⟨Φ', hps⟩ ← bindProps Γ Φ₁ τ ps p (i + 1)
     pure ⟨Φ', .cons hn hρ hq hps⟩
   | (.computed _, _) :: _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
-termination_by ps => 8 * sizeOf ps + 2
+termination_by ps => 16 * sizeOf ps + 10
 decreasing_by all_goals check_decreasing
 
 def bindParams (Γ : Ctx) (Φ : Fl) : (ps : List Pattern) → (ts : List Ty) → Path → Nat →
@@ -811,7 +832,7 @@ def bindParams (Γ : Ctx) (Φ : Fl) : (ps : List Pattern) → (ts : List Ty) →
     let ⟨Φ', hps⟩ ← bindParams Γ Φ₁ ps ts p (i + 1)
     pure ⟨Φ', .cons hq hps⟩
   | _, _, p, _ => fail p "the parameters do not match the function type"
-termination_by ps => 8 * sizeOf ps + 2
+termination_by ps => 16 * sizeOf ps + 10
 decreasing_by all_goals check_decreasing
 
 def bindRest (Γ : Ctx) (Φ : Fl) : (r : Option Pattern) → (u : Option Ty) → Path →
@@ -821,7 +842,7 @@ def bindRest (Γ : Ctx) (Φ : Fl) : (r : Option Pattern) → (u : Option Ty) →
     let ⟨Φ', h⟩ ← bindPattern Γ Φ r (.array u false) 0 p
     pure ⟨Φ', .some h⟩
   | _, _, p => fail p "the rest parameter does not match the function type"
-termination_by r => 8 * sizeOf r + 3
+termination_by r => 16 * sizeOf r + 11
 decreasing_by all_goals check_decreasing
 
 def checkDecls (Γ : Ctx) : (Φ : Fl) → (k : DeclKind) → (ds : List (Pattern × Option Expr)) → Path → Nat →
@@ -844,7 +865,7 @@ def checkDecls (Γ : Ctx) : (Φ : Fl) → (k : DeclKind) → (ds : List (Pattern
     let ⟨Φ', hds⟩ ← checkDecls Γ Φ₁ .let ds p (i + 1)
     pure ⟨Φ', .uninit hb hds⟩
   | some _, _, _ :: _, p, i => fail (p ++ [i]) "a declaration without an initializer must be a 'let' of a single name"
-termination_by _ _ ds => 8 * sizeOf ds + 2
+termination_by _ _ ds => 16 * sizeOf ds + 10
 decreasing_by all_goals check_decreasing
 
 def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift (HasFunction Γ f F)) :=
@@ -878,7 +899,7 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
       (fun y => (Γ.lookup y).all (·.mutable)) = true) p "the function assigns a constant"
     pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he ha⟩
   | _, F => fail p s!"a function annotated with '{F}'"
-termination_by 8 * sizeOf f + 7
+termination_by 16 * sizeOf f + 15
 decreasing_by all_goals check_decreasing
 
 def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM {r : Fl × Jumps // HasScope Γ Φ body r.1 r.2}
@@ -896,7 +917,7 @@ def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM
       (some ((Φ.declare ((lexicalNames body).map (·.1))).capture
         (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)) body p 0
     pure ⟨(_, _), .mk h1 h2 h3 h4 hf hs⟩
-termination_by _ body => 8 * sizeOf body + 6
+termination_by _ body => 16 * sizeOf body + 14
 decreasing_by all_goals check_decreasing
 
 def checkFunDecls (Γ : Ctx) : (ss : List Stmt) → Path → Nat →
@@ -909,7 +930,7 @@ def checkFunDecls (Γ : Ctx) : (ss : List Stmt) → Path → Nat →
       cases hm with
       | head => exact h₁ x g vt rfl hl
       | tail _ hm => exact h₂ x g vt hm hl⟩
-termination_by ss => 8 * sizeOf ss + 5
+termination_by ss => 16 * sizeOf ss + 13
 decreasing_by all_goals check_decreasing
 
 def checkFunDecl (Γ : Ctx) (s : Stmt) (p : Path) :
@@ -922,7 +943,7 @@ def checkFunDecl (Γ : Ctx) (s : Stmt) (p : Path) :
       have := Stmt.funDecl?_eq hs
       rw [this] at heq; cases heq; rw [hvt] at hl; cases hl; exact hg⟩
   | none => pure ⟨fun y g' vt' heq _ => by subst heq; simp [Stmt.funDecl?] at hs⟩
-termination_by 8 * sizeOf s + 4
+termination_by 16 * sizeOf s + 12
 decreasing_by all_goals (have := Stmt.funDecl?_eq hs; subst this; check_decreasing)
 
 def checkStmts (Γ : Ctx) : (Φ : Fl) → (ss : List Stmt) → Path → Nat →
@@ -940,7 +961,7 @@ def checkStmts (Γ : Ctx) : (Φ : Fl) → (ss : List Stmt) → Path → Nat →
     let ⟨⟨Φ₁, _⟩, h⟩ ← checkStmt Γ Φ [] s (p ++ [i])
     let ⟨_, hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
     pure ⟨(_, _), .cons h hs⟩
-termination_by _ ss => 8 * sizeOf ss + 5
+termination_by _ ss => 16 * sizeOf ss + 13
 decreasing_by all_goals check_decreasing
 
 def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Path →
@@ -1044,7 +1065,7 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
     let ⟨h3⟩ ← need ((cases.filter (·.1.isNone)).length ≤ 1) p "duplicate default clauses"
     let ⟨_, hc⟩ ← checkCases (Γ.pushJump .switch) Φd d none cases (p ++ [1]) 0
     pure ⟨(_, _), .switch hd hΦ h1 h2 h2' h3 hc⟩
-termination_by _ _ s => 8 * sizeOf s + 4
+termination_by _ _ s => 16 * sizeOf s + 12
 decreasing_by all_goals check_decreasing
 
 def checkWhile (Γ : Ctx) (Φ : Flow) (L : List String) (c : Expr) (body : Stmt) (p : Path) :
@@ -1065,7 +1086,7 @@ def checkWhile (Γ : Ctx) (Φ : Flow) (L : List String) (c : Expr) (body : Stmt)
       | .ok r => pure r
       | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
   go Φ [] 4
-termination_by 8 * (sizeOf c + sizeOf body) + 5
+termination_by 16 * (sizeOf c + sizeOf body) + 13
 decreasing_by all_goals check_decreasing
 
 def checkDoWhile (Γ : Ctx) (Φ : Flow) (L : List String) (body : Stmt) (c : Expr) (p : Path) :
@@ -1085,7 +1106,7 @@ def checkDoWhile (Γ : Ctx) (Φ : Flow) (L : List String) (body : Stmt) (c : Exp
       | .ok r => pure r
       | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
   go Φ [] 4
-termination_by 8 * (sizeOf c + sizeOf body) + 5
+termination_by 16 * (sizeOf c + sizeOf body) + 13
 decreasing_by all_goals check_decreasing
 
 def checkFor (Γ : Ctx) (Φ : Flow) (L : List String) (init : Option ForInit) (test update : Option Expr)
@@ -1106,7 +1127,7 @@ def checkFor (Γ : Ctx) (Φ : Flow) (L : List String) (init : Option ForInit) (t
       | .ok r => pure r
       | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
   go Φ [] 4
-termination_by 8 * (sizeOf test + sizeOf update + sizeOf body) + 5
+termination_by 16 * (sizeOf test + sizeOf update + sizeOf body) + 13
 decreasing_by all_goals check_decreasing
 
 def checkTest (Γ : Ctx) (Φ : Flow) : (test : Option Expr) → Path → CheckM {r : Fl × Fl // HasTest Γ Φ test r.1 r.2}
@@ -1114,7 +1135,7 @@ def checkTest (Γ : Ctx) (Φ : Flow) : (test : Option Expr) → Path → CheckM 
   | some c, p => do
     let ⟨⟨_, t, f⟩, h⟩ ← synth Γ (some Φ) c p
     pure ⟨(t, f), .some h⟩
-termination_by test => 8 * sizeOf test + 1
+termination_by test => 16 * sizeOf test + 9
 decreasing_by all_goals check_decreasing
 
 def checkUpdate (Γ : Ctx) (Φ : Fl) : (update : Option Expr) → Path → CheckM {Φ' // HasUpdate Γ Φ update Φ'}
@@ -1122,7 +1143,7 @@ def checkUpdate (Γ : Ctx) (Φ : Fl) : (update : Option Expr) → Path → Check
   | some u, p => do
     let ⟨⟨_, t, f⟩, h⟩ ← synth Γ Φ u p
     pure ⟨_, .some h⟩
-termination_by update => 8 * sizeOf update + 1
+termination_by update => 16 * sizeOf update + 9
 decreasing_by all_goals check_decreasing
 
 def checkForOf (Γ : Ctx) (Φ : Flow) (L : List String) (k : DeclKind) (target : Pattern) (iter : Expr)
@@ -1153,7 +1174,7 @@ def checkForOf (Γ : Ctx) (Φ : Flow) (L : List String) (k : DeclKind) (target :
       | .ok r => pure r
       | .error Φe => go (loopCandidates Γ Φ₀ sm (ends ++ [Φe])) (ends ++ [Φe]) n
   go Φ₀ [] 4
-termination_by 8 * (sizeOf target + sizeOf iter + sizeOf body) + 5
+termination_by 16 * (sizeOf target + sizeOf iter + sizeOf body) + 13
 decreasing_by all_goals check_decreasing
 
 def checkCases (Γ : Ctx) (Φd : Flow) (d : Expr) (fall : Fl) : (cases : List (Option Expr × List Stmt)) →
@@ -1163,7 +1184,7 @@ def checkCases (Γ : Ctx) (Φd : Flow) (d : Expr) (fall : Fl) : (cases : List (O
     let ⟨⟨Φs, _⟩, hs⟩ ← checkStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body (p ++ [i, 1]) 0
     let ⟨_, hc⟩ ← checkCases Γ Φd d Φs cs p (i + 1)
     pure ⟨(_, _), .cons hs hc⟩
-termination_by cases => 8 * sizeOf cases + 3
+termination_by cases => 16 * sizeOf cases + 11
 decreasing_by all_goals check_decreasing
 
 def checkHandler (Γ : Ctx) (Φ : Flow) : (h : Option (Option Pattern × List Stmt)) → Path →
@@ -1180,7 +1201,7 @@ def checkHandler (Γ : Ctx) (Φ : Flow) : (h : Option (Option Pattern × List St
     let ⟨Φ₁, hb⟩ ← bindPattern (Γ.extend decls) (some (Φ.declare q.names)) q .unknown 0 (p ++ [0])
     let ⟨_, hs⟩ ← checkScope (Γ.extend decls) Φ₁ body (p ++ [1])
     pure ⟨(_, _), .param h1 h2 h3 hb hs⟩
-termination_by h => 8 * sizeOf h + 3
+termination_by h => 16 * sizeOf h + 11
 decreasing_by all_goals check_decreasing
 
 end

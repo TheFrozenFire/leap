@@ -1,6 +1,7 @@
 import JS.Types.Safety.Fragment
 import JS.Types.Safety.MathLib
 import JS.Types.Safety.StringLib
+import JS.Types.Safety.StringMethods
 import JS.Types.Safety.ArrayLib
 import JS.Types.Safety.Push
 import JS.Types.Safety.RealmInit

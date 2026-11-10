@@ -340,4 +340,21 @@ theorem litExprTy_number_test {n : Number} {u : Ty} (h : litExprTy (.num n) = so
 theorem litExprTy_nan_none {n : Number} (h : n.isNaN = true) : litExprTy (.num n) = none := by
   simp [litExprTy, Lit.ofNumber?, h]
 
+/-- Loose equality with `null` narrows by strict equality with `null` and with `undefined`. -/
+theorem ValueHasType.narrowNullish_subst {W : StoreTy} {v : Value} {σ : List (String × Ty)} {t : Ty} {pass : Bool}
+    (hv : ValueHasType W v (t.subst σ))
+    (he : (isStrictlyEqual v .null || isStrictlyEqual v .undefined) = pass) :
+    ValueHasType W v ((t.narrowNullish pass).subst σ) := by
+  cases pass with
+  | true =>
+    simp only [Ty.narrowNullish, ↓reduceIte, ValueHasType.subst_join_iff]
+    cases hn : isStrictlyEqual v .null
+    · rw [hn, Bool.false_or] at he
+      exact .inr (hv.narrowEq_subst (u := .undefined) rfl he)
+    · exact .inl (hv.narrowEq_subst (u := .null) rfl hn)
+  | false =>
+    simp only [Bool.or_eq_false_iff] at he
+    simp only [Ty.narrowNullish, Bool.false_eq_true, ↓reduceIte]
+    exact (hv.narrowEq_subst (u := .null) rfl he.1).narrowEq_subst (u := .undefined) rfl he.2
+
 end JS.Types

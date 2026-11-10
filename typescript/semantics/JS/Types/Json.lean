@@ -4,7 +4,7 @@ import JS.Types.Annot
 /-! JSON decoding for typed programs, in the constructor encoding of `JS.Json`:
 `{"modules": [TypedModule, ...]}`, the entry first, where a typed module is
 `{"file": String, "module": Module, "resolved": [[String, Nat], ...], "types": [[Path, Ty], ...],
-"typeArgs": [[Path, [Ty]], ...], "positions": [[Path, [line, column]], ...],
+"typeArgs": [[Path, [Ty]], ...], "casts": [[Path, [Ty]], ...], "positions": [[Path, [line, column]], ...],
 "requestPositions": [[line, column], ...]}` and a `Path` is an array of natural numbers. -/
 
 namespace JS.Types.Decode
@@ -59,7 +59,7 @@ partial def ty : Decoder Ty := fun p j => do
 end Decode
 
 def TypedModule.ofJson : JS.Decode.Decoder TypedModule := fun p j => do
-  JS.Decode.fields p j ["file", "module", "resolved", "types", "typeArgs", "positions", "requestPositions"]
+  JS.Decode.fields p j ["file", "module", "resolved", "types", "typeArgs", "casts", "positions", "requestPositions"]
   let field := JS.Decode.field p j
   return {
     file := ← JS.Decode.string s!"{p}.file" (← field "file")
@@ -68,6 +68,8 @@ def TypedModule.ofJson : JS.Decode.Decoder TypedModule := fun p j => do
     types := ← JS.Decode.list (JS.Decode.pair Decode.path Decode.ty) s!"{p}.types" (← field "types")
     typeArgs := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.list Decode.ty)) s!"{p}.typeArgs"
       (← field "typeArgs")
+    casts := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.list Decode.ty)) s!"{p}.casts"
+      (← field "casts")
     positions := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.pair Decode.nat Decode.nat))
       s!"{p}.positions" (← field "positions")
     requestPositions := ← JS.Decode.list (JS.Decode.pair Decode.nat Decode.nat) s!"{p}.requestPositions"
