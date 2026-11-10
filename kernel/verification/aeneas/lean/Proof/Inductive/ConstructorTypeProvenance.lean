@@ -19,7 +19,7 @@ theorem check_ctor_type_certificate {names}
       check.Checker.infer_sort before ctor.d.ty true = ok (.Ok level, checked) ∧
       TermsWorldExtends W world before.en.t checked.en.t before.en.env ∧
       Nonempty (CheckedConstructorType world parameters ctor.d.ty) := by
-  obtain ⟨first, checked, level, opened, closure, values, tail, head, checking, opening, count⟩ :=
+  obtain ⟨first, checked, level, opened, recursiveClosure, reflexiveClosure, values, tail, head, checking, opening, count⟩ :=
     check_ctor_opened_fields accepted
   obtain ⟨assignment, wellformed, _⟩ := invariant.termStore
   have scopeInput : Needs.TermScoping W Δ ctor.d.ty :=
@@ -54,8 +54,8 @@ theorem Overrides.retains_constructor {before after declarations handle declarat
     apply List.find?_eq_none.mpr
     intro replacement member
     simp [disjoint replacement (by simpa using member)]
-  rw [lookupDecl_eq, trace.lookup handle, absent]
-  simpa only [lookupDecl_eq] using found
+  rw [trace.lookup handle, absent]
+  exact found
 
 /-- Successful supplied-recursors verification replaces only recursors and retains every installed constructor's exact signature and metadata. -/
 theorem verify_recs_retains_constructor {before after recs generated names handle declaration parent params fields}

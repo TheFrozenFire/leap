@@ -5,33 +5,20 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 open Nbe
 
-private theorem arena_get_complete {a : verified_arena.Arena α} {i : Usize} {x}
-    (h : (arenaData a)[i.val]? = some x) : verified_arena.Arena.get a i = ok x := by
+private theorem arena_get_complete {α : Type} {a : verified_arena.Arena α} {i : Usize} {x}
+    (storage : ArenaWF a) (h : (arenaData a)[i.val]? = some x) : verified_arena.Arena.get a i = ok x := by
   unfold verified_arena.Arena.get
   simp only [lift, bind_ok]
-  split
-  · rename_i bound
-    have lt : i.val < (alloc.sync.Arc.deref a.base).val.length := by scalar_tac
-    have hx : (alloc.sync.Arc.deref a.base).val[i.val]? = some x := by
-      simpa [arenaData, List.getElem?_append_left lt] using h
-    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, hx]
-  · rename_i bound
-    have le : (alloc.vec.Vec.len (alloc.sync.Arc.deref a.base)).val ≤ i.val := by scalar_tac
-    have hs := UScalar.sub_spec le
-    cases sub : i - alloc.vec.Vec.len (alloc.sync.Arc.deref a.base) using Result.cases with
-    | vis effect continuation => simp only [sub, WP.spec_vis] at hs
-    | div => simp only [sub, WP.spec_div] at hs
-    | ret j =>
-      simp only [sub, WP.spec_ok] at hs
-      simp only [bind_ok]
-      have eq : j.val = i.val - (alloc.sync.Arc.deref a.base).val.length := hs.1
-      have hx : a.tail.val[j.val]? = some x := by
-        simpa [arenaData, List.getElem?_append_right (by simpa using le), eq] using h
-      simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, hx]
+  rw [Levels.base_get_with_tail storage.base _ _
+    (by simpa [arenaData, alloc.vec.Vec.deref, Slice.from_val] using storage.bounded)]
+  have stored : (baseData (alloc.sync.Arc.deref a.base) ++ a.tail.val)[i.val]? = some x := h
+  simp only [alloc.vec.Vec.deref, Slice.from_val, stored, bind_ok,
+    core.option.Option.expect, Result.ofOption]
 
 /-- Every occupied engine term identity is present in its world, including nodes beyond the frozen view. -/
 theorem stored_node_in_world {W names en id node}
     (matching : StructuralWorldMatches W names en)
+    (storage : ArenaWF en.t.scope.nodes)
     (stored : (arenaData en.t.scope.nodes)[id.val]? = some node) : (W.node id).isSome := by
   let view : nbe.View := ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩
   have available : ∃ n, nbe.View.node view id = ok n := by
@@ -41,7 +28,7 @@ theorem stored_node_in_world {W names en id node}
     cases hn : en.nodes.val[id.val]? with
     | none =>
       simp only [view, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]
-      exact ⟨node, arena_get_complete (i := UScalar.cast .Usize id) (by simpa [U32.cast_Usize_val_eq] using stored)⟩
+      exact ⟨node, arena_get_complete (i := UScalar.cast .Usize id) storage (by simpa [U32.cast_Usize_val_eq] using stored)⟩
     | some n =>
       exact ⟨n, by simp⟩
   obtain ⟨n, hn⟩ := available
@@ -74,7 +61,7 @@ theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.closed {W W' names locals} {be
     rfl
   · obtain ⟨expr, read⟩ := wellFormed.reads id node fresh.2
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (readable_children fresh.2 read child member)
-    exact stored_node_in_world matching hn
+    exact stored_node_in_world matching wellFormed.nodes hn
 
 /-- The world of an engine satisfying the invariant is closed: the children of its nodes are its nodes. -/
 theorem inv_closed {W G Δ names en} (inv : Inv W G Δ names en) : W.Closed := by
@@ -83,6 +70,6 @@ theorem inv_closed {W G Δ names en} (inv : Inv W G Δ names en) : W.Closed := b
   have stored := sub id node entry
   obtain ⟨expr, read⟩ := wf.reads id node stored
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (readable_children stored read child member)
-  exact stored_node_in_world inv.world hn
+  exact stored_node_in_world inv.world wf.nodes hn
 
 end Kernel.Proof.Inductive

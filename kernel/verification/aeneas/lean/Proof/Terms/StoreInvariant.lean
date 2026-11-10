@@ -1,3 +1,4 @@
+import Proof.Terms.Apps
 import Proof.Terms.PublicInvariants
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
@@ -43,7 +44,7 @@ theorem StoreInvariant.append {t env locals node x metadata result next}
     (htop : Earlier node (arenaData t.scope.nodes).length) (hm : MetaReads metadata x)
     (h : scope_backend.Storage.append t.scope node metadata = ok (result, next)) :
     StoreInvariant {t with scope := next} env locals := by
-  have he := (append_reads hr h).1
+  have he := (append_reads hw.terms.nodes.base hr h).1
   exact ⟨hw.terms.append hr htop hm h, hw.scopes.mono he (append_scope_frame h), hw.frees.append hfree h,
     hw.instances.mono he ⟨rfl, rfl, rfl⟩⟩
 
@@ -140,7 +141,7 @@ theorem StoreInvariant.apps {t t' env locals f F args xs result}
     (hf : ExprReads t env locals f F)
     (ha : List.Forall₂ (ExprReads t env locals) args.val xs)
     (h : term.Terms.apps t f args = ok (result, t')) : StoreInvariant t' env locals := by
-  have he := (apps_spec hf ha h).1
+  have he := (apps_spec hw.terms hf ha h).1
   exact ⟨apps_wf hi hw.terms hf ha h, hw.scopes.mono he (apps_effect (R := fun t t' => ScopeFrame t.scope t'.scope) h).holds,
     (apps_effect (R := fun t t' => FreeNamesWF t.scope → FreeNamesWF t'.scope) h).holds hw.frees,
     hw.instances.mono he (apps_effect (R := InstanceFrame) h).holds⟩
@@ -178,7 +179,7 @@ theorem StoreInvariant.rewind {committed scratch result env locals nodes levels}
     (hu : ArenaExtends committed.u.levels scratch.u.levels)
     (hc : term.Terms.checkpoint committed = ok (nodes, levels))
     (h : term.Terms.rewind scratch (nodes, levels) = ok result) : StoreInvariant result env locals :=
-  ⟨hw.terms.rewind_to_committed hn hm hu hc h, terms_rewind_scope_caches h,
+  ⟨hw.terms.rewind_to_committed hs.terms hn hm hu hc h, terms_rewind_scope_caches h,
     hs.frees.terms_rewind h, terms_rewind_instance_cache h⟩
 
 /-- The public single-substitution adapter preserves the whole store invariant. -/
@@ -205,7 +206,7 @@ theorem StoreInvariant.abstract_free {t t' env locals e x var ty depth result}
   · unfold term.scope_adapter.close at h
     obtain ⟨⟨target, next⟩, hn, h⟩ := bind_eq_ok h
     have hw' := hw.node hi (.free hl) hn
-    obtain ⟨he, ht⟩ := node_spec (env := env) (.free hl) hn
+    obtain ⟨he, ht⟩ := node_spec (env := env) hw.terms.nodes (.free hl) hn
     obtain ⟨⟨out, final⟩, hclose, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h

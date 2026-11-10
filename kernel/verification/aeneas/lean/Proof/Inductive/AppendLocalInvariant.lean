@@ -106,7 +106,7 @@ theorem checker_local_inv {W G Δ names before after ty value handle assignment}
   obtain ⟨nodes, metas, universes⟩ := Terms.node_prefix interned
   have levels : arenaData before.en.t.u.levels <+: arenaData after.en.t.u.levels := by rw [universes]
   obtain ⟨growth, withTerms⟩ := inv_withTerms gate invariant nodes metas levels preserved.terms
-    (Terms.node_count_bound invariant.termStore.choose_spec.2.2.2.2 interned)
+    (Terms.node_count_bound (invariant.termStore.choose_spec.1.nodes) invariant.termStore.choose_spec.2.2.2.2 interned)
   have keep : ∀ term, (W.node term).isSome →
       ((worldWithTerms W before.en after.en.t).node term).isSome := by
     intro term present

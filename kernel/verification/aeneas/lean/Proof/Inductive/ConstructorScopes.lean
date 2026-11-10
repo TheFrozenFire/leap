@@ -111,12 +111,12 @@ theorem checker_field_local_inv {W G Δ names before after type handle context e
   obtain ⟨world, extension, valid, preserved⟩ := checker_local_inv gate invariant store total scope.present scopeBound
     (by intro term impossible; cases impossible) (by intro term impossible; cases impossible) call
   obtain ⟨index, length, entries, interned, shape⟩ := checker_local_shape call
-  have growth := (Terms.node_spec (env := before.en.env) (locals := ambient.assignment)
+  have growth := (Terms.node_spec (env := before.en.env) (locals := ambient.assignment) store.terms.nodes
     (Terms.NodeReads.free (show ambient.assignment index = some (ambient.types index) from rfl)) interned).1
   have indexLength : index.val = context.length := length.trans telescope.1
   have assigned : localTypes (context ++ [⟨expression, none⟩]) index = some expression := by
     simp [localTypes, indexLength]
-  have result := (Terms.node_spec (env := before.en.env) (Terms.NodeReads.free assigned) interned).2
+  have result := (Terms.node_spec (env := before.en.env) store.terms.nodes (Terms.NodeReads.free assigned) interned).2
   have environment : after.en.env = before.en.env := by rw [shape]
   exact ⟨world, extension, valid, ambient_store_rebind ambient (ambient.append ⟨expression, none⟩) preserved,
     checker_local_context telescope reading (exprReads_locallyScoped telescope reading) trivial growth call,

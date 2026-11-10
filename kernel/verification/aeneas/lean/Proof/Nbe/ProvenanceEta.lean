@@ -149,15 +149,15 @@ theorem iota_eta_ctor_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlam : 
   cases hη with
   | structEta hns hneu _ _ _ _ hd₁ hk₁ hc0 hcd0 hk0 _ hcc ha0 hef =>
   -- The structure's one constructor is the rule's on both sides.
-  obtain ⟨d₂, _, ctors₂, _, hd₂, hk₂, hl₂⟩ := hns
+  obtain ⟨d₂, _, ctors₂, _, _, _, hd₂, hk₂, hl₂⟩ := hns
   rw [hd₁] at hd₂; cases hd₂
   rw [hk₁] at hk₂; cases hk₂
   have hctors : _ = [_] := List.eq_singleton_of_getElem?_zero hl₂ hc0
   obtain ⟨hmem, rfl⟩ := find?_ctor hr
   obtain ⟨hmem', rfl⟩ := find?_ctor hr'
-  obtain ⟨id, _, _, ctors, _, _, cd₂, cparams₂, fields₂, hid, hidk, hin, hcd₂, hk₂⟩ :=
+  obtain ⟨id, _, _, ctors, _, _, _, _, cd₂, cparams₂, fields₂, hid, hidk, hin, hcd₂, hk₂⟩ :=
     hwf.ruleCtor _ _ _ _ _ _ _ _ _ _ hd hk hmem
-  obtain ⟨id', _, _, ctors', _, _, cd₂', cparams₂', fields₂', hid', hidk', hin', hcd₂', hk₂'⟩ :=
+  obtain ⟨id', _, _, ctors', _, _, _, _, cd₂', cparams₂', fields₂', hid', hidk', hin', hcd₂', hk₂'⟩ :=
     hwf.ruleCtor _ _ _ _ _ _ _ _ _ _ hd hk hmem'
   rw [hd₁] at hid hid'; cases hid; cases hid'
   rw [hk₁] at hidk hidk'; cases hidk; cases hidk'

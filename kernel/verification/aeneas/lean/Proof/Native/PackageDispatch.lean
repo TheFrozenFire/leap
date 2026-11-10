@@ -8,10 +8,11 @@ namespace Kernel.Proof.Native
 open Nbe
 
 private theorem display_index {e : env.Environment} {n : U32} {text : alloc.sync.Arc Str}
+    (storage : Spec.ArenaWF e.names)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
       (UScalar.cast .Usize n) = ok text) : (Spec.arenaData e.names)[n.val]? = some text := by
   have hc : (UScalar.cast .Usize n).val = n.val := by scalar_tac
-  simpa only [hc] using Levels.arena_get h
+  simpa only [hc] using Levels.arena_get h storage
 
 /-- A checked root has the dispatched operation's structural name even when
 display strings collide. Both display maps select owners; dispatch at that
@@ -28,22 +29,22 @@ theorem DeclarationCheck.dispatched_root {V : Type v} {W : World} {R : Reading V
     (hp : ReferenceReads r pinned)
     (ht : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index R.env.names
       (UScalar.cast .Usize handle) = ok text)
-    (hr : r.input.env.name_map.contents.lookup text = some root)
+    (hr : Reader.displayLookup r.input.env text = ok (some root))
     (ho : W.natOp handle = some op) :
     Spec.CNameReads r.input.env root (operationName op) := by
   obtain ⟨actualId, actual, expected, memo, typed, display, hdisplay,
     hlookup, hexpected, _, _, _, _, _, hname, _, _⟩ := h
-  have hslot := display_index hdisplay
+  have hslot := display_index hb.displayStorage hdisplay
   have hstr : display = text := Option.some.inj (hslot.symm.trans (hb.displaySound text root hr))
   subst display
   have howner := hd actualId text (ha.displaySound text actualId hlookup)
-  have hrequested := hd handle text (display_index ht)
+  have hrequested := hd handle text (display_index ha.displayStorage ht)
   have hop : W.natOp actualId = some op := by
     rw [ho] at hrequested
     exact Result.ok_injective (howner.symm.trans hrequested)
   obtain ⟨ci, _, hroot, _⟩ := hp.entry hexpected
   have hactual := hn actualId op hop
-  have he : operationName op = ci.name := match_name_reads hactual hroot hname
+  have he : operationName op = ci.name := match_name_reads ha.storage hb.storage hactual hroot hname
   exact he ▸ hroot
 
 /-- The dispatched operation itself belongs to the whole matched package.

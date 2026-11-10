@@ -21,14 +21,14 @@ theorem constructorState_app {names before function argument result terms functi
   obtain ⟨nodes, metadata, universes⟩ := Terms.node_prefix run
   obtain ⟨extension, invariant⟩ := inv_withTerms gate state.invariant nodes metadata
     (by rw [universes]) stored.terms
-    (Terms.node_count_bound state.invariant.termStore.choose_spec.2.2.2.2 run)
+    (Terms.node_count_bound (state.invariant.termStore.choose_spec.1.nodes) state.invariant.termStore.choose_spec.2.2.2.2 run)
   have growth : ReadingExtends before.en.t terms before.en.env before.en.env :=
     ⟨arenaExtends_of_prefix nodes, by rw [universes]; exact .refl _, .refl _⟩
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
   exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
-    rfl, rfl, rfl, (Terms.app_spec functionRead argumentRead run).2⟩
+    rfl, rfl, rfl, (Terms.node_spec state.store.terms.nodes (.app functionRead argumentRead) run).2⟩
 
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000

@@ -1,0 +1,271 @@
+//! The library's public handles and declarations also extend a loaded base.
+use leap_kernel::{
+    declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
+    env::{Hints, Kind, NameKey},
+    parse::Input,
+    snapshot,
+    term::Node,
+};
+use std::{num::NonZeroUsize, path::PathBuf};
+
+struct Export(PathBuf);
+impl Drop for Export {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(snapshot::path(&self.0));
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
+    let export =
+        Export(std::env::temp_dir().join(format!("leap-typed-api-{}.ndjson", std::process::id())));
+    std::fs::write(&export.0, b"typed environment fixture").unwrap();
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let name = input.env.str_name(0, "PropAlias");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let value = input.t.node(Node::Sort(0));
+    input
+        .declare(Declaration::Definition {
+            signature: Signature {
+                name,
+                params: vec![],
+                ty,
+            },
+            value,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        })
+        .unwrap();
+    input.flush().unwrap();
+    snapshot::write(&input, &export.0).unwrap();
+    let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
+    let dependency = loaded.env.str_name(0, "PropAlias");
+    assert_eq!(dependency, name);
+    let copy = loaded.env.str_name(0, "CopyAlias");
+    let value = loaded.t.constant(dependency, &[]);
+    let checkpoint = loaded.checkpoint().unwrap();
+    loaded
+        .declare(Declaration::Definition {
+            signature: Signature {
+                name: copy,
+                params: vec![],
+                ty,
+            },
+            value,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+    loaded.commit_checkpoint(&checkpoint).unwrap();
+    assert!(matches!(
+        loaded.env.get(copy).unwrap().kind,
+        Kind::Definition { .. }
+    ));
+    assert_eq!(loaded.count, 2);
+    let prefix = loaded.t.checkpoint();
+    let checkpoint = loaded.checkpoint().unwrap();
+    loaded.env.str_name(copy, "speculative");
+    loaded.t.app(value, value);
+    loaded.rollback(checkpoint).unwrap();
+    assert_eq!(loaded.t.checkpoint(), prefix);
+    assert_eq!(loaded.env.str_name(0, "CopyAlias"), copy);
+    assert_eq!(loaded.t.constant(dependency, &[]), value);
+    assert!(loaded.env.get(copy).is_ok());
+}
+
+#[test]
+fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
+    let export =
+        Export(std::env::temp_dir().join(format!("leap-unsafe-api-{}.ndjson", std::process::id())));
+    std::fs::write(&export.0, include_bytes!("api/unsafe.ndjson")).unwrap();
+    snapshot::create(&export.0).unwrap();
+    let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
+    assert_eq!(loaded.count, 1);
+    for name in ["UnsafeBox", "UnsafeBox.mk", "UnsafeBox.rec"] {
+        let n = loaded.env.name(name);
+        let d = loaded.env.get(n).unwrap();
+        assert!(d.unsafe_);
+        assert!(matches!(d.kind, Kind::Axiom));
+    }
+    let n = loaded.env.name("UnsafeBox");
+    let c = loaded.env.name("UnsafeBox.mk");
+    loaded
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: n,
+                    params: vec![],
+                    ty: loaded.env.get(n).unwrap().ty,
+                },
+                indices: 0,
+                unsafe_: true,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: c,
+                        params: vec![],
+                        ty: loaded.env.get(c).unwrap().ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    assert_eq!(loaded.count, 1);
+    let records = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"UnsafeBox"}}
+{"in":2,"str":{"pre":1,"str":"mk"}}
+{"in":3,"str":{"pre":0,"str":"SafeUse"}}
+{"ie":0,"const":{"name":1,"us":[]}}
+{"ie":1,"const":{"name":2,"us":[]}}
+{"def":{"name":3,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[3]}}
+"#;
+    let error = loaded.read(records.as_bytes(), None).unwrap_err();
+    assert!(error.to_string().contains("unsafe or partial constant"));
+}
+
+#[test]
+fn generated_recursors_are_readable_through_public_handles() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "Unit'");
+    let mk = input.env.str_name(unit, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let mk_ty = input.t.constant(unit, &[]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![],
+                    ty,
+                },
+                indices: 0,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    assert!(matches!(input.env.get(unit).unwrap().kind,
+        Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
+    let rec = input.env.str_name(unit, "rec");
+    assert!(matches!(input.env.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
+    let d = input.env.get(rec).unwrap();
+    assert_eq!(d.params.len(), 1);
+    let Kind::Recursor {
+        params,
+        indices,
+        motives,
+        minors,
+        rules,
+        k,
+        induct,
+    } = &d.kind
+    else {
+        panic!("not a recursor");
+    };
+    assert_eq!(
+        (*params, *indices, *motives, *minors, *induct),
+        (0, 0, 1, 1, unit)
+    );
+    assert!(!k);
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].ctor, rules[0].nfields), (mk, 0));
+    assert!(matches!(
+        input.t.nodes[rules[0].rhs as usize],
+        Node::Lam(..)
+    ));
+    assert!(matches!(input.t.nodes[d.ty as usize], Node::Pi(..)));
+}
+
+#[test]
+fn computed_reflexive_metadata_survives_a_snapshot_and_redeclaration() {
+    let export = Export(std::env::temp_dir().join(format!(
+        "leap-computed-metadata-{}.ndjson", std::process::id()
+    )));
+    std::fs::write(&export.0, b"computed metadata fixture").unwrap();
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let n = input.env.str_name(0, "Branch");
+    let mk = input.env.str_name(n, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let prop = input.t.node(Node::Sort(0));
+    let self_ty = input.t.constant(n, &[]);
+    let field = input.t.node(Node::Pi(prop, self_ty));
+    let ctor_ty = input.t.node(Node::Pi(field, self_ty));
+    let block = InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: n, params: vec![], ty },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: mk, params: vec![], ty: ctor_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    };
+    input.declare(Declaration::Inductive(block.clone())).unwrap();
+    input.flush().unwrap();
+    assert!(matches!(input.env.get(n).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
+    snapshot::write(&input, &export.0).unwrap();
+    let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
+    assert!(matches!(loaded.env.get(n).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
+    loaded.declare(Declaration::Inductive(block)).unwrap();
+    assert_eq!(loaded.count, 1);
+}
+
+#[test]
+fn an_occupied_elimination_universe_is_named_like_lean() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "PUnit'");
+    let mk = input.env.str_name(unit, "mk");
+    let u = input.env.str_name(0, "u");
+    let level = input.t.param_levels(&[u])[0];
+    let ty = input.t.node(Node::Sort(level));
+    let mk_ty = input.t.constant(unit, &[level]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![u],
+                    ty,
+                },
+                indices: 0,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![u],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    let rec = input.env.str_name(unit, "rec");
+    let params = &input.env.get(rec).unwrap().params;
+    let names: Vec<&str> = params.iter().map(|&p| &*input.env.names[p as usize]).collect();
+    assert_eq!(names, ["u_1", "u"]);
+}

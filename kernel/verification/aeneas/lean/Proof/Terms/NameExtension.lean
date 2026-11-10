@@ -12,7 +12,7 @@ theorem TermsWF.names_mono {t before after locals}
     (growth : ArenaExtends before.name_keys after.name_keys) : TermsWF t after locals := by
   have readings : ReadingExtends t t before after := ⟨.refl _, .refl _, growth⟩
   refine ⟨Reader.universes_wf_names_mono wellformed.levels growth,
-    wellformed.lengths, wellformed.earlier, ?_, ?_⟩
+    wellformed.lengths, wellformed.earlier, ?_, ?_, wellformed.nodes, wellformed.metas⟩
   · intro handle node stored
     obtain ⟨expression, reading⟩ := wellformed.reads handle node stored
     exact ⟨expression, reading.mono readings⟩

@@ -18,7 +18,7 @@ theorem Inv.avoids_of_loose_zero {W G Δ names self view e}
   obtain ⟨m, hm, hl⟩ := bind_eq_ok hl
   have hz := Result.ok_injective hl
   obtain ⟨locals, wf, nodes, metas, source, _⟩ := hi.termStore
-  have hmeta := view_meta_stored metas hm
+  have hmeta := view_meta_stored wf.metas metas hm
   have he : e.val < (Spec.arenaData self.t.scope.nodes).length := by
     rw [wf.lengths]
     exact (List.getElem?_eq_some_iff.mp hmeta).1

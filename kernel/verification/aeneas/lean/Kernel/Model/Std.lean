@@ -2842,3 +2842,108 @@ def Pair.Insts.CoreCmpPartialOrdPair.gt
   | some .eq => cmpPartialOrdInst1.gt a.2 b.2
   | some .gt => Std.Result.ok true
   | _ => Std.Result.ok false
+
+/-- Shared optional borrowing preserves the optional value. -/
+@[rust_fun "core::option::{core::option::Option<@T>}::as_ref"]
+def core.option.Option.as_ref {T : Type _} (value : Option T) : Result (Option T) :=
+  ok value
+
+/-- Dropping an optional mutable borrow preserves its original value. A returned
+`some` commits the replacement only when an original borrow existed. -/
+@[rust_fun "core::option::{core::option::Option<@T>}::as_mut"]
+def core.option.Option.as_mut {T : Type _} (value : Option T) :
+    Result (Option T × (Option T → Option T)) :=
+  match value with
+  | none => ok (none, fun _ => none)
+  | some x => ok (some x, fun replacement => some (replacement.getD x))
+
+/-- Unwrapping an optional mutable borrow panics on `none` and commits a
+replacement through the original `some` on success. -/
+@[rust_fun "core::option::{core::option::Option<@T>}::unwrap"]
+def core.option.Option.unwrapMut0T0 {T : Type _} (value : Option T) :
+    Result (T × (T → Option T)) :=
+  match value with
+  | none => fail .panic
+  | some x => ok (x, some)
+
+/-- The expectation message changes only the panic diagnostic. -/
+@[rust_fun "core::option::{core::option::Option<@T>}::expect"]
+def core.option.Option.expect0Mut1T0 {T : Type _} (value : Option T) (_ : Str) :
+    Result (T × (T → Option T)) :=
+  core.option.Option.unwrapMut0T0 value
+
+/-- The default optional value is absent. -/
+@[rust_fun "core::option::{core::default::Default<core::option::Option<@T>>}::default"]
+def core.option.Option.Insts.CoreDefaultDefault.default (T : Type _) : Result (Option T) :=
+  ok none
+
+/-- The least power of two at least the argument, or `none` when that power
+cannot be represented by `usize`. Zero and one both give one. -/
+@[rust_fun "core::num::{usize}::checked_next_power_of_two"]
+def core.num.Usize.checked_next_power_of_two (value : Std.Usize) : Result (Option Std.Usize) :=
+  let power := value.val.nextPowerOfTwo
+  if h : power < 2 ^ UScalarTy.Usize.numBits then ok (some (Usize.ofNatCore power h))
+  else ok none
+
+/-- Calling the checked-power function as a `FnOnce` has the same semantics as
+calling the method directly; the function item carries no closure state. -/
+@[rust_fun "core::num::{usize}::{core::ops::function::FnOnce<@, (usize), core::option::Option<usize>>}::call_once"]
+def core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize.call_once
+    (_ : Unit) (value : Std.Usize) : Result (Option Std.Usize) :=
+  core.num.Usize.checked_next_power_of_two value
+
+@[step] theorem core.option.Option.as_ref_spec {T : Type} (value : Option T) :
+    core.option.Option.as_ref value ⦃ out => out = value ⦄ := by
+  simp [core.option.Option.as_ref, Aeneas.Std.WP.spec_ok]
+
+@[step] theorem core.option.Option.as_mut_drop_spec {T : Type} (value : Option T) :
+    core.option.Option.as_mut value ⦃ out back => out = value ∧ back none = value ⦄ := by
+  cases value <;> simp [core.option.Option.as_mut, Aeneas.Std.WP.spec_ok]
+
+/-- Comparing shared references delegates to the referenced values' ordering. -/
+@[rust_fun "core::cmp::impls::{core::cmp::Ord<&'0 @A>}::cmp"]
+def Shared0A.Insts.CoreCmpOrd.cmp {A : Type _} (ord : core.cmp.Ord A) :
+    A → A → Result Ordering := ord.cmp
+
+namespace StdModel
+
+/-- Consume the iterator left to right, retaining the first minimum on ties.
+Each comparison receives the retained value before the next yielded value. -/
+def minLoop {I T : Type _} (it : core.iter.traits.iterator.Iterator I T)
+    (ord : core.cmp.Ord T) (self : I) (best : T) : Result T := do
+  let (item, self) ← it.next self
+  match item with
+  | none => ok best
+  | some item =>
+    let order ← ord.cmp best item
+    minLoop it ord self (if order = .gt then item else best)
+partial_fixpoint
+
+end StdModel
+
+/-- Iterator minimum consumes every yielded value and returns the first minimum,
+or `none` if the first iterator call returns `none`. -/
+@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::min"]
+def core.iter.traits.iterator.Iterator.min.default {I T : Type _}
+    (it : core.iter.traits.iterator.Iterator I T) (ord : core.cmp.Ord T)
+    (self : I) : Result (Option T) := do
+  let (item, self) ← it.next self
+  match item with
+  | none => ok none
+  | some item =>
+    let result ← StdModel.minLoop it ord self item
+    ok (some result)
+
+/-- String/str equality compares their UTF-8 byte sequences. -/
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, str>}::eq"]
+def alloc.string.String.Insts.CoreCmpPartialEqStr.eq (s : String) (bytes : Str) :
+    Result Bool := do
+  let encoded ← StdModel.strOfString s
+  ok (decide (encoded = bytes))
+
+/-- String/str inequality negates byte-sequence equality. -/
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, str>}::ne"]
+def alloc.string.String.Insts.CoreCmpPartialEqStr.ne (s : String) (bytes : Str) :
+    Result Bool := do
+  let equal ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq s bytes
+  ok (!equal)

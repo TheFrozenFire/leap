@@ -33,10 +33,10 @@ theorem Insertions.former_installer
     (trace : Insertions before after declarations)
     (source : InstallerInvariant terms before sourceImage)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads terms before raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl after ctor = ok none) :
     ∃ image, InstallerInvariant terms after image := by
   have growth := (trace.extension terms).toReadingExtends
@@ -54,6 +54,10 @@ theorem Insertions.former_installer
     · exact source.lookup.keys handle raw old
     · exact key
   obtain ⟨image, imageRead, coherent⟩ := declaration_image_exists
+    (by simpa only [trace.nameKeys] using source.lookup.nameStorage)
+    source.lookup.nodeStorage source.lookup.levelStorage
+    (trace.effect.lookup_valid source.lookup.declarations)
+    (by simpa only [trace.displayNames] using source.lookup.displayStorage)
     (by simpa only [trace.nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, trace.nameKeys] using source.lookup.names) readable
   have oldConstructor : ∀ handle raw parent np nf,
@@ -62,7 +66,7 @@ theorem Insertions.former_installer
     intro handle raw parent np nf found kind
     rcases trace.coverage handle raw found with old | ⟨member, _⟩
     · exact old
-    · obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    · obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
       rw [former] at kind
       cases kind
   have oldRecursor : ∀ handle raw np ni nm minors rules k parent,
@@ -71,19 +75,19 @@ theorem Insertions.former_installer
     intro handle raw np ni nm minors rules k parent found kind
     rcases trace.coverage handle raw found with old | ⟨member, _⟩
     · exact old
-    · obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    · obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
       rw [former] at kind
       cases kind
   refine ⟨image, imageRead, coherent, ?_, ?_, ?_, ?_⟩
   · intro handle raw parent np nf found kind
-    obtain ⟨p, ni, ctors, recursive, all, declared, pkind, member⟩ :=
+    obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, declared, pkind, member⟩ :=
       source.constructors handle raw parent np nf (oldConstructor _ _ _ _ _ found kind) kind
-    exact ⟨p, ni, ctors, recursive, all, trace.retains _ _ declared, pkind, member⟩
+    exact ⟨p, ni, ctors, recursive, reflexive, nested, all, trace.retains _ _ declared, pkind, member⟩
   · intro handle raw np ni nm minors rules k parent found kind
-    obtain ⟨p, ctors, recursive, all, declared, pkind⟩ :=
+    obtain ⟨p, ctors, recursive, reflexive, nested, all, declared, pkind⟩ :=
       source.recursors handle raw np ni nm minors rules k parent
         (oldRecursor _ _ _ _ _ _ _ _ _ found kind) kind
-    exact ⟨p, ctors, recursive, all, trace.retains _ _ declared, pkind⟩
+    exact ⟨p, ctors, recursive, reflexive, nested, all, trace.retains _ _ declared, pkind⟩
   · intro handle raw np ni nm minors rules k parent found kind rule member
     obtain ⟨ctor, ctorParams, declared, ckind⟩ :=
       source.rules handle raw np ni nm minors rules k parent
@@ -97,7 +101,7 @@ theorem Insertions.former_installer
     have retained : lookupDecl before handle = ok (some raw) := by
       rcases trace.coverage handle raw found with old | ⟨fresh, _⟩
       · exact old
-      · obtain ⟨np, ni, ctors, recursive, all, kind⟩ := formers raw fresh
+      · obtain ⟨np, ni, ctors, recursive, reflexive, nested, all, kind⟩ := formers raw fresh
         cases reading with
         | decl cv kindRead =>
           rw [kind] at kindRead
@@ -115,7 +119,7 @@ theorem Insertions.former_installer
               next ctorCv cnp nf lookup =>
                 have imageFound : image.find? ctorName = some (.ctorInfo ctorCv cnp nf) := lookup
                 obtain ⟨cd, ctorFound, _⟩ := (imageRead.lookup_iff coherent named).mp imageFound
-                rw [pending raw fresh _ _ _ _ _ kind ctor (by simp [ctorsEq])] at ctorFound
+                rw [pending raw fresh _ _ _ _ _ _ _ kind ctor (by simp [ctorsEq])] at ctorFound
                 cases Result.ok_injective ctorFound
     obtain ⟨original, sourceReading⟩ := environment_read_lookup source.reading retained
     have same := (sourceReading.mono growth).functional reading
@@ -150,10 +154,10 @@ theorem Insertions.former_installer
       rw [previousTables]
       exact List.mem_filterMap.mpr ⟨ci, (source.reading.mem_iff ci).mpr
         ⟨handle, raw, retained, sourceReading⟩, previousTable⟩
-    obtain ⟨id, d, np, ni, ctors, recursive, all, ctor, cd, nf,
+    obtain ⟨id, d, np, ni, ctors, recursive, reflexive, nested, all, ctor, cd, nf,
       named, declared, kind, singleton, ctorDeclared, ctorKind, parameters, fields⟩ :=
       source.projections table previousMember
-    exact ⟨id, d, np, ni, ctors, recursive, all, ctor, cd, nf,
+    exact ⟨id, d, np, ni, ctors, recursive, reflexive, nested, all, ctor, cd, nf,
       named.mono growth, trace.retains _ _ declared, kind, singleton,
       trace.retains _ _ ctorDeclared, ctorKind, parameters, fields⟩
 

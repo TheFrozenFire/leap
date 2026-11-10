@@ -28,7 +28,8 @@ structure NativePackageLayout (reference : native.Reference) (image : Env) : Pro
 /-- Type dependencies remain members after translating checked handles to
 structural names in the fixed complete reference reading. -/
 theorem CheckedPackage.named_type_dependency {t e r ids image}
-    (h : CheckedPackage t e r ids) (hp : ReferenceReads r image)
+    (h : CheckedPackage t e r ids) (actualNodes : Spec.ArenaWF t.scope.nodes)
+    (actualLevels : Spec.ArenaWF t.u.levels) (hp : ReferenceReads r image)
     (hi : ∀ a b nm, Spec.CNameReads r.input.env a nm →
       Spec.CNameReads r.input.env b nm → a = b)
     {nm dependency} (hn : nm ∈ packageNames r image ids)
@@ -39,12 +40,13 @@ theorem CheckedPackage.named_type_dependency {t e r ids image}
   obtain ⟨raw, he⟩ := h.reference_entry hk
   obtain ⟨ci, hf, hname', hr, _⟩ := hp.lookup hi he
   obtain rfl := hname.functional hname'
-  exact h.type_dependency_name hp hk he hr (hd ci hf)
+  exact h.type_dependency_name actualNodes actualLevels hp.nodeStorage hp.levelStorage hp hk he hr (hd ci hf)
 
 /-- Checked operation packages include Nat's constructors and, for comparisons,
 Bool's constructors, by their fixed type dependencies and loader groups. -/
 theorem CheckedPackage.native_constructors {t e r ids image}
-    (h : CheckedPackage t e r ids) (hp : ReferenceReads r image)
+    (h : CheckedPackage t e r ids) (actualNodes : Spec.ArenaWF t.scope.nodes)
+    (actualLevels : Spec.ArenaWF t.u.levels) (hp : ReferenceReads r image)
     (hi : ∀ a b nm, Spec.CNameReads r.input.env a nm →
       Spec.CNameReads r.input.env b nm → a = b)
     (hl : NativePackageLayout r image) {op}
@@ -52,11 +54,11 @@ theorem CheckedPackage.native_constructors {t e r ids image}
     natZeroName ∈ packageNames r image ids ∧ natSuccName ∈ packageNames r image ids ∧
       (op = .Beq ∨ op = .Ble → ∀ nm ∈ [boolTrueName, boolFalseName],
         nm ∈ packageNames r image ids) := by
-  have hnat := h.named_type_dependency hp hi hn (hl.natDependency op)
+  have hnat := h.named_type_dependency actualNodes actualLevels hp hi hn (hl.natDependency op)
   have hctors := h.named_group hp hnat hl.natGroup
   refine ⟨hctors _ (by simp), hctors _ (by simp), ?_⟩
   intro hbool
-  have hb := h.named_type_dependency hp hi hn (fun ci => hl.boolDependency op ci hbool)
+  have hb := h.named_type_dependency actualNodes actualLevels hp hi hn (fun ci => hl.boolDependency op ci hbool)
   exact h.named_group hp hb hl.boolGroup
 
 /-- Exact successful authorization and fixed loader syntax supply the complete
@@ -88,7 +90,7 @@ theorem nativePackagesRead_of_authorized {V : Type v} {W : World} {R : Reading V
     obtain ⟨A, hA, heA⟩ := hA
     obtain ⟨B, hB, heB⟩ := hB
     exact (hb version).namesInjective a b A B hA hB (heA.symm.trans heB)
-  obtain ⟨hz, hs, hbool⟩ := hc.native_constructors (pins version).reads hi (hl version) ho
+  obtain ⟨hz, hs, hbool⟩ := hc.native_constructors hw.nodeStorage hw.levelStorage (pins version).reads hi (hl version) ho
   exact ⟨version, packageNames _ _ ids, hp, ho, hz, hs, hbool⟩
 
 end Kernel.Proof.Native

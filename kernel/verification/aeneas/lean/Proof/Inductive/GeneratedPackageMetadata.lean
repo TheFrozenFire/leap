@@ -30,7 +30,7 @@ theorem generated_package_metadata {before inds ctors arguments first names recu
     subst first'
     simp only [MetadataLinks, kind]
     constructor
-    · exact ⟨formerDeclaration first.params names recursive parent, parent.ctors, recursive, names,
+    · exact ⟨formerDeclaration first.params names recursive parent, parent.ctors, recursive, parent.reflexive, parent.nested, names,
         .inr ⟨List.mem_append_left _ (List.mem_append_left _
           (List.mem_map.mpr ⟨parent, parentMember, rfl⟩)), rfl⟩, rfl⟩
     · intro rule ruleMember

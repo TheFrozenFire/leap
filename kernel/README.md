@@ -21,3 +21,52 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 | [`pgo/`](pgo) | the Lean prelude export that trains the profile-guided build |
 
 [REPORT.md](REPORT.md) has the measurements against the official kernel, the full design, and the soundness argument with its limits; [SPEC.md](SPEC.md) is the task specification the kernel was built to.
+
+## Trusted environment bases
+
+`leap-kernel snapshot EXPORT` reads a trusted stock lean4export stream and writes `EXPORT.kernelbase` through a temporary file and an atomic rename. The producer preserves unsafe and partial declaration flags. This command constructs trusted state; it does not establish the correctness of the dependency export.
+
+Unsafe inductive packages contribute only their exported type, constructor and recursor signatures, all marked unsafe and stored as uninterpreted axioms. They have no inductive or constructor metadata and no computation rules. Safe checking rejects references to these constants; evaluation cannot use them for iota, structure eta or projections.
+
+The `leap_kernel::snapshot` library module provides `create(&Path)`, `write(&Input, &Path)` for a reader without pending checks, and `load(&Path, NonZeroUsize) -> io::Result<Input>`. Loading requires an existing base matching the export's length and modification time and the kernel's source fingerprint. The loader does not rebuild a missing or outdated base. Export-index maps start fresh, with only anonymous name and zero universe predefined. Value stores and traversal caches start empty. Subsequent NDJSON fragments identify dependency constants by their structural names.
+
+The format contains fixed-width little-endian arrays, offset-based pools, a dense declaration index and precomputed open-addressing tables using the kernel-defined `leap-splitmix32-v1` hash. Loading checks the header, source identity, section ranges, widths, counts and table capacities, then bulk-reads aligned vectors through safe `bytemuck` APIs. It requires a little-endian host and performs no per-object decoding or rehashing at load time. It copies the file into memory rather than mapping it.
+
+`storage::Base` and `storage::Map` form the storage boundary for translation and proofs. A base denotes an immutable sequence, indexed references remain valid for its lifetime, and decoding a page preserves that sequence. Arenas append above the base; forks share it and have independent mutable suffixes. Maps validate complete keys after probing; mutable entries and deletions shadow the base. Pages decode on first access, including names, declarations and literal payloads. Bulk I/O, page initialization and base lookup are opaque storage operations whose refinement to this contract is a proof obligation; the existing in-memory storage proofs do not establish that refinement.
+
+`cargo build --release --example load-base` builds a load-only benchmark. Run `KERNEL_THREADS=1 perf stat -e instructions:u target/release/examples/load-base EXPORT` to measure loading separately from checking and teardown.
+
+The evaluator borrows contiguous slices for ordinary frozen terms. Arena lookup checks the ordinary vector and its private suffix directly; packed records are reached on a miss. `Base::get_with_tail` indexes the concatenation of the frozen sequence and the supplied suffix, returning `None` exactly outside its length.
+
+## Typed declarations
+
+`parse::Input::declare(declaration::Declaration)` accepts kernel handles without export indices or JSON. Names are interned through `input.env.str_name` and `num_name` (anonymous name is `0`); terms and universes are interned through `input.t.node`, `constant`, `app`, `level`, `succ`, `max` and `imax` (zero universe is `0`). `term::{Name, Expr, Level, Node, Univ}` describe these handles and nodes. Every handle embedded in a node or declaration belongs to that input and must remain stored while referenced. Binders use de Bruijn indices; binder names and elaborator metadata do not affect kernel expressions.
+
+`declaration::Signature` holds a name, distinct universe-parameter names and a type. `Declaration` covers axioms, definitions with `env::Hints` and `declaration::Safety`, theorems, opaque constants, inductive blocks and the four `QuotientKind` primitives. An `InductiveBlock` gives the common parameter count and its types, each with its constructors; mutual-name lists and constructor indices follow their order. The kernel validates the package and retains all generated recursors, including nested recursors, and their terms. Callers cannot submit arbitrary constructor or recursor declarations through this interface.
+
+Ordinary declarations are queued through the same safety, dependency, scope and typing checks as NDJSON declarations. Call `input.flush()` before accepting a declaration sequence; it finishes the queued checks and reports the first failing declaration in submission order. Candidates enter the environment before checking, and an error can leave candidates and partial inductive packages installed. After a declaration or checking error, roll back an active checkpoint or discard the input. Inductive and quotient validators are shared by both interfaces. Typed declarations do not rewind generated terms, so handles retained by their declarations remain valid.
+
+`input.checkpoint()?` finishes earlier checks and starts one transaction over an accepted prefix. `input.commit_checkpoint(&checkpoint)?` checks and retains its declarations; on error the token remains usable with `input.rollback(checkpoint)?`. Rollback joins all workers, discards queued jobs, restores declarations, names, term/universe lengths, export indices, declaration counts and dependency marks, and resets value stores and scratch caches. Map and index journals record only changes; checkpoint and rollback do not copy or scan the base environment. Checkpoints cannot be nested; do not retain storage forks or environment snapshots across transaction operations. A failed transaction rejects further declarations and flushes until rollback.
+
+Handles created through `t.node`, the universe interner and `env.str_name`/`num_name` survive `declare`, `flush`, freezing and cache resets. A rollback preserves every handle created before its checkpoint, including handles created immediately before that checkpoint. It invalidates names, universes and expressions created afterwards; their numeric IDs may be reused, so the caller must remove corresponding memo entries. `Terms::rewind` similarly invalidates its removed expression/universe suffix. NDJSON record-local scratch rewinds and worker-private scratch rewinds preserve existing input handles. Clearing evaluation stores invalidates internal evaluation values, not public kernel handles. Shared-prefix handles have the same meaning in a storage fork; newly appended handles belong to that fork.
+
+```rust
+use leap_kernel::{
+    declaration::{Declaration, Safety, Signature}, env::Hints,
+    parse::Input, term::Node,
+};
+use std::num::NonZeroUsize;
+
+let mut input = Input::new(NonZeroUsize::MIN);
+let name = input.env.str_name(0, "PropAlias");
+let one = input.t.succ(0);
+let ty = input.t.node(Node::Sort(one));
+let value = input.t.node(Node::Sort(0));
+input.declare(Declaration::Definition {
+    signature: Signature { name, params: vec![], ty },
+    value, hints: Hints::Abbrev, safety: Safety::Safe,
+})?;
+input.flush()?;
+```
+
+An identical typed redeclaration is accepted without queueing, installing or incrementing the declaration count. Identity includes the kind, safety, ordered universe parameters, type, body and definition hints; inductive blocks must match every type and constructor, their order and their mutual group. A partially present block or any differing field is an error. Terms compare by handle where possible and otherwise by memoized structural equality, because imported compound terms need not share handles with reconstructed terms. The environment and trusted snapshots retain theorem/opaque bodies and inductive source metadata for this comparison. The NDJSON reader rejects all duplicate declarations.

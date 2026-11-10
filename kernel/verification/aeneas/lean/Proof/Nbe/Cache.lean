@@ -178,8 +178,8 @@ theorem absentArg (hx : WorldExtends W W') {n i} (h : AbsentArg W n i) : AbsentA
     hx.avoids ha, hx.pisTo hp, hx.node _ _ ht, hx.avoids hr⟩
 
 theorem nonrecStructure (hx : WorldExtends W W') {n} (h : NonrecStructure W n) : NonrecStructure W' n := by
-  obtain ⟨d, np, ctors, all, hd, hk, hl⟩ := h
-  exact ⟨d, np, ctors, all, hx.decl _ _ hd, hk, hl⟩
+  obtain ⟨d, np, ctors, reflexive, nested, all, hd, hk, hl⟩ := h
+  exact ⟨d, np, ctors, reflexive, nested, all, hx.decl _ _ hd, hk, hl⟩
 
 theorem variableMask (hx : WorldExtends W W') {e m} (h : VariableMask W e m) :
     VariableMask W' e m := by

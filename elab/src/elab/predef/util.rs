@@ -71,7 +71,16 @@ impl<C: Core> Elab<C> {
         self.forall_bounded_core(t, n, true)
     }
 
+    /// `forall_bounded` with the locals named by `names` where given (Lean's `withUserNames`).
+    pub(super) fn forall_bounded_named(&mut self, t: Expr, n: usize, names: &[Name]) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core_named(t, n, false, names)
+    }
+
     fn forall_bounded_core(&mut self, t: Expr, n: usize, clean: bool) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core_named(t, n, clean, &[])
+    }
+
+    fn forall_bounded_core_named(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> (Vec<Expr>, Expr) {
         let mut xs: Vec<Expr> = Vec::new();
         let mut t = t;
         while xs.len() < n {
@@ -87,6 +96,7 @@ impl<C: Core> Elab<C> {
             };
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(tt) else { unreachable!() };
             let d = if clean { self.cleanup_annotations(d) } else { d };
+            let x = names.get(xs.len()).copied().unwrap_or(x);
             let x = self.m.push_local(x, d, None, bi, false);
             xs.push(x);
             t = self.m.st().instantiate1(b, x);
@@ -109,10 +119,13 @@ impl<C: Core> Elab<C> {
         Ok(t)
     }
 
-    /// Lean's `instantiateLambda`.
+    /// Lean's `instantiateLambda`: `whnf` where `e` is not a lambda.
     pub(super) fn instantiate_lambda(&mut self, e: Expr, args: &[Expr]) -> R<Expr> {
         let mut e = e;
         for &a in args {
+            if !matches!(self.m.st_ref().get(e), E::Lam(..)) {
+                e = self.m.whnf(e);
+            }
             match self.m.st_ref().get(e) {
                 E::Lam(_, _, _, b) => e = self.m.st().instantiate1(b, a),
                 _ => return err("invalid instantiateLambda, too many arguments"),
@@ -213,4 +226,51 @@ impl<C: Core> Elab<C> {
     pub(super) fn local(&mut self, n: Name, ty: Expr) -> Expr {
         self.m.push_local(n, ty, None, BI::Default, false)
     }
+
+    /// Lean's `MVarId.cleanup`: the goal `g` in a context of the locals its target uses, their dependencies, and the
+    /// propositions and local definitions mentioning a used local; returns the new goal.
+    pub(super) fn mvar_cleanup(&mut self, g: u32) -> u32 {
+        let saved = self.m.lctx();
+        let target = self.goal_type(g);
+        let lctx = self.m.lctx();
+        let decls = self.m.ctx_fvars(lctx);
+        let mut used: rustc_hash::FxHashSet<u32> = Default::default();
+        let mut todo: Vec<u32> = self.fvars_of(target).into_iter().collect();
+        loop {
+            while let Some(x) = todo.pop() {
+                if used.insert(x) {
+                    let d = self.m.fdecl(x).clone();
+                    todo.extend(self.fvars_of(d.ty));
+                    if let Some(v) = d.val {
+                        todo.extend(self.fvars_of(v));
+                    }
+                }
+            }
+            let mut changed = false;
+            for &x in &decls {
+                if used.contains(&x) {
+                    continue;
+                }
+                let d = self.m.fdecl(x).clone();
+                let prop_dep = self.m.is_prop(d.ty) && self.fvars_of(d.ty).iter().any(|y| used.contains(y));
+                let val_dep = d.val.is_some_and(|v| self.fvars_of(v).iter().any(|y| used.contains(y)));
+                if prop_dep || val_dep {
+                    todo.push(x);
+                    changed = true;
+                    break;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let unused: Vec<u32> = decls.iter().copied().filter(|x| !used.contains(x)).collect();
+        let new_lctx = self.m.ctx_erase(lctx, &unused);
+        self.m.set_lctx(new_lctx);
+        let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+        self.m.set_lctx(saved);
+        self.m.assign(g, ng);
+        self.mvar_id(ng)
+    }
 }
+

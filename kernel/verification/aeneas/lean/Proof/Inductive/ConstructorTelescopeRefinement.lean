@@ -1,4 +1,5 @@
 import Proof.Inductive.CheckedExtractionCount
+import Proof.Inductive.ConstructorCallback
 import Proof.Inductive.CheckerSort
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
@@ -10,105 +11,20 @@ set_option backward.isDefEq.respectTransparency false
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000
 
-/-- Every successful constructor callback supplies a parameter or a newly allocated field; it never stops on a Π. -/
-theorem constructor_callback_supplies {next before position domain value after closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      next (before, position, domain) = ok (.Ok value, after, closure, back)) : value.isSome = true := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut at call
-  rcases next with ⟨np, params, result, inds, levels, names, flag⟩
-  dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-  repeat' dependency_step call
-  all_goals first | (cases Result.ok_injective call; rfl) | cases Result.ok_injective call
-
-/-- Accepted constructor callbacks retain either the parameter's inference and positive comparison, or the field's sort check, accepted universe guard, positivity check and actual local allocation. Structural guards retain each intervening checker state. -/
-private theorem constructor_callback_raw_calls {np params result inds levels names flag before count domain handle after closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, names, flag) (before, count, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
-    (∃ parameter type inferred compared,
-      Slice.index_usize params count = ok parameter ∧
-      check.Checker.infer before parameter false = ok inferred ∧ inferred.1 = .Ok type ∧
-      check.Checker.defeq inferred.2 domain type = ok compared ∧ compared.1 = .Ok true ∧
-      after = compared.2 ∧ handle = parameter ∧ count.val < np.val) ∨
-    (∃ level sorted positive success,
-      check.Checker.infer_sort before domain false = ok sorted ∧ sorted.1 = .Ok level ∧
-      (universe.Terms.level_eq sorted.2.en.t result 0#u32 = ok true ∨
-        universe.Terms.level_le sorted.2.en.t level result = ok true) ∧
-      inductive.positive sorted.2 domain inds params levels = ok positive ∧ positive.1 = .Ok success ∧
-      check.Checker.local positive.2 domain none = ok (handle, after)) := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut at call
-  dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-  repeat' dependency_step call
-  all_goals cases Result.ok_injective call
-  all_goals simp_all only
-  all_goals first
-    | exact .inl ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, rfl, rfl, by scalar_tac⟩
-    | exact .inr ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl,
-        by first | exact .inl (by assumption) | exact .inr (by assumption),
-        by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl⟩
-
-/-- An accepted constructor callback exposes the exact successful checking and allocation calls used by its two branches. -/
-theorem constructor_callback_calls {np params result inds levels names flag before count domain handle after closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, names, flag) (before, count, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
-    (∃ parameter type inferred,
-      Slice.index_usize params count = ok parameter ∧
-      check.Checker.infer before parameter false = ok (.Ok type, inferred) ∧
-      check.Checker.defeq inferred domain type = ok (.Ok true, after) ∧ handle = parameter) ∨
-    (∃ level sorted positive,
-      check.Checker.infer_sort before domain false = ok (.Ok level, sorted) ∧
-      (universe.Terms.level_eq sorted.en.t result 0#u32 = ok true ∨
-        universe.Terms.level_le sorted.en.t level result = ok true) ∧
-      inductive.positive sorted domain inds params levels = ok (.Ok (), positive) ∧
-      check.Checker.local positive domain none = ok (handle, after)) := by
-  rcases constructor_callback_raw_calls call with
-    ⟨parameter, type, inferred, compared, parameterCall, inference, inferredOk, comparison, comparedOk, rfl, equal, _⟩ |
-    ⟨level, sorted, positive, success, inference, sortedOk, universeGuard, positivity, positiveOk, allocation⟩
-  · exact .inl ⟨parameter, type, inferred.2, parameterCall,
-      inference.trans (congrArg ok (Prod.ext inferredOk rfl)),
-      comparison.trans (congrArg ok (Prod.ext comparedOk rfl)), equal⟩
-  · cases success
-    exact .inr ⟨level, sorted.2, positive.2,
-      inference.trans (congrArg ok (Prod.ext sortedOk rfl)), universeGuard,
-      positivity.trans (congrArg ok (Prod.ext positiveOk rfl)), allocation⟩
-
-/-- A callback beyond the shared parameter prefix has an actual field sort
-check and an accepted universe guard before positivity and local allocation. -/
-theorem constructor_callback_field_calls {np params result inds levels names flag before count domain handle after closure back}
-    (field : np.val ≤ count.val)
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, names, flag) (before, count, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
-    ∃ level sorted positive,
-      check.Checker.infer_sort before domain false = ok (.Ok level, sorted) ∧
-      (universe.Terms.level_eq sorted.en.t result 0#u32 = ok true ∨
-        universe.Terms.level_le sorted.en.t level result = ok true) ∧
-      inductive.positive sorted domain inds params levels = ok (.Ok (), positive) ∧
-      check.Checker.local positive domain none = ok (handle, after) := by
-  rcases constructor_callback_raw_calls call with
-    ⟨parameter, type, inferred, compared, parameterCall, inference, inferredOk, comparison, comparedOk, equal, handleEq, bound⟩ |
-    ⟨level, sorted, positive, success, inference, sortedOk, universeGuard, positivity, positiveOk, allocation⟩
-  · omega
-  · cases success
-    exact ⟨level, sorted.2, positive.2,
-      inference.trans (congrArg ok (Prod.ext sortedOk rfl)), universeGuard,
-      positivity.trans (congrArg ok (Prod.ext positiveOk rfl)), allocation⟩
-
 /-- The constructor loop's stateful step certificate covers the actual domain substitution and successful callback. Its invariant may record the evaluator world, ghost and active checker frame, as well as captured metadata. It is assumed only at the checker state before substitution and is re-established at the callback's actual result. -/
 def ConstructorTelescopeStep
     (valid : inductive.check_ctor.closure → List ConLeche.Expr → check.Checker → Prop)
     (initialTerms : term.Terms) (environment : env.Environment) (assignment : U32 → Option ConLeche.Expr) : Prop :=
-  ∀ before next values accumulated domainHandle domain terms type handle after next' back,
+  ∀ before next values accumulated domainHandle domain terms type handle after next' back backFlag,
     valid next accumulated before → before.en.env = environment →
     ReadingExtends initialTerms before.en.t environment environment →
     Terms.StoreInvariant before.en.t environment assignment →
     List.Forall₂ (ExprReads before.en.t environment assignment) values.val accumulated →
     ExprReads before.en.t environment assignment domainHandle type →
     term.Terms.subst_many before.en.t domainHandle values.deref = ok (domain, terms) →
-    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
+    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
       next ({en := {before.en with t := terms}}, alloc.vec.Vec.len values, domain) =
-        ok (.Ok (some handle), after, next', back) →
+        ok (.Ok (some handle), after, next', back, backFlag) →
     after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
     ReadingExtends before.en.t after.en.t environment environment ∧
     ∃ value, ExprReads after.en.t environment assignment handle value ∧
@@ -119,36 +35,36 @@ theorem constructor_telescope_loop_refines
     (valid : inductive.check_ctor.closure → List ConLeche.Expr → check.Checker → Prop)
     (environment : env.Environment) (assignment : U32 → Option ConLeche.Expr)
     {initialTerms : term.Terms} (step : ConstructorTelescopeStep valid initialTerms environment assignment) :
-    ∀ back before next values body out rest after closure finalBack accumulated source,
+    ∀ back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source,
       before.en.env = environment → valid next accumulated before →
       ReadingExtends initialTerms before.en.t environment environment →
       Terms.StoreInvariant before.en.t environment assignment →
       ExprReads before.en.t environment assignment body source →
       List.Forall₂ (ExprReads before.en.t environment assignment) values.val accumulated →
-      check.Checker.telescope01check_ctorclosure_loop back before next values body =
-        ok (.Ok (out, rest), after, closure, finalBack) →
+      check.Checker.telescope01check_ctorclosure_loop back backFlag before next values body =
+        ok (.Ok (out, rest), after, closure, finalBack, finalBackFlag) →
       after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
       ReadingExtends before.en.t after.en.t environment environment ∧
       ∃ suffix result, TelescopeOpened (fun _ _ value => value.isSome = true) accumulated source suffix result ∧
         List.Forall₂ (ExprReads after.en.t environment assignment) out.val (accumulated ++ suffix) ∧
         ExprReads after.en.t environment assignment rest result := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
-  intro rec ih back before next values body out rest after closure finalBack accumulated source envEq nextValid initialGrowth hw input inputs h
+  intro rec ih back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source envEq nextValid initialGrowth hw input inputs h
   have inputs' : List.Forall₂ (ExprReads before.en.t environment assignment) values.deref.val accumulated := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using inputs
-  rcases next with ⟨np, params, level, inds, levels, names, flag⟩
+  rcases next with ⟨np, params, level, inds, levels, recursiveFields, names, flag⟩
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.en.t.scope.nodes)[body.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed hw.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node
   cases shape with
   | pi domainRead bodyRead =>
     obtain ⟨⟨domain, terms⟩, substitution, h⟩ := bind_eq_ok h
-    obtain ⟨⟨verdict, middle, next', callbackBack⟩, call, h⟩ := bind_eq_ok h
+    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBackFlag⟩, call, h⟩ := bind_eq_ok h
     cases verdict with
     | Err error => simp at h
     | Ok raw =>
@@ -157,7 +73,7 @@ theorem constructor_telescope_loop_refines
       | none => cases supplied
       | some handle =>
         obtain ⟨envMiddle, invMiddle, firstGrowth, value, valueRead, validNext⟩ :=
-          step before _ values accumulated _ domain terms _ handle middle next' callbackBack nextValid envEq
+          step before _ values accumulated _ domain terms _ handle middle next' callbackBack callbackBackFlag nextValid envEq
             initialGrowth hw inputs domainRead substitution call
         obtain ⟨pushed, push, h⟩ := bind_eq_ok h
         have inputTail := bodyRead.mono firstGrowth
@@ -166,7 +82,7 @@ theorem constructor_telescope_loop_refines
           rw [Levels.vec_push_val push]
           exact List.rel_append (inputs.imp (fun _ _ r => r.mono firstGrowth)) (.cons valueRead .nil)
         obtain ⟨envAfter, invAfter, tailGrowth, suffix, result, opened, outputRead, resultRead⟩ :=
-          ih _ _ _ _ _ _ _ _ _ _ _ _ envMiddle validNext
+          ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ envMiddle validNext
             (Terms.readingExtends_trans initialGrowth firstGrowth) invMiddle inputTail valuesRead h
         exact ⟨envAfter, invAfter, Terms.readingExtends_trans firstGrowth tailGrowth,
           value :: suffix, result, .step rfl opened,
@@ -182,23 +98,23 @@ theorem constructor_telescope_loop_refines
     cases impossible
 
 /-- Public constructor telescope opening starts from the actual initial state and retains each returned source reading and the complete store invariant. -/
-theorem constructor_telescope_refines {valid environment assignment before next body out rest after closure source}
+theorem constructor_telescope_refines {valid environment assignment before next body out rest after closure closureFlag source}
     (step : ConstructorTelescopeStep valid before.en.t environment assignment)
     (environmentEq : before.en.env = environment) (nextValid : valid next [] before)
     (invariant : Terms.StoreInvariant before.en.t environment assignment)
     (reading : ExprReads before.en.t environment assignment body source)
-    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure)) :
+    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure, closureFlag)) :
     after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
     ReadingExtends before.en.t after.en.t environment environment ∧
     ∃ values result, TelescopeOpened (fun _ _ value => value.isSome = true) [] source values result ∧
       List.Forall₂ (ExprReads after.en.t environment assignment) out.val values ∧
       ExprReads after.en.t environment assignment rest result := by
   unfold check.Checker.telescope01check_ctorclosure at call
-  rcases next with ⟨np, params, result, inds, levels, names, flag⟩
-  obtain ⟨⟨verdict, checked, finalClosure, back⟩, loop, call⟩ := bind_eq_ok call
+  rcases next with ⟨np, params, result, inds, levels, recursiveFields, names, flag⟩
+  obtain ⟨⟨verdict, checked, finalClosure, back, backFlag⟩, loop, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  simpa only [List.nil_append] using constructor_telescope_loop_refines valid environment assignment step _ before _ _ body
-    out rest after _ back [] source environmentEq nextValid ⟨.refl _, .refl _, .refl _⟩ invariant reading
+  simpa only [List.nil_append] using constructor_telescope_loop_refines valid environment assignment step _ _ before _ _ body
+    out rest after _ back backFlag [] source environmentEq nextValid ⟨.refl _, .refl _, .refl _⟩ invariant reading
     (by simp [alloc.vec.Vec.new]) loop
 
 /-- Constructor checking retains an actual successful check and its complete telescope certificate for every remaining constructor. The checker-state invariant follows the actual successful calls. -/
@@ -289,11 +205,11 @@ theorem check_ctor_telescope_certificate {W evaluatorNames G Δ before after cto
       Nbe.Inv world ghost frame evaluatorNames inferred.en →
       Terms.StoreInvariant inferred.en.t before.en.env assignment →
       ReadingExtends before.en.t inferred.en.t before.en.env before.en.env →
-      ∃ valid, valid (first.params, params, result, inds, levels, names, false) [] inferred ∧
+      ∃ valid, valid (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, names, false) [] inferred ∧
         ConstructorTelescopeStep valid inferred.en.t before.en.env assignment)
     (checked : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
     Nonempty (CheckedConstructorTelescope before ctor inds params levels result names source) := by
-  obtain ⟨first, inferred, level, opened, closure, values, tail, headCall, inferCall, telescopeCall, _⟩ :=
+  obtain ⟨first, inferred, level, opened, recursiveClosure, reflexiveClosure, values, tail, headCall, inferCall, telescopeCall, _⟩ :=
     check_ctor_opened_fields checked
   obtain ⟨world, extension, environment, _, nodes, levelsGrowth, carry, _, ghost, frame, _, _, inv, _, _⟩ :=
     checker_infer_sort_spec core gate inferCall invariant (inv_closed invariant) store.terms
@@ -307,7 +223,7 @@ theorem check_ctor_telescope_certificate {W evaluatorNames G Δ before after cto
     headCall inferCall inv stored growth
   obtain ⟨openedEnvironment, openedInvariant, _, expressions, residual, opening, fieldReadings, _⟩ :=
     constructor_telescope_refines step environment initial stored (reading.mono growth) telescopeCall
-  exact ⟨⟨first, inferred, level, opened, closure, values, tail, assignment, expressions, residual,
+  exact ⟨⟨first, inferred, level, opened, recursiveClosure, reflexiveClosure, values, tail, assignment, expressions, residual,
     store, reading, headCall, inferCall, telescopeCall, by simpa only [openedEnvironment] using openedInvariant,
     opening, by simpa only [openedEnvironment] using fieldReadings⟩⟩
 

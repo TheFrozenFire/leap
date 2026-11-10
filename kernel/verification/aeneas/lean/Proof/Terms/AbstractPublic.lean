@@ -19,14 +19,14 @@ theorem abstract_free_of_memo {t env locals e x var ty depth result t'}
   unfold term.Terms.abstract_free at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨metadata, hmeta, h⟩ := bind_eq_ok h
-  have hfree := (hw.metadata.index hr hmeta).free
+  have hfree := (hw.metadata.index hw.metas hr hmeta).free
   split at h
   · cases Result.ok_injective h
     rw [ConLeche.Expr.abstract1_of_fvarRange_le x var.val depth.val (by scalar_tac)]
     exact ⟨hw, readingExtends_refl _ _, hm, hr⟩
   · unfold term.scope_adapter.close at h
     obtain ⟨⟨target, next⟩, hn, h⟩ := bind_eq_ok h
-    obtain ⟨hg, htarget⟩ := node_spec (.free hl) hn
+    obtain ⟨hg, htarget⟩ := node_spec hw.nodes (.free hl) hn
     have hw' := node_wf hi hw (.free hl) hn
     have hm' := hm.mono hg
     rw [← (free_node_scope_frame hn).abstract] at hm'

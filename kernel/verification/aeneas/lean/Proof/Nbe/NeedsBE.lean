@@ -152,7 +152,7 @@ theorem termIndexBelowMax_of_reachable {W : World} {env locals t}
 /-- A frozen view of reachable storage supplies the leaf-cache handle bound. -/
 theorem termIndexBelowMax_of_frozen {W : World} {env locals t frozen}
     (hr : Terms.StoreReachable env locals t) (hf : term.Terms.frozen t = ok frozen)
-    (hn : W.node = fun e => (alloc.sync.Arc.deref frozen.nodes).val[e.val]?) :
+    (hn : W.node = fun e => (Spec.baseData (alloc.sync.Arc.deref frozen.nodes))[e.val]?) :
     TermIndexBelowMax W := by
   simpa only [TermIndexBelowMax, hn] using hr.frozen_termIndexBelowMax hf
 

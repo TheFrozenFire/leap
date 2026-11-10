@@ -19,6 +19,7 @@ import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
 import Proof.Inductive.BinderInterval
 import Proof.Inductive.Block
+import Proof.Inductive.BlockHeader
 import Proof.Inductive.CheckSequence
 import Proof.Inductive.CheckedConstructorFields
 import Proof.Inductive.CheckedConstructorLists
@@ -60,6 +61,7 @@ import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
+import Proof.Inductive.ConstructorCallback
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
@@ -116,6 +118,7 @@ import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.HistoryBridge
 import Proof.Inductive.IndependentPositive
+import Proof.Inductive.InductiveMetadataInstallation
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
@@ -251,6 +254,7 @@ import Proof.Inductive.VerifySupplied
 import Proof.Inductive.WorldClosure
 import Proof.Levels
 import Proof.Levels.Arena
+import Proof.Levels.Base
 import Proof.Levels.Cache
 import Proof.Levels.Choices
 import Proof.Levels.Comparison
@@ -266,6 +270,7 @@ import Proof.Levels.Normalization
 import Proof.Levels.Parameters
 import Proof.Levels.Polynomial
 import Proof.Levels.Positive
+import Proof.Levels.Representation
 import Proof.Levels.Scope
 import Proof.Levels.ScopeComplete
 import Proof.Levels.Store
@@ -1453,6 +1458,7 @@ import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Spec.RecursorFires
 import Proof.Spec.RecursorIota
+import Proof.Spec.Storage
 import Proof.Spec.SupportAgreement
 import Proof.Spec.SupportInterface
 import Proof.Spec.SupportProjection
@@ -1464,6 +1470,7 @@ import Proof.Terms.AbstractResult
 import Proof.Terms.Abstraction
 import Proof.Terms.Apps
 import Proof.Terms.Arena
+import Proof.Terms.Base
 import Proof.Terms.Block
 import Proof.Terms.BlockMemo
 import Proof.Terms.BlockPublic
@@ -1503,6 +1510,8 @@ import Proof.Terms.Metadata
 import Proof.Terms.NameExtension
 import Proof.Terms.NodeEq
 import Proof.Terms.NodePrefix
+import Proof.Terms.OverlayEntry
+import Proof.Terms.OverlayMap
 import Proof.Terms.PackedMemo
 import Proof.Terms.PublicConstruction
 import Proof.Terms.PublicInvariants
@@ -1512,6 +1521,7 @@ import Proof.Terms.Reachable
 import Proof.Terms.ReachableTraversal
 import Proof.Terms.Reading
 import Proof.Terms.Rebinding
+import Proof.Terms.Representation
 import Proof.Terms.Rewind
 import Proof.Terms.ScopeFrame
 import Proof.Terms.ScopeLifecycle

@@ -110,6 +110,13 @@ pub struct Elab<C: Core> {
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
+    /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
+    pub new_entries: Vec<serde_json::Value>,
+    /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
+    /// effects are already in the snapshot.
+    pub in_file: bool,
+    /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
+    pub decl_short: Name,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -177,6 +184,9 @@ pub struct Elab<C: Core> {
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
     pub module_aux_lemmas: Vec<Name>,
+    /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
+    /// `WF.eqnInfoExt`), under each function of their clique.
+    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
     /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
@@ -206,6 +216,9 @@ impl<C: Core> Elab<C> {
             scopes: Vec::new(),
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
+            new_entries: Vec::new(),
+            in_file: false,
+            decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
@@ -235,6 +248,7 @@ impl<C: Core> Elab<C> {
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             module_aux_lemmas: Vec::new(),
+            rec_eqn_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,

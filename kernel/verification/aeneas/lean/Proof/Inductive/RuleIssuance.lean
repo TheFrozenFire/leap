@@ -50,7 +50,7 @@ theorem constructorState_constant {names before handle cname levels universes re
   obtain ⟨nodes, metadata, universesEq⟩ := Terms.node_prefix node
   obtain ⟨extension, invariant⟩ := inv_withTerms gate state.invariant nodes metadata
     (by rw [universesEq]) stored.terms
-    (Terms.node_count_bound state.invariant.termStore.choose_spec.2.2.2.2 node)
+    (Terms.node_count_bound (state.invariant.termStore.choose_spec.1.nodes) state.invariant.termStore.choose_spec.2.2.2.2 node)
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
@@ -114,7 +114,7 @@ theorem RuleCheckCalls.left_state
     ∃ target : ConstructorState names {en := {calls.fieldChecker.en with t := calls.lhsTerms}},
       ConstructorStateExtension state target ∧ ∃ expression,
         ExprReads calls.lhsTerms calls.fieldChecker.en.env (localTypes target.context) calls.lhs expression := by
-  obtain ⟨argsWF, _, argsRead⟩ := Terms.spine_spec resultRead calls.resultSpineCall
+  obtain ⟨argsWF, _, argsRead⟩ := Terms.spine_spec state.store.terms.nodes resultRead calls.resultSpineCall
   have indexReadings : List.Forall₂
       (ExprReads calls.fieldChecker.en.t calls.fieldChecker.en.env (localTypes state.context))
       calls.indexArguments.val (result.getAppArgs.drop calls.constructorParameters.val) := by
@@ -325,8 +325,11 @@ theorem RecursorCheckCalls.source_templates
   obtain ⟨opened, openingGrowth, arguments, major, body, argumentsRead, majorRead, _⟩ :=
     calls.rule_state core readback gate signature (toSignature.expr activeRead)
   have toRules := toSignature.trans openingGrowth
-  obtain ⟨argsWF, headRead, argsRead⟩ := Terms.spine_spec majorRead calls.majorSpineCall
-  obtain ⟨constructorLevels, constructorReadings⟩ := constant_universes calls.majorNode headRead
+  obtain ⟨argsWF, headRead, argsRead⟩ := Terms.spine_spec opened.store.terms.nodes majorRead calls.majorSpineCall
+  have majorStored : (arenaData calls.ruleChecker.en.t.scope.nodes)[calls.majorHead.val]? =
+      some (.Const calls.application.induct calls.majorUniverses) := by
+    simpa only [U32.cast_Usize_val_eq] using Terms.node_index calls.majorNode opened.store.terms.nodes
+  obtain ⟨constructorLevels, constructorReadings⟩ := constant_universes majorStored headRead
   have constructorUniverses : List.Forall₂
       (LevelReads calls.ruleChecker.en.env.name_keys calls.ruleChecker.en.t.u.levels)
       calls.application.induct_levels.val constructorLevels := by

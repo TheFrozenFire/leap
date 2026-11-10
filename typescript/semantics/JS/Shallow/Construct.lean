@@ -169,6 +169,10 @@ def ArrayEnv (s₀ : State) (menv : EnvLoc) (realm : State) (ao : Loc) : Prop :=
 def InfinityEnv (s : State) (menv : EnvLoc) : Prop :=
   lookupVar s menv "Infinity" = some (.number .posInf)
 
+/-- From the closure's environment, `NaN` is the canonical Number NaN. -/
+def NaNEnv (s : State) (menv : EnvLoc) : Prop :=
+  lookupVar s menv "NaN" = some (.number .nan)
+
 theorem ArrayRealm.kept {s s' : State} {ao : Loc} (h : ArrayRealm s ao) (hx : Kept s s') : ArrayRealm s' ao := by
   obtain ⟨⟨o, w, e, c, ho, hk, hp⟩, ap, hap, hns, hf, hm⟩ := h
   refine ⟨⟨o, w, e, c, (hx.obj ao (lt_of_obj? ho)).trans ho, hk, by rw [hx.intrinsics]; exact hp⟩, ap, ?_, hns,
@@ -189,6 +193,10 @@ theorem ArrayEnv.keepsBut {s s' realm : State} {menv : EnvLoc} {ao : Loc} {owned
 
 theorem InfinityEnv.keepsBut {s s' : State} {menv : EnvLoc} {owned : List Loc}
     (h : InfinityEnv s menv) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size) : InfinityEnv s' menv :=
+  lookupVar_keepsBut h hk hm
+
+theorem NaNEnv.keepsBut {s s' : State} {menv : EnvLoc} {owned : List Loc}
+    (h : NaNEnv s menv) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size) : NaNEnv s' menv :=
   lookupVar_keepsBut h hk hm
 
 theorem lookupValue_of_lookupVar {s : State} {env : EnvLoc} {x : String} {v : Value}
@@ -216,6 +224,13 @@ theorem pure_infinity (hI : InfinityEnv Δ.s₀ Δ.menv) (hn : "Infinity" ∉ na
   intro L E es s st c hr hc
   cases hc
   exact ⟨by simpa [evalP, Enc.enc] using hr.lookupGlobal hI hn (by decide), trivial⟩
+
+/-- Reading the numeric global `NaN`. -/
+theorem pure_nan (hN : NaNEnv Δ.s₀ Δ.menv) (hn : "NaN" ∉ names scs) :
+    SimPure Δ scs (.ident "NaN") (fun (_ : σ) => some Number.nan) := by
+  intro L E es s st c hr hc
+  cases hc
+  exact ⟨by simpa [evalP, Enc.enc] using hr.lookupGlobal hN hn (by decide), trivial⟩
 
 end rep
 
@@ -392,12 +407,12 @@ theorem simObj_fill {α : Type} [Prim α] {ao : Loc} (hA : ArrayEnv Δ.s₀ Δ.m
   have hpl : st.intrinsics.arrayPrototype < st.objs.size := by
     obtain ⟨ap, hap, -⟩ := hR.2; exact lt_of_obj? hap
   have hr1 := hr.extend (hr.world.pushObj (ObjWF.arrayPrefix (n := n.toNat) (vals := []) hpl (by omega) (by simp)))
-    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat []))
+    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat [])) rfl
   obtain ⟨evV, -⟩ := hV L E es s _ v hr1 hvv
   refine Total.of_converges (converges_fill hr.realmWorld hr.realm hr.world (isNew := isNew) hA' hR (by rw [evN, hkey])
     (show n.toNat < 2^32 by omega) evV (Prim.valid v _)) ?_
   obtain ⟨hw2, hx2⟩ := fill_world hr.world (show n.toNat < 2^32 by omega) (Prim.valid v st) hpl
-  refine ⟨hw2, hx2, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
+  refine ⟨hw2, hx2, rfl, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
   show DenseArray _ _ _
   simp [DenseArray, denseArray, Array.toList_replicate, List.map_replicate]
 

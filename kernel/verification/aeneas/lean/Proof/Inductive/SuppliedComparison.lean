@@ -23,9 +23,10 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
     term.Terms.instantiate_levels levelTerms type params.deref levels.deref = ok (actualType, renamedTerms) ∧
     inductive.verify_rec_loop0_loop0 {slice := rules.slice, i := 0}
       {before with t := renamedTerms} params levels (alloc.vec.Vec.new U32) = ok (prepared, rhss) ∧
-    (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
-    flags.val.length = rhss.val.length ∧
-    RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val ∧
+    (ArenaWF prepared.t.scope.nodes →
+      (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
+      flags.val.length = rhss.val.length ∧
+      RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val) ∧
     ((tySame = true ∧ flags.val.all id = true ∧ after = prepared) ∨
       ∃ checker checked,
         check.Checker.new prepared.t prepared.env prepared.checks expected.params = ok checker ∧
@@ -35,14 +36,14 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
 
 /-- The supplied-recursor comparison loop establishes the complete body-comparison protocol after its rule metadata guards. The structural fast paths are justified by the shared comparison memo, including every positive rule flag. -/
 theorem verify_rec_loop0_comparison :
-    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out,
-      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1
-        i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok out →
+    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out,
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1
+        i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 = ok out →
       out.elim Prod.fst Prod.fst = .Ok () →
       SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) v i1 ar
-        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3⟩ er := by
+        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3, expectedIdentity⟩ er := by
   partial_induct inductive.verify_rec_loop0
-  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out h success
+  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out h success
   dsimp only at h
   obtain ⟨⟨item, next⟩, _, h⟩ := bind_eq_ok h
   cases item with
@@ -60,7 +61,7 @@ theorem verify_rec_loop0_comparison :
         cases Result.ok_injective h
         cases success
       · simp only [bind_ok] at h
-        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
+        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
   | none =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨levels, levelTerms⟩, hl, h⟩ := bind_eq_ok h
@@ -72,16 +73,22 @@ theorem verify_rec_loop0_comparison :
     obtain ⟨seen, initial, h⟩ := bind_eq_ok h
     obtain ⟨⟨sameType, seen'⟩, typeComparison, h⟩ := bind_eq_ok h
     obtain ⟨flags, flagComparison, h⟩ := bind_eq_ok h
-    have memo := same_term_spec prepared.t prepared.env noLocals _ _ _ _ _
-      (term_pairs_default_sound initial) typeComparison
-    obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared er rhss
-      _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
-      (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
-      (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
-      flagComparison
+    have comparison : ArenaWF prepared.t.scope.nodes →
+        (sameType = true → SameTerms prepared.t prepared.env noLocals actualType i4) ∧
+        flags.val.length = rhss.val.length ∧
+        RuleFlagsSound prepared.t prepared.env noLocals rhss.val er.val flags.val := by
+      intro storage
+      have memo := same_term_spec prepared.t prepared.env noLocals storage _ _ _ _ _
+        (term_pairs_default_sound initial) typeComparison
+      obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared storage er rhss
+        _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+        (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
+        (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
+        flagComparison
+      exact ⟨memo.2, flagCount, flagsSound⟩
     obtain ⟨branch, hb, h⟩ := bind_eq_ok h
     refine ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, sameType,
-      hl, ht, hr, memo.2, flagCount, flagsSound, ?_⟩
+      hl, ht, hr, comparison, ?_⟩
     cases branch with
     | inr result =>
       cases sameType with
@@ -194,7 +201,7 @@ theorem verify_rec_comparison {input after actual generated names}
                     obtain ⟨out, loop, h⟩ := bind_eq_ok h
                     have success : out.elim Prod.fst Prod.fst = .Ok () := by
                       cases out <;> cases Result.ok_injective h <;> rfl
-                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
                     obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
                     have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
                     subst matched
@@ -239,7 +246,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
       flags.val.length = rhss.val.length ∧
       RuleFlagsSound prepared.t before.env noLocals rhss.val expectedRules.val flags.val := by
   obtain ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, tySame,
-    levelCall, typeCall, rulesCall, same, count, sound, protocol⟩ := comparison
+    levelCall, typeCall, rulesCall, comparisons, protocol⟩ := comparison
   obtain ⟨invariant1, growth1, levelsRead⟩ := parameter_levels_spec hw
     (by simpa [alloc.vec.Vec.deref] using generatedParamsRead) levelCall
   obtain ⟨_, growth2, _, read2⟩ := Terms.instantiate_levels_of_memo (ks := keys) (vs := generatedKeys.map .param) hi invariant1.terms invariant1.instances
@@ -256,6 +263,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
     .nil rulesCall
   have environment := congrArg parse.Input.env frame
   change prepared.env = before.env at environment
+  obtain ⟨same, count, sound⟩ := comparisons invariant3.terms.nodes
   refine ⟨prepared, actualType, rhss, flags, tySame, invariant3,
     Terms.readingExtends_trans both growth3, read2.mono growth3, ?_, ?_, count, ?_⟩
   · simpa using read3

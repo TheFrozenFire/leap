@@ -77,7 +77,7 @@ theorem MetaReads.reannotate {metadata expr} (read : MetaReads metadata expr) (t
 theorem TermsWF.reannotate {t env before after} {types : Nat → ConLeche.Expr} (valid : TermsWF t env before)
     (assigned : ∀ i ty, before i = some ty → after i = some (types i.val)) :
     TermsWF t env after := by
-  refine ⟨valid.levels, valid.lengths, valid.earlier, ?_, ?_⟩
+  refine ⟨valid.levels, valid.lengths, valid.earlier, ?_, ?_, valid.nodes, valid.metas⟩
   · intro i node stored
     obtain ⟨expr, read⟩ := valid.reads i node stored
     exact ⟨_, exprReads_reannotate read assigned⟩

@@ -31,7 +31,7 @@ theorem restore_binders_loop_opening (locals : U32 → Option ConLeche.Expr)
     | cons hx hxs =>
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
       obtain ⟨node, hn, h⟩ := bind_eq_ok h
-      have hn : (arenaData before.t.scope.nodes)[handle.val]? = some node := by simpa using Terms.node_index hn
+      have hn : (arenaData before.t.scope.nodes)[handle.val]? = some node := by simpa using Terms.node_index hn hw.terms.nodes
       obtain ⟨stored, hs, hnode⟩ := Terms.exprReads_node hr
       have he := Option.some.inj (hn.symm.trans hs)
       subst node

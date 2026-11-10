@@ -51,9 +51,9 @@ structure InstallerTrace (before after : parse.Input) where
   formers : Slice inductive.Ind
   recnames : Slice U32
   preparation : InstallerPreparation before prepared formers recnames
-  generation : ∃ recursive reflexive,
-    inductive.generate_nested prepared formers constructors recnames =
-      ok (.Ok (generated, recursive, reflexive), generatedState)
+  generation : ∃ recursive reflexive nested supplied,
+    inductive.generate_nested prepared formers constructors recnames (.Export supplied) =
+      ok (.Ok (generated, recursive, reflexive, nested), generatedState)
   constructorPhase : ConstructorSignaturePhase constructors
   constructorEntries : ∀ raw ∈ additions, ∀ parent parameters fields,
     raw.kind = .Constructor parent parameters fields →
@@ -69,22 +69,22 @@ theorem installer_trace {before after value}
     (accepted : inductive.add before value = ok (.Ok (), after)) :
     Nonempty (InstallerTrace before after) := by
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
-    generated, recursive, reflexive, used, replacements, generation, verification,
+    generated, recursive, reflexive, nested, used, replacements, generation, verification,
     validation, selected, overrides, flags, present, baseline, preparation⟩ := add_installation accepted
   obtain ⟨preparation⟩ := preparation
   obtain ⟨first, names, head, namesRead, additions, checkpoint, ⟨activation⟩⟩ :=
     generate_nested_declarations generation
   obtain ⟨constructorPhase⟩ := generate_nested_constructor_signature_phase generation
   obtain ⟨checked, selectedDeclarations, environment, verifications, selected', _⟩ := verify_recs_spec verification
-  have selected'' : suppliedDeclarations generated.deref.val supplied.val = some replacements := by
+  have selected'' : suppliedDeclarations generated.deref.val supplied.deref.val = some replacements := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected
   have same : selectedDeclarations = replacements := Option.some.inj (selected'.symm.trans selected'')
   have suppliedKinds := supplied_recursors verifications.metadata selected'
   rw [same] at suppliedKinds
   have generatedKinds := generate_nested_recursor_kinds generation
   refine ⟨⟨generatedState, _, replacements, generated,
-    additions.maps baseline.symm rfl, overrides, ctors, prepared, inds, recnames,
-    preparation, ⟨recursive, reflexive, generation⟩, constructorPhase,
+    additions.maps (fun n => by unfold lookupDecl; rw [baseline]) (fun _ => rfl), overrides, ctors, prepared, inds, recnames,
+    preparation, ⟨recursive, reflexive, nested, supplied, generation⟩, constructorPhase,
     ?_, checkpoint, activation, suppliedKinds, ?_⟩⟩
   · intro raw member parent parameters fields kind
     rcases List.mem_append.mp member with member | member

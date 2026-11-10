@@ -89,7 +89,7 @@ theorem verify_rec_metadata {input after actual generated names}
                     obtain ⟨out, loop, h⟩ := bind_eq_ok h
                     have success : out.elim Prod.fst Prod.fst = .Ok () := by
                       cases out <;> cases Result.ok_injective h <;> rfl
-                    have rules := verify_rec_loop0_rules_metadata _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    have rules := verify_rec_loop0_rules_metadata _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
                     refine ⟨expected, member, foundEq.symm, group, safe, nameEq, ?_, _, _, _, _, ar, er, _, parent, expectedParent, actualKind, expectedKind, ?_⟩
                     · exact arity
                     · apply List.forall₂_iff_zip.mpr

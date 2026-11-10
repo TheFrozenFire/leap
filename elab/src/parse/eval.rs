@@ -20,6 +20,9 @@ pub enum Thunk {
     Busy,
 }
 
+/// The error of a parser structure whose function is not one of the `ParserFn`s parsers are made of.
+const OWN_FN: &str = "parser with its own function";
+
 #[derive(Clone)]
 pub enum V {
     Nat(u64),
@@ -111,6 +114,11 @@ pub enum Prim {
     WithAntiquotSuffixSplice,
     Skip,
     CommentBody,
+    Pp(super::engine::PpOp),
+    PpWrap(super::engine::PpOp),
+    SepByIndent(bool),
+    LeadingNode,
+    TrailingNode,
     /// Combinators that only change the options or debugging output, which the parse does not read: the
     /// parser argument itself (the last).
     Identity,
@@ -153,6 +161,7 @@ pub enum Prim {
 }
 
 fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
+    use super::engine::PpOp;
     use Prim::*;
     let parser = [
         ("andthen", AndThen, 2),
@@ -215,6 +224,20 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("withoutInfo", WithoutInfo, 1),
         ("withAntiquotSuffixSplice", WithAntiquotSuffixSplice, 3),
         ("skip", Skip, 0),
+        ("ppHardSpace", Pp(PpOp::HardSpace), 0),
+        ("ppSpace", Pp(PpOp::Space), 0),
+        ("ppLine", Pp(PpOp::Line), 0),
+        ("ppAllowUngrouped", Pp(PpOp::AllowUngrouped), 0),
+        ("ppHardLineUnlessUngrouped", Pp(PpOp::HardLineUnlessUngrouped), 0),
+        ("ppRealFill", PpWrap(PpOp::RealFill), 1),
+        ("ppRealGroup", PpWrap(PpOp::RealGroup), 1),
+        ("ppIndent", PpWrap(PpOp::Indent), 1),
+        ("ppDedent", PpWrap(PpOp::Dedent), 1),
+        ("ppDedentIfGrouped", PpWrap(PpOp::DedentIfGrouped), 1),
+        ("leadingNode", LeadingNode, 3),
+        ("trailingNode", TrailingNode, 4),
+        ("sepByIndent", SepByIndent(false), 4),
+        ("sepBy1Indent", SepByIndent(true), 4),
         ("Command.commentBody", CommentBody, 0),
         ("evalInsideQuot", Identity, 2),
         ("dbgTraceState", Identity, 2),
@@ -370,11 +393,26 @@ impl<'a> Eval<'a> {
                     args.push(a);
                     f = g;
                 }
-                let mut v = self.eval(env, f)?;
-                for &a in args.iter().rev() {
-                    v = self.apply(v, Self::lazy(env, a))?;
+                args.reverse();
+                // A function of parsers (not one of the combinators we have) whose parser we cannot read, its
+                // function being one of its own or its definition beyond our evaluator, runs in Lean; with other
+                // arguments, an application around it does.
+                if self.g.lean.is_some()
+                    && let E::Const(c, _) = self.ex.get(f)
+                    && !self.prims.contains_key(&c)
+                    && self.parser_fn_arity(c) == Some(args.len())
+                {
+                    let r = self.apply_all(env, f, &args);
+                    let own = match &r {
+                        Err(_) => true,
+                        Ok(v) => self.has_own_fn(v)?,
+                    };
+                    if own && let Some(v) = self.lean_app(env, c, &args)? {
+                        return Ok(v);
+                    }
+                    return r;
                 }
-                Ok(v)
+                self.apply_all(env, f, &args)
             }
             E::Lam(..) => Ok(V::Clo(env.clone(), e)),
             E::Let(_, _, val, body, _) => {
@@ -393,6 +431,65 @@ impl<'a> Eval<'a> {
             E::Sort(_) | E::Pi(..) => Ok(V::Erased),
             E::FVar(_) | E::MVar(_) => Err("free variable".into()),
         }
+    }
+
+    fn apply_all(&mut self, env: &Rc<Vec<Th>>, f: Expr, args: &[Expr]) -> R<V> {
+        let mut v = self.eval(env, f)?;
+        for &a in args {
+            v = self.apply(v, Self::lazy(env, a))?;
+        }
+        Ok(v)
+    }
+
+    /// The number of arguments of `c` when it is a function to parsers.
+    fn parser_fn_arity(&self, c: Name) -> Option<usize> {
+        let ci = self.env.get(c)?;
+        if !matches!(ci.kind, Kind::Def { .. }) {
+            return None;
+        }
+        let mut t = ci.ty;
+        let mut n = 0;
+        while let E::Pi(_, _, _, b) = self.ex.get(t) {
+            t = b;
+            n += 1;
+        }
+        match self.ex.get(t) {
+            E::Const(r, _) if n > 0 && (r == self.kn.parser || r == self.kn.trailing_parser) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Whether `v` is a parser structure around a function of its own.
+    fn has_own_fn(&mut self, v: &V) -> R<bool> {
+        match v {
+            V::App(Head::Ctor(c), args) if *c == self.kn.parser_mk && args.len() == 2 => Ok(!matches!(self.force(&args[1])?, V::Fn(_))),
+            _ => Ok(false),
+        }
+    }
+
+    /// The parser written in Lean `c` applied to `args`, when they are all parsers.
+    fn lean_app(&mut self, env: &Rc<Vec<Th>>, c: Name, args: &[Expr]) -> R<Option<V>> {
+        let mut ps = Vec::new();
+        for &a in args {
+            let v = self.eval(env, a)?;
+            match self.to_parser(v) {
+                Ok(p) => ps.push(p),
+                Err(_) => return Ok(None),
+            }
+        }
+        self.lean_parser(c, ps).map(|p| Some(V::P(p)))
+    }
+
+    /// The node of the parser written in Lean `c` applied to `ps`, made once.
+    fn lean_parser(&mut self, c: Name, ps: Vec<Pid>) -> R<Pid> {
+        if let Some(&p) = self.g.lean_apps.get(&(c, ps.clone())) {
+            return Ok(p);
+        }
+        let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
+        let (h, first, tokens) = lean.eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.names.display(c)))?;
+        let p = self.g.add(P::Lean(h, c, Rc::new(PInfo { first, tokens })));
+        self.g.lean_apps.insert((c, ps), p);
+        Ok(p)
     }
 
     fn proj(&mut self, v: V, i: u32) -> R<V> {
@@ -460,10 +557,17 @@ impl<'a> Eval<'a> {
     /// A parser declaration: a node that refers to its definition, so that the definition may refer to it.
     fn parser_const(&mut self, n: Name, value: Expr) -> R<V> {
         let hole = self.g.add(P::Hole(n));
+        self.g.decl_nodes.insert(hole, n);
         self.consts.insert(n, V::P(hole));
         self.stack.push(n);
         let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
         self.stack.pop();
+        // A parser we cannot read, its function being one of its own or its definition beyond our evaluator,
+        // runs in Lean.
+        let r = match r {
+            Err(e) if self.g.lean.is_some() => self.lean_parser(n, Vec::new()).map_err(|l| format!("{e}; in Lean: {l}")),
+            r => r,
+        };
         match r {
             Ok(p) => self.g.set(hole, P::Alias(p)),
             Err(e) => {
@@ -570,9 +674,22 @@ impl<'a> Eval<'a> {
         let (n, args) = match x {
             Stx::Missing => ("Lean.Syntax.missing", vec![]),
             Stx::Atom(i, v) => ("Lean.Syntax.atom", vec![info(self, *i), V::Str(v.clone())]),
-            Stx::Ident(i, (a, b), v) => {
-                let nil = ctor(self, "List.nil", vec![V::Erased]);
-                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), nil])
+            Stx::Ident(i, (a, b), v, pre) => {
+                let mut l = ctor(self, "List.nil", vec![V::Erased]);
+                for p in pre.iter().rev() {
+                    let p = match p {
+                        crate::syntax::Pre::Namespace(ns) => ctor(self, "Lean.Syntax.Preresolved.namespace", vec![V::Name(*ns)]),
+                        crate::syntax::Pre::Decl(n, fs) => {
+                            let mut fl = ctor(self, "List.nil", vec![V::Erased]);
+                            for f in fs.iter().rev() {
+                                fl = ctor(self, "List.cons", vec![V::Erased, V::Str(f.clone()), fl]);
+                            }
+                            ctor(self, "Lean.Syntax.Preresolved.decl", vec![V::Name(*n), fl])
+                        }
+                    };
+                    l = ctor(self, "List.cons", vec![V::Erased, p, l]);
+                }
+                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), l])
             }
             Stx::Node(i, k, a) => {
                 let mut l = ctor(self, "List.nil", vec![V::Erased]);
@@ -649,7 +766,7 @@ impl<'a> Eval<'a> {
             V::App(Head::Ctor(c), args) if c == self.kn.parser_mk && args.len() == 2 => {
                 let f = match self.force(&args[1])? {
                     V::Fn(p) => p,
-                    f => return Err(format!("parser with its own function ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
+                    f => return Err(format!("{OWN_FN} ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
                 };
                 let info = match self.force(&args[0])? {
                     V::PInfo(q) if q == f => return Ok(f),
@@ -688,6 +805,17 @@ impl<'a> Eval<'a> {
     /// A decision: `Decidable.intro` (`Decidable` is a structure of the Boolean and its reflection proof).
     fn decide(&self, b: bool) -> V {
         V::App(Head::Ctor(self.kn.decidable_intro), Rc::new(vec![Self::val(V::Erased), Self::val(self.of_bool(b)), Self::val(V::Erased)]))
+    }
+
+    /// The parser the definition of combinator `c` applied to `args` unfolds to.
+    fn unfold(&mut self, c: &str, args: &[Th]) -> R<Pid> {
+        let n = self.names.of(c);
+        let body = self.env.get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
+        let mut f = self.eval(&Rc::new(Vec::new()), body)?;
+        for x in args {
+            f = self.apply(f, x.clone())?;
+        }
+        self.to_parser(f)
     }
 
     fn add(&mut self, p: P) -> R<V> {
@@ -767,15 +895,21 @@ impl<'a> Eval<'a> {
             }
             SymbolNoAntiquot => {
                 let s = self.str(&a[0])?;
-                return self.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
+                let id = self.g.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                V::P(id)
             }
             NonReservedSymbolNoAntiquot => {
                 let (s, i) = (self.str(&a[0])?, self.bool(&a[1])?);
-                return self.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
+                let id = self.g.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                V::P(id)
             }
             UnicodeSymbolNoAntiquot => {
-                let (s, t) = (self.str(&a[0])?, self.str(&a[1])?);
-                return self.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+                let (s, t, keep) = (self.str(&a[0])?, self.str(&a[1])?, self.bool(&a[2])?);
+                let id = self.g.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: Some(t), preserve: keep });
+                V::P(id)
             }
             NumLit => return self.add(P::Lit { kind: k.num, key: "num".into(), desc: "numeral".into() }),
             ScientificLit => return self.add(P::Lit { kind: k.scientific, key: "scientific".into(), desc: "scientific number".into() }),
@@ -832,6 +966,27 @@ impl<'a> Eval<'a> {
                 return self.add(P::WithAntiquotSuffixSplice(n, x, s));
             }
             Skip => return self.add(P::Skip),
+            Pp(op) => return self.add(P::Pp(op)),
+            SepByIndent(one) => {
+                // The parser its definition unfolds to, and its parsers for the formatter.
+                let inner = self.unfold(if one { "Lean.Parser.sepBy1Indent" } else { "Lean.Parser.sepByIndent" }, &a)?;
+                let (p, psep) = (self.parser(&a[0])?, self.parser(&a[2])?);
+                return self.add(P::SepByIndent { inner, p, psep });
+            }
+            LeadingNode => {
+                let inner = self.unfold("Lean.Parser.leadingNode", &a)?;
+                let (kind, prec, p) = (self.name(&a[0])?, self.nat(&a[1])? as u32, self.parser(&a[2])?);
+                return self.add(P::LeadingNode { kind, prec, p, inner });
+            }
+            TrailingNode => {
+                let inner = self.unfold("Lean.Parser.trailingNode", &a)?;
+                let (kind, prec, lhs_prec, p) = (self.name(&a[0])?, self.nat(&a[1])? as u32, self.nat(&a[2])? as u32, self.parser(&a[3])?);
+                return self.add(P::TrailingNode { kind, prec, lhs_prec, p, inner });
+            }
+            PpWrap(op) => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::PpWrap(op, x));
+            }
             CommentBody => return self.add(P::CommentBody),
             Identity => return self.force(a.last().unwrap()),
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),

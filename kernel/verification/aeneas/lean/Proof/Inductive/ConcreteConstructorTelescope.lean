@@ -21,9 +21,9 @@ theorem ConstructorStateExtension.expr {names before after source target handle 
 theorem constructor_telescope_loop_state (names : verified_arena.Arena env.NameKey)
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) :
-    ∀ back before next values body out rest after closure finalBack accumulated source,
-      check.Checker.telescope01check_ctorclosure_loop back before next values body =
-        ok (.Ok (out, rest), after, closure, finalBack) →
+    ∀ back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source,
+      check.Checker.telescope01check_ctorclosure_loop back backFlag before next values body =
+        ok (.Ok (out, rest), after, closure, finalBack, finalBackFlag) →
       ∀ state : ConstructorState names before,
       ExprReads before.en.t before.en.env (localTypes state.context) body source →
       List.Forall₂ (ExprReads before.en.t before.en.env (localTypes state.context)) values.val accumulated →
@@ -34,22 +34,22 @@ theorem constructor_telescope_loop_state (names : verified_arena.Arena env.NameK
           List.Forall₂ (ExprReads after.en.t after.en.env (localTypes target.context)) out.val (accumulated ++ suffix) ∧
           ExprReads after.en.t after.en.env (localTypes target.context) rest result := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
-  intro rec ih back before next values body out rest after closure finalBack accumulated source call state input inputs parameters
+  intro rec ih back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source call state input inputs parameters
   have inputs' : List.Forall₂ (ExprReads before.en.t before.en.env (localTypes state.context)) values.deref.val accumulated := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using inputs
-  rcases next with ⟨np, params, level, inds, levels, sourceNames, flag⟩
+  rcases next with ⟨np, params, level, inds, levels, recursiveFields, sourceNames, flag⟩
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at call
   obtain ⟨node, indexed, call⟩ := bind_eq_ok call
   have stored : (arenaData before.en.t.scope.nodes)[body.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed state.store.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node
   cases shape with
   | pi domainRead bodyRead =>
     obtain ⟨⟨domain, terms⟩, substitution, call⟩ := bind_eq_ok call
-    obtain ⟨⟨verdict, middle, next', callbackBack⟩, callback, call⟩ := bind_eq_ok call
+    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBackFlag⟩, callback, call⟩ := bind_eq_ok call
     cases verdict with
     | Err error => simp at call
     | Ok raw =>
@@ -80,7 +80,7 @@ theorem constructor_telescope_loop_state (names : verified_arena.Arena env.NameK
           rw [Levels.vec_push_val push]
           exact List.rel_append (inputs.imp (fun _ _ reading => firstGrowth.expr reading)) (.cons valueRead .nil)
         obtain ⟨target, tailGrowth, suffix, result, opening, outputRead, resultRead⟩ :=
-          ih _ _ _ _ _ _ _ _ _ _ _ _ call middleState (firstGrowth.expr bodyRead) valuesRead nextParameters
+          ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ call middleState (firstGrowth.expr bodyRead) valuesRead nextParameters
         exact ⟨target, firstGrowth.trans tailGrowth, value :: suffix, result, .step rfl opening,
           by simpa only [List.append_assoc, List.singleton_append] using outputRead, resultRead⟩
   | bound | free | sort | const | app | lam | letE | proj | nat | str =>
@@ -93,34 +93,34 @@ theorem constructor_telescope_loop_state (names : verified_arena.Arena env.NameK
     · simpa only [List.append_nil] using inputs.imp (fun _ _ reading => growth.expr reading)
 
 /-- The public specialized constructor telescope needs active source and parameter readings; its callback preservation follows from the executable constructor-state proofs. -/
-theorem constructor_telescope_state {names before next body out rest after closure source}
+theorem constructor_telescope_state {names before next body out rest after closure closureFlag source}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
     (reading : ExprReads before.en.t before.en.env (localTypes state.context) body source)
     (parameters : ∀ parameter ∈ next.2.1.val, ∃ expr,
       ExprReads before.en.t before.en.env (localTypes state.context) parameter expr)
-    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure)) :
+    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure, closureFlag)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
       ∃ values result, TelescopeOpened (fun _ _ value => value.isSome = true) [] source values result ∧
         List.Forall₂ (ExprReads after.en.t after.en.env (localTypes target.context)) out.val values ∧
         ExprReads after.en.t after.en.env (localTypes target.context) rest result := by
   unfold check.Checker.telescope01check_ctorclosure at call
-  rcases next with ⟨np, params, result, inds, levels, sourceNames, flag⟩
-  obtain ⟨⟨verdict, checked, finalClosure, back⟩, loop, call⟩ := bind_eq_ok call
+  rcases next with ⟨np, params, result, inds, levels, recursiveFields, sourceNames, flag⟩
+  obtain ⟨⟨verdict, checked, finalClosure, back, backFlag⟩, loop, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   simpa only [List.nil_append] using constructor_telescope_loop_state names core readback gate
-    _ before _ _ body out rest after _ back [] source loop state reading
+    _ _ before _ _ body out rest after _ back backFlag [] source loop state reading
       (by simp [alloc.vec.Vec.new]) parameters
 
 /-- The final constructor guards inspect application shape and metadata without changing the telescope's returned checker. -/
 theorem check_ctor_telescope_final {before after ctor inds params levels result names reflexive}
     (call : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
-    ∃ first inferred level closure values tail,
+    ∃ first inferred level closure closureFlag values tail,
       Slice.index_usize inds 0#usize = ok first ∧
       check.Checker.infer_sort before ctor.d.ty true = ok (.Ok level, inferred) ∧
       check.Checker.telescope01check_ctorclosure inferred ctor.d.ty
-        (first.params, params, result, inds, levels, names, false) =
-        ok (.Ok (values, tail), after, closure) := by
+        (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, names, false) =
+        ok (.Ok (values, tail), after, closure, closureFlag) := by
   unfold inductive.check_ctor at call
   obtain ⟨first, head, call⟩ := bind_eq_ok call
   obtain ⟨⟨verdict, inferred⟩, inference, call⟩ := bind_eq_ok call
@@ -128,7 +128,7 @@ theorem check_ctor_telescope_final {before after ctor inds params levels result 
   | Err error => simp at call
   | Ok level =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-    obtain ⟨⟨verdict, opened, closure⟩, opening, call⟩ := bind_eq_ok call
+    obtain ⟨⟨verdict, opened, closure, closureFlag⟩, opening, call⟩ := bind_eq_ok call
     cases verdict with
     | Err error => simp at call
     | Ok pair =>
@@ -139,7 +139,7 @@ theorem check_ctor_telescope_final {before after ctor inds params levels result 
       subst inspected
       repeat' dependency_step call
       all_goals first
-        | (cases Result.ok_injective call; exact ⟨first, inferred, level, closure, values, tail, head, inference, opening⟩)
+        | (cases Result.ok_injective call; exact ⟨first, inferred, level, closure, closureFlag, values, tail, head, inference, opening⟩)
         | cases Result.ok_injective call
 
 /-- An accepted constructor check supplies its complete final readable state and source-aware telescope certificate from the concrete callback proofs. The closed source reading is independent of local allocations. -/
@@ -152,7 +152,7 @@ theorem check_ctor_concrete_telescope {names before after ctor inds params level
     (call : inductive.check_ctor before ctor inds params levels result sourceNames = ok (.Ok reflexive, after)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
       Nonempty (CheckedConstructorTelescope before ctor inds params levels result sourceNames source) := by
-  obtain ⟨first, inferred, level, closure, values, tail, headCall, inferCall, telescopeCall⟩ :=
+  obtain ⟨first, inferred, level, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall⟩ :=
     check_ctor_telescope_final call
   have active : ExprReads before.en.t before.en.env (localTypes state.context) ctor.d.ty source :=
     exprReads_assignment_mono reading (by intro index type impossible; cases impossible)
@@ -166,7 +166,7 @@ theorem check_ctor_concrete_telescope {names before after ctor inds params level
     constructor_telescope_state core readback gate sorted (sortingGrowth.expr active) paramsRead telescopeCall
   refine ⟨target, sortingGrowth.trans openingGrowth, ⟨{
     first := first, inferred := inferred, level := level, opened := after,
-    closure := closure, values := values, tail := tail, assignment := target.ambient.assignment,
+    recursiveClosure := closure, reflexiveClosure := closureFlag, values := values, tail := tail, assignment := target.ambient.assignment,
     valuesRead := expressions, residual := residual,
     sourceInvariant := state.store.rebind (fun index => ⟨target.ambient.types index, rfl⟩),
     sourceRead := exprReads_assignment_mono reading (by intro index type impossible; cases impossible),

@@ -29,6 +29,17 @@ impl SRes {
     }
 }
 
+/// `simpHaveTelescopeAux`'s result (Lean's `SimpHaveResult`): the simplified term and the original one in
+/// `(fun x => b) v` form, their type, the simplified term in `have` form, and the proof `init = expr`.
+struct HaveRes {
+    expr: Expr,
+    ty: Expr,
+    init: Expr,
+    result: Expr,
+    proof: Expr,
+    modified: bool,
+}
+
 pub(crate) enum Step {
     Done(SRes),
     Visit(SRes),
@@ -692,7 +703,7 @@ impl<C: Core> Elab<C> {
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
             E::Pi(..) => self.with_parent(ctx, e, |me, ctx| me.simp_forall(ctx, e)),
             E::Proj(..) => self.simp_proj(ctx, e),
-            E::Let(..) => Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }),
+            E::Let(..) => self.simp_let(ctx, e),
             E::Const(..) => Ok(SRes::same(self.reduce_step(ctx, e)?)),
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
             E::MData(kv, x) => {
@@ -1377,6 +1388,171 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `simpLet`: a `have` telescope simplified by `simp_have_telescope`; a `let` made a `have` where its
+    /// body does not depend on its value (`letToHave`), else only `dsimp`ed.
+    fn simp_let(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        if let E::Let(_, _, _, _, true) = self.m.st_ref().get(e) {
+            return self.simp_have_telescope(ctx, e);
+        }
+        let e2 = self.let_to_have(e)?;
+        if let E::Let(_, _, _, _, true) = self.m.st_ref().get(e2) {
+            return self.simp_have_telescope(ctx, e2);
+        }
+        Ok(SRes { expr: self.dsimp(ctx, e2)?, proof: None })
+    }
+
+    /// Lean's `simpHaveTelescope`: the values of the `have`s of `e` simplified (only `dsimp`ed for those the body's
+    /// type mentions), then the body; unused `have`s dropped in the same pass when unused `let`s are zeta-reduced.
+    /// The proof is in Lean's `(fun x => b) v` form, with type hints back to the `have` form.
+    fn simp_have_telescope(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut xs: Vec<Expr> = Vec::new();
+            let mut decls: Vec<(Name, Expr, Expr, crate::level::Level)> = Vec::new();
+            let mut cur = e;
+            while let E::Let(n, t, v, b, true) = self.m.st_ref().get(cur) {
+                let t = self.m.st().instantiate_rev(t, &xs);
+                let v = self.m.st().instantiate_rev(v, &xs);
+                let lvl = self.m.get_level(t)?;
+                decls.push((n, t, v, lvl));
+                xs.push(self.m.push_local(n, t, Some(v), BI::Default, true));
+                cur = b;
+            }
+            let body = self.m.st().instantiate_rev(cur, &xs);
+            let body_ty = self.m.infer(body)?;
+            let u = self.m.get_level(body_ty)?;
+            let fixed: Vec<bool> = xs.iter().map(|&x| self.has_fvar_occ(body_ty, x)).collect();
+            // `zetaUnused` (off in the neutral configuration) eliminates transitively unused `have`s in one pass.
+            let mut used = vec![true; xs.len()];
+            if !ctx.cfg.neutral {
+                used = xs.iter().map(|&x| self.has_fvar_occ(body, x)).collect();
+                for i in (0..xs.len()).rev() {
+                    if used[i] {
+                        let (_, t, v, _) = decls[i];
+                        for j in 0..i {
+                            if self.has_fvar_occ(t, xs[j]) || self.has_fvar_occ(v, xs[j]) {
+                                used[j] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let r = self.simp_have_aux(ctx, &xs, &decls, &fixed, &used, body, body_ty, u, 0)?;
+            if !r.modified {
+                return Ok(SRes::same(e));
+            }
+            let eq_init = self.mk_const_app("Eq", &[u], &[r.ty, r.init, r.expr]);
+            let zero = crate::level::LevelStore::ZERO;
+            let inner = self.mk_const_app("id", &[zero], &[eq_init, r.proof]);
+            let eq_res = self.mk_const_app("Eq", &[u], &[r.ty, e, r.result]);
+            let proof = self.mk_const_app("id", &[zero], &[eq_res, inner]);
+            Ok(SRes { expr: r.result, proof: Some(proof) })
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn has_fvar_occ(&mut self, e: Expr, x: Expr) -> bool {
+        let id = self.m.fvar_id(x);
+        self.depends_on(e, id)
+    }
+
+    /// `simpHaveTelescopeAux` from `have` `i` on: terms over the locals of the earlier `have`s.
+    #[allow(clippy::too_many_arguments)]
+    fn simp_have_aux(
+        &mut self,
+        ctx: &mut SimpCtx,
+        xs: &[Expr],
+        decls: &[(Name, Expr, Expr, crate::level::Level)],
+        fixed: &[bool],
+        used: &[bool],
+        body: Expr,
+        body_ty: Expr,
+        u: crate::level::Level,
+        i: usize,
+    ) -> R<HaveRes> {
+        if i == xs.len() {
+            let r = self.simp(ctx, body)?;
+            if r.expr == body {
+                let proof = self.mk_const_app("Eq.refl", &[u], &[body_ty, body]);
+                return Ok(HaveRes { expr: body, ty: body_ty, init: body, result: body, proof, modified: false });
+            }
+            let proof = match r.proof {
+                Some(p) => p,
+                None => self.mk_const_app("Eq.refl", &[u], &[body_ty, r.expr]),
+            };
+            return Ok(HaveRes { expr: r.expr, ty: body_ty, init: body, result: r.expr, proof, modified: true });
+        }
+        let x = xs[i];
+        let (n, t, v, lt) = decls[i];
+        let lam = |me: &mut Self, b: Expr| {
+            let id = me.m.fvar_id(x);
+            let b = me.m.st().abstract_fvars(b, &[id]);
+            me.m.st().lam(n, BI::Default, t, b)
+        };
+        let have = |me: &mut Self, v: Expr, b: Expr| {
+            let id = me.m.fvar_id(x);
+            let b = me.m.st().abstract_fvars(b, &[id]);
+            me.m.st().mk(E::Let(n, t, v, b, true))
+        };
+        let us = [lt, u];
+        if !used[i] {
+            let rb = self.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1)?;
+            let init_l = lam(self, rb.init);
+            let init = self.m.st().app(init_l, v);
+            let proof = if rb.modified {
+                let pl = lam(self, rb.proof);
+                self.mk_const_app("have_unused_dep'", &us, &[t, rb.ty, v, init_l, rb.expr, pl])
+            } else {
+                let refl = self.mk_const_app("Eq.refl", &[u], &[rb.ty, rb.expr]);
+                self.mk_const_app("have_unused'", &us, &[t, rb.ty, v, rb.expr, rb.expr, refl])
+            };
+            return Ok(HaveRes { expr: rb.expr, ty: rb.ty, init, result: rb.result, proof, modified: true });
+        }
+        if fixed[i] {
+            let v2 = self.dsimp(ctx, v)?;
+            let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1))?;
+            let (el, tl, il) = (lam(self, rb.expr), lam(self, rb.ty), lam(self, rb.init));
+            let expr = self.m.st().app(el, v2);
+            let ty = self.m.st().app(tl, v2);
+            let init = self.m.st().app(il, v);
+            let result = have(self, v2, rb.result);
+            if rb.modified {
+                let pl = lam(self, rb.proof);
+                let proof = self.mk_const_app("have_body_congr_dep'", &us, &[t, tl, v2, il, el, pl]);
+                return Ok(HaveRes { expr, ty, init, result, proof, modified: true });
+            }
+            let proof = self.mk_const_app("Eq.refl", &[u], &[ty, expr]);
+            return Ok(HaveRes { expr, ty, init, result, proof, modified: v2 != v });
+        }
+        let rv = self.simp(ctx, v)?;
+        let val_modified = rv.expr != v;
+        let v2 = rv.expr;
+        let vproof = match rv.proof {
+            Some(p) => p,
+            None => self.mk_const_app("Eq.refl", &[lt], &[t, v2]),
+        };
+        let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1))?;
+        let (el, il) = (lam(self, rb.expr), lam(self, rb.init));
+        let expr = self.m.st().app(el, v2);
+        let ty = rb.ty;
+        let init = self.m.st().app(il, v);
+        let result = have(self, v2, rb.result);
+        let (proof, modified) = match (val_modified, rb.modified) {
+            (false, false) => (self.mk_const_app("Eq.refl", &[u], &[ty, expr]), false),
+            (true, false) => (self.mk_const_app("have_val_congr'", &us, &[t, ty, v, v2, il, vproof]), true),
+            (false, true) => {
+                let pl = lam(self, rb.proof);
+                (self.mk_const_app("have_body_congr'", &us, &[t, ty, v, il, el, pl]), true)
+            }
+            (true, true) => {
+                let pl = lam(self, rb.proof);
+                (self.mk_const_app("have_congr'", &us, &[t, ty, v, v2, il, el, vproof, pl]), true)
+            }
+        };
+        Ok(HaveRes { expr, ty, init, result, proof, modified })
+    }
+
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
     /// theorems and a fresh cache, both restored after.
     fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
@@ -1524,17 +1700,33 @@ impl<C: Core> Elab<C> {
         for gi in 0..sets.len().max(1) {
             // (the set and theorem, or the local theorem; extra arguments; priority; keys)
             let mut cands: Vec<(Option<Name>, u32, u32, u32, Vec<crate::meta::discr::Key>)> = Vec::new();
-            if let Some(&set) = sets.get(gi) {
-                if let Some(s) = self.m.info().simp_sets.get(&set) {
-                    let trie = if post { s.post } else { s.pre };
-                    let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
-                    let s = &self.m.info().simp_sets[&set];
-                    for (i, extra) in found {
-                        if !self.m.visible_entry(s.thm(i).module, s.thm(i).origin) {
-                            continue;
-                        }
-                        cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
+            if let Some(&set) = sets.get(gi)
+                && let Some(s) = self.m.info().simp_set(set)
+            {
+                let (trie, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
+                let mut found = match trie {
+                    Some(t) => self.with_simp_index(|me| me.m.dt_get_match_with_extra(&t, e))?,
+                    None => Vec::new(),
+                };
+                let mapped = found.len();
+                if let Some(t) = added {
+                    // SAFETY: what the run added to the set is not modified while rewriting.
+                    let more = self.with_simp_index(|me| me.m.dt_get_match_with_extra(unsafe { &*t }, e))?;
+                    found.extend(more.into_iter().map(|(i, extra)| (from + i, extra)));
+                }
+                let merge = mapped > 0 && found.len() > mapped;
+                let s = self.m.info().simp_set(set).expect("the set");
+                for (i, extra) in found {
+                    let t = s.thm(i);
+                    if !self.m.visible_entry(t.module, t.origin) {
+                        continue;
                     }
+                    cands.push((Some(set), i, extra, t.prio, s.keys(i)));
+                }
+                if merge {
+                    // The set's one tree in Lean: by extra arguments, then in the order of its depth-first traversal,
+                    // the mapped entries before the run's at the same node.
+                    cands.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| crate::meta::discr::dfs_order(&a.4, &b.4)));
                 }
             }
             if gi == 0 {
@@ -1550,7 +1742,7 @@ impl<C: Core> Elab<C> {
                     // `insertVal`: an argument with the proof of one of the set's theorems replaces that
                     // entry in place.
                     let same = cands.iter().position(|c| {
-                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_sets[&set].thm(c.1).proof)) && c.2 == extra
+                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_set(set).expect("the set").thm(c.1).proof)) && c.2 == extra
                     });
                     let cand = (None, i, extra, l.prio, l.keys.clone());
                     match same {
@@ -1568,11 +1760,11 @@ impl<C: Core> Elab<C> {
             cands.sort_by(|a, b| b.3.cmp(&a.3));
             for (set, i, extra, _, _) in cands {
                 if let Some(set) = set {
-                    let (origin, inv, proof, perm, rfl, scope) = {
-                        let t = self.m.info().simp_sets[&set].thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
+                    let (origin, inv, proof, perm, rfl, scope, erased) = {
+                        let t = self.m.info().simp_set(set).expect("the set").thm(i);
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
-                    if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
+                    if erased || ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
                         continue;
                     }
                     if let Some(ns) = scope
@@ -2574,7 +2766,7 @@ impl<C: Core> Elab<C> {
                 }
                 // A simp set by its attribute name.
                 let n_plain = self.m.st_ref().names.erase_macro_scopes(n);
-                if self.m.info().simp_sets.contains_key(&n_plain) {
+                if self.m.info().simp_set(n_plain).is_some() {
                     ctx.sets.push(n_plain);
                     self.add_set_unfolds(&mut ctx, n_plain);
                     continue;
@@ -2598,7 +2790,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
+                                .or_else(|| self.m.info().simp_sets_all().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2643,7 +2835,7 @@ impl<C: Core> Elab<C> {
     /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
-        let Some(s) = self.m.info().simp_sets.get(&set) else { return };
+        let Some(s) = self.m.info().simp_set(set) else { return };
         let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
     }
@@ -3033,7 +3225,10 @@ impl<C: Core> Elab<C> {
         let xe = self.m.st().fvar(x);
         let hv = match r.proof {
             None => xe,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, xe]),
+            Some(p) => {
+                let u = self.m.get_level(ty)?;
+                self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe])
+            }
         };
         if self.is_false(r.expr) {
             let u = self.m.get_level(target)?;
@@ -3285,7 +3480,10 @@ impl<C: Core> Elab<C> {
         let r = self.simp(&mut ctx, et)?;
         let h = match r.proof {
             None => e,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[et, r.expr, p, e]),
+            Some(p) => {
+                let u = self.m.get_level(et)?;
+                self.mk_const_app("Eq.mp", &[u], &[et, r.expr, p, e])
+            }
         };
         let t = self.m.instantiate_mvars(t);
         if self.is_false(r.expr) {

@@ -137,11 +137,12 @@ private def ScanCertificate (t : term.Terms) (environment : env.Environment)
 
 private theorem params_within_loop_certificate {environment parameters ps}
     (params : Levels.ParamsRead environment.name_keys ps.val parameters) :
-    ∀ todo t seen, Terms.MetadataWF t environment noLocals →
+    ∀ todo t seen, ArenaWF t.scope.nodes → ArenaWF t.scope.meta → ArenaWF t.u.levels →
+      Terms.MetadataWF t environment noLocals →
       inductive.params_within_loop ps todo t seen = ok true →
       ScanCertificate t environment parameters todo seen := by
   partial_induct inductive.params_within_loop
-  intro rec ih todo t seen invariant run
+  intro rec ih todo t seen nodes metas levels invariant run
   dsimp only at run
   obtain ⟨⟨item, rest⟩, pop, run⟩ := bind_eq_ok run
   have popData : todo.val.getLast? = item ∧ rest.val = todo.val.take (todo.val.length - 1) := by
@@ -163,7 +164,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
         Step t environment parameters (fun i => i ∈ next.val ∨ member nextSeen i) handle →
         rec next t nextSeen = ok true → ScanCertificate t environment parameters todo seen := by
       intro next nextSeen retained seenGrowth current call
-      obtain ⟨known, coverage, steps⟩ := ih next t nextSeen invariant call
+      obtain ⟨known, coverage, steps⟩ := ih next t nextSeen nodes metas levels invariant call
       let enlarged := fun i => known i ∨ i = handle
       have grow : ∀ i, known i ∨ member nextSeen i → enlarged i ∨ member seen i := by
         intro i included
@@ -187,7 +188,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
       simp only [flag, Bool.false_eq_true, ↓reduceIte] at run
       apply finish rest seen (fun _ member => member) (fun _ member => .inr member) (.inl ?_) run
       intro expression reading
-      have exactFlag := invariant.index reading metadataCall
+      have exactFlag := invariant.index metas reading metadataCall
       exact nonpolymorphic_supported (Terms.ExprReads.noLocals_hasFvar reading)
         (exactFlag.polymorphic.symm.trans flag)
     | true =>
@@ -197,7 +198,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
       cases fresh with
       | false =>
         dsimp! only at run
-        obtain ⟨known, coverage, steps⟩ := ih rest t nextSeen invariant run
+        obtain ⟨known, coverage, steps⟩ := ih rest t nextSeen nodes metas levels invariant run
         have grow : ∀ i, known i ∨ member nextSeen i → known i ∨ member seen i := by
           intro i included
           rcases included with included | included
@@ -218,7 +219,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
         simp only [lift, bind_ok] at run
         obtain ⟨node, nodeCall, run⟩ := bind_eq_ok run
         have stored : (arenaData t.scope.nodes)[handle.val]? = some node := by
-          simpa using Terms.node_index nodeCall
+          simpa using Terms.node_index nodeCall nodes
         cases node <;> dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
         all_goals simp only [Aeneas.Std.bind_assoc, bind_ok] at run
         case «Sort» level =>
@@ -237,7 +238,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
             cases read with
             | sort levelRead =>
               simp only [Terms.evalLevels]
-              rw [Levels.allowed_eval_ext levelRead params allowedCall agree]
+              rw [Levels.allowed_eval_ext levels levelRead params allowedCall agree]
         case Const renderedName universes =>
           obtain ⟨slice, sliceCall, run⟩ := bind_eq_ok run
           simp only [core.slice.Slice.iter, bind_ok] at run
@@ -276,7 +277,7 @@ private theorem params_within_loop_certificate {environment parameters ps}
                 | false => cases congrArg Prod.fst (Result.ok_injective call)
                 | true => rfl
               subst allowed
-              rw [Levels.allowed_eval_ext levelRead params allowedCall agree]
+              rw [Levels.allowed_eval_ext levels levelRead params allowedCall agree]
         case App first second | Lam first second | Pi first second =>
           try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
           try simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
@@ -342,7 +343,7 @@ theorem params_within_support {t environment assignment ps parameters handle exp
       induction reading <;> simp_all [noLocals]
       all_goals constructor <;> assumption
     exact invariant.metadata i expression record ambient found
-  obtain ⟨known, coverage, steps⟩ := params_within_loop_certificate params _ _ _ metadata run
+  obtain ⟨known, coverage, steps⟩ := params_within_loop_certificate params _ _ _ invariant.nodes invariant.metas invariant.levels.storage metadata run
   have included : known handle := (coverage handle (by simp [alloc.slice.Slice.into_vec, alloc.vec.Vec.val, Array.to_slice, Array.make])).resolve_right (empty handle)
   exact closed_steps (fun i included => (steps i included).mono (fun j included => included.resolve_right (empty j))) reading included
 

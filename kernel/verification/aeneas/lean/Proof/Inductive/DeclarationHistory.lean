@@ -89,7 +89,7 @@ theorem ArenaInstallations.effect {before after batches} (run : ArenaInstallatio
     DeclarationAdditions before.env after.env batches.declarations := by
   induction run with
   | nil =>
-    refine ⟨fun _ _ present => present, ?_, fun _ _ present => .inl present, ?_, ?_⟩ <;>
+    refine ⟨fun _ _ present => present, ?_, fun _ _ present => .inl present, ?_, ?_, ?_⟩ <;>
       simp [ArenaDeclarationHistory.declarations]
   | cons step tail ih => exact step.effect.append ih
 

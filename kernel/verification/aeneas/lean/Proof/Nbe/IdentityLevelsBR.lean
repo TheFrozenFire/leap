@@ -8,12 +8,12 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 20000
 
 /-- The successful identity scan checks every paired parameter node. -/
-theorem identityLevels_loop : ∀ s, ∀ iter,
+theorem identityLevels_loop : ∀ s, ArenaWF s.u.levels → ∀ iter,
     nbe.View.identity_levels_loop iter s = ok (.inl ()) →
     (iter.fst.slice.val.drop iter.fst.i).length = (iter.snd.slice.val.drop iter.snd.i).length →
     List.Forall₂ (fun p l => (arenaData s.u.levels)[l.val]? = some (.Param p))
       (iter.fst.slice.val.drop iter.fst.i) (iter.snd.slice.val.drop iter.snd.i) := by
-  intro s
+  intro s storage
   partial_induct nbe.View.identity_levels_loop
   intro recurse ih iter hc hlen
   dsimp only at hc
@@ -28,7 +28,7 @@ theorem identityLevels_loop : ∀ s, ∀ iter,
       dsimp! at hc
       simp only [bind_ok] at hc
       obtain ⟨node, hn, hc⟩ := bind_eq_ok hc
-      have hn := Levels.arena_get hn
+      have hn := Levels.arena_get hn storage
       rw [U32.cast_Usize_val_eq] at hn
       cases node <;> simp only [bind_ok] at hc
       all_goals try { simp at hc }
@@ -60,6 +60,7 @@ theorem identityLevels_loop : ∀ s, ∀ iter,
 /-- An identity-level shortcut denotes the declaration's parameter assignment. -/
 theorem identityLevels_spec {names : verified_arena.Arena env.NameKey} {self : nbe.Engine}
     {ps : Slice U32} {ks us l view}
+    (storage : ArenaWF self.s.u.levels)
     (hv : nbe.Engine.view self = ok view)
     (hp : Levels.ParamsRead names ps.val ks)
     (hl : (Rd.ofEngine names self).LvlsReads l us)
@@ -83,7 +84,7 @@ theorem identityLevels_spec {names : verified_arena.Arena env.NameKey} {self : n
     cases res with
     | inr x => simp at hc
     | inl x =>
-      have hrel := identityLevels_loop self.s _ hr (by simpa using hlen')
+      have hrel := identityLevels_loop self.s storage _ hr (by simpa using hlen')
       simp only [List.drop_zero] at hrel
       have aux : ∀ {ps args ks us}, Levels.ParamsRead names ps ks →
           List.Forall₂ (Rd.LvlReads (Rd.ofEngine names self)) args us →

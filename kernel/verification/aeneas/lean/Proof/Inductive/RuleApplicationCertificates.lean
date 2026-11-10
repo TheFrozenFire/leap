@@ -121,7 +121,7 @@ theorem RuleCheckCalls.application_evidence
     inferenceGrowth.world.toWorldExtends inferenceGrowth.frame).mono
       comparisonGrowth.world.toWorldExtends comparisonGrowth.frame
   let rightSource := rightSource.mono comparisonGrowth.world.toWorldExtends comparisonGrowth.frame
-  have applications := ((calls.rightApplications.mono
+  have applications := (((calls.rightApplications applied.store.terms.nodes).mono
     (arenaExtends_of_prefix (inferenceGrowth.nodes.trans comparisonGrowth.nodes))).in_world target.invariant)
   exact ⟨target, ((leftGrowth.trans applicationGrowth).trans inferenceGrowth).trans comparisonGrowth,
     ⟨⟨leftSource, rightSource, actualValue, expectedValue, actualEval, expectedEval, comparison⟩⟩,

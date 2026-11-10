@@ -451,8 +451,8 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                 None => fail(st, format!("{}: not ported", kind_of(&want))),
                 Some(Err(err)) => fail(st, format!("{}: {err}", kind_of(&want))),
                 Some(Ok(out)) => {
-                    for m in &out.missing {
-                        fail(st, format!("{}: {m} not produced", kind_of(&want)));
+                    for m in &out.errors {
+                        fail(st, format!("{}: {m}", kind_of(&want)));
                     }
                     for c in &out.consts {
                         st.consts += 1;

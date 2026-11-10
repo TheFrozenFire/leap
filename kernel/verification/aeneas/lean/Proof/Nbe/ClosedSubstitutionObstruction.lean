@@ -112,7 +112,7 @@ theorem local_unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     {d cd : DeclInfo} {ctors all : alloc.vec.Vec U32}
     (hd : W.decl n = some d) (ht : d.ty = e) (hparams : d.params = [])
     (hn : W.node e = some (.Sort j)) (hl : W.level j = some Lvl.zero.succ)
-    (hk : d.kind = .Inductive 0#usize 0#usize ctors false all)
+    (hk : d.kind = .Inductive 0#usize 0#usize ctors false reflexive nested all)
     (hc : ctors.val = [ctor]) (hcd : W.decl ctor = some cd)
     (hck : cd.kind = .Constructor n 0#usize 0#usize) :
     let a := CVal.neutral (.loc 0 0 (.neutral (.const n [] .Inductive) []) none) []
@@ -128,7 +128,7 @@ theorem local_unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     · simp [IsTypeV]
     · exact .vNeutral .headLoc .spineNil
     · exact .whnfRefl
-    · exact ⟨d, 0#usize, ctors, all, hd, hk, by simp [hc]⟩
+    · exact ⟨d, 0#usize, ctors, reflexive, nested, all, hd, hk, by simp [hc]⟩
     · exact hd
     · exact hk
     · simp [hc]
@@ -157,9 +157,9 @@ def nodes : List expr_ast.Node := [
 
 /-- The unit family and its constructor, followed by the parameterized family and its unformed constructor. -/
 def declarations : List DeclInfo := [
-  ⟨[], 1#u32, .Inductive 0#usize 0#usize (alloc.vec.Vec.from [1#u32] (by simp; scalar_tac)) false (alloc.vec.Vec.from [0#u32] (by simp; scalar_tac)), false, false⟩,
+  ⟨[], 1#u32, .Inductive 0#usize 0#usize (alloc.vec.Vec.from [1#u32] (by simp; scalar_tac)) false false 0#usize (alloc.vec.Vec.from [0#u32] (by simp; scalar_tac)), false, false⟩,
   ⟨[], 2#u32, .Constructor 0#u32 0#usize 0#usize, false, false⟩,
-  ⟨[], 20#u32, .Inductive 1#usize 0#usize (alloc.vec.Vec.from [3#u32] (by simp; scalar_tac)) false (alloc.vec.Vec.from [2#u32] (by simp; scalar_tac)), false, false⟩,
+  ⟨[], 20#u32, .Inductive 1#usize 0#usize (alloc.vec.Vec.from [3#u32] (by simp; scalar_tac)) false false 0#usize (alloc.vec.Vec.from [2#u32] (by simp; scalar_tac)), false, false⟩,
   ⟨[], 13#u32, .Constructor 2#u32 1#usize 1#usize, false, false⟩]
 
 /-- A unit local whose recorded type carries the current inductive tag. -/

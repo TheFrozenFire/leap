@@ -10,29 +10,29 @@ open Nbe
 universe bound in the complete output state. The guard is interpreted in the
 store where it executes, before positivity can allocate further locals. -/
 theorem constructor_callback_field_checked
-    {names before after np params result inds levels sourceNames flag position domain handle closure back expression resultLevel}
+    {names before after np params result inds levels recursiveFields sourceNames flag position domain handle closure back expression resultLevel}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
     (field : np.val ≤ position.val)
     (domainRead : ExprReads before.en.t before.en.env (localTypes state.context) domain expression)
     (resultRead : LevelReads before.en.env.name_keys before.en.t.u.levels result resultLevel)
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
+        ok (.Ok (some handle), after, closure, back, backFlag)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
       ∃ code level, InferD target.world target.frame .io (.mk id []) domain code ∧
         WhnfD target.world target.frame code (.sort (fun valuation => level.eval valuation)) ∧
         (¬ LevelEq resultLevel .zero → LevelLE level resultLevel) ∧
         ∃ index, ExprReads after.en.t after.en.env (localTypes target.context) handle
           (.fvar index expression) := by
-  obtain ⟨levelHandle, sorted, positive, sorting, guard, positivity, allocation⟩ :=
+  obtain ⟨levelHandle, sorted, positive, recursive, sorting, guard, positivity, allocation⟩ :=
     constructor_callback_field_calls field call
   obtain ⟨sortedState, sortingGrowth, code, level, typing, reduced, levelRead⟩ :=
     constructorState_infer_sort_checked core gate state domainRead sorting
   have resultRead' := resultRead.mono sortingGrowth.reading.names sortingGrowth.reading.levels
-  have bound := constructor_field_level_guard levelRead resultRead' sortedState.store.terms.levels.zero_reads guard
+  have bound := constructor_field_level_guard sortedState.store.terms.levels levelRead resultRead' sortedState.store.terms.levels.zero_reads guard
   obtain ⟨positiveState, positivityGrowth⟩ := positive_constructorState names core readback gate
-    inds params levels _ _ _ positivity sortedState _ (sortingGrowth.expr domainRead)
+    inds params levels _ _ _ _ _ positivity sortedState _ (sortingGrowth.expr domainRead)
   obtain ⟨target, allocationGrowth, handleRead⟩ := constructorState_local gate positiveState
     (positivityGrowth.expr (sortingGrowth.expr domainRead)) allocation
   have growth := positivityGrowth.trans allocationGrowth
@@ -51,7 +51,7 @@ theorem check_ctor_concrete_typing {names before after ctor inds params levels r
       (∃ (type : CVal) (level : ConLeche.Level), InferD target.world target.frame .full (.mk id []) ctor.d.ty type ∧
         WhnfD target.world target.frame type (.sort (fun valuation => level.eval valuation))) ∧
       Nonempty (CheckedConstructorType target.world state.frame.params ctor.d.ty) := by
-  obtain ⟨first, inferred, level, closure, values, tail, headCall, inferCall, telescopeCall⟩ :=
+  obtain ⟨first, inferred, level, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall⟩ :=
     check_ctor_telescope_final call
   have active : ExprReads before.en.t before.en.env (localTypes state.context) ctor.d.ty expression :=
     exprReads_assignment_mono reading (by intro index type impossible; cases impossible)
@@ -210,13 +210,13 @@ theorem ConstructorFieldsTyped.field {names checker state np result values count
   refine ⟨values.val[np.val + index], List.getElem?_eq_getElem bounded, ?_⟩
   exact fields _ _ (List.getElem?_eq_getElem bounded) (by omega)
 
-private theorem constructor_callback_field_prefix {np params result inds levels sourceNames flag
-    before position domain handle after closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
+private theorem constructor_callback_field_prefix {np params result inds levels recursiveFields sourceNames flag
+    before position domain handle after closure back backFlag}
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
+        ok (.Ok (some handle), after, closure, back, backFlag)) :
     closure.1 = np ∧ closure.2.2.1 = result := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut at call
+  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut at call
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
   repeat' dependency_step call
   all_goals cases Result.ok_injective call
@@ -231,9 +231,9 @@ certificates through domain substitutions and positivity checking. -/
 theorem constructor_telescope_loop_field_typing (names : verified_arena.Arena env.NameKey)
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) :
-    ∀ back before next values body out rest after closure finalBack accumulated source,
-      check.Checker.telescope01check_ctorclosure_loop back before next values body =
-        ok (.Ok (out, rest), after, closure, finalBack) →
+    ∀ back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source,
+      check.Checker.telescope01check_ctorclosure_loop back backFlag before next values body =
+        ok (.Ok (out, rest), after, closure, finalBack, finalBackFlag) →
       ∀ state : ConstructorState names before,
       ExprReads before.en.t before.en.env (localTypes state.context) body source →
       List.Forall₂ (ExprReads before.en.t before.en.env (localTypes state.context)) values.val accumulated →
@@ -244,24 +244,24 @@ theorem constructor_telescope_loop_field_typing (names : verified_arena.Arena en
       ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
         ConstructorFieldsTyped target next.1 next.2.2.1 out := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
-  intro rec ih back before next values body out rest after closure finalBack accumulated source call
+  intro rec ih back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source call
     state input inputs parameters resultRead fields
   have inputs' : List.Forall₂ (ExprReads before.en.t before.en.env (localTypes state.context))
       values.deref.val accumulated := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using inputs
-  rcases next with ⟨np, params, result, inds, levels, sourceNames, flag⟩
+  rcases next with ⟨np, params, result, inds, levels, recursiveFields, sourceNames, flag⟩
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at call
   obtain ⟨node, indexed, call⟩ := bind_eq_ok call
   have stored : (arenaData before.en.t.scope.nodes)[body.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed state.store.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node
   cases shape with
   | pi domainRead bodyRead =>
     obtain ⟨⟨domain, terms⟩, substitution, call⟩ := bind_eq_ok call
-    obtain ⟨⟨verdict, middle, next', callbackBack⟩, callback, call⟩ := bind_eq_ok call
+    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBackFlag⟩, callback, call⟩ := bind_eq_ok call
     cases verdict with
     | Err error => simp at call
     | Ok raw =>
@@ -319,7 +319,7 @@ theorem constructor_telescope_loop_field_typing (names : verified_arena.Arena en
               List.getElem?_cons_zero, Option.some.injEq] at present
             subst selected
             exact checkedField field
-        obtain ⟨target, tailGrowth, checked⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ call current
+        obtain ⟨target, tailGrowth, checked⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ call current
           (firstGrowth.expr bodyRead) pushedRead (by
             rw [sameParameters]
             intro parameter member
@@ -336,22 +336,22 @@ theorem constructor_telescope_loop_field_typing (names : verified_arena.Arena en
 
 /-- The public constructor telescope issues the field-sort certificates from
 its actual callbacks, beginning with the empty argument vector. -/
-theorem constructor_telescope_field_typing {names before next body out rest after closure source}
+theorem constructor_telescope_field_typing {names before next body out rest after closure closureFlag source}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
     (reading : ExprReads before.en.t before.en.env (localTypes state.context) body source)
     (parameters : ∀ parameter ∈ next.2.1.val, ∃ expression,
       ExprReads before.en.t before.en.env (localTypes state.context) parameter expression)
     (resultRead : ∃ level, LevelReads before.en.env.name_keys before.en.t.u.levels next.2.2.1 level)
-    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure)) :
+    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure, closureFlag)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
       ConstructorFieldsTyped target next.1 next.2.2.1 out := by
   unfold check.Checker.telescope01check_ctorclosure at call
-  rcases next with ⟨np, params, result, inds, levels, sourceNames, flag⟩
-  obtain ⟨⟨verdict, checked, finalClosure, back⟩, loop, call⟩ := bind_eq_ok call
+  rcases next with ⟨np, params, result, inds, levels, recursiveFields, sourceNames, flag⟩
+  obtain ⟨⟨verdict, checked, finalClosure, back, backFlag⟩, loop, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   exact constructor_telescope_loop_field_typing names core readback gate
-    _ before _ _ body out rest after _ back [] source loop state reading
+    _ _ before _ _ body out rest after _ back backFlag [] source loop state reading
     (by simp [alloc.vec.Vec.new]) parameters resultRead
     (by intro position handle present
         simp [alloc.vec.Vec.val, alloc.vec.Vec.new, alloc.vec.Vec.from, Slice.from_val] at present)
@@ -371,15 +371,15 @@ theorem check_ctor_concrete_field_typing
     (call : inductive.check_ctor before ctor inds params levels result sourceNames = ok (.Ok reflexive, after)) :
     ∃ (target : ConstructorState names after), ConstructorStateExtension state target ∧
       Nonempty (CheckedConstructorType target.world state.frame.params ctor.d.ty) ∧
-      ∃ first inferred sort closure values tail,
+      ∃ first inferred sort closure closureFlag values tail,
         Slice.index_usize inds 0#usize = ok first ∧
         check.Checker.infer_sort before ctor.d.ty true = ok (.Ok sort, inferred) ∧
         check.Checker.telescope01check_ctorclosure inferred ctor.d.ty
-          (first.params, params, result, inds, levels, sourceNames, false) =
-          ok (.Ok (values, tail), after, closure) ∧
+          (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, sourceNames, false) =
+          ok (.Ok (values, tail), after, closure, closureFlag) ∧
         values.val.length = first.params.val + ctor.fields.val ∧
         ConstructorFieldsTyped target first.params result values := by
-  obtain ⟨first, inferred, sort, closure, values, tail, headCall, inferCall, telescopeCall⟩ :=
+  obtain ⟨first, inferred, sort, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall⟩ :=
     check_ctor_telescope_final call
   have active : ExprReads before.en.t before.en.env (localTypes state.context) ctor.d.ty expression :=
     exprReads_assignment_mono reading (by intro index type impossible; cases impossible)
@@ -396,8 +396,8 @@ theorem check_ctor_concrete_field_typing
   have growth := sortingGrowth.trans openingGrowth
   refine ⟨target, growth, ⟨checkedConstructorType_of_inv target.invariant (reading.mono growth.reading)
     ⟨target.frame, type, growth.frame.params, openingGrowth.derives checked⟩⟩,
-    first, inferred, sort, closure, values, tail, headCall, inferCall, telescopeCall, ?_, fields⟩
-  obtain ⟨first', inferred', level', opened', closure', values', tail', head', inference', opening', count⟩ :=
+    first, inferred, sort, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall, ?_, fields⟩
+  obtain ⟨first', inferred', level', opened', closure', closureFlag', values', tail', head', inference', opening', count⟩ :=
     check_ctor_opened_fields call
   cases Result.ok_injective (headCall.symm.trans head')
   cases Result.ok_injective (inferCall.symm.trans inference')
@@ -443,7 +443,7 @@ theorem check_ctors_loop_field_typing (names : verified_arena.Arena env.NameKey)
     cases checked with
     | Err error => simp at call
     | Ok flag =>
-      obtain ⟨current, firstGrowth, ⟨signature⟩, first, inferred, sort, closure, values, tail,
+      obtain ⟨current, firstGrowth, ⟨signature⟩, first, inferred, sort, closure, closureFlag, values, tail,
         head, inference, opening, count, fields⟩ :=
         check_ctor_concrete_field_typing core readback gate state
           (readings ctor (by simp)) parameters resultRead checking

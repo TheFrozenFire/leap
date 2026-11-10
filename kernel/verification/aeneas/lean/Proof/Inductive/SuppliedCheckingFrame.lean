@@ -32,13 +32,13 @@ theorem supplied_rules_instantiation_frame (params levels : alloc.vec.Vec U32) :
 
 /-- Supplied-recursor metadata comparison, instantiation and checking preserve the parser environment and every field except terms and checking storage, for either Rust verdict. -/
 theorem verify_rec_loop0_frame :
-    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out,
-      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1
-        i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok out →
+    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 identity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out,
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 identity v1
+        i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 = ok out →
       let after := out.elim Prod.snd Prod.snd
       after = {input with t := after.t, checks := after.checks} := by
   partial_induct inductive.verify_rec_loop0
-  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out h
+  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 identity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out h
   dsimp only at h
   obtain ⟨⟨item, next⟩, _, h⟩ := bind_eq_ok h
   cases item with
@@ -56,7 +56,7 @@ theorem verify_rec_loop0_frame :
         cases Result.ok_injective h
         rfl
       · simp only [bind_ok] at h
-        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+        exact ih next input i v i1 ap ai am an ar ak i2 b b1 identity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out h
   | none =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨us, terms⟩, _, h⟩ := bind_eq_ok h
@@ -158,7 +158,7 @@ theorem verify_rec_frame {input after actual generated names result}
                       SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
                       bind_ok] at h
                     obtain ⟨out, loop, h⟩ := bind_eq_ok h
-                    have frame := verify_rec_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop
+                    have frame := verify_rec_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop
                     cases out <;> cases Result.ok_injective h <;> exact frame
 
             · subst guarded

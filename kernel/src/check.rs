@@ -20,8 +20,8 @@ pub fn check_declaration(
     let frozen = t.frozen();
     let mut en = Engine::new(
         t,
-        &frozen.nodes,
-        &frozen.meta,
+        Some(&frozen.nodes),
+        Some(&frozen.meta),
         env,
         store,
         d.params.clone(),
@@ -63,7 +63,7 @@ impl<'a> Checker<'a> {
     pub fn new(t: Terms, env: &'a Environment, mut store: Store, params: Vec<Name>) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, &[], &[], env, store, params, false, false),
+            en: Engine::new(t, None, None, env, store, params, false, false),
         }
     }
     /// The term storage and the store, handed back to their owner.
@@ -288,6 +288,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         name
@@ -307,6 +308,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let nat = t.constant(nat_name, &[]);
@@ -318,6 +320,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let z = t.constant(z_name, &[]);
@@ -333,6 +336,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let prop_family = t.constant(family_name, &[0]);
@@ -372,10 +376,13 @@ mod tests {
                 indices: 0,
                 ctors: vec![ctor],
                 recursive: false,
+                reflexive: false,
+                nested: 0,
                 all: vec![both],
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let tail = t.node(Node::Pi(q, both_expr));
@@ -391,6 +398,7 @@ mod tests {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let h = axiom(&mut env, "h", both_expr);
@@ -430,6 +438,7 @@ mod tests {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let motive = t.node(Node::Lam(both_expr, nat));

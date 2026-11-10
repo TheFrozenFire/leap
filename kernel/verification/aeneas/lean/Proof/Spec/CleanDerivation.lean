@@ -305,20 +305,20 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.vtype .full m A) → ScopedDerives W Rd allowed Δ (.sameFamily A E) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.quotCheck n (l :: us) pre m)) →
       ScopedDerives W Rd allowed Δ (.quotCheck n (l :: us) pre m)
-  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive all ctor cc c ct} :
+  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct} :
       ScopedDerives W Rd allowed Δ (.vtype .io m ty) → ScopedDerives W Rd allowed Δ (.whnf ty (.neutral (.const i ls ci) tes)) →
       i = induct → appArgs tes = some targs → np ≤ targs.length → W.decl i = some id →
-      id.kind = .Inductive inp ini ctors recursive all → ctors.val.head? = some ctor →
+      id.kind = .Inductive inp ini ctors recursive reflexive nested all → ctors.val.head? = some ctor →
       W.Named ctor ls cc → ScopedDerives W Rd allowed Δ (.applyElims cc (appElims (targs.take np)) c) →
       ScopedDerives W Rd allowed Δ (.vtype .io c ct) → ScopedDerives W Rd allowed Δ (.conv ct (.neutral (.const i ls ci) tes)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.kCtor induct np m c)) →
       ScopedDerives W Rd allowed Δ (.kCtor induct np m c)
-  | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive all ctor cd cparent
+  | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive reflexive nested all ctor cd cparent
       cparams fields cc r0 r} :
       NonrecStructure W induct → m.IsNeutral → ScopedDerives W Rd allowed Δ (.vtype .io m ty) →
       ScopedDerives W Rd allowed Δ (.whnf ty (.neutral (.const induct ls ci) tes)) → appArgs tes = some targs →
       ScopedDerives W Rd allowed Δ (.etaProp (.neutral (.const induct ls ci) tes) induct ls targs) →
-      W.decl induct = some d → d.kind = .Inductive params ni ctors recursive all →
+      W.decl induct = some d → d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor → W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams fields → params.val ≤ targs.length →
       W.Named ctor ls cc → ScopedDerives W Rd allowed Δ (.applyElims cc (appElims (targs.take params.val)) r0) →
@@ -337,8 +337,8 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.etaFields m induct (f + 1) fields acc' r) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.etaFields m induct f fields acc r)) →
       ScopedDerives W Rd allowed Δ (.etaFields m induct f fields acc r)
-  | proofOnly {Δ induct us targs d params ni ctors recursive all ctor T0 T} :
-      W.decl induct = some d → d.kind = .Inductive params ni ctors recursive all →
+  | proofOnly {Δ induct us targs d params ni ctors recursive reflexive nested all ctor T0 T} :
+      W.decl induct = some d → d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor → params.val ≤ targs.length →
       ScopedDerives W Rd allowed Δ (.constType ctor us T0) → ScopedDerives W Rd allowed Δ (.instMany T0 (targs.take params.val) T) →
       ScopedDerives W Rd allowed Δ (.fieldsProofs T) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.proofOnly induct us targs)) →
@@ -456,10 +456,10 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.conv x y)
   | convStructEtaR {Δ x y} : ScopedDerives W Rd allowed Δ (.etaConv y x) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive reflexive nested all ctor cd cparent cparams ty dir} :
       ¬ IsTypeV x → ¬ IsTypeV y → ScopedDerives W Rd allowed Δ (.vtype .io x t) →
       ScopedDerives W Rd allowed Δ (.whnf t (.neutral (.const i is .Inductive) tes)) → NonrecStructure W i →
-      W.decl i = some d → d.kind = .Inductive np ni ctors recursive all → ctors.val[0]? = some ctor →
+      W.decl i = some d → d.kind = .Inductive np ni ctors recursive reflexive nested all → ctors.val[0]? = some ctor →
       W.decl ctor = some cd → cd.kind = .Constructor cparent cparams 0#usize →
       ScopedDerives W Rd allowed Δ (.vtype .io y ty) → (dir = true → ScopedDerives W Rd allowed Δ (.conv (.neutral (.const i is .Inductive) tes) ty)) →
       (dir = false → ScopedDerives W Rd allowed Δ (.conv ty (.neutral (.const i is .Inductive) tes))) →
@@ -745,9 +745,9 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.projProp .io st false)
   | projPropFull {Δ st b} : ScopedDerives W Rd allowed Δ (.isProp st b) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.projProp .full st b)) →
       ScopedDerives W Rd allowed Δ (.projProp .full st b)
-  | projType {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive all prop T0 T1 T2 P τ} :
+  | projType {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive reflexive nested all prop T0 T1 T2 P τ} :
       ScopedDerives W Rd allowed Δ (.whnf st (.neutral (.const n ls cs) ses)) → appArgs ses = some sargs →
-      W.decl n = some d → d.kind = .Inductive params indices ctors recursive all →
+      W.decl n = some d → d.kind = .Inductive params indices ctors recursive reflexive nested all →
       ctors.val = [ctor] → sargs.length = params.val + indices.val →
       ScopedDerives W Rd allowed Δ (.projProp g (.neutral (.const n ls cs) ses) prop) →
       ScopedDerives W Rd allowed Δ (.constType ctor ls T0) → ScopedDerives W Rd allowed Δ (.instMany T0 (sargs.take params.val) T1) →

@@ -15,6 +15,9 @@ structure ReferenceReads (reference : native.Reference) (image : Env) : Prop whe
       Spec.DeclReads reference.input.t reference.input.env raw.2 ci)
     reference.declarations.contents.entries image.consts
   projections : image.tables = Spec.projectionTables image.consts
+  nameStorage : Spec.ArenaWF reference.input.env.name_keys
+  nodeStorage : Spec.ArenaWF reference.input.t.scope.nodes
+  levelStorage : Spec.ArenaWF reference.input.t.u.levels
 
 /-- A fixed successful loader result has a unique complete mathematical
 reading, independently of the chosen reading proofs. -/

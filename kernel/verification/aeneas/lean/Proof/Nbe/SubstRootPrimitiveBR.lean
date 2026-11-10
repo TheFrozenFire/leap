@@ -44,7 +44,7 @@ theorem NeedsBR.substRoot_spec (W : World) (names : verified_arena.Arena env.Nam
     · rename_i hb
       subst ident
       cases Result.ok_injective hc
-      have heq := identityLevels_spec rfl (by simpa [alloc.vec.Vec.deref] using hp) hl hid
+      have heq := identityLevels_spec hi.store.universes.storage rfl (by simpa [alloc.vec.Vec.deref] using hp) hl hid
       have hroot : CEnv.root d.params us = .mk id [] := by
         rw [heq]
         simp [CEnv.root, substOf_paramLevels]

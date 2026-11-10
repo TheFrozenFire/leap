@@ -27,7 +27,7 @@ theorem univ_eq_spec : Model.EqSpec level_ast.Univ.Insts.CoreCmpEq := by
 @[cbv_eval] theorem univ_get_eq (s : InternerSnapshot level_ast.Univ U32 univEq)
     (key : level_ast.Univ) :
     verified_interner.Interner.get level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq (exposeInterner s) key =
+      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone (exposeInterner s) key =
       ok (historyLookup univEq s.entries key) := snapshot_get_eq univ_eq_spec _ _
 
 noncomputable section
@@ -35,11 +35,11 @@ noncomputable section
 @[cbv_eval] theorem univ_insert_eq (s : InternerSnapshot level_ast.Univ U32 univEq)
     (key : level_ast.Univ) (value : U32) :
     verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq (exposeInterner s) key value =
+      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone (exposeInterner s) key value =
       if h : s.entries.length + 1 ≤ 4294967295 then
         ok (exposeInterner (insertSnapshot s key value univEq_lawful (portable_bound h)))
       else verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
-        level_ast.Univ.Insts.CoreCmpEq (exposeInterner s) key value := by
+        level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone (exposeInterner s) key value := by
   split
   · exact snapshot_insert_eq univ_eq_spec univEq_lawful _ _ _ _
   · rfl

@@ -89,4 +89,11 @@ theorem declare_history_snapshot {history before after decls entry}
   obtain ⟨environment, rfl, trace⟩ := declare_spec accepted
   exact trace.historySnapshot snapshot new
 
+/-- Successful insertion preserves the display-name arena. -/
+theorem Insertions.displayNames {before after ds} (trace : Insertions before after ds) :
+    after.names = before.names := by
+  induction trace with
+  | nil => rfl
+  | cons call _ ih => exact ih.trans (environment_insert_spec call).2.2.2
+
 end Kernel.Proof.Inductive

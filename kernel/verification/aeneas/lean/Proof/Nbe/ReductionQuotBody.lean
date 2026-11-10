@@ -139,7 +139,7 @@ theorem quot_body (W : World) (names : verified_arena.Arena env.NameKey)
                   split at hchoice
                   · rename_i hpos
                     cases Result.ok_injective hchoice
-                    have hp := hlev.positive (hpos ▸ hpositive)
+                    have hp := hlev.positive hinv1.store.universes.storage (hpos ▸ hpositive)
                     exact ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
                       fun _ hv _ _ _ _ _ => .quotPositive hp⟩
                   · obtain ⟨pre, hpre, hchoice⟩ := bind_eq_ok hchoice

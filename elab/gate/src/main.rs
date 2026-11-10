@@ -19,6 +19,12 @@ pub mod env {
 pub mod error;
 #[path = "../../../kernel/src/error_ast.rs"]
 pub mod error_ast;
+#[path = "../../../kernel/src/declaration.rs"]
+pub mod declaration;
+#[path = "../../../kernel/src/flat.rs"]
+pub mod flat;
+#[path = "../../../kernel/src/storage.rs"]
+pub mod storage;
 #[path = "../../../kernel/src/expr_ast.rs"]
 pub mod expr_ast;
 #[path = "../../../kernel/src/inductive.rs"]
@@ -35,9 +41,7 @@ pub mod native;
 pub mod nbe;
 /// The kernel's `parse` module, with the gate's trusted reader as a child module.
 pub mod parse {
-    include!("../../../kernel/src/parse.rs");
-    pub mod trusted;
-    pub mod snap;
+    include!(concat!(env!("OUT_DIR"), "/parse.rs"));
 }
 #[path = "../../../kernel/src/quotient.rs"]
 pub mod quotient;
@@ -99,7 +103,6 @@ pub mod verified_structural;
 pub mod verified_universe;
 
 mod gate;
-mod modules;
 mod snapshot;
 
 #[global_allocator]
@@ -107,14 +110,14 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let run: Box<dyn FnOnce() -> i32 + Send> = match args.len() {
-        4 => Box::new(move || gate::run(&args[1], &args[2], &args[3])),
-        3 if args[1] == "modules" => Box::new(move || modules::run(&args[2])),
-        _ => {
-            eprintln!("usage: leap-gate EXPORT FRAGMENTS OUT | leap-gate modules EXPORT");
-            std::process::exit(2);
-        }
-    };
-    let worker = std::thread::Builder::new().name("gate".into()).stack_size(parse::STACK_BYTES).spawn(run).expect("gate thread");
+    if args.len() != 5 {
+        eprintln!("usage: leap-gate EXPORT CORPUS FRAGMENTS OUT");
+        std::process::exit(2);
+    }
+    let worker = std::thread::Builder::new()
+        .name("gate".into())
+        .stack_size(parse::STACK_BYTES)
+        .spawn(move || gate::run(&args[1], &args[2], &args[3], &args[4]))
+        .expect("gate thread");
     std::process::exit(worker.join().map_or(1, |r| r));
 }

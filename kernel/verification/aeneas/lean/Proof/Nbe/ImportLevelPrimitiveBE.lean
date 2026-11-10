@@ -213,7 +213,7 @@ theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
     simp only [lift, bind_ok] at hc
     obtain ⟨source, hsource, hc⟩ := bind_eq_ok hc
     have hsource : (Spec.arenaData self.t.u.levels)[j.val]? = some source := by
-      have hr := Levels.arena_get hsource
+      have hr := Levels.arena_get hsource hi.termStore.choose_spec.1.levels.storage
       simpa only [U32.cast_Usize_val_eq] using hr
     obtain ⟨c, hread, hw⟩ := hi.world.levelsComplete j source hsource
     rw [← hi.world.nameKeys] at hread
@@ -276,7 +276,7 @@ theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
         simp only [ConLeche.Level.eval, ← congrFun heqa φ, ← congrFun heqb φ]
     obtain ⟨hi0, hx0, ⟨c', hn, heq⟩, hf0⟩ := built
     obtain ⟨⟨r, levels⟩, hlevel, hc⟩ := bind_eq_ok hc
-    have hlevels := Levels.level_spec hn hlevel
+    have hlevels := Levels.level_spec hi0.store.universes.storage hn hlevel
     have hwf := Levels.level_wf hi0.store.universes hn hlevel
     have hi1 := hi0.levelStore levels middle.s.lists middle.s.list_ids middle.s.level_eqs
       hlevels.1 hwf (fun _ _ h => h) hi0.cache.listIds

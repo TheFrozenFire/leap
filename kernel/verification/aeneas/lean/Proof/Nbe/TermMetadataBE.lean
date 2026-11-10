@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 /-- An occupied source node has the identical node in the evaluator world. -/
 theorem Inv.worldNode {W G Δ names en e node} (hi : Inv W G Δ names en)
     (hn : (Spec.arenaData en.t.scope.nodes)[e.val]? = some node) : W.node e = some node := by
-  obtain ⟨n, hW⟩ := Option.isSome_iff_exists.mp (Inductive.stored_node_in_world hi.world hn)
+  obtain ⟨n, hW⟩ := Option.isSome_iff_exists.mp (Inductive.stored_node_in_world hi.world hi.termStore.choose_spec.1.nodes hn)
   have ht := hi.termStore.choose_spec.2.2.2.1 e n hW
   rw [hn] at ht
   cases ht
@@ -36,6 +36,7 @@ theorem Inv.hasFree_range {W G Δ names en locals e x} (hi : Inv W G Δ names en
 
 /-- Metadata reads from the frozen prefix or the mutable arena denote the same stored record. -/
 theorem view_meta_stored {view : nbe.View} {e m}
+    (storage : Spec.ArenaWF view.t.scope.meta)
     (storedPrefix : view.meta.val <+: Spec.arenaData view.t.scope.meta)
     (read : nbe.View.impl.meta view e = ok m) :
     (Spec.arenaData view.t.scope.meta)[e.val]? = some m := by
@@ -51,7 +52,7 @@ theorem view_meta_stored {view : nbe.View} {e m}
     exact hm
   | none =>
     simp only [hm, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at read
-    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read
+    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read storage
 
 /-- The term-store invariant supplies the exact free-local metadata used by evaluation. -/
 theorem NeedsBE.freeMetadata_spec (W : World) (names : verified_arena.Arena env.NameKey) :
@@ -62,7 +63,7 @@ theorem NeedsBE.freeMetadata_spec (W : World) (names : verified_arena.Arena env.
   obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
   obtain ⟨locals, wf, nodes, metas, source, _⟩ := hi.termStore
-  have hmeta := view_meta_stored metas hm
+  have hmeta := view_meta_stored wf.metas metas hm
   have he : e.val < (Spec.arenaData self.t.scope.nodes).length := by
     rw [wf.lengths]
     exact (List.getElem?_eq_some_iff.mp hmeta).1

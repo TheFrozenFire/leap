@@ -90,9 +90,9 @@ theorem generate_constructor_signature_phase
 every original constructor signature. Nested rechecking occurs before restored
 recursors are declared, independently of auxiliary constructor checks. -/
 theorem generate_nested_constructor_signature_phase
-    {before after inds constructors recnames declarations recursive reflexive}
-    (run : inductive.generate_nested before inds constructors recnames =
-      ok (.Ok (declarations, recursive, reflexive), after)) :
+    {before after inds constructors recnames declarations recursive reflexive nestedCount records}
+    (run : inductive.generate_nested before inds constructors recnames records =
+      ok (.Ok (declarations, recursive, reflexive, nestedCount), after)) :
     Nonempty (ConstructorSignaturePhase constructors) := by
   rcases generate_nested_installation run with ⟨expanded, baseline, ordinary⟩ | nested
   · exact generate_constructor_signature_phase ordinary

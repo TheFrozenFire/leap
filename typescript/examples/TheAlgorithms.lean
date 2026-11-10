@@ -6,3 +6,9 @@ import TheAlgorithms.CalculateMean
 import TheAlgorithms.KnapsackSpec
 import TheAlgorithms.Knapsack
 import TheAlgorithms.BellmanFord
+import TheAlgorithms.QuickSort
+import TheAlgorithms.KeyedHeap
+import TheAlgorithms.Dijkstra
+import TheAlgorithms.AbsoluteValue
+import TheAlgorithms.HammingDistance
+import TheAlgorithms.Signum

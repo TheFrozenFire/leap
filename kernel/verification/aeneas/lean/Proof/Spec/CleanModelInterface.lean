@@ -67,7 +67,7 @@ def AuthorizedBasisPinned (t : term.Terms) (env : env.Environment) (image : Env)
     ∃ version text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index env.names
         (UScalar.cast .Usize handle) = ok text ∧
-      (pins version).reference.input.env.name_map.contents.lookup text = some root ∧ root ∈ ids ∧
+      Reader.displayLookup (pins version).reference.input.env text = ok (some root) ∧ root ∈ ids ∧
       Native.CheckedPackage t env (pins version).reference ids ∧
       Native.PackageReading image (pins version).image
         (Native.packageNames (pins version).reference (pins version).image ids) ∧

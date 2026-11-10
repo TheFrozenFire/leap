@@ -199,6 +199,119 @@ impl<C: Core> Elab<C> {
     /// `hidden` lifted: from `_unsafe_rec` for a `partial` definition, from `_sunfold` for structural recursion,
     /// and from `eq_def` for well-founded recursion, with its termination measure from stock's relation.
     pub fn predef_dev(&mut self, hidden: &[Name]) -> R<Elaborated> {
+        let d = self.predef_dev_core(hidden)?;
+        if std::env::var_os("LEAP_PREDEF_FUNIND").is_some() {
+            self.dev_fun_ind_check(hidden, &d);
+        }
+        Ok(d)
+    }
+
+    /// `LEAP_PREDEF_FUNIND`: the functional induction and case splitting principles stock has for the definitions,
+    /// derived from ours with stock's hidden, statements compared and values type checked.
+    fn dev_fun_ind_check(&mut self, hidden: &[Name], d: &Elaborated) {
+        let target = self.decl_name;
+        let Some(info) = self.rec_eqn_infos.get(&target).cloned() else { return };
+        let (names, non_rec) = match &*info {
+            super::fun_ind::RecEqnInfo::Wf { decl_names, non_rec, .. } => (decl_names.clone(), Some(*non_rec)),
+            super::fun_ind::RecEqnInfo::Structural { decl_names, .. } => (decl_names.clone(), None),
+        };
+        if self.m.find(target).and_then(|c| c.value()).is_none() {
+            let hints = self.regular_hints(d.value);
+            self.add_realized(crate::env::Const { name: target, lparams: d.lparams.clone(), ty: d.ty, kind: Kind::Def { value: d.value, hints }, unsafe_: false });
+        }
+        let suffixes = ["induct", "induct_unfolding", "mutual_induct", "mutual_induct_unfolding", "fun_cases", "fun_cases_unfolding"];
+        let mut fns = names.clone();
+        fns.extend(non_rec.filter(|n| !names.contains(n)));
+        let mut stock: Vec<Name> = Vec::new();
+        for &f in &fns {
+            for s in suffixes {
+                let n = self.m.st().names.str(f, s);
+                if self.m.env().get(n).is_some() {
+                    stock.push(n);
+                }
+            }
+        }
+        let mut hide = hidden.to_vec();
+        hide.extend(stock.iter().copied());
+        for &n in &stock {
+            let (f, s) = (self.m.st_ref().names.prefix(n), self.m.st_ref().names.last_str(n).unwrap().to_string());
+            self.m.set_hidden(&hide);
+            let unfolding = s.ends_with("_unfolding");
+            let r = if s.starts_with("fun_cases") { self.derive_cases(unfolding, f) } else if names.contains(&f) { self.derive_induction(unfolding, f) } else { self.derive_induction(unfolding, names[0]) };
+            let shown = self.m.st_ref().names.display(n);
+            let ours = self.m.find(n).cloned();
+            self.m.set_hidden(hidden);
+            let theirs = self.m.env().get(n).cloned().unwrap();
+            match (r, ours) {
+                (Err(e), _) => eprintln!("funind-check {shown}: failed: {}", &format!("{e:?}")[..format!("{e:?}").len().min(300)]),
+                (Ok(_), None) => eprintln!("funind-check {shown}: failed: not made"),
+                (Ok(_), Some(c)) => {
+                    let same = alpha_eq(self.m.st_ref(), c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) && c.lparams == theirs.lparams;
+                    let checks = match c.value() {
+                        Some(v) => self.m.infer(v).and_then(|t| self.m.is_def_eq(t, c.ty)).unwrap_or(false),
+                        None => false,
+                    };
+                    let verdict = if same {
+                        "same"
+                    } else if c.lparams == theirs.lparams && alpha_eq_proofs(self, c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) {
+                        "same up to aux-lemma names"
+                    } else {
+                        "differ"
+                    };
+                    eprintln!("funind-check {shown}: {verdict}{}", if checks { "" } else { " (value does not check)" });
+                    if !same && std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                        let (x, y) = first_diff(self.m.st_ref(), c.ty, theirs.ty);
+                        eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
+                        if let Some(depth) = std::env::var("LEAP_PREDEF_FULL").ok().and_then(|d| d.parse().ok()) {
+                            eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, c.ty, depth), crate::pp::pp(&self.m, theirs.ty, depth));
+                        }
+                        // The unfolding equations the `_unfolding` variants rewrite with.
+                        for g in fns.clone() {
+                            let eq = self.eq_like_name(g, "eq_def");
+                            let ours = self.m.find(eq).map(|k| k.ty);
+                            let stock = self.m.env().get(eq).map(|k| k.ty);
+                            if let (Some(a), Some(b)) = (ours, stock)
+                                && !alpha_eq(self.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+                            {
+                                let (x, y) = first_diff(self.m.st_ref(), a, b);
+                                eprintln!("  {} ours:  {}\n  {} stock: {}", self.m.st_ref().names.display(eq), self.show(x), self.m.st_ref().names.display(eq), self.show(y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.m.set_hidden(hidden);
+    }
+
+    /// Whether the fixpoint of our unary function for `target` (`WellFounded.fix` or `WellFounded.Nat.fix`, with its
+    /// relation or measure) is stock's.
+    fn dev_wf_relation_is_stocks(&mut self, target: Name, d: Option<&Elaborated>) -> bool {
+        let Some(info) = self.rec_eqn_infos.get(&target).cloned() else { return true };
+        let super::fun_ind::RecEqnInfo::Wf { non_rec, .. } = &*info else { return true };
+        let ours = if *non_rec == target {
+            d.map(|d| d.value)
+        } else {
+            self.aux_decls.iter().find(|a| a.name == *non_rec).map(|a| a.value)
+        };
+        let stock = self.m.env().get(*non_rec).and_then(|k| k.value());
+        let (Some(a), Some(b)) = (ours, stock) else { return true };
+        let fix_of = |st: &crate::env::Store, mut e: Expr| {
+            while let E::Lam(_, _, _, b) = st.get(e) {
+                e = b;
+            }
+            let (f, args) = st.app_args(e);
+            (st.const_name(f), args.get(2).copied())
+        };
+        let ((fa, ra), (fb, rb)) = (fix_of(self.m.st_ref(), a), fix_of(self.m.st_ref(), b));
+        fa == fb
+            && match (ra, rb) {
+                (Some(x), Some(y)) => alpha_eq(self.m.st_ref(), x, y, &mut rustc_hash::FxHashSet::default()),
+                _ => ra.is_none() && rb.is_none(),
+            }
+    }
+
+    fn predef_dev_core(&mut self, hidden: &[Name]) -> R<Elaborated> {
         let target = self.decl_name;
         self.m.set_hidden(&[]);
         let read = self.dev_read(target);
@@ -212,10 +325,16 @@ impl<C: Core> Elab<C> {
                 let aux0 = self.aux_decls.len();
                 let s = self.m.save();
                 let lctx = self.m.lctx();
-                let d = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
+                // A relation other than stock's means the source had `termination_by`, which the corpus line lacks.
+                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
+                    Ok(d) if self.dev_wf_relation_is_stocks(target, d.as_ref()) => Ok(d),
+                    Ok(_) => Err("guessLex chose another relation than stock's".to_string()),
+                    Err(e) => Err(format!("guessLex failed: {e:?}")),
+                };
+                let d = match guessed {
                     Ok(d) => d,
-                    Err(e) => {
-                        eprintln!("predef-dev: {}: guessLex failed, using stock's measures: {e:?}", self.m.st_ref().names.display(target));
+                    Err(why) => {
+                        eprintln!("predef-dev: {}: {why}, using stock's measures", self.m.st_ref().names.display(target));
                         self.m.restore(s);
                         self.m.set_lctx(lctx);
                         self.aux_decls.truncate(aux0);
@@ -333,6 +452,31 @@ impl<C: Core> Elab<C> {
     fn dev_inline_proofs(&mut self, target: Name, value: Expr, consts: Vec<crate::env::Const>) -> (Expr, Vec<crate::env::Const>, usize) {
         let mut num_section_vars = 0;
         let mut kept: Vec<Name> = Vec::new();
+        // Stock's `_f` helper of structural recursion is the pre-definition's functional without
+        // `abstractNestedProofs`: the proofs it mentions were abstracted before.
+        let f_name = self.m.st().names.str(target, "_f");
+        if let Some(fv) = self.m.env().get(f_name).and_then(|k| k.value()) {
+            let st = self.m.st_ref();
+            let mut todo = vec![fv];
+            let mut seen = rustc_hash::FxHashSet::default();
+            while let Some(e) = todo.pop() {
+                if !seen.insert(e) {
+                    continue;
+                }
+                match st.get(e) {
+                    E::Const(c, _) if st.names.last_str(c).is_some_and(|s| s.starts_with("_proof_")) => {
+                        if !kept.contains(&c) {
+                            kept.push(c);
+                        }
+                    }
+                    E::App(f, a) => todo.extend([f, a]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                    E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                    E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                    _ => {}
+                }
+            }
+        }
         let mut stack = vec![value];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(e) = stack.pop() {
@@ -359,9 +503,34 @@ impl<C: Core> Elab<C> {
                 _ => {}
             }
         }
-        let (proofs, consts): (Vec<_>, Vec<_>) = consts.into_iter().partition(|c| {
-            matches!(c.kind, Kind::Thm { .. }) && self.m.st_ref().names.last_str(c.name).is_some_and(|s| s.starts_with("_proof_")) && !kept.contains(&c.name)
-        });
+        let is_proof = |me: &Self, c: &crate::env::Const| {
+            matches!(c.kind, Kind::Thm { .. }) && me.m.st_ref().names.last_str(c.name).is_some_and(|s| s.starts_with("_proof_")) && !kept.contains(&c.name)
+        };
+        let (mut proofs, consts): (Vec<_>, Vec<_>) = consts.into_iter().partition(|c| is_proof(self, c));
+        // Lean's auxiliary lemma cache reuses the proofs of other declarations: those are inlined too.
+        let mut todo = vec![value];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::Const(c, _) => {
+                    if let Some(k) = self.m.find(c).cloned()
+                        && is_proof(self, &k)
+                        && !proofs.iter().any(|p| p.name == c)
+                    {
+                        todo.push(k.value().unwrap());
+                        proofs.push(k);
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                _ => {}
+            }
+        }
         let names: Vec<Name> = proofs.iter().map(|c| c.name).collect();
         let mut value = value;
         while self.mentions_any(value, &names) {
@@ -682,6 +851,34 @@ fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxH
     }
 }
 
+/// `alpha_eq` with abstracted proofs (`_proof_i`) of equal statements identified: ours (`a`'s) and stock's (`b`'s)
+/// may name the same lemma differently, as Lean's module-wide auxiliary lemma cache picks an earlier declaration's.
+fn alpha_eq_proofs<C: Core>(e: &Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    let st = e.m.st_ref();
+    match (st.get(a), st.get(b)) {
+        (E::Const(c, us), E::Const(d, vs)) => {
+            let is_proof = |n: Name| st.names.last_str(n).is_some_and(|s| s.starts_with("_proof_"));
+            us == vs
+                && is_proof(c)
+                && is_proof(d)
+                && match (e.m.find(c), e.m.env().get(d)) {
+                    (Some(x), Some(y)) => alpha_eq(st, x.ty, y.ty, &mut rustc_hash::FxHashSet::default()),
+                    _ => false,
+                }
+        }
+        (E::App(f, x), E::App(g, y)) => alpha_eq_proofs(e, f, g, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, v, w, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq_proofs(e, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq_proofs(e, x, b, seen),
+        (_, E::MData(_, y)) => alpha_eq_proofs(e, a, y, seen),
+        _ => false,
+    }
+}
+
 /// The outermost subterms where `a` and `b` differ beyond binder names (loose bound variables kept).
 fn first_diff(st: &crate::env::Store, a: Expr, b: Expr) -> (Expr, Expr) {
     let mut seen = rustc_hash::FxHashSet::default();
@@ -858,6 +1055,127 @@ pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
     rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
     for (r, k) in rs.iter().take(8) {
         eprintln!("  {k} {}", &r[..r.len().min(150)]);
+    }
+}
+
+/// `match-congr-check ENV`: for each matcher whose congruence equations some module realized (`m.congr_eq_i`), the
+/// statements leap-elab makes against stock's, up to binder names.
+pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
+    let mut stock: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() {
+            continue;
+        }
+        let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
+        let Some(k) = last.strip_prefix("congr_eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
+        let m = e.m.st_ref().names.prefix(c);
+        if !e.m.info().matchers.contains_key(&m) {
+            continue;
+        }
+        let v = stock.entry(m).or_default();
+        if v.len() < k {
+            v.resize(k, Name::ANON);
+        }
+        v[k - 1] = c;
+    }
+    let mut ms: Vec<Name> = stock.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut same, mut differ, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let theirs = stock[&m].clone();
+        e.m.set_hidden(&theirs);
+        let r = e.match_congr_eqns(m);
+        let names = match r {
+            Ok(ns) => ns,
+            Err(x) => {
+                failed += 1;
+                *reasons.entry(format!("{x:?}")).or_default() += 1;
+                continue;
+            }
+        };
+        let mut ok = names.len() == theirs.len();
+        for (k, &s) in theirs.iter().enumerate() {
+            if s == Name::ANON || k >= names.len() {
+                continue;
+            }
+            let ours = e.m.find(names[k]).map(|c| c.ty);
+            let stock_ty = e.m.env().get(s).map(|c| c.ty);
+            if let (Some(a), Some(b)) = (ours, stock_ty)
+                && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+            {
+                ok = false;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    let (x, y) = first_diff(e.m.st_ref(), a, b);
+                    eprintln!("{} congr_eq_{}:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), k + 1, e.show(x), e.show(y));
+                }
+            }
+        }
+        if ok { same += 1 } else { differ += 1 }
+    }
+    e.m.set_hidden(&[]);
+    eprintln!("match congruence equations: {same} matchers as stock, {differ} differ, {failed} not made");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {}", &r[..r.len().min(150)]);
+    }
+}
+
+/// `matcher-transform-check ENV`: each matcher applied to locals, transformed onto its splitter with equations added
+/// (`MatcherApp.transform (useSplitter := true) (addEqualities := true)`) and identity callbacks; counts how many
+/// results type-check.
+pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
+    let mut ms: Vec<Name> = e.m.info().matchers.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut ok, mut bad, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let Some(c) = e.m.find(m).cloned() else { continue };
+        let saved = e.m.lctx();
+        let r = (|| {
+            let (xs, _) = e.m.forall_telescope_reducing(c.ty);
+            let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
+            let f = e.m.st().cnst(m, &us);
+            let app = e.m.st().apps(f, &xs);
+            let Some(mut ma) = e.match_matcher_app(app, false) else { return Err(crate::meta::Ex::Error("not a matcher application".into())) };
+            // A motive and alternatives as `mkMatcher` makes them: lambdas.
+            ma.motive = e.eta_expand(ma.motive)?;
+            for k in 0..ma.alts.len() {
+                ma.alts[k] = e.eta_expand(ma.alts[k])?;
+            }
+            let t = e.matcher_app_transform(&ma, true, true, &mut |_, x| Ok(x), &mut |_, _, b| Ok(b), &mut |_, _, _, _, alt| Ok(alt), &mut |_, r| Ok(r.to_vec()))?;
+            let out = e.matcher_app_to_expr(&t);
+            Ok(e.m.is_type_correct(out))
+        })();
+        e.m.set_lctx(saved);
+        match r {
+            Ok(true) => ok += 1,
+            Ok(false) => {
+                bad += 1;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    eprintln!("ill-typed: {}", e.m.st_ref().names.display(m));
+                }
+            }
+            Err(x) => {
+                failed += 1;
+                let s = format!("{x:?}");
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() && s.contains("pre-splitter") {
+                    eprintln!("pre-splitter: {}", e.m.st_ref().names.display(m));
+                }
+                *reasons.entry(s[..s.len().min(120)].to_string()).or_default() += 1;
+            }
+        }
+    }
+    eprintln!("matcher transforms: {ok} type-correct, {bad} ill-typed, {failed} failed");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {r}");
     }
 }
 
@@ -1076,6 +1394,25 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
         {
             *fi.entry(s.to_string()).or_default() += 1;
         }
+        if e.m.st_ref().names.last_str(c).is_some_and(|s| s.starts_with("congr_eq_")) {
+            *fi.entry("congr_eq_i".to_string()).or_default() += 1;
+        }
     }
     eprintln!("functional induction constants: {fi:?}");
+    if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+        for i in 0..n {
+            let c = Name(i);
+            if e.m.env().get(c).is_none() {
+                continue;
+            }
+            if let Some(s) = e.m.st_ref().names.last_str(c)
+                && matches!(s, "induct" | "mutual_induct" | "fun_cases" | "induct_unfolding" | "mutual_induct_unfolding")
+            {
+                let f = e.m.st_ref().names.prefix(c);
+                let i = e.m.info();
+                let kind = if i.structural_rec.contains_key(&f) { "structural" } else if i.wf_rec.contains(&f) { "wf" } else { "other" };
+                eprintln!("funind {s} {kind} {}", e.m.st_ref().names.display(f));
+            }
+        }
+    }
 }

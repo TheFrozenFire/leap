@@ -56,13 +56,6 @@ private theorem environmentDeclarations_read {environment handle info}
     exact ⟨present.choose, present.choose_spec.choose_spec⟩
   · cases found
 
-/-- Successful insertion preserves the display-name arena. -/
-theorem Insertions.displayNames {before after ds} (trace : Insertions before after ds) :
-    after.names = before.names := by
-  induction trace with
-  | nil => rfl
-  | cons call _ ih => exact ih.trans (environment_insert_spec call).2.2.2
-
 /-- Declaration insertion leaves the canonical known-name lookup unchanged. -/
 theorem environment_insert_known {before after declaration}
     (run : env.Environment.insert before declaration = ok (.Ok (), after)) :
@@ -160,12 +153,13 @@ theorem Insertions.declaration_world
     cases Result.ok_injective viewed
     exact matching.terms _ handle node rfl stored
   · intro handle
-    cases present : environment.decls.contents.lookup handle with
+    obtain ⟨slot, present⟩ := installed.lookup.declarations handle
+    cases slot with
     | none =>
-      have missing : lookupDecl environment handle = ok none := by rw [lookupDecl_eq, present]
+      have missing : lookupDecl environment handle = ok none := present
       exact .inr ⟨missing, environmentDeclarations_missing missing⟩
     | some raw =>
-      have lookup : lookupDecl environment handle = ok (some raw) := by rw [lookupDecl_eq, present]
+      have lookup : lookupDecl environment handle = ok (some raw) := present
       obtain ⟨ci, read⟩ := environment_read_lookup installed.reading lookup
       obtain ⟨info, infoRead⟩ := declaration_readable_info read
       exact .inl ⟨raw, info, lookup, environmentDeclarations_present lookup infoRead, infoRead⟩
@@ -223,10 +217,10 @@ theorem Insertions.former_world
     (matching : StructuralWorldMatches W names engine)
     (trace : Insertions engine.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads engine.t engine.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (universes : ∀ target : World, target.node = W.node → target.level = W.level →
       target.decl = environmentDeclarations environment → DeclarationUniverseSupport target) :
@@ -237,11 +231,11 @@ theorem Insertions.former_world
   obtain ⟨image, invariant⟩ := trace.former_installer installed readings formers pending
   refine trace.declaration_world matching invariant ?_ ?_ universes
   · intro raw member parent params count kind
-    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
     rw [former] at kind
     cases kind
   · intro raw member parent params count kind
-    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
     rw [former] at kind
     cases kind
 
@@ -252,10 +246,10 @@ theorem Insertions.former_state
     (state : ConstructorState names before)
     (trace : Insertions before.en.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads before.en.t before.en.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (universes : ∀ target : World, target.node = state.world.node → target.level = state.world.level →
       target.decl = environmentDeclarations environment → DeclarationUniverseSupport target) :
@@ -275,10 +269,10 @@ theorem Insertions.former_matching
     (initial : WorldMatches state.world names before.en)
     (trace : Insertions before.en.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads before.en.t before.en.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (checks : ∀ raw ∈ declarations, ∃ parameters,
       List.Forall₂ (CNameReads before.en.env) raw.params.val parameters ∧
@@ -304,7 +298,7 @@ theorem Insertions.former_matching
     simpa only [← sourceEnvironment, ← targetEnvironment] using trace.effect
   have certificates : ∀ raw ∈ declarations, InstalledDeclarationCertificates result.world raw := by
     intro raw member
-    obtain ⟨np, ni, ctors, recursive, all, kind⟩ := formers raw member
+    obtain ⟨np, ni, ctors, recursive, reflexive, nested, all, kind⟩ := formers raw member
     obtain ⟨parameters, parametersRead, ⟨checked⟩⟩ := checks raw member
     have targetParameters : List.Forall₂ (CNameReads result.world.environment) raw.params.val parameters := by
       rw [← targetEnvironment]
@@ -358,8 +352,8 @@ theorem declare_checked_inductives_state
     simpa only [snapshot.1, snapshot.2] using readings former included
   · intro raw member
     obtain ⟨former, _, rfl⟩ := List.mem_map.mp member
-    exact ⟨_, _, _, _, _, rfl⟩
-  · intro raw member np ni declaredCtors recursive' all kind ctor included
+    exact ⟨_, _, _, _, _, _, _, rfl⟩
+  · intro raw member np ni declaredCtors recursive' reflexive nested all kind ctor included
     obtain ⟨former, present, rfl⟩ := List.mem_map.mp member
     simp only [formerDeclaration] at kind
     cases kind

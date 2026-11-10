@@ -89,7 +89,7 @@ theorem Derives.piReach {W : World} {Δ f} (h : Derives W Δ f) : f.PiReach W Δ
   | @convProof _ x y _ _ _ hx hy =>
     exact ⟨fun hp => absurd (by cases x <;> simp_all [IsPi, IsTypeOrLit]) hx,
       fun hp => absurd (by cases y <;> simp_all [IsPi, IsTypeOrLit]) hy⟩
-  | @convUnit _ x y _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx hy =>
+  | @convUnit _ x y _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx hy =>
     exact ⟨fun hp => absurd (by cases x <;> simp_all [IsPi, IsTypeV]) hx,
       fun hp => absurd (by cases y <;> simp_all [IsPi, IsTypeV]) hy⟩
   | @convNatSucc _ x y _ _ hx hy =>

@@ -1,4 +1,4 @@
-import Proof.Levels.Arena
+import Proof.Levels.Representation
 import ConLeche.Verify.Level
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
@@ -48,6 +48,7 @@ structure LevelArenaWF (names : verified_arena.Arena env.NameKey)
   zero : (arenaData a)[0]? = some .Zero
   earlier : ∀ i node, (arenaData a)[i]? = some node → Earlier node i
   reads : ∀ i node, (arenaData a)[i.val]? = some node → ∃ u, LevelReads names a i u
+  storage : ArenaWF a
 
 /-- The invariant of the universe store; the map is a checked hint rather than authoritative storage. -/
 def UniversesWF (names : verified_arena.Arena env.NameKey) (u : term.Universes) : Prop :=

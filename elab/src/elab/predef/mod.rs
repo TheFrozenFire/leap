@@ -15,8 +15,10 @@ mod eqns;
 mod args_packer;
 pub(in crate::elab) mod decreasing;
 mod fixed_params;
+pub(super) mod fun_ind;
 mod guess_lex;
 mod match_eqs;
+mod match_rewrite;
 mod matcher_app;
 mod nested_proofs;
 mod inhabitant;
@@ -165,6 +167,11 @@ impl<C: Core> Elab<C> {
     fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name) -> R<Option<Elaborated>> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
+        let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
+        let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Structural { decl_names: names.clone(), rec_arg_pos: nr.rec_arg_pos.clone(), perms: nr.perms.clone() });
+        for &n in &names {
+            self.rec_eqn_infos.insert(n, info.clone());
+        }
         for p in nr.preds {
             if let Some(e) = self.add_non_rec(p, target, &nr.heights, true)? {
                 out = Some(e);
@@ -185,6 +192,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
     pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
         let mut nr = self.wf_non_rec(clique, measures)?;
+        let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
+        let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
+        for &n in &names {
+            self.rec_eqn_infos.insert(n, info.clone());
+        }
         let mut out = None;
         let single = nr.unary.name == clique[0].name;
         nr.unary.value = self.abstract_nested_proofs_pre_def(&nr.unary, false)?;
@@ -214,10 +226,20 @@ impl<C: Core> Elab<C> {
             q.value = self.abstract_nested_proofs_pre_def(p, false)?;
             clean.push(q);
         }
-        if !self.m.is_prop(unary_pre.ty) && self.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)? {
+        if !self.m.is_prop(unary_pre.ty) {
+            // Without a definitional proof (Lean's `mkUnfoldProof` pushes arguments into matches), the equations are
+            // realized as their statements.
+            let proved = self.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)?;
+            if !proved {
+                self.realize_unfold_eq_statement(&unary_pre)?;
+            }
             for (p, &v) in clean.iter().zip(&values) {
                 if p.name != unary_name && p.kind != DeclKind::Theorem && !self.m.is_prop(p.ty) {
-                    self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
+                    if proved {
+                        self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
+                    } else {
+                        self.realize_unfold_eq_statement(p)?;
+                    }
                 }
             }
         }

@@ -10,7 +10,7 @@ open ClosedSubstitutionObstruction (a b)
 
 private def unitDeclaration : DeclInfo :=
   ⟨[], 1#u32, .Inductive 0#usize 0#usize
-    (alloc.vec.Vec.from [1#u32] (by simp; scalar_tac)) false
+    (alloc.vec.Vec.from [1#u32] (by simp; scalar_tac)) false false 0#usize
     (alloc.vec.Vec.from [0#u32] (by simp; scalar_tac)), false, false⟩
 
 private def unitConstructor : DeclInfo :=
@@ -241,7 +241,7 @@ private theorem unit_forward {W Δ} (fixture : Fixture W) (index : Nat) :
   · simp [opaqueUnitLocal, IsTypeV]
   · exact .vNeutral .headLoc .spineNil
   · exact .whnfRefl
-  · exact ⟨_, _, _, _, fixture.unit, rfl, by simp⟩
+  · exact ⟨_, _, _, _, _, _, fixture.unit, rfl, by simp⟩
   · exact fixture.unit
   · rfl
   · rfl

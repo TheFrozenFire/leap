@@ -20,17 +20,19 @@ def MetadataWF (t : term.Terms) (env : env.Environment) (locals : U32 → Option
 
 /-- Metadata indexing retrieves the record justified by the store invariant. -/
 theorem MetadataWF.index {t env locals i x m} (hw : MetadataWF t env locals)
+    (hs : ArenaWF t.scope.meta)
     (hr : ExprReads t env locals i x)
     (hm : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       t.scope.meta (UScalar.cast .Usize i) = ok m) : MetaReads m x :=
-  hw i x m hr (by simpa using node_index hm)
+  hw i x m hr (by simpa using node_index hm hs)
 
 /-- The closure used by metadata construction reads the child's metadata. -/
 theorem MetadataWF.child {t env locals i x m} (hw : MetadataWF t env locals)
+    (hs : ArenaWF t.scope.meta)
     (hr : ExprReads t env locals i x)
     (hm : scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
       t.scope i = ok m) : MetaReads m x := by
-  apply hw.index hr
+  apply hw.index hs hr
   simpa only [scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call,
     lift, bind_ok] using hm
 
@@ -66,7 +68,8 @@ theorem under_spec {a result}
 
 /-- Metadata construction implements the expression's ranges, mask, and parameter flag. The leaf flag is supplied by the universe-parameter scan. -/
 theorem meta_of_spec {t env locals node x leaf m}
-    (hw : MetadataWF t env locals) (hr : NodeReads t env locals node x)
+    (hw : MetadataWF t env locals) (hs : ArenaWF t.scope.meta)
+    (hr : NodeReads t env locals node x)
     (hleaf : match node with
       | .Sort _ | .Const _ _ => leaf = storedHasLevelParam x
       | _ => True)
@@ -110,8 +113,8 @@ theorem meta_of_spec {t env locals node x leaf m}
     obtain ⟨loose, hl, hc⟩ := bind_eq_ok hc
     obtain ⟨mask, hm, hc⟩ := bind_eq_ok hc
     obtain ⟨free, hf, hc⟩ := bind_eq_ok hc
-    have hA := hw.child ha ha'
-    have hB := hw.child hb hb'
+    have hA := hw.child hs ha ha'
+    have hB := hw.child hs hb hb'
     cases hp : a.polymorphic <;> simp only [hp, ↓reduceIte, bind_ok] at hc
     all_goals
       cases Result.ok_injective hc
@@ -130,8 +133,8 @@ theorem meta_of_spec {t env locals node x leaf m}
     obtain ⟨under, hu, h⟩ := bind_eq_ok h
     obtain ⟨mask, hm, h⟩ := bind_eq_ok h
     obtain ⟨free, hf, h⟩ := bind_eq_ok h
-    have hA := hw.child ha ha'
-    have hB := hw.child hb hb'
+    have hA := hw.child hs ha ha'
+    have hB := hw.child hs hb hb'
     cases hp : a.polymorphic <;> simp only [hp, ↓reduceIte, bind_ok] at h
     all_goals
       cases Option.some.inj (Result.ok_injective h)
@@ -152,9 +155,9 @@ theorem meta_of_spec {t env locals node x leaf m}
     obtain ⟨mask, hm, hc⟩ := bind_eq_ok hc
     obtain ⟨vbfree, hvb, hc⟩ := bind_eq_ok hc
     obtain ⟨free, hf, hc⟩ := bind_eq_ok hc
-    have hA := hw.child ha ha'
-    have hV := hw.child hv hv'
-    have hB := hw.child hb hb'
+    have hA := hw.child hs ha ha'
+    have hV := hw.child hs hv hv'
+    have hB := hw.child hs hb hb'
     cases hp : a.polymorphic <;> cases hq : v.polymorphic <;>
       simp only [hp, hq, ↓reduceIte, bind_ok] at hc
     all_goals
@@ -173,7 +176,7 @@ theorem meta_of_spec {t env locals node x leaf m}
     cases Result.ok_injective hc
     simp only at h
     cases Option.some.inj (Result.ok_injective h)
-    have hc := hw.child ha hm
+    have hc := hw.child hs ha hm
     exact ⟨hc.loose, hc.mask, hc.free, hc.polymorphic⟩
   | sort hu | const hn hus | nat hn | str =>
     simp only [scope_backend.Storage.meta_of, scope_backend.Meta.Insts.CoreDefaultDefault.default,

@@ -45,7 +45,7 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
   have hkeyA := hw.keys actualId actual ha
   have hn' : native.Match.name (declarationMatcher t e r actual expected memo)
       actual.name expected.name = ok true := by simpa only [hkeyA, hkey] using hn
-  have hnames : a.name = b.name := match_name_reads hA.name hb.name hn'
+  have hnames : a.name = b.name := match_name_reads hw.nameStorage hp.nameStorage hA.name hb.name hn'
   refine ⟨b.name, a, b, hname, ?_, hB, ?_⟩
   · apply (hr.lookup_iff hw ?_).mpr ⟨actual, ha, hA⟩
     rw [← hnames, ← hkeyA]
@@ -54,7 +54,8 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
       (m := declarationMatcher t e r actual expected memo)
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref])
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref]) hlen hmemo hmemo
-      hw.names hi hn' ht hk hA hb
+      ⟨hw.levelStorage, hp.levelStorage, hw.nodeStorage, hp.nodeStorage⟩
+      hw.nameStorage hp.nameStorage hw.names hi hn' ht hk hA hb
 
 /-- A checked package reads as its fixed reference package up to renaming
 of bound universe parameters and reducibility hints, for every checked member.
@@ -145,7 +146,7 @@ theorem matches_package_reading {t e r handle image pinned}
     ∃ text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
-      r.input.env.name_map.contents.lookup text = some root ∧ root ∈ ids ∧
+      Reader.displayLookup r.input.env text = ok (some root) ∧ root ∈ ids ∧
       CheckedPackage t e r ids ∧ PackageReading image pinned (packageNames r pinned ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames r pinned ids, Spec.CNameReads r.input.env n nm) := by
   obtain ⟨text, root, ids, htext, hroot, hm, hc⟩ := matches_checked_package h
@@ -165,7 +166,7 @@ theorem authorized_package_reading {t e handle image}
     ∃ version text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
-      (pins version).reference.input.env.name_map.contents.lookup text = some root ∧ root ∈ ids ∧
+      Reader.displayLookup (pins version).reference.input.env text = ok (some root) ∧ root ∈ ids ∧
       CheckedPackage t e (pins version).reference ids ∧
       PackageReading image (pins version).image (packageNames (pins version).reference (pins version).image ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames (pins version).reference (pins version).image ids,

@@ -93,6 +93,7 @@ theorem next_index_none {len : Usize} :
 
 /-- Appending stores the requested node and metadata at the same fresh handle. -/
 theorem append_spec {s s' node metadata i}
+    (hw : BaseWF (alloc.sync.Arc.deref s.nodes.base))
     (h : scope_backend.Storage.append s node metadata = ok (i, s')) :
     i.val = (arenaData s.nodes).length ∧
       arenaData s'.nodes = arenaData s.nodes ++ [node] ∧
@@ -109,7 +110,21 @@ theorem append_spec {s s' node metadata i}
   | some index' =>
     simp only [core.option.Option.expect, Result.ofOption] at hi
     cases Result.ok_injective hi
-    exact ⟨(next_index_some.mp hc).2.trans (arena_len hl), arena_push hn, arena_push hm⟩
+    exact ⟨(next_index_some.mp hc).2.trans (arena_len hl hw), arena_push hn, arena_push hm⟩
+
+/-- Appending syntax retains the immutable base representation. -/
+theorem append_base_wf {s s' node metadata i}
+    (hw : BaseWF (alloc.sync.Arc.deref s.nodes.base))
+    (h : scope_backend.Storage.append s node metadata = ok (i, s')) :
+    BaseWF (alloc.sync.Arc.deref s'.nodes.base) := by
+  unfold scope_backend.Storage.append at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact Levels.arena_push_base_wf hn hw
 
 /-- Successful append allocates below the reserved node-index sentinel. -/
 theorem append_index_below_max {s s' node metadata i}
@@ -131,16 +146,39 @@ theorem append_index_below_max {s s' node metadata i}
 
 /-- Constructor append preserves every existing reading and realizes the immediate node expression. -/
 theorem append_reads {t env locals node x metadata i s'}
+    (hw : BaseWF (alloc.sync.Arc.deref t.scope.nodes.base))
     (hr : NodeReads t env locals node x)
     (h : scope_backend.Storage.append t.scope node metadata = ok (i, s')) :
     ReadingExtends t {t with scope := s'} env env ∧
       ExprReads {t with scope := s'} env locals i x := by
-  obtain ⟨hi, hn, _⟩ := append_spec h
+  obtain ⟨hi, hn, _⟩ := append_spec hw h
   have hg : ReadingExtends t {t with scope := s'} env env :=
     ⟨arenaExtends_of_prefix (by rw [hn]; exact List.prefix_append _ _), .refl _, .refl _⟩
   refine ⟨hg, (hr.mono hg).at ?_⟩
   change (arenaData s'.nodes)[i.val]? = some node
   rw [hn, hi]
   simp
+
+/-- Appending paired syntax and metadata preserves both arena representations.
+The fresh-handle check bounds their common length below the address-space limit. -/
+theorem append_arena_wf {s s' node metadata i}
+    (hnw : ArenaWF s.nodes) (hmw : ArenaWF s.meta)
+    (he : (arenaData s.nodes).length = (arenaData s.meta).length)
+    (h : scope_backend.Storage.append s node metadata = ok (i, s')) :
+    ArenaWF s'.nodes ∧ ArenaWF s'.meta := by
+  have hb := append_index_below_max h
+  have hi := (append_spec hnw.base h).1
+  have hbound : (arenaData s.nodes).length < Usize.max := by
+    have hmax : U32.max ≤ Usize.max := by scalar_tac
+    omega
+  unfold scope_backend.Storage.append at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, hn, h⟩ := bind_eq_ok h
+  obtain ⟨_, hm, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨Levels.ArenaWF.push hnw hn hbound,
+    Levels.ArenaWF.push hmw hm (by simpa [← he] using hbound)⟩
 
 end Kernel.Proof.Terms

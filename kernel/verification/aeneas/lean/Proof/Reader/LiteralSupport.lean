@@ -15,12 +15,12 @@ set_option maxRecDepth 10000
 
 /-- The display-map lookup used by the generated literal support check. -/
 def literalNameLookup (input : parse.Input) (text : Str) : Result (Option U32) :=
-  std.collections.hash.map.HashMap.get
-    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+  storage.Map.get
     (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-    (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-    (alloc.sync.Arc.deref input.env.name_map) text
+    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+    Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
+    (core.borrow.BorrowArc Str) (alloc.sync.Arc.deref input.env.name_map) text
 
 /-- A required literal-support display resolves to an actually installed declaration. -/
 def LiteralDeclared (input : parse.Input) (text : Str) : Prop :=
@@ -29,13 +29,8 @@ def LiteralDeclared (input : parse.Input) (text : Str) : Prop :=
 
 /-- Literal-support lookup uses the exact mathematical display-map binding. -/
 theorem literalNameLookup_eq (input : parse.Input) (text : Str) :
-    literalNameLookup input text = ok (input.env.name_map.contents.lookup text) := by
-  unfold literalNameLookup std.collections.hash.map.HashMap.get
-  rw [Model.search_spec (core.borrow.BorrowArc Str) Str.Insts.CoreCmpEq
-    (fun key => key) ⟨by intro key; rfl, by
-      intro a b
-      simp [Str.Insts.CoreCmpPartialEqStr.eq]⟩]
-  simp [Model.FiniteMap.lookup, alloc.sync.Arc.deref, eq_comm]
+    literalNameLookup input text = displayLookup input.env text := by
+  exact (displayLookup_borrowed input.env text).symm
 
 /-- Escape-free support displays identify their structural names, rather than only a rendered spelling. -/
 theorem LiteralDeclared.structural {input : parse.Input} {text : Str} {display : String}
@@ -46,7 +41,7 @@ theorem LiteralDeclared.structural {input : parse.Input} {text : Str} {display :
       CNameReads input.env id (ConLeche.Name.ofLeanName nm) := by
   obtain ⟨id, declaration, lookup, checked⟩ := declared
   rw [literalNameLookup_eq] at lookup
-  have binding := Result.ok_injective lookup
+  have binding := lookup
   obtain ⟨actual, shown, reading, shownReading, shownEquation⟩ :=
     rendered id text (coherent.displaySound text id binding)
   have same := StrReads.functional shownReading literal
@@ -160,13 +155,14 @@ theorem string_literal_structural {input text nm}
 /-- A successful generated string-node visit establishes structural support for its complete constructor expansion. -/
 theorem string_node_dependencies {before after : parse.Input} {todo rest handle bytes text nm}
     (coherent : NamesCoherent before.env) (rendered : NamesRendered before.env)
+    (storage : ArenaWF before.t.scope.nodes)
     (popped : alloc.vec.Vec.pop alloc.alloc.Global todo = ok (some handle, rest))
     (stored : (arenaData before.t.scope.nodes)[handle.val]? = some (.Str bytes))
     (called : parse.Input.check_dependencies_loop todo before = ok (.inl after))
     (used : ExprUses (.lit (.strVal text)) nm) :
     ∃ id declaration, env.Environment.get before.env id = ok (.Ok declaration) ∧
       CNameReads before.env id nm :=
-  string_literal_structural coherent rendered (string_literal_dependency_check popped stored called) used
+  string_literal_structural coherent rendered (string_literal_dependency_check storage popped stored called) used
 
 end
 

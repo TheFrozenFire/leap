@@ -14,7 +14,8 @@ structure CheckedConstructorTelescope (before : check.Checker) (ctor : inductive
   inferred : check.Checker
   level : U32
   opened : check.Checker
-  closure : inductive.check_ctor.closure
+  recursiveClosure : inductive.check_ctor.closure
+  reflexiveClosure : inductive.check_ctor.closure
   values : alloc.vec.Vec U32
   tail : U32
   assignment : U32 → Option ConLeche.Expr
@@ -25,8 +26,8 @@ structure CheckedConstructorTelescope (before : check.Checker) (ctor : inductive
   headCall : Slice.index_usize inds 0#usize = ok first
   inferCall : check.Checker.infer_sort before ctor.d.ty true = ok (.Ok level, inferred)
   telescopeCall : check.Checker.telescope01check_ctorclosure inferred ctor.d.ty
-    (first.params, params, result, inds, levels, names, false) =
-    ok (.Ok (values, tail), opened, closure)
+    (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, names, false) =
+    ok (.Ok (values, tail), opened, recursiveClosure, reflexiveClosure)
   invariant : Terms.StoreInvariant opened.en.t opened.en.env assignment
   opening : TelescopeOpened (fun _ _ value => value.isSome = true) [] source valuesRead residual
   fieldReadings : List.Forall₂ (ExprReads opened.en.t opened.en.env assignment) values.val valuesRead
@@ -36,7 +37,7 @@ theorem CheckedConstructorTelescope.count {before after ctor inds params levels 
     (witness : CheckedConstructorTelescope before ctor inds params levels result names source)
     (checked : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
     piArity source = witness.first.params.val + ctor.fields.val := by
-  obtain ⟨first, inferred, level, opened, closure, values, tail, headCall, inferCall, telescopeCall, count⟩ :=
+  obtain ⟨first, inferred, level, opened, recursiveClosure, reflexiveClosure, values, tail, headCall, inferCall, telescopeCall, count⟩ :=
     check_ctor_opened_fields checked
   cases Result.ok_injective (witness.headCall.symm.trans headCall)
   cases Result.ok_injective (witness.inferCall.symm.trans inferCall)

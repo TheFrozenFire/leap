@@ -97,7 +97,7 @@ theorem sim_throwError {α : Type} [Ret α] {eo : Loc} (hE : ErrorEnv Δ.s₀ Δ
   have hwf : ObjWF { st with objs := st.objs.push (errorObj p msg) } st.objs.size (errorObj p msg) :=
     ⟨fun q hq => by simp [errorObj] at hq; subst hq; exact hp,
      fun kp hkp => by simp [errorObj] at hkp; subst hkp; simp [Property.Valid, Value.Valid], trivial⟩
-  have hr' := hr.extend (hr.world.pushObj hwf) (Extends.pushObj _)
+  have hr' := hr.extend (hr.world.pushObj hwf) (Extends.pushObj _) rfl
   show Total _ (outPost Δ (E :: es) scs (· = scs) (.ret Thrown.throw s)).post st
   exact evalStmt_labeled (evalLabeled_throw (Total.of_converges hconv ⟨rfl, L, scs, rfl, hr'⟩))
 

@@ -76,9 +76,10 @@ theorem smallvec_suffix {args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V}
 
 /-- A positive stored universe is positive at every valuation of its reading. -/
 theorem Rd.LvlReads.positive {R : Rd} {i : Std.U32} {u : Lvl} (hr : R.LvlReads i u)
+    (storage : Spec.ArenaWF R.s.u.levels)
     (h : term.Universes.positive R.s.u i = ok true) : u.Positive := by
   obtain ⟨l, hl, rfl⟩ := hr
-  exact Levels.positive_sound hl h
+  exact Levels.definitely_positive_sound storage hl h
 
 private theorem as_str_bytes {s : String} {raw : Str}
     (h : alloc.string.String.as_str s = ok raw) :

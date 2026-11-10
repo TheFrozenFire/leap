@@ -40,7 +40,16 @@ pub fn stx_json(names: &Names, s: &Stx) -> Value {
     match s {
         Stx::Missing => Value::Null,
         Stx::Atom(i, v) => json!({"a": &**v, "s": info_json(*i)}),
-        Stx::Ident(i, _, v) => json!({"i": name_json(names, *v), "s": info_json(*i), "p": []}),
+        Stx::Ident(i, _, v, pre) => {
+            let pre: Vec<Value> = pre
+                .iter()
+                .map(|p| match p {
+                    crate::syntax::Pre::Namespace(ns) => json!({"ns": name_json(names, *ns)}),
+                    crate::syntax::Pre::Decl(n, fs) => json!({"decl": name_json(names, *n), "fields": fs.iter().map(|f| &**f).collect::<Vec<_>>()}),
+                })
+                .collect();
+            json!({"i": name_json(names, *v), "s": info_json(*i), "p": pre})
+        }
         Stx::Node(i, k, a) => {
             let mut m = serde_json::Map::new();
             m.insert("k".into(), name_json(names, *k));
@@ -67,7 +76,7 @@ fn kind_str(v: &Value) -> String {
 }
 
 /// Where two trees first differ: the path of kinds to it, and what differs.
-fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
+pub(crate) fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
     let (ko, ks) = (kind_str(ours), kind_str(stock));
     if std::env::var("LEAP_PARSE_DIFF_SHOW").is_ok() && (ko != ks || ours.get("s") != stock.get("s")) {
         let cut = |v: &Value| v.to_string().chars().take(700).collect::<String>();
@@ -136,7 +145,7 @@ impl<'a> NsTrack<'a> {
     }
     pub(crate) fn update(&mut self, names: &mut Names, stx: &Stx) {
         let Some(k) = stx.node_kind() else { return };
-        let ident = |s: &Stx| if let Stx::Ident(_, _, n) = s { Some(*n) } else { None };
+        let ident = |s: &Stx| if let Stx::Ident(_, _, n, _) = s { Some(*n) } else { None };
         match names.display(k).as_str() {
             "Lean.Parser.Command.namespace" => {
                 self.stack.push((self.cur, self.opened.clone()));
@@ -254,7 +263,8 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
 /// Diff one file: `stock` is its `ParseDump.lean` output, `src` its source. With `scaffold`, the parser state
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
-pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
+#[allow(clippy::too_many_arguments)]
+pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     let mut ok = true;
@@ -288,6 +298,10 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name
             st.scope_instr += crate::instr::count() - i0;
         }
         ns.update(srcenv.names, &got);
+        if let Some(fc) = fmt.as_deref_mut() {
+            let tokens = fe.scope().tokens.clone();
+            fc.at_command(idx as u64, ps, srcenv, &tokens, name);
+        }
         let got = stx_json(srcenv.names, &got);
         st.commands += 1;
         if got == *want {
@@ -411,6 +425,10 @@ pub fn main(args: &[String]) {
             println!("   {m}");
         }
         let mut st = Stats::default();
+        // With `LEAP_PP_DUMPS` (`PPDump.lean`'s output directory), only the files it has, and the formatter on their
+        // printed expressions.
+        let pp_dumps = std::env::var("LEAP_PP_DUMPS").ok();
+        let mut fmt_total = crate::pretty::check::FormatCheck::default();
         let mut files = Vec::new();
         collect(std::path::Path::new(&dir), &mut files);
         files.sort();
@@ -427,7 +445,18 @@ pub fn main(args: &[String]) {
                 st.changed += 1;
                 continue;
             }
-            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st);
+            let module = rel.trim_end_matches(".jsonl").replace('/', ".");
+            let mut fmt = pp_dumps.as_ref().and_then(|d| crate::pretty::check::FormatCheck::load(&std::path::Path::new(d).join(format!("{module}.jsonl"))));
+            if pp_dumps.is_some() && fmt.is_none() {
+                continue;
+            }
+            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st, fmt.as_mut());
+            if let Some(f) = fmt {
+                fmt_total.add(f);
+            }
+        }
+        if pp_dumps.is_some() {
+            fmt_total.report();
         }
         println!("   files {}/{}, commands {}/{} ({:.2}%); parsing {:.1} M instructions, stock parse {:.1} M, scopes {:.1} M, {:.1} MB; stock elaboration errors {}; {} files changed since, left out",
             st.files_ok, st.files, st.commands_ok, st.commands, 100.0 * st.commands_ok as f64 / st.commands.max(1) as f64,

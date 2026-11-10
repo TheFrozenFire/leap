@@ -158,7 +158,7 @@ theorem iotaCheckChoice_spec {W names fs} (ih : CoreSpec W names fs)
             have hatL := hatL.restrict (huS.trans huE)
             exact ⟨G3, Δ3, hg123, hf123, hi3, hx123, fun _ hv d hc ho hp hs =>
               .checkPositive (hatE d hc ho hp hs) (hatS d hc ho hp hs)
-                (hatL d hc ho hp hs) (hl.positive (hpositive ▸ hpos))⟩
+                (hatL d hc ho hp hs) (hl.positive hi3.store.universes.storage (hpositive ▸ hpos))⟩
           · obtain ⟨⟨r4, en4⟩, hct, h⟩ := bind_eq_ok h
             have hum3 : (G3.handles.val major).Refines o := by rw [hg123.val_read hm]; exact hum
             obtain ⟨G4, Δ4, hg4, hf4, hi4, hx4, hq4⟩ :=

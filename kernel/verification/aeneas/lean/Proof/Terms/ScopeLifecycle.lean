@@ -1,3 +1,4 @@
+import Proof.Terms.NodePrefix
 import Proof.Terms.BlockPublic
 import Proof.Terms.AbstractPublic
 import Proof.Terms.Rewind
@@ -144,7 +145,7 @@ theorem node_scope_frame {t node result t'}
 theorem ScopeCachesWF.node {t t' env locals node x result}
     (hw : ScopeCachesWF t env locals) (hr : NodeReads t env locals node x)
     (h : term.Terms.node t node = ok (result, t')) : ScopeCachesWF t' env locals :=
-  hw.mono (node_spec hr h).1 (node_scope_frame h)
+  hw.mono (node_reading_extends h) (node_scope_frame h)
 
 /-- Lifting preserves all persistent scope-operation caches. -/
 theorem shift_scope_caches {t env locals amount e depth out x}

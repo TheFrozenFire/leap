@@ -63,6 +63,7 @@ theorem _root_.Kernel.Proof.Nbe.AppliedTerms.infer_full {W Δ captured head argu
 
 /-- The two executable application calls constructing a minor body preserve its full typing. No full check of the resulting scratch term is assumed. -/
 theorem rule_body_full {W G Δ names engine terms middle after minor fields hypotheses first body headType bodyType}
+    (storage : ArenaWF terms.scope.nodes)
     (firstCall : term.Terms.apps terms minor fields = ok (first, middle))
     (secondCall : term.Terms.apps middle first hypotheses = ok (body, after))
     (growth : ArenaExtends after.scope.nodes engine.t.scope.nodes)
@@ -71,7 +72,7 @@ theorem rule_body_full {W G Δ names engine terms middle after minor fields hypo
     (argumentsChecked : InferAppsBT W Δ .full (.mk id []) (.value headType)
       (fields.val ++ hypotheses.val) bodyType) :
     InferD W Δ .full (.mk id []) body bodyType :=
-  (((rule_apps_shape firstCall secondCall).mono growth).in_world invariant).infer_full
+  (((rule_apps_shape storage firstCall secondCall).mono growth).in_world invariant).infer_full
     headChecked argumentsChecked
 
 /-- An executable recursive-call body applies the selected recursor to parameters, motives, minors, indices and the field applied to its own telescope. -/
@@ -79,6 +80,7 @@ theorem recursive_call_body_full
     {W G Δ names engine} {generator : inductive.Recursors}
     {terms t1 t2 t3 t4 t5 t6 field xs indices
       head parameterized motivated minored indexed fieldApplied body recursorType fieldType indexedType fieldResult resultType}
+    (storage : ArenaWF terms.scope.nodes)
     (parameterCall : term.Terms.apps terms head generator.params = ok (parameterized, t1))
     (motiveCall : term.Terms.apps t1 parameterized generator.motives = ok (motivated, t2))
     (minorCall : term.Terms.apps t2 motivated generator.minors = ok (minored, t3))
@@ -95,12 +97,17 @@ theorem recursive_call_body_full
     (major : CheckedApplication W Δ (.mk id []) indexedType fieldResult fieldApplied resultType) :
     InferD W Δ .full (.mk id []) fieldApplied fieldResult ∧
       InferD W Δ .full (.mk id []) body resultType := by
-  obtain ⟨_, parameters⟩ := apps_shape_extend (.nil : StoredApplications terms head [] head) parameterCall
-  obtain ⟨_, motives⟩ := apps_shape_extend parameters motiveCall
-  obtain ⟨_, minors⟩ := apps_shape_extend motives minorCall
-  obtain ⟨_, indexedSpine⟩ := apps_shape_extend minors indexCall
-  obtain ⟨fieldGrowth, fieldSpine⟩ := apps_shape_extend (.nil : StoredApplications t4 field [] field) fieldCall
-  obtain ⟨bodyGrowth, bodyNode⟩ := app_shape bodyCall
+  have storage1 := apps_arena_wf storage parameterCall
+  have storage2 := apps_arena_wf storage1 motiveCall
+  have storage3 := apps_arena_wf storage2 minorCall
+  have storage4 := apps_arena_wf storage3 indexCall
+  have storage5 := apps_arena_wf storage4 fieldCall
+  obtain ⟨_, parameters⟩ := apps_shape_extend storage (.nil : StoredApplications terms head [] head) parameterCall
+  obtain ⟨_, motives⟩ := apps_shape_extend storage1 parameters motiveCall
+  obtain ⟨_, minors⟩ := apps_shape_extend storage2 motives minorCall
+  obtain ⟨_, indexedSpine⟩ := apps_shape_extend storage3 minors indexCall
+  obtain ⟨fieldGrowth, fieldSpine⟩ := apps_shape_extend storage4 (.nil : StoredApplications t4 field [] field) fieldCall
+  obtain ⟨bodyGrowth, bodyNode⟩ := app_shape storage5 bodyCall
   have finalGrowth : ArenaExtends t5.scope.nodes engine.t.scope.nodes :=
     fun handle node stored => growth _ _ (bodyGrowth _ _ stored)
   have fieldInference := ((fieldSpine.mono finalGrowth).in_world invariant).infer_full fieldChecked fieldArguments

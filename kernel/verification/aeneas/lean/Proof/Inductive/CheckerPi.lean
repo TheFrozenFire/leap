@@ -49,7 +49,7 @@ theorem checker_pi_spec {W names}
           handle rfl
       dsimp only at wx environment locals nodes levels wf
       have indexed : (arenaData after.en.t.scope.nodes)[handle.val]? = some (.Pi domain body) := by
-        simpa using Terms.node_index indexed
+        simpa using Terms.node_index indexed wf.nodes
       have growth : ReadingExtends before.en.t after.en.t before.en.env after.en.env := by
         refine ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, ?_⟩
         rw [environment]

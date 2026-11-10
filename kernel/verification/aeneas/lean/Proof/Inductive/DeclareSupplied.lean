@@ -21,19 +21,21 @@ def suppliedDeclarations (generated : List env.Decl) : List inductive.Rec → Op
     let tail ← suppliedDeclarations generated rest
     pure (suppliedDeclaration actual.d expected :: tail)
 
-/-- A declaration-map contents replacement trace, including overwrites of occupied names. Map capacities are unconstrained; name arenas and every other environment field remain fixed. -/
+/-- Exact operational declaration replacement, including occupied names and
+frozen maps. Both name arenas and every other environment field remain fixed. -/
 inductive Overrides : env.Environment → env.Environment → List env.Decl → Prop
   | nil {e} : Overrides e e []
   | cons {before after updated d ds} :
-      updated.contents = before.decls.contents.put d.name d →
+      (∀ n, lookupDecl {before with decls := updated} n =
+        if n = d.name then ok (some d) else lookupDecl before n) →
       Overrides { before with decls := updated } after ds → Overrides before after (d :: ds)
 
 /-- Lookup after a replacement sequence is its last matching declaration, or the original binding if none matches. -/
 theorem Overrides.lookup {before after ds} (h : Overrides before after ds) :
-    ∀ n, after.decls.contents.lookup n =
+    ∀ n, lookupDecl after n =
       match ds.reverse.find? (fun d => decide (d.name = n)) with
-      | some d => some d
-      | none => before.decls.contents.lookup n := by
+      | some d => ok (some d)
+      | none => lookupDecl before n := by
   induction h with
   | nil => intro n; rfl
   | @cons before after updated d ds hi _ ih =>
@@ -42,7 +44,7 @@ theorem Overrides.lookup {before after ds} (h : Overrides before after ds) :
     cases hs : ds.reverse.find? (fun d => decide (d.name = n)) with
     | some found => rfl
     | none =>
-      rw [hi]
+      rw [hi n]
       by_cases hn : n = d.name <;> simp [hn, eq_comm]
 
 /-- A declaration-map replacement sequence preserves both name arenas. -/

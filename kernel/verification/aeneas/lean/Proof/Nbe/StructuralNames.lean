@@ -29,9 +29,9 @@ theorem StructuralWorldMatches.installedDecl {W names en n d} (world : Structura
       exact ⟨_, read⟩
 
 /-- Constructor names in a declared inductive's package have structural readings. -/
-theorem StructuralWorldMatches.ctorName {W names en n d np ni ctors recursive all ctor}
+theorem StructuralWorldMatches.ctorName {W names en n d np ni ctors recursive reflexive nested all ctor}
     (world : StructuralWorldMatches W names en) (found : lookupDecl en.env n = ok (some d))
-    (kind : d.kind = .Inductive np ni ctors recursive all) (member : ctor ∈ ctors.val) :
+    (kind : d.kind = .Inductive np ni ctors recursive reflexive nested all) (member : ctor ∈ ctors.val) :
     ∃ nm, CNameReads en.env ctor nm := by
   obtain ⟨ci, read⟩ := world.installedDecl found
   cases read with
@@ -47,7 +47,7 @@ theorem StructuralWorldMatches.constructorParentName {W names en n d parent np n
     (world : StructuralWorldMatches W names en) (found : lookupDecl en.env n = ok (some d))
     (kind : d.kind = .Constructor parent np nf) : ∃ nm, CNameReads en.env parent nm := by
   obtain ⟨image, installer⟩ := world.installer
-  obtain ⟨p, ni, ctors, recursive, all, lookup, _⟩ := installer.constructors n d parent np nf found kind
+  obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, lookup, _⟩ := installer.constructors n d parent np nf found kind
   obtain ⟨ci, read⟩ := world.installedDecl lookup
   exact ⟨_, installer.lookup.keys parent p lookup ▸ read.name⟩
 

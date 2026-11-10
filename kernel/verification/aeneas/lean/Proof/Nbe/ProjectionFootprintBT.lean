@@ -88,7 +88,7 @@ theorem projectionNamed_footprint {W names fs} (ih : CoreSpec W names fs)
       | Ok d =>
         obtain ⟨di, hdi, hkind⟩ := (declKind_of_worldBT W names) self view n d G Δ hview hd hi
         cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨.refl _ _, prefixes, fun _ h => by cases h⟩)
-        rename_i params indices ctors recursive all
+        rename_i params indices ctors recursive reflexive nested all
         split at h
         · obtain ⟨err, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
@@ -170,7 +170,7 @@ theorem projectionNamed_footprint {W names fs} (ih : CoreSpec W names fs)
                   have hh := forall2_enrichBT hreads hscArgs
                   exact hh.imp (fun a A ⟨⟨ha, hoa⟩, hsc⟩ =>
                     ⟨ha, hsc, hoa.trans (by rw [hg02.valBT hV]; exact hov)⟩)
-                obtain ⟨foot3, prefixes3, result3⟩ := loop _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive all d.unsafe_ d.partial prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
+                obtain ⟨foot3, prefixes3, result3⟩ := loop _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive reflexive nested all d.unsafe_ d.partial d.identity prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
                   G2 Δ2 S key o (.value T) (As.take params.val) hi2 (hS.mono hs02) hscS
                   (by rw [hg02.valBT hS]; exact hos) (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
                   (.value hT (fun k _ => hscT k trivial) hot') (by simpa using hargs') (hnm.imp fun _ h => hs02.cname h)

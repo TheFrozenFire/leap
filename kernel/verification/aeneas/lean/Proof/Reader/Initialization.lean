@@ -14,11 +14,12 @@ set_option maxHeartbeats 1000000
 /-- The default export map contains neither dense nor sparse bindings. -/
 theorem index_default_result {m : parse.IndexMap}
     (h : parse.IndexMap.Insts.CoreDefaultDefault.default = ok m) :
-    m.dense.val = [] ∧ m.sparse.contents.entries = [] := by
+    m.dense.val = [] ∧ m.sparse.contents.entries = [] ∧ m.undo = none := by
   simp [parse.IndexMap.Insts.CoreDefaultDefault.default,
     alloc.vec.Vec.Insts.CoreDefaultDefault.default,
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
-    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default] at h
+    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default,
+    core.option.Option.Insts.CoreDefaultDefault.default] at h
   cases h
   simp [Model.FiniteMap.empty]
 
@@ -30,7 +31,7 @@ theorem index_zero_result {m : parse.IndexMap}
     m.dense.val = [0#u32] ∧ m.sparse.contents.entries = [] := by
   unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter at h
   obtain ⟨initial, hi, h⟩ := bind_eq_ok h
-  obtain ⟨hd, hs⟩ := index_default_result hi
+  obtain ⟨hd, hs, hu⟩ := index_default_result hi
   simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter,
     Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter, bind_ok] at h
   rw [parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop] at h
@@ -44,7 +45,8 @@ theorem index_zero_result {m : parse.IndexMap}
   unfold parse.IndexMap.insert at hins
   simp [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
     core.num.tryFromUScalar, hcast, alloc.vec.Vec.len, hd,
-    std.collections.hash.map.HashMap.remove, Model.FiniteMap.search, hs] at hins
+    show (0#usize : Usize) = Usize.ofNatCore 0 (by scalar_tac) from UScalar.eq_of_val_eq rfl,
+    std.collections.hash.map.HashMap.remove, Model.FiniteMap.search, hs, hu] at hins
   obtain ⟨dense, hp, hins⟩ := bind_eq_ok hins
   cases Result.ok_injective hins
   rw [parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop] at h
@@ -105,7 +107,7 @@ theorem input_new_tables {threads initial}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hzd, hzs⟩ := index_zero_result hz
-  obtain ⟨hed, hes⟩ := index_default_result hempty
+  obtain ⟨hed, hes, _⟩ := index_default_result hempty
   have hroot := environment_new_root he
   have hlevel := terms_new_zero (names := e.name_keys) ht
   have hzero : ∀ n id, IndexResolves zero n id ↔ n = 0 ∧ id = 0#u32 := by

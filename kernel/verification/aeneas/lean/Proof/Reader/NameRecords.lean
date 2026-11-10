@@ -116,7 +116,7 @@ theorem num_record_tables {before after : parse.Input} {tables : RecordTables}
 theorem universes_wf_names_mono {names names' : verified_arena.Arena env.NameKey}
     {u : term.Universes} (hw : Levels.UniversesWF names u)
     (he : ArenaExtends names names') : Levels.UniversesWF names' u := by
-  refine ⟨hw.zero, hw.earlier, ?_⟩
+  refine ⟨hw.zero, hw.earlier, ?_, hw.storage⟩
   intro id node hg
   obtain ⟨v, hr⟩ := hw.reads id node hg
   exact ⟨v, hr.mono he (.refl _)⟩

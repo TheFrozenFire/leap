@@ -78,13 +78,13 @@ theorem StructuralWorldMatches.declarationRoots {W names en n di} (world : Struc
     constructor
     · obtain ⟨node, stored, _⟩ := Terms.exprReads_node signature.type
       rw [info.ty]
-      exact Inductive.stored_node_in_world world stored
+      exact Inductive.stored_node_in_world world world.installer.choose_spec.lookup.nodeStorage stored
     · intro value hints definition
       rw [← info.kind, definition] at kind
       cases kind with
       | definition body =>
         obtain ⟨node, stored, _⟩ := Terms.exprReads_node body
-        exact Inductive.stored_node_in_world world stored
+        exact Inductive.stored_node_in_world world world.installer.choose_spec.lookup.nodeStorage stored
 
 /-- Absent-argument signature bits depend only on installed definition syntax. They survive truncation of a scratch suffix when the frozen declaration world is retained. -/
 theorem StructuralWorldMatches.absentArg_source {W W' names en}

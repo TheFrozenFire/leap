@@ -310,6 +310,28 @@ theorem Runs.forLoop {μ : σ → Nat} {c : σ → Option Bool} {u b : SM σ ρ 
         | cont l s₁ => rw [hbs] at h1; cases h1
         | stuck => rw [hbs] at h1; cases h1
 
+/-- `while (c) b` from a state of the invariant `I`, where each iteration whose test holds runs the
+body to a state of `I` with a smaller measure, or returns. -/
+theorem Runs.whileLoop {μ : σ → Nat} {c : σ → Option Bool} {b : SM σ ρ Unit} {I : σ → Prop}
+    {R : ρ → σ → Prop} (hc : ∀ s, I s → ∃ v, c s = some v)
+    (hb : ∀ s₀, Runs b (fun s => s = s₀ ∧ I s ∧ c s = some true) (fun s => I s ∧ μ s < μ s₀) R) :
+    Runs (SM.whileLoop [] μ (SM.lift c) b) I (fun s => I s ∧ c s = some false) R := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro hI
+    obtain ⟨v, hv⟩ := hc s hI
+    rw [SM.whileLoop_eq]
+    cases v with
+    | false => exact .inl ⟨s, by simp [SM.lift, hv], hI, hv⟩
+    | true =>
+      simp only [SM.lift, hv]
+      rcases hb s s ⟨rfl, hI, hv⟩ with ⟨s', h1, h2, h3⟩ | ⟨r, s', h1, h2⟩
+      · simp only [SM.afterBody, h1, h3, ↓reduceIte]
+        exact ih _ (hn ▸ h3) s' rfl h2
+      · simp only [SM.afterBody, h1]
+        exact .inr ⟨r, s', rfl, h2⟩
+
 /-- `for (x of a) b` over `get s`, with an invariant `I i` before the element `i`: each iteration
 keeps the array and goes on to `I (i + 1)`, or returns. -/
 theorem Runs.forOf {α : Type} [DecidableEq α] {get : σ → Array α} {set : σ → α → σ} {b : SM σ ρ Unit}

@@ -6,8 +6,8 @@ import { translateModule } from './ts2ast.ts';
 /** A contract tag with its expression, parsed in place: the expression's node positions are positions in the module. */
 export type Tag = { kind: 'requires' | 'ensures' | 'invariant' | 'decreases'; expr: ts.Expression; text: string };
 export type FunctionContract = { requires: Tag[]; ensures: Tag[]; decreases: Tag | undefined; spec: boolean; noinvariant: boolean };
-/** A function, or a constructor, method or getter of a class. */
-export type Callable = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
+/** A function declaration or arrow, or a constructor, method or getter of a class. */
+export type Callable = ts.ArrowFunction | ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
 export type LoopContract = { invariant: Tag[]; decreases: Tag | undefined };
 export type Loop = ts.WhileStatement | ts.ForStatement | ts.ForOfStatement;
 export type Contracts = { functions: Map<ts.Node, FunctionContract>; loops: Map<Loop, LoopContract>; classes: Map<ts.ClassDeclaration, Tag[]> };
@@ -35,15 +35,18 @@ function parseTag(source: ts.SourceFile, tag: ts.JSDocTag, kind: Tag['kind'], fa
 export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
   const functions = new Map<ts.Node, FunctionContract>(), loops = new Map<Loop, LoopContract>(), classes = new Map<ts.ClassDeclaration, Tag[]>();
   const visit = (node: ts.Node) => {
+    const target = ts.isVariableStatement(node) && node.declarationList.declarations.length === 1
+      ? node.declarationList.declarations[0].initializer : node;
+    const callable = target && isCallable(target) ? target : undefined;
     for (const doc of (node as { jsDoc?: ts.JSDoc[] }).jsDoc ?? []) for (const tag of doc.tags ?? []) {
       const name = tag.tagName.text;
       if (!['requires', 'ensures', 'invariant', 'decreases', 'spec', 'noinvariant'].includes(name)) continue;
       if (ts.isClassDeclaration(node)) {
         if (name !== 'invariant') fail(tag, `@${name} annotates functions and methods`);
         classes.set(node, [...(classes.get(node) ?? []), parseTag(source, tag, 'invariant', fail)]);
-      } else if (isCallable(node)) {
-        const c = functions.get(node) ?? { requires: [], ensures: [], decreases: undefined, spec: false, noinvariant: false };
-        functions.set(node, c);
+      } else if (callable) {
+        const c = functions.get(callable) ?? { requires: [], ensures: [], decreases: undefined, spec: false, noinvariant: false };
+        functions.set(callable, c);
         if (name === 'spec' || name === 'noinvariant') {
           if (tag.comment) fail(tag, `@${name} takes no expression`);
           if (name === 'spec') c.spec = true;
@@ -62,7 +65,7 @@ export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
           if (c.decreases) fail(tag, 'a loop has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c.invariant.push(parseTag(source, tag, name, fail));
-      } else fail(tag, `@${name} annotates function declarations, classes, methods and while, for and for-of loops`);
+      } else fail(tag, `@${name} annotates functions, arrows, classes, methods and while, for and for-of loops`);
     }
     ts.forEachChild(node, visit);
   };
@@ -71,7 +74,7 @@ export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
 }
 
 export function isCallable(node: ts.Node): node is Callable {
-  return ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node);
+  return ts.isArrowFunction(node) || ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node);
 }
 
 /** The variables a contract expression binds with `forall` and `exists`. */
@@ -85,19 +88,21 @@ function binders(e: ts.Node): string[] {
   return [...names];
 }
 
-/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body, before its loop, or at the start of the body of a loop whose head declares variables, with `result` and the quantified variables declared, under the ambient `spec.d.ts`; a class invariant becomes a method at the start of its class's body. */
+/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body, before its loop, or at the start of the body of a loop whose head declares variables, with `result` and the quantified variables declared, under the ambient `spec.d.ts`; a class invariant becomes a method at the start of its class's body, and an expression arrow wraps its result in checking blocks. */
 export function checkContracts(file: string, source: ts.SourceFile, contracts: Contracts): void {
   type Check = { at: number; tag: Tag; prefix: string; suffix: string; start: number };
   const checks: Check[] = [];
-  const add = (at: number, tag: Tag, result: string, method = false) => {
+  const closings: { at: number; text: string }[] = [];
+  const add = (at: number, tag: Tag, result: string, method = false, expressionEnd?: number) => {
     const declared = [...(result ? [`let result!: ${result};`] : []), ...binders(tag.expr).map(b => `let ${b}!: number;`)];
-    checks.push({ at, tag, prefix: `${method ? `__invariant${checks.length}() ` : ''}{ ${declared.join(' ')} const contract: ${tag.kind === 'decreases' ? 'number' : 'boolean'} = (`, suffix: '); }', start: 0 });
+    checks.push({ at, tag, prefix: `${expressionEnd === undefined ? '' : '(() => '}${method ? `__invariant${checks.length}() ` : ''}{ ${declared.join(' ')} const contract: ${tag.kind === 'decreases' ? 'number' : 'boolean'} = (`, suffix: expressionEnd === undefined ? '); }' : '); return ', start: 0 });
+    if (expressionEnd !== undefined) closings.push({ at: expressionEnd, text: '; })()' });
   };
   for (const [f, c] of contracts.functions) {
     if (!isCallable(f) || !f.body) continue;
     if (ts.isFunctionDeclaration(f) && !f.type) continue;
     // A constructor's postconditions are checked where its body ends, with its fields assigned.
-    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(t.kind === 'ensures' && ts.isConstructorDeclaration(f) ? f.body.end - 1 : f.body.getStart() + 1, t, t.kind === 'ensures' && f.type ? f.type.getText(source) : '');
+    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(t.kind === 'ensures' && ts.isConstructorDeclaration(f) ? f.body.end - 1 : f.body.getStart() + (ts.isBlock(f.body) ? 1 : 0), t, t.kind === 'ensures' && f.type ? f.type.getText(source) : '', false, ts.isBlock(f.body) ? undefined : f.body.end);
   }
   for (const [k, tags] of contracts.classes) for (const t of tags) add(k.members.pos, t, '', true);
   // The head of a `for (let …)` loop declares variables its invariant may mention: those tags are
@@ -107,7 +112,8 @@ export function checkContracts(file: string, source: ts.SourceFile, contracts: C
   for (const [l, c] of contracts.loops) for (const t of [...c.invariant, ...(c.decreases ? [c.decreases] : [])]) add(loopStart(l), t, '');
   checks.sort((a, b) => a.at - b.at);
   let text = '', last = 0;
-  for (const c of checks) {
+  for (const c of [...checks, ...closings].sort((a, b) => a.at - b.at)) {
+    if ('text' in c) { text += source.text.slice(last, c.at) + c.text; last = c.at; continue; }
     const expr = c.tag.expr.getSourceFile().text.slice(c.tag.expr.getStart(), c.tag.expr.end);
     text += source.text.slice(last, c.at) + c.prefix;
     c.start = text.length;
@@ -141,7 +147,7 @@ export function contractsJson(file: string): unknown {
     return [p.line + 1, p.character + 1];
   };
   const entry = (on: string, t: Tag, loop?: ts.Node) => ({ kind: t.kind, on, ...(loop ? { loop: position(loop) } : {}), position: position(t.expr), text: t.text, expr: tr.expression(t.expr) });
-  const callableName = (f: ts.Node): string => ts.isConstructorDeclaration(f) ? `${callableName(f.parent)}.constructor` : (ts.isFunctionDeclaration(f) || ts.isClassDeclaration(f)) && f.name ? f.name.text : `${callableName(f.parent)}.${(f as ts.MethodDeclaration).name.getText()}`;
+  const callableName = (f: ts.Node): string => ts.isArrowFunction(f) && ts.isVariableDeclaration(f.parent) ? f.parent.name.getText() : ts.isConstructorDeclaration(f) ? `${callableName(f.parent)}.constructor` : (ts.isFunctionDeclaration(f) || ts.isClassDeclaration(f)) && f.name ? f.name.text : `${callableName(f.parent)}.${(f as ts.MethodDeclaration).name.getText()}`;
   const enclosing = (n: ts.Node): string => isCallable(n) ? callableName(n) : enclosing(n.parent);
   return {
     file: tr.file,

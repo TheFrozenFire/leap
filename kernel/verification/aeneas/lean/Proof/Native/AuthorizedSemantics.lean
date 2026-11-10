@@ -64,7 +64,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
     obtain ⟨A, hA, heA⟩ := hA
     obtain ⟨B, hB, heB⟩ := hB
     exact hb.namesInjective a b A B hA hB (heA.symm.trans heB)
-  obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors pin.reads hi
+  obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors hw.nodeStorage hw.levelStorage pin.reads hi
     ((pins version).packageLayout reference loaded) hoperation
   exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
     (pins version).referenceLayout (hc version reference loaded _) hpackage hz hs op

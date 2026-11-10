@@ -23,6 +23,16 @@ pub fn attr_kind<H: Host>(h: &H, stx: &Stx) -> Kind {
     }
 }
 
+/// The name a declaration `name` gets in namespace `ns` (`mkDeclName`): `_root_.n` is `n`.
+fn decl_name<H: Host>(h: &mut H, ns: Name, name: Name) -> Name {
+    let parts = h.st_ref().names.parts(name);
+    if h.st_ref().names.display(h.st_ref().names.root(name)) == "_root_" {
+        let names = &mut h.st().names;
+        return parts[1..].iter().fold(Name::ANON, |n, p| names.mk(n, *p));
+    }
+    h.st().names.append(ns, name)
+}
+
 /// `mkPrivateName`: `_private.M.0.n`, `n` without a previous private prefix.
 pub fn private_name<H: Host>(h: &mut H, n: Name) -> Name {
     let user = private_to_user(h, n);
@@ -193,7 +203,7 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
         node_kind = private_name(h, node_kind);
     }
     let (val, lhs_prec) = to_parser_descr(h, &ps, cat)?;
-    let mut decl = h.st().names.append(ns, name);
+    let mut decl = decl_name(h, ns, name);
     if matches!(kind, Kind::Local) {
         decl = private_name(h, decl);
     }
@@ -225,11 +235,11 @@ pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()>
     let (val, _) = to_parser_descr(h, &ps, Name::ANON)?;
     let ns = h.namespace();
     let node_kind = h.st().names.append(ns, id);
-    let mut decl = node_kind;
+    let mut decl = decl_name(h, ns, id);
     if private {
         decl = private_name(h, decl);
     }
-    let text = super::name_to_string(&h.st_ref().names, id);
+    let text = crate::pretty::names::to_string(&h.st_ref().names, id);
     let mut mk = Mk(h);
     let (s, k) = (mk.str(&text), mk.name(node_kind));
     let value = mk.app("Lean.ParserDescr.nodeWithAntiquot", &[s, k, val]);

@@ -11,6 +11,21 @@ pub type Name = u32;
 
 pub use crate::level_ast::Univ;
 
+impl crate::storage::StableHash for Univ {
+    fn stable_hash(&self) -> u32 {
+        crate::storage::words_hash(&level_record(*self))
+    }
+}
+pub(crate) fn level_record(level: Univ) -> [u32; 3] {
+    match level {
+        Univ::Zero => [0, 0, 0],
+        Univ::Param(p) => [1, p, 0],
+        Univ::Succ(a) => [2, a, 0],
+        Univ::Max(a, b) => [3, a, b],
+        Univ::IMax(a, b) => [4, a, b],
+    }
+}
+
 #[cfg(kani)]
 mod symbolic_verification {
     use super::*;
@@ -40,7 +55,7 @@ mod symbolic_verification {
 pub use crate::expr_ast::Node;
 #[derive(Default)]
 pub struct Terms {
-    scope: crate::scope_backend::Storage,
+    pub(crate) scope: crate::scope_backend::Storage,
     pub u: Universes,
     instantiated: FxHashMap<Expr, Expr>,
     instance_params: Vec<Name>,
@@ -64,8 +79,8 @@ impl std::ops::DerefMut for Terms {
 /// be read this way. The empty view reads everything through the store.
 #[derive(Default)]
 pub struct Frozen {
-    pub nodes: std::sync::Arc<Vec<Node>>,
-    pub meta: std::sync::Arc<Vec<Meta>>,
+    pub nodes: std::sync::Arc<crate::storage::Base<Node>>,
+    pub meta: std::sync::Arc<crate::storage::Base<Meta>>,
 }
 impl Terms {
     pub fn frozen(&self) -> Frozen {
@@ -327,7 +342,7 @@ impl Terms {
 /// Interned universe levels.
 pub struct Universes {
     pub levels: Arena<Univ>,
-    map: Interner<Univ>,
+    pub(crate) map: Interner<Univ>,
 }
 impl Default for Universes {
     fn default() -> Self {

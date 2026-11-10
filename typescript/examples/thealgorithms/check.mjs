@@ -29,16 +29,15 @@ function runLean(source) {
 const blocked = [
   ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
-  ['quick_sort.ts', 'unsupported Math.random'],
 ];
 
 try {
-  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean']) {
+  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean', 'TheAlgorithms/AbsoluteValue.lean', 'TheAlgorithms/HammingDistance.lean', 'TheAlgorithms/Signum.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
-  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean');
+  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean, absoluteValue, hammingDistance, signum');
   for (const file of ['TheAlgorithms/Heap.lean', 'TheAlgorithms/Stack.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
@@ -57,6 +56,60 @@ try {
     assert.equal(accepted.output.trim(), '', 'TheAlgorithms/BellmanFord.lean: accepted proofs must be warning-free');
   }
   console.log('Verified semantic link and shortest walks or negative cycles: bellmanFord');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/QuickSort.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/QuickSort.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified semantic links and sorted permutations for every random stream: QuickSort');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/Dijkstra.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/Dijkstra.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified class contracts and shortest walks: PriorityQueue, dijkstra');
+
+  // The original queue key: the loop's measure does not decrease on the graph of DIJKSTRA_BUG.md,
+  // where vertex 3 is extracted twice, so the model does not return there and `dijkstra.returns`
+  // is refuted.
+  const unfixedDijkstra = runLean(`import JS.Verify
+namespace Unfixed
+verify_ts "../thealgorithms/graph/dijkstra_unfixed.ts"
+def G : Array (Array (JS.Number × JS.Number)) :=
+  #[#[(.ofNat 1, .ofNat 2), (.ofNat 2, .ofNat 3)], #[(.ofNat 3, .ofNat 2)], #[(.ofNat 3, .ofNat 0)], #[]]
+theorem G_edges : ∀ (u : Nat) (h_u : u < G.size) (j : Nat) (h_j : j < (G[u]'h_u).size),
+    (∃ v : Nat, ∃ (_ : v < G.size), ((G[u]'h_u)[j]'h_j).1 = JS.Number.ofNat v) ∧
+    (∃ w : Nat, ∃ (_ : w ≤ 3), ((G[u]'h_u)[j]'h_j).2 = JS.Number.ofNat w) := by
+  intro u hu j hj
+  have hu' : u < 4 := hu
+  rcases (by omega : u = 0 ∨ u = 1 ∨ u = 2 ∨ u = 3) with rfl | rfl | rfl | rfl
+  · have : j < 2 := hj
+    rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
+    · exact ⟨⟨1, by decide, rfl⟩, ⟨2, by decide, rfl⟩⟩
+    · exact ⟨⟨2, by decide, rfl⟩, ⟨3, by decide, rfl⟩⟩
+  · have : j < 1 := hj
+    obtain rfl : j = 0 := by omega
+    exact ⟨⟨3, by decide, rfl⟩, ⟨2, by decide, rfl⟩⟩
+  · have : j < 1 := hj
+    obtain rfl : j = 0 := by omega
+    exact ⟨⟨3, by decide, rfl⟩, ⟨0, by decide, rfl⟩⟩
+  · have : j < 0 := hj
+    omega
+theorem stuck : «dijkstra» G 0 = none := by
+  unfold «dijkstra»; decide +kernel
+ts_refute «dijkstra».returns := by
+  intro h
+  obtain ⟨r, hr⟩ := h G 0 (by decide) ⟨⟨by decide, by decide⟩, by decide⟩ ⟨3, by decide, G_edges⟩
+  rw [stuck] at hr; cases hr
+end Unfixed
+`);
+  // The model's obligations of the queue stay open without hand proofs; the refutation and the run are accepted.
+  const dijkstraLine = readFileSync(join(here, 'graph', 'dijkstra_unfixed.ts'), 'utf8').split('\n')
+    .findIndex(l => l.startsWith('export function dijkstra(')) + 1;
+  const dijkstraErrors = unfixedDijkstra.output.split('\n').filter(l => l.includes('error'));
+  assert.ok(dijkstraErrors.every(l => /Check\.lean:3:/.test(l) && /not proved|waits for/.test(l) &&
+    !l.includes(`dijkstra_unfixed.ts:${dijkstraLine}:1:`)), dijkstraErrors.join('\n'));
+  console.log('Refuted with the original queue key: dijkstra.returns on the graph [[[1, 2], [2, 3]], [[3, 2]], [[3, 0]], []]');
 
   // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
   // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
@@ -119,7 +172,7 @@ end Unfixed
   const upstreamBinary = (await load(original('search/binary_search.ts'))).binarySearchIterative;
   const localBinary = (await load(readFileSync(join(here, 'shallow/binary_search.ts'), 'utf8'))).binarySearchIterative;
   const upstreamQuickSort = (await load(original('sorts/quick_sort.ts'))).QuickSort;
-  const localQuickSort = (await load(readFileSync(join(here, 'blocked/quick_sort.ts'), 'utf8'))).QuickSort;
+  const localQuickSort = (await load(readFileSync(join(here, 'quick_sort.ts'), 'utf8'))).QuickSort;
   const randomStreams = [[0], [0.5], [1 - Number.EPSILON / 2], [0, 0.25, 0.75, 1 - Number.EPSILON / 2]];
   function randomSort(sort, xs, stream) {
     const random = Math.random;
@@ -330,6 +383,63 @@ end Unfixed
     }
   }
   console.log(`Differential checks of bellmanFord: ${bellmanFordRuns} runs against the original and brute force, ${negativeCycles} with a reachable negative cycle`);
+  // Dijkstra: random graphs of up to six vertices with multiple edges, self-loops and weights in
+  // 0..5, from every start. The original, its local copy and the fixed version return the least
+  // costs of walks, found by brute force; the local copy extracts the original's vertices in the
+  // same order; the fixed version extracts every vertex at most once. The original extracts a
+  // vertex twice on the reproduction graph of DIJKSTRA_BUG.md, and 2^(k + 2) - 3 times on its
+  // family of 3k + 1 vertices.
+  const tracing = module => {
+    const log = [];
+    const extract = module.PriorityQueue.prototype.extract;
+    module.PriorityQueue.prototype.extract = function () { const entry = extract.call(this); log.push(entry[0]); return entry; };
+    return (graph, start) => { log.length = 0; const result = module.dijkstra(graph, start); return [result, log.slice()]; };
+  };
+  const originalDijkstra = tracing(await load(original('data_structures/heap/heap.ts') + '\n' +
+    original('graph/dijkstra.ts').replace(/^import .*$/m, '')));
+  const unfixedDijkstraRun = tracing(await load(readFileSync(join(here, 'graph', 'dijkstra_unfixed.ts'), 'utf8')));
+  const fixedDijkstra = tracing(await load(readFileSync(join(here, 'graph', 'dijkstra.ts'), 'utf8')));
+  let dijkstraRuns = 0, reextractions = 0;
+  for (let t = 0; t < 4000; t++) {
+    const n = 1 + random(6);
+    const graph = Array.from({ length: n }, () => Array.from({ length: random(4) }, () => [random(n), random(6)]));
+    for (let start = 0; start < n; start++) {
+      dijkstraRuns++;
+      const best = Array(n).fill(Infinity);
+      const walks = (u, cost, edges) => { best[u] = Math.min(best[u], cost); if (edges < n - 1) for (const [v, w] of graph[u]) walks(v, cost + w, edges + 1); };
+      walks(start, 0, 0);
+      const [expected, expectedLog] = originalDijkstra(graph, start);
+      const [copy, copyLog] = unfixedDijkstraRun(graph, start);
+      const [fixed, fixedLog] = fixedDijkstra(graph, start);
+      assert.deepEqual(expected, best, `original dijkstra distances for ${JSON.stringify(graph)} ${start}`);
+      assert.deepEqual(copy, expected, `dijkstra_unfixed mismatch for ${JSON.stringify(graph)} ${start}`);
+      assert.deepEqual(copyLog, expectedLog, `dijkstra_unfixed extraction order for ${JSON.stringify(graph)} ${start}`);
+      assert.deepEqual(fixed, best, `fixed dijkstra distances for ${JSON.stringify(graph)} ${start}`);
+      assert.equal(new Set(fixedLog).size, fixedLog.length, `fixed dijkstra extracts a vertex twice for ${JSON.stringify(graph)} ${start}`);
+      if (new Set(expectedLog).size < expectedLog.length) reextractions++;
+    }
+  }
+  const reproduction = [[[1, 2], [2, 3]], [[3, 2]], [[3, 0]], []];
+  assert.deepEqual(originalDijkstra(reproduction, 0), [[0, 2, 3, 3], [0, 1, 3, 2, 3]]);
+  assert.deepEqual(fixedDijkstra(reproduction, 0), [[0, 2, 3, 3], [0, 1, 2, 3]]);
+  const family = k => {
+    const graph = [[]];
+    let x = 0;
+    for (let i = 1; i <= k; i++) {
+      const s = 2 ** (k - i), p = graph.length, q = p + 1, y = p + 2;
+      graph.push([], [], []);
+      graph[x].push([p, 2 * s], [q, 3 * s]);
+      graph[p].push([y, 2 * s]);
+      graph[q].push([y, 0]);
+      x = y;
+    }
+    return graph;
+  };
+  for (const k of [1, 5, 10]) {
+    assert.equal(originalDijkstra(family(k), 0)[1].length, 2 ** (k + 2) - 3, `original dijkstra extractions on the family for ${k}`);
+    assert.equal(fixedDijkstra(family(k), 0)[1].length, 3 * k + 1, `fixed dijkstra extractions on the family for ${k}`);
+  }
+  console.log(`Differential checks of dijkstra: ${dijkstraRuns} runs against the original, its local copy and brute force; the original extracts a vertex twice in ${reextractions} of them, and 2^(k + 2) - 3 times on the family of DIJKSTRA_BUG.md`);
   console.log(`Differential checks of the data structures: ${heapRuns} MinHeap runs (the fix changes ${heapBugs}), ${stackRuns} Stack runs, ${queueRuns} ArrayQueue runs`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

@@ -284,13 +284,15 @@ set_option maxHeartbeats 2000000
 theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (inds : Slice inductive.Ind) (params levels : Slice U32) :
-    ∀ before term after,
-      inductive.positive before term inds params levels = ok (.Ok (), after) →
+    ∀ before term earlier recursive after,
+      inductive.positive before term inds params levels earlier = ok (.Ok recursive, after) →
       ∀ state : ConstructorState names before, ∀ expression,
         ExprReads before.en.t before.en.env (localTypes state.context) term expression →
         ∃ target : ConstructorState names after, ConstructorStateExtension state target := by
+  intro before term earlier
+  revert before term
   partial_induct inductive.positive
-  intro rec ih before term after call state expression reading
+  intro rec ih before term recursive after call state expression reading
   dsimp only at call
   obtain ⟨⟨verdict, normalized⟩, normalization, call⟩ := bind_eq_ok call
   cases verdict with
@@ -303,7 +305,7 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
     repeat' first
       | (guard_cursor_call call check.Checker.local
          obtain ⟨⟨handle, allocated⟩, allocation, call⟩ := bind_eq_ok call
-         have stored := Terms.node_index (by assumption)
+         have stored := Terms.node_index (by assumption) current.store.terms.nodes
          simp only [U32.cast_Usize_val_eq] at stored
          obtain ⟨domainExpression, bodyExpression, domainRead, bodyRead⟩ := exprReads_pi_parts currentRead stored
          obtain ⟨allocatedState, allocationGrowth, handleRead⟩ := constructorState_local gate current domainRead allocation
@@ -323,27 +325,27 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
       | dependency_step call
     all_goals first
       | (guard_hyp substitutedRead : _
-         obtain ⟨target, tail⟩ := ih _ _ _ call current _ substitutedRead
+         obtain ⟨target, tail⟩ := ih _ _ _ _ call current _ substitutedRead
          exact ⟨target, chain.trans tail⟩)
       | (cases Result.ok_injective call; exact ⟨current, chain⟩)
       | cases Result.ok_injective call
 
 /-- Both successful constructor-callback branches preserve the complete readable state and return a readable parameter or field local. Positivity is discharged by its actual recursive state-preservation theorem. -/
-theorem constructor_callback_state {names before after np params result inds levels sourceNames flag
-    position domain handle closure back expression}
+theorem constructor_callback_state {names before after np params result inds levels recursiveFields sourceNames flag
+    position domain handle closure back backFlag expression}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
     (domainRead : ExprReads before.en.t before.en.env (localTypes state.context) domain expression)
     (parameters : ∀ parameter ∈ params.val, ∃ expr,
       ExprReads before.en.t before.en.env (localTypes state.context) parameter expr)
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back)) :
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
+        ok (.Ok (some handle), after, closure, back, backFlag)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
       ∃ expr, ExprReads after.en.t after.en.env (localTypes target.context) handle expr := by
   rcases constructor_callback_calls call with
     ⟨parameter, type, inferred, selected, inference, comparison, equal⟩ |
-    ⟨level, sorted, positive, sorting, universeGuard, positivity, allocation⟩
+    ⟨level, sorted, positive, recursive, sorting, universeGuard, positivity, allocation⟩
   · have member : parameter ∈ params.val := by
       have entry : params.val[position.val]? = some parameter := by
         unfold Slice.index_usize at selected
@@ -362,18 +364,18 @@ theorem constructor_callback_state {names before after np params result inds lev
   · obtain ⟨sortedState, sortingGrowth⟩ := constructorState_infer_sort core gate state domainRead sorting
     have sortedRead := exprReads_context_prefix (domainRead.mono sortingGrowth.reading) sortingGrowth.context
     obtain ⟨positiveState, positivityGrowth⟩ :=
-      positive_constructorState names core readback gate inds params levels _ _ _ positivity sortedState _ sortedRead
+      positive_constructorState names core readback gate inds params levels _ _ _ _ _ positivity sortedState _ sortedRead
     have positiveRead := exprReads_context_prefix (sortedRead.mono positivityGrowth.reading) positivityGrowth.context
     obtain ⟨target, allocationGrowth, handleRead⟩ := constructorState_local gate positiveState positiveRead allocation
     exact ⟨target, (sortingGrowth.trans positivityGrowth).trans allocationGrowth, _, handleRead⟩
 
 /-- Constructor callbacks retain their parameter slice while updating their reflexivity flag. -/
-theorem constructor_callback_parameters {before after np params result inds levels sourceNames flag
+theorem constructor_callback_parameters {before after np params result inds levels recursiveFields sourceNames flag
     position domain handle closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back)) : closure.2.1 = params := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut at call
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
+        ok (.Ok (some handle), after, closure, back, backFlag)) : closure.2.1 = params := by
+  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut at call
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
   repeat' dependency_step call
   all_goals cases Result.ok_injective call <;> rfl

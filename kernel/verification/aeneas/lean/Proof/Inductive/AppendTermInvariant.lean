@@ -10,6 +10,7 @@ open Nbe
 
 /-- A view whose frozen nodes are a storage prefix returns the corresponding stored node. -/
 theorem view_node_stored {view : nbe.View} {e node}
+    (storage : ArenaWF view.t.scope.nodes)
     (occupied : view.nodes.val <+: arenaData view.t.scope.nodes)
     (read : nbe.View.node view e = ok node) :
     (arenaData view.t.scope.nodes)[e.val]? = some node := by
@@ -25,7 +26,7 @@ theorem view_node_stored {view : nbe.View} {e node}
     exact frozen
   | none =>
     simp only [frozen, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at read
-    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read
+    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read storage
 
 /-- The mathematical world after syntax is appended to an engine's term arenas. -/
 noncomputable def worldWithTerms (W : World) (en : nbe.Engine) (t' : term.Terms) : World :=
@@ -66,7 +67,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
     by_cases old : id.val < (arenaData en.t.scope.nodes).length
     · left
       have raw := List.getElem?_eq_getElem old
-      obtain ⟨actual, source⟩ := Option.isSome_iff_exists.mp (stored_node_in_world h.world raw)
+      obtain ⟨actual, source⟩ := Option.isSome_iff_exists.mp (stored_node_in_world h.world h.termStore.choose_spec.1.nodes raw)
       rw [nodeRead _ _ source] at hn
       cases hn
       exact source
@@ -101,7 +102,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
         h.declarationUniverses_replay extension rfl⟩
       · intro view id node hv hn
         cases Result.ok_injective hv
-        exact view_node_stored (h.termStore.choose_spec.2.1.trans nodes) hn
+        exact view_node_stored hw.nodes (h.termStore.choose_spec.2.1.trans nodes) hn
       · intro j u hj
         simp only [worldWithTerms, NeedsBE.sourceLevels] at hj
         split at hj
@@ -110,10 +111,12 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
           exact ⟨hex.choose, by simpa only [h.world.nameKeys] using hex.choose_spec, rfl⟩
         · cases hj
       · obtain ⟨image, installer⟩ := h.world.installer
-        exact ⟨image, installer_terms_mono installer growth⟩
+        exact ⟨image, installer_terms_mono installer growth hw.nodes hw.levels.storage⟩
       · intro n hn
         exact h.world.authorized n (gate en.t t' en.env n
-          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩ nodes levels hn)
+          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          h.termStore.choose_spec.1.nodes hw.nodes h.termStore.choose_spec.1.levels.storage hw.levels.storage
+          nodes levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · intro v e slot
       obtain ⟨str, old⟩ := h.store.strings v e slot

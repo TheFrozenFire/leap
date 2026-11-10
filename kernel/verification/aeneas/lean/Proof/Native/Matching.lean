@@ -8,14 +8,16 @@ namespace Kernel.Proof.Native
 open Spec Proof.Fixpoint
 
 private theorem name_key_read {e : env.Environment} {n : U32} {key : env.NameKey}
+    (hw : ArenaWF e.name_keys)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.name_keys
       (UScalar.cast .Usize n) = ok key) : (arenaData e.name_keys)[n.val]? = some key := by
   have hc : (UScalar.cast .Usize n).val = n.val := by scalar_tac
-  simpa only [hc] using Levels.arena_get h
+  simpa only [hc] using Levels.arena_get h hw
 
 /-- A successful structural name comparison equates the mathematical names
 read from the two environments, independently of their arena indices. -/
 theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
+    (hw : ArenaWF e.name_keys) (hw' : ArenaWF e'.name_keys)
     (ha : NameReads e.name_keys a A) (hb : NameReads e'.name_keys b B)
     (h : env.Environment.same_name e a e' b = ok true) : A = B := by
   induction ha generalizing e' b B with
@@ -24,8 +26,8 @@ theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
     simp only [lift, bind_ok] at h
     obtain ⟨key, hk, h⟩ := bind_eq_ok h
     obtain ⟨key', hk', h⟩ := bind_eq_ok h
-    have hk := name_key_read hk
-    have hk' := name_key_read hk'
+    have hk := name_key_read hw hk
+    have hk' := name_key_read hw' hk'
     rw [hi] at hk
     cases Option.some.inj hk
     cases hb with
@@ -37,8 +39,8 @@ theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
     simp only [lift, bind_ok] at h
     obtain ⟨key, hk, h⟩ := bind_eq_ok h
     obtain ⟨key', hk', h⟩ := bind_eq_ok h
-    have hk := name_key_read hk
-    have hk' := name_key_read hk'
+    have hk := name_key_read hw hk
+    have hk' := name_key_read hw' hk'
     rw [hi] at hk
     cases Option.some.inj hk
     cases hb with
@@ -50,7 +52,7 @@ theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
       split at h
       · rename_i heq
         have heq := of_decide_eq_true heq
-        have hn := ih hp' h
+        have hn := ih hw' hp' h
         subst heq
         rw [hn, hs.functional hs']
       · simp at h
@@ -59,8 +61,8 @@ theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
     simp only [lift, bind_ok] at h
     obtain ⟨key, hk, h⟩ := bind_eq_ok h
     obtain ⟨key', hk', h⟩ := bind_eq_ok h
-    have hk := name_key_read hk
-    have hk' := name_key_read hk'
+    have hk := name_key_read hw hk
+    have hk' := name_key_read hw' hk'
     rw [hi] at hk
     cases Option.some.inj hk
     cases hb with
@@ -72,18 +74,19 @@ theorem same_name_reads {e e' : env.Environment} {a b : U32} {A B : Lean.Name}
       split at h
       · rename_i heq
         have heq := of_decide_eq_true heq
-        rw [ih hp' h]
+        rw [ih hw' hp' h]
         have heq' : _ = _ := hn.trans (heq.trans hn'.symm)
         rw [heq']
       · simp at h
 
 /-- The matcher's name test preserves con-leche's structural name reading. -/
 theorem match_name_reads {m : native.Match} {a b : U32} {A B : ConLeche.Name}
+    (hw : ArenaWF m.env.name_keys) (hw' : ArenaWF m.reference.input.env.name_keys)
     (ha : CNameReads m.env a A) (hb : CNameReads m.reference.input.env b B)
     (h : native.Match.name m a b = ok true) : A = B := by
   obtain ⟨A', ha, rfl⟩ := ha
   obtain ⟨B', hb, rfl⟩ := hb
-  rw [same_name_reads ha hb h]
+  rw [same_name_reads hw hw' ha hb h]
 
 /-- Structural definition matching depends on the bodies and ignores both
 declarations' reducibility hints. -/

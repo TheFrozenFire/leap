@@ -97,7 +97,9 @@ theorem verify_recs_spec {input after recs generated names}
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       obtain ⟨final, install, h⟩ := bind_eq_ok h
       obtain ⟨⟨borrowed, back⟩, copying, h⟩ := bind_eq_ok h
-      obtain ⟨contents, commit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) copying
+      obtain ⟨contents, commit⟩ := Terms.copy_on_write_overlay U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash Terms.u32_eq_spec core.clone.CloneU32
+        (core.clone.CloneArc env.Decl) (fun _ => rfl) (fun _ => rfl) copying
       obtain ⟨iterator, iteration, h⟩ := bind_eq_ok h
       cases Result.ok_injective iteration
       obtain ⟨remaining, removal, h⟩ := bind_eq_ok h
@@ -109,10 +111,13 @@ theorem verify_recs_spec {input after recs generated names}
       · intro handle
         rw [commit]
         have removed := verify_recs_removal_spec _ _ _ removal handle
-        change remaining.contents.lookup handle = _
+        change storage.Map.get _ _ _ _ _ _ _ remaining handle = _
         rw [List.drop_zero] at removed
+        change storage.Map.get _ _ _ _ _ _ _ remaining handle = _ at removed
         rw [removed]
         congr 1
+        unfold Spec.lookupDecl
+        change storage.Map.get _ _ _ _ _ _ _ borrowed handle = _
         rw [contents, frame]
 
 end Kernel.Proof.Inductive

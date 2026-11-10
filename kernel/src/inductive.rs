@@ -193,31 +193,76 @@ fn ind_app(
     }
     Some((i, args[params.len()..].to_vec()))
 }
+/// Check that field type `e` mentions the block's types only strictly
+/// positively, and none of the `earlier` recursive fields. Returns whether
+/// the field is recursive.
 fn positive(
     ck: &mut Checker<'_>,
     e: Expr,
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
-) -> Result<()> {
+    earlier: &[Expr],
+) -> Result<bool> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if !has_occ(&ck.en.t, e, &names) {
-        return Ok(());
+        independent(&ck.en.t, e, earlier)?;
+        return Ok(false);
     }
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, a, &names) {
             return Err("negative inductive occurrence".into());
         }
+        independent(&ck.en.t, a, earlier)?;
         let x = ck.local(a, None);
         let b = ck.en.t.subst(b, x);
-        return positive(ck, b, inds, params, levels);
+        return positive(ck, b, inds, params, levels, earlier);
     }
     if ind_app(ck, e, inds, params, levels).is_some() {
-        Ok(())
+        independent(&ck.en.t, e, earlier)?;
+        Ok(true)
     } else {
         Err("invalid recursive occurrence".into())
     }
+}
+/// Reject `e` if it mentions one of the locals `fields`.
+fn independent(t: &Terms, e: Expr, fields: &[Expr]) -> Result<()> {
+    let indices = fields
+        .iter()
+        .map(|&x| match t.nodes[x as usize] {
+            Node::Free(i) => i,
+            _ => unreachable!(),
+        })
+        .collect::<Vec<_>>();
+    let Some(&first) = indices.iter().min() else {
+        return Ok(());
+    };
+    let mut todo = vec![e];
+    let mut seen = FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        // `free` is one more than the greatest local `e` mentions.
+        if t.meta[e as usize].free <= first || !seen.insert(e) {
+            continue;
+        }
+        match t.nodes[e as usize] {
+            Node::Free(i) if indices.contains(&i) => {
+                return Err("constructor field depends on an earlier recursive field".into());
+            }
+            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                todo.push(a);
+                todo.push(b);
+            }
+            Node::Let(a, b, c) => {
+                todo.push(a);
+                todo.push(b);
+                todo.push(c);
+            }
+            Node::Proj(_, _, a) => todo.push(a),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 type RecursiveArgument = (usize, Vec<Expr>, Vec<Expr>);
 fn rec_arg(
@@ -229,7 +274,12 @@ fn rec_arg(
 ) -> Result<Option<RecursiveArgument>> {
     let mut e = ck.whnf(e)?;
     let mut xs = Vec::new();
-    while let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
+    loop {
+        let step = match ck.en.t.nodes[e as usize] {
+            Node::Pi(a, b) => Some((a, b)),
+            _ => None,
+        };
+        let Some((a, b)) = step else { break };
         let x = ck.local(a, None);
         xs.push(x);
         let b = ck.en.t.subst(b, x);
@@ -251,38 +301,130 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
+    let header = block_header(input, &inds)?;
+    let ctors = read_ctors(input, v.field("ctors")?)?;
+    let ctors = ordered_ctors(&inds, ctors)?;
+    let recs = read_recs(input, v.field("recs")?)?;
+    check_block(input, inds, ctors, header, BlockRecords::Export(recs))
+}
+struct BlockHeader {
+    names: Vec<Name>,
+    np: usize,
+    ps: Vec<Name>,
+    levels: Vec<Level>,
+}
+/// Typed blocks compute metadata and recursors; exports must agree with both.
+enum BlockRecords {
+    Generated,
+    Export(Vec<Rec>),
+}
+fn block_header(input: &mut Input, inds: &[Ind]) -> Result<BlockHeader> {
     if inds.is_empty() {
         return Err("empty inductive declaration".into());
     }
-    let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+    let names = inds.iter().map(|i| i.d.name).collect();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
     let levels = input.t.param_levels(&ps);
-    let mut ctors = read_ctors(input, v.field("ctors")?)?;
-    // The block's constructor order is the type records' `ctors` lists,
-    // not the order of the constructor records.
-    let order = ctor_order(&inds);
+    Ok(BlockHeader {
+        names,
+        np,
+        ps,
+        levels,
+    })
+}
+fn ordered_ctors(inds: &[Ind], mut ctors: Vec<Ctor>) -> Result<Vec<Ctor>> {
+    // The type records fix constructor order, independently of record order.
+    let order = ctor_order(inds);
     if order.len() != ctors.len() || !all_ordered(&order, &ctors) {
         return Err("constructor list or recursion metadata mismatch".into());
     }
     ctors.sort_by_key(|c| ctor_position(&order, c));
-    let recs = read_recs(input, v.field("recs")?)?;
-    let used = reserve_names(input, &inds, &ctors, &recs)?;
+    Ok(ctors)
+}
+pub(crate) fn add_typed(
+    input: &mut Input,
+    block: crate::declaration::InductiveBlock,
+) -> Result<()> {
+    input.checks = Store::default();
+    let names = block
+        .types
+        .iter()
+        .map(|i| i.signature.name)
+        .collect::<Vec<_>>();
+    let mut inds = Vec::new();
+    let mut ctors = Vec::new();
+    for i in block.types {
+        let name = i.signature.name;
+        let ctor_names = i.constructors.iter().map(|c| c.signature.name).collect();
+        inds.push(Ind {
+            d: i.signature
+                .into_decl(input, Kind::Axiom, i.unsafe_, false)?,
+            params: block.params as usize,
+            indices: i.indices as usize,
+            ctors: ctor_names,
+            nested: 0,
+            recursive: false,
+            reflexive: false,
+            all: names.clone(),
+        });
+        for (index, c) in i.constructors.into_iter().enumerate() {
+            let index = u32::try_from(index).map_err(|_| "too many constructors")?;
+            ctors.push(Ctor {
+                d: c.signature
+                    .into_decl(input, Kind::Axiom, c.unsafe_, false)?,
+                induct: name,
+                index: index as usize,
+                params: block.params as usize,
+                fields: c.fields as usize,
+            });
+        }
+    }
+    let header = block_header(input, &inds)?;
+    let ctors = ordered_ctors(&inds, ctors)?;
+    check_block(input, inds, ctors, header, BlockRecords::Generated)
+}
+fn check_block(
+    input: &mut Input,
+    inds: Vec<Ind>,
+    ctors: Vec<Ctor>,
+    header: BlockHeader,
+    recursors: BlockRecords,
+) -> Result<()> {
+    let BlockHeader {
+        names,
+        np,
+        ps,
+        levels,
+    } = header;
+    let mut used = match &recursors {
+        BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
+        BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
+    };
     check_ind_metadata(&inds, np, &ps, &names)?;
     check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
-    let (generated, recursive, reflexive) = generate_nested(input, &inds, &ctors, &recnames)?;
-    if inds
-        .iter()
-        .any(|i| i.recursive != recursive || i.reflexive != reflexive)
-    {
-        return Err("recursion metadata mismatch".into());
+    let (generated, recursive, reflexive, nested) =
+        generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
+    match recursors {
+        BlockRecords::Export(recs) => {
+            if inds.iter().any(|i| i.recursive != recursive || i.reflexive != reflexive) {
+                return Err("recursion metadata mismatch".into());
+            }
+            verify_recs(input, &recs, &generated, &names)?;
+        }
+        BlockRecords::Generated => {
+            for d in &generated {
+                used.insert(d.name);
+            }
+        }
     }
-    verify_recs(input, &recs, &generated, &names)?;
+    install_inductive_metadata(input, &inds, recursive, reflexive, nested);
     validate_all(input, used)
 }
+
 fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
     let mut inds = Vec::new();
     for i in types.elements()? {
@@ -704,11 +846,17 @@ fn declare_checked_inductives(
             return Err("constructor list or recursion metadata mismatch".into());
         }
         let mut d = i.d.clone();
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params, indices: i.indices, ctors: i.ctors.clone(), all: i.all.clone(),
+            nested: i.nested, recursive: i.recursive, reflexive: i.reflexive, unsafe_: i.d.unsafe_,
+        }));
         d.kind = Kind::Inductive {
             params: inds[0].params,
             indices: i.indices,
             ctors: i.ctors.clone(),
             recursive,
+            reflexive: i.reflexive,
+            nested: i.nested,
             all: names.to_vec(),
         };
         input.env.insert(d)?;
@@ -757,6 +905,7 @@ fn check_ctor(
     let np = inds[0].params;
     ck.infer_sort(c.d.ty, true)?;
     let mut reflexive = false;
+    let mut recursive_fields = Vec::new();
     let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
         if count < np {
             let p = params[count];
@@ -770,11 +919,15 @@ fn check_ctor(
         if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
             return Err("constructor field universe too large".into());
         }
-        positive(ck, a, inds, params, levels)?;
+        let recursive = positive(ck, a, inds, params, levels, &recursive_fields)?;
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, a, names) {
             reflexive = true;
         }
-        Ok(Some(ck.local(a, None)))
+        let x = ck.local(a, None);
+        if recursive {
+            recursive_fields.push(x);
+        }
+        Ok(Some(x))
     })?;
     let count = values.len();
     let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
@@ -803,18 +956,14 @@ fn has_unfixed_data_field(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Re
     }
     Ok(found)
 }
-/// A universe parameter name, `u` or `u1`, `u2`, ..., not among `ps`.
+/// A universe parameter name not among `ps`: `u`, else the first of `u_1`,
+/// `u_2`, ..., as Lean's kernel names a recursor's elimination universe.
 fn fresh_universe(env: &mut Environment, ps: &[Name]) -> Name {
     let mut s = String::from("u");
-    let mut idx = 1i32;
+    let mut idx = 1u64;
     while ps.iter().any(|&p| env.names[p as usize].as_ref() == s) {
-        s = String::from("u");
-        if idx < 0 {
-            s.push('-');
-            push_decimal(&mut s, (-(idx as i64)) as u64);
-        } else {
-            push_decimal(&mut s, idx as u64);
-        }
+        s = String::from("u_");
+        push_decimal(&mut s, idx);
         idx += 1;
     }
     env.name(&s)
@@ -1038,6 +1187,7 @@ impl Recursors<'_> {
                 },
                 unsafe_: false,
                 partial: false,
+                identity: None,
             });
         }
         generated
@@ -1440,11 +1590,13 @@ fn check_supplied_rules(
 /// The number of leading Π binders of `e`.
 fn pi_arity(t: &Terms, mut e: Expr) -> usize {
     let mut arity = 0;
-    while let Node::Pi(_, b) = t.nodes[e as usize] {
+    loop {
+        e = match t.nodes[e as usize] {
+            Node::Pi(_, b) => b,
+            _ => return arity,
+        };
         arity += 1;
-        e = b;
     }
-    arity
 }
 /// Locals for the first `np` binders of `ty`.
 fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Expr>> {
@@ -1617,13 +1769,16 @@ impl Nested {
                     return Ok(input.t.apps(aux, &args[np..]));
                 }
                 let mut result = None;
-                for &j in all {
+                let mut at = 0;
+                while at < all.len() {
+                    let j = all[at];
                     let aux = self.add_auxiliary(input, j, &us, &args[..np])?;
                     if j == n {
                         let aux = input.t.constant(aux, &self.levels);
                         let aux = input.t.apps(aux, &self.params);
                         result = Some(input.t.apps(aux, &args[np..]));
                     }
+                    at += 1;
                 }
                 return result.ok_or_else(|| "nested mutual group missing its member".into());
             }
@@ -1689,6 +1844,7 @@ impl Nested {
                 kind: Kind::Axiom,
                 unsafe_: false,
                 partial: false,
+                identity: None,
             },
             params: self.np,
             indices: *indices,
@@ -1746,6 +1902,7 @@ impl Nested {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         };
         self.ctors.push(Ctor {
             d,
@@ -1893,6 +2050,7 @@ impl Nested {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
     }
     fn restore_binders(
@@ -1939,15 +2097,19 @@ fn generate_nested(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool)> {
+    records: &BlockRecords,
+) -> Result<(Vec<Decl>, bool, bool, usize)> {
     let mut nested = Nested::new(input, inds, ctors)?;
     nested.replace_ctors(input)?;
     let nnested = nested.mapping.len();
-    if inds.iter().any(|i| i.nested != nnested) {
-        return Err("nested inductive count mismatch".into());
+    if let BlockRecords::Export(_) = records {
+        if inds.iter().any(|i| i.nested != nnested) {
+            return Err("nested inductive count mismatch".into());
+        }
     }
     if nnested == 0 {
-        return generate(input, inds, ctors, recnames);
+        let (generated, recursive, reflexive) = generate(input, inds, ctors, recnames)?;
+        return Ok((generated, recursive, reflexive, nnested));
     }
     nested.set_nested_count(nnested);
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
@@ -1967,18 +2129,56 @@ fn generate_nested(
     check_all_restored(input, &restored)?;
     check_computation_rules(input, &restored)?;
     install_rules(input, &restored);
-    Ok((restored, recursive, reflexive))
+    Ok((restored, recursive, reflexive, nnested))
 }
-/// Declare the block's inductive types with their final metadata.
+/// Publish the metadata derived from the checked constructor expansion.
+fn install_inductive_metadata(
+    input: &mut Input,
+    inds: &[Ind],
+    recursive: bool,
+    reflexive: bool,
+    nested: usize,
+) {
+    for i in inds {
+        let mut d = i.d.clone();
+        d.kind = Kind::Inductive {
+            params: i.params,
+            indices: i.indices,
+            ctors: i.ctors.clone(),
+            all: i.all.clone(),
+            recursive,
+            reflexive,
+            nested,
+        };
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params,
+            indices: i.indices,
+            ctors: i.ctors.clone(),
+            all: i.all.clone(),
+            recursive,
+            reflexive,
+            nested,
+            unsafe_: i.d.unsafe_,
+        }));
+        replace(input, d);
+    }
+}
+/// Install the original inductive signatures for restored nested recursors.
 fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Result<()> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     for i in inds {
         let mut d = i.d.clone();
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params, indices: i.indices, ctors: i.ctors.clone(), all: i.all.clone(),
+            nested: i.nested, recursive: i.recursive, reflexive: i.reflexive, unsafe_: i.d.unsafe_,
+        }));
         d.kind = Kind::Inductive {
             params: inds[0].params,
             indices: i.indices,
             ctors: i.ctors.clone(),
             recursive,
+            reflexive: i.reflexive,
+            nested: i.nested,
             all: names.clone(),
         };
         input.env.insert(d)?;
@@ -2198,5 +2398,49 @@ mod tests {
             concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
         );
         rejected(&stray, "undeclared universe parameter");
+    }
+
+    #[test]
+    fn a_field_type_may_not_mention_an_earlier_recursive_field() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
+        let n = input.env.name_map["N"];
+        let d = input.env.get(n).unwrap().clone();
+        let ind = Ind {
+            d,
+            params: 0,
+            indices: 0,
+            ctors: vec![input.env.name_map["N.z"], input.env.name_map["N.s"]],
+            nested: 0,
+            recursive: true,
+            reflexive: false,
+            all: vec![n],
+        };
+        let inds = [ind];
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            Store::default(),
+            vec![],
+        );
+        let ty = ck.en.t.constant(n, &[]);
+        let prop = ck.en.t.node(Node::Sort(0));
+        let r = ck.local(ty, None);
+        let earlier = [r];
+        let error = "constructor field depends on an earlier recursive field";
+        // An ordinary field `r r`, a recursive field `r r → N`, and an
+        // ordinary field `(fun (_ : N) => Prop) r`, which reduces to `Prop`.
+        let uses_r = ck.en.t.app(r, r);
+        let domain = ck.en.t.node(Node::Pi(uses_r, ty));
+        let constant = ck.en.t.node(Node::Lam(ty, prop));
+        let reduced = ck.en.t.app(constant, r);
+        for (field, recursive) in [(uses_r, false), (domain, true)] {
+            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[]).unwrap(), recursive);
+            let found = positive(&mut ck, field, &inds, &[], &[], &earlier).unwrap_err();
+            assert!(found.to_string().contains(error), "{found}");
+        }
+        assert!(!positive(&mut ck, reduced, &inds, &[], &[], &earlier).unwrap());
+        // The recursive field `N` itself mentions no field.
+        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier).unwrap());
     }
 }

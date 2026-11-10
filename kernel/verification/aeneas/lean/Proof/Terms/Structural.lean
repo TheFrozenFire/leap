@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Terms
 
 /-- The head and arity query agrees with the mathematical application's head and argument count. -/
-theorem head_arity_loop_spec {t env locals} :
+theorem head_arity_loop_spec {t env locals} (hw : ArenaWF t.scope.nodes) :
     ∀ e count out x, ExprReads t env locals e x →
       verified_structural.head_arity_loop t.scope.nodes e count = ok out →
       ExprReads t env locals out.1 x.getAppFn ∧
@@ -16,7 +16,7 @@ theorem head_arity_loop_spec {t env locals} :
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
   obtain ⟨flag, hf, h⟩ := bind_eq_ok h
-  have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn
+  have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn hw
   obtain ⟨stored, hs, hx⟩ := exprReads_node hr
   have he : node = stored := Option.some.inj (hi.symm.trans hs)
   subst node
@@ -27,7 +27,7 @@ theorem head_arity_loop_spec {t env locals} :
   | true =>
     simp only [lift, bind_ok] at h
     obtain ⟨node, hn, h⟩ := bind_eq_ok h
-    have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn
+    have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn hw
     have he : node = stored := Option.some.inj (hi.symm.trans hs)
     subst node
     cases hx <;> simp_all
@@ -43,12 +43,13 @@ theorem head_arity_loop_spec {t env locals} :
 
 /-- The public head/arity wrapper returns the con-leche spine head and arity. -/
 theorem head_arity_spec {t env locals e x head count}
+    (hw : ArenaWF t.scope.nodes)
     (hr : ExprReads t env locals e x)
     (h : term.Terms.head_arity t e = ok (head, count)) :
     ExprReads t env locals head x.getAppFn ∧ count.val = x.getAppArgs.length := by
   unfold term.Terms.head_arity at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok,
     verified_structural.head_arity] at h
-  simpa using head_arity_loop_spec e 0#usize (head, count) x hr h
+  simpa using head_arity_loop_spec hw e 0#usize (head, count) x hr h
 
 end Kernel.Proof.Terms

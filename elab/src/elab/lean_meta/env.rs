@@ -40,6 +40,13 @@ pub struct Exts {
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
     /// modules' environments.
     pub visible: Option<FxHashMap<usize, bool>>,
+    /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
+    /// file build): Lean code does not run in it.
+    pub module_error: Option<String>,
+    /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
+    /// until either changes), by address, and the persistent environment object last checked.
+    pub found: rustc_hash::FxHashSet<usize>,
+    pub checked_env: usize,
 }
 
 impl Exts {
@@ -99,8 +106,9 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     inc(kenv);
     let checked = unsafe { alloc_cell(TASK, kenv, bx(0)) };
     // `Environment`: base, serverBaseExts, checked, asyncConstsMap, asyncCtx?, importRealizationCtx?,
-    // localRealizationCtxMap, allRealizations; isExporting.
-    let env = mk(0, &[base, opaque(4), checked, opaque(5), bx(0), bx(0), opaque(6), opaque(7)], 1);
+    // localRealizationCtxMap, allRealizations; isExporting. The server-level extension states are the states.
+    inc(exts);
+    let env = mk(0, &[base, exts, checked, opaque(5), bx(0), bx(0), opaque(6), opaque(7)], 1);
     mark_persistent(env);
     rt.host.exts.envs.insert(module.0, env);
     Ok(env)
@@ -287,9 +295,26 @@ fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     contains(rt, a)
 }
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    Ok(rt.host.elab().m.find(n).is_some() as u64)
+    let (env, name) = (a[0] as O, a[1] as O);
+    // A persistent environment object checked once stays one.
+    if env as usize != rt.host.exts.checked_env {
+        check_env(env)?;
+        if unsafe { (*env).rc } == 0 {
+            rt.host.exts.checked_env = env as usize;
+        }
+    }
+    let persistent = !is_scalar(name) && unsafe { (*name).rc } == 0;
+    if persistent && rt.host.exts.found.contains(&(name as usize)) {
+        return Ok(1);
+    }
+    let n = native_name(&mut rt.host, name);
+    // Only what is found is kept: `find` notes a miss of the hidden target, and an auxiliary declaration can make
+    // a miss a hit.
+    let found = rt.host.elab().m.find(n).is_some();
+    if found && persistent {
+        rt.host.exts.found.insert(name as usize);
+    }
+    Ok(found as u64)
 }
 // `getModuleIdxFor? (env) (declName)`: the module that declares a constant, by which Lean code finds the constant's
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
@@ -344,6 +369,28 @@ fn exts_version(exts: O) -> R<usize> {
         }
         Ok(external_data(exts))
     }
+}
+
+/// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
+/// changed from those of `env0` (both borrowed).
+pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O)>> {
+    let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
+    if v == v0 || v == 0 {
+        return Ok(Vec::new());
+    }
+    let at = |rt: &Rt<H<C>>, v: usize, i: usize| if v == 0 { None } else { rt.host.exts.versions[v - 1].get(&i).copied() };
+    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = unsafe { *cell_val(r) };
+    let mut out = Vec::new();
+    for k in 0..unsafe { array_size(pexts) } {
+        let p = unsafe { array_get(pexts, k) };
+        if idxs.contains(&ext_idx(unsafe { ctor_get(p, 0) })) {
+            let n = unsafe { ctor_get(p, 1) };
+            out.push((lean_rt::name::name_string(n), n));
+        }
+    }
+    Ok(out)
 }
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
@@ -434,14 +481,22 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
+    let mut missing = None;
     for (n, private) in view {
-        let Some(&i) = index.get(n) else { panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's") };
+        let Some(&i) = index.get(n) else {
+            if !super::file_build() && missing.is_none() {
+                missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
+            }
+            continue;
+        };
         visible.insert(i, *private);
     }
+    rt.host.exts.module_error = missing;
     if rt.host.exts.visible.as_ref() == Some(&visible) {
         return;
     }
     rt.host.exts.visible = Some(visible);
+    rt.host.exts.found.clear();
     for (_, s) in rt.host.exts.base.drain() {
         dec(s);
     }
@@ -601,8 +656,37 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
     }
+    // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
+    // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
+    if rt.host.command && rt.host.realizing.is_empty() {
+        let force = a[1] & 1 != 0;
+        let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+        let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        for x in aux {
+            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
+                let msg = match e {
+                    crate::meta::Ex::Error(s) => s,
+                    e => format!("{e:?}"),
+                };
+                return super::boundary::meta_error(rt, &msg);
+            }
+        }
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    // A constant realized for an earlier declaration is visible to later elaboration and is not the command's: the
+    // gate takes it from stock's environment, as the native realizations do.
+    let older = rt.host.realizing.last().copied().unwrap_or(false);
     for x in aux {
-        rt.host.elab().add_aux_decl(x, None, None);
+        if older {
+            let kind = match x.kind {
+                crate::elab::decl::AuxKind::Thm => Kind::Thm { value: x.value },
+                crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
+                crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
+            };
+            rt.host.elab().add_realized(crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false });
+        } else {
+            rt.host.elab().add_aux_decl(x, None, None);
+        }
     }
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
@@ -623,6 +707,13 @@ fn compile_decls<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     trap("compiling a declaration Lean code added")
 }
 
+// `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
+// in the caller's context for any constant.
+fn enable_realizations<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    inc(a[0] as O);
+    Ok(a[0])
+}
+
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
 // in the caller's context when the constant is missing. Stock runs it in a fresh Core and Meta state, which a
 // single engine context cannot stand beside; what it adds (through `addDecl`) is the same.
@@ -635,7 +726,12 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(x as O);
     }
     let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
-    let r = rt.apply(a[2] as O, &args)?;
+    let for_const = native_name(&mut rt.host, a[0] as O);
+    let older = !rt.host.elab().m.is_hidden(for_const);
+    rt.host.realizing.push(older);
+    let r = rt.apply(a[2] as O, &args);
+    rt.host.realizing.pop();
+    let r = r?;
     if unsafe { tag(r) } != 0 {
         return Ok(r as u64);
     }
@@ -661,6 +757,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
+        ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
         ("Lean.addDecl", add_decl),
         ("Lean.compileDecl", compile_decl),

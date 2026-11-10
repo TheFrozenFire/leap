@@ -117,23 +117,29 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         }
         groups.push((resolve_syntax_kind(h, id)?, alts));
     }
+    // Several kinds make a command each, whose error is logged.
+    let several = groups.len() > 1;
     for (k, alts) in groups {
-        // `elabMacroRulesAux`.
-        for a in &alts {
-            let ak = alt_kind(h, a)?;
-            if !check_rule_kind(h, ak, k) {
-                return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
+        let r = (|| {
+            // `elabMacroRulesAux`.
+            for a in &alts {
+                let ak = alt_kind(h, a)?;
+                if !check_rule_kind(h, ak, k) {
+                    return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
+                }
             }
-        }
-        let mut q = Q { h: &mut *h };
-        let mut compiled = Vec::new();
-        for alt in &alts {
-            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-            let rhs = q.conv(&arg(alt, 3))?;
-            compiled.push((pats, rhs));
-        }
-        let name = rules(h, kind, k, compiled, out)?;
-        out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
+            let mut q = Q { h: &mut *h };
+            let mut compiled = Vec::new();
+            for alt in &alts {
+                let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+                let rhs = q.conv(&arg(alt, 3))?;
+                compiled.push((pats, rhs));
+            }
+            let name = rules(h, kind, k, compiled, out)?;
+            out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
+            Ok(())
+        })();
+        if several { out.log(r) } else { r? }
     }
     Ok(())
 }

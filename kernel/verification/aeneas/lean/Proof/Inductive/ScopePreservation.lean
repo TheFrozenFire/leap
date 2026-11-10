@@ -29,6 +29,8 @@ theorem engine_new_scope_size {terms nodes metadata environment store params uns
     obtain ⟨⟨scope, orBack⟩, inserted, created⟩ := bind_eq_ok created
     simp only [std.collections.hash.map.Entry.or_insert] at inserted
     cases Result.ok_injective inserted
+    iterate 4
+      obtain ⟨_, _, created⟩ := bind_eq_ok created
     obtain ⟨known, _, created⟩ := bind_eq_ok created
     cases Result.ok_injective created
     simp only [Kernel.Model.updateValue, List.length_map]
@@ -43,6 +45,8 @@ theorem engine_new_scope_size {terms nodes metadata environment store params uns
       obtain ⟨⟨scope, orBack⟩, inserted, created⟩ := bind_eq_ok created
       simp only [std.collections.hash.map.Entry.or_insert] at inserted
       cases Result.ok_injective inserted
+      iterate 4
+        obtain ⟨_, _, created⟩ := bind_eq_ok created
       obtain ⟨known, _, created⟩ := bind_eq_ok created
       cases Result.ok_injective created
       have absent : ∀ p ∈ store.scopes.contents.entries, p.1 ≠ (params, unsafe_, partial_) := by
@@ -79,6 +83,8 @@ theorem engine_new_storeScopeBounds {terms nodes metadata environment store para
     obtain ⟨⟨scope, orBack⟩, inserted, created⟩ := bind_eq_ok created
     simp only [std.collections.hash.map.Entry.or_insert] at inserted
     cases Result.ok_injective inserted
+    iterate 4
+      obtain ⟨_, _, created⟩ := bind_eq_ok created
     obtain ⟨known, _, created⟩ := bind_eq_ok created
     cases Result.ok_injective created
     intro output member
@@ -95,6 +101,8 @@ theorem engine_new_storeScopeBounds {terms nodes metadata environment store para
       obtain ⟨⟨scope, orBack⟩, inserted, created⟩ := bind_eq_ok created
       simp only [std.collections.hash.map.Entry.or_insert] at inserted
       cases Result.ok_injective inserted
+      iterate 4
+        obtain ⟨_, _, created⟩ := bind_eq_ok created
       obtain ⟨known, _, created⟩ := bind_eq_ok created
       cases Result.ok_injective created
       intro pair member
@@ -118,7 +126,6 @@ theorem checker_new_scope_preservation {terms environment store params checker}
     obtain ⟨_, _, context⟩ := bind_eq_ok context
     cases Result.ok_injective context
     rfl
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   exact ⟨engine_new_storeScopeBounds (by simpa only [StoreScopeBoundsBT, scopes] using bounds) call,
@@ -148,7 +155,6 @@ theorem ScopeCatalogBounds.checker_new {W G Δ names before params checker param
             unfold nbe.Store.new_local_context at context
             obtain ⟨tag, _, context⟩ := bind_eq_ok context
             cases Result.ok_injective context
-            simp only [lift, bind_ok] at created
             obtain ⟨engine, engineCall, created⟩ := bind_eq_ok created
             cases Result.ok_injective created
             unfold nbe.Engine.new at engineCall
@@ -159,14 +165,17 @@ theorem ScopeCatalogBounds.checker_new {W G Δ names before params checker param
             have same := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) cloned
             subst copy
             obtain ⟨⟨entry, back⟩, entered, engineCall⟩ := bind_eq_ok engineCall
-            have effect := Reader.map_entry_effect scope_key_eq_spec entered
+            have effect := Terms.map_entry_effect scope_key_eq_spec entered
             cases entry with
             | Vacant vacant => simp_all
             | Occupied occupied =>
               obtain ⟨⟨_, _⟩, inserted, engineCall⟩ := bind_eq_ok engineCall
               simp only [std.collections.hash.map.Entry.or_insert] at inserted
               cases Result.ok_injective inserted
-              obtain ⟨_, _, engineCall⟩ := bind_eq_ok engineCall
+              repeat' (first
+                | dsimp! only at engineCall
+                | simp only [lift, bind_ok] at engineCall
+                | (guard_cursor_bind engineCall; obtain ⟨_, _, engineCall⟩ := bind_eq_ok engineCall))
               cases Result.ok_injective engineCall
               exact Option.some.inj (stored.symm.trans effect.1)
           rw [impossible, fresh] at bound

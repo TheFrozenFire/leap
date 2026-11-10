@@ -140,25 +140,48 @@ impl Info {
             e.prio = last_prio[&e.name];
         }
     }
+    /// Lean's `SimpTheorems.erase` of declaration `decl` used in direction `inv` from simp set `set`
+    /// (`attribute [-simp]`): its theorems, or failing those its converse's, and its declaration to unfold and
+    /// equation lemmas. Whether there was anything to erase.
+    pub fn erase_simp(&mut self, set: Name, decl: Name, inv: bool) -> bool {
+        let flat = self.simp_sets.get(&set).copied();
+        let s = self.simp_data.entry(set).or_default();
+        let unfolds = s.is_unfold(flat, decl) || s.unfold_thms.contains_key(&decl) || flat.is_some_and(|f| f.unfold_thms(decl).is_some());
+        if s.is_lemma(flat, (decl, inv)) || unfolds {
+            s.erase_core(flat, (decl, inv));
+            true
+        } else if s.is_lemma(flat, (decl, !inv)) {
+            s.erase_core(flat, (decl, !inv));
+            true
+        } else {
+            false
+        }
+    }
+    /// The simp set `n` as a run sees it: the mapped set and what the run added to it.
+    pub fn simp_set(&self, n: Name) -> Option<SimpSetView<'_>> {
+        let (flat, added) = (self.simp_sets.get(&n), self.simp_data.get(&n));
+        (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added })
+    }
+    /// Every simp set as a run sees it.
+    pub fn simp_sets_all(&self) -> impl Iterator<Item = SimpSetView<'_>> + '_ {
+        let names = self.simp_sets.names().chain(self.simp_data.keys().copied().filter(|n| !self.simp_sets.contains_key(n)));
+        names.filter_map(|n| self.simp_set(n))
+    }
     /// The discrimination tree keys of the `i`-th instance.
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
         &self.inst_keys[i]
     }
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
-    /// does, and into the maps at once (instances are left to the caller's instance index). Whether it added
-    /// instances is returned; simp theorems and simprocs, which the mapped simp sets hold, are not supported yet.
-    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> Result<bool, String> {
-        let k: &str = v.as_object().unwrap().iter().next().unwrap().0;
-        if k == "simp" || k == "simproc" {
-            return Err(format!("{k} entries are not supported yet"));
-        }
+    /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
+    /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
+    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
         self.record(names, v, module);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(a);
         }
-        Ok(self.instances.len() > instances)
+        self.instances.len() > instances
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
         let o = v.as_object().unwrap();
@@ -196,14 +219,16 @@ impl Info {
                         keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                         module,
                     };
-                    let keys = thm.keys.clone();
-                    let s = self.simp_data.entry(set).or_default();
-                    let i = s.thms.len() as u32;
-                    if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }
-                    s.thms.push(thm);
+                    let flat = self.simp_sets.get(&set).copied();
+                    self.simp_data.entry(set).or_default().add_thm(flat, thm);
                 } else if let Some(n) = v.get("unfold") {
                     let n = name(names, n);
-                    self.simp_data.entry(set).or_default().unfold.push((n, scope, module));
+                    // Lean's `addDeclToUnfoldCore`: `toUnfold` is a set.
+                    let s = self.simp_data.entry(set).or_default();
+                    s.unfold_erased.remove(&n);
+                    if !s.unfold.iter().any(|u| u.0 == n) {
+                        s.unfold.push((n, scope, module));
+                    }
                 } else if let Some(n) = v.get("unfoldThms") {
                     let n = name(names, n);
                     let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
@@ -405,6 +430,53 @@ impl Info {
                 self.structural_rec.insert(name(names, x), u(&v["recArgPos"]));
             }
             _ => {}
+        }
+    }
+}
+
+impl SimpSet {
+    /// Lean's `addSimpTheorem`: the converse of `thm`'s declaration erased if the set has it, then `thm` added, in
+    /// place of a theorem with the same proof at the same keys (`insertVal`), a later one of the run's or else a
+    /// mapped one of `flat`.
+    fn add_thm(&mut self, flat: Option<FlatSet>, thm: SimpThm) {
+        let converse = (thm.origin, !thm.inv);
+        if self.is_lemma(flat, converse) {
+            self.erase_core(flat, converse);
+        }
+        self.lemma_names.insert((thm.origin, thm.inv));
+        if let Some(j) = self.thms.iter().position(|t| t.post == thm.post && t.proof == thm.proof && t.keys == thm.keys) {
+            self.thms[j] = thm;
+        } else if let Some(i) = flat.and_then(|f| f.find(thm.post, &thm.keys, thm.proof)) {
+            self.replaced.insert(i, self.thms.len() as u32);
+            self.thms.push(thm);
+        } else {
+            let i = self.thms.len() as u32;
+            if thm.post { self.post.insert(&thm.keys, i) } else { self.pre.insert(&thm.keys, i) }
+            self.thms.push(thm);
+        }
+    }
+    /// Lean's `isLemma`: whether the set has a theorem of `(declaration, inv)` it did not erase since.
+    fn is_lemma(&self, flat: Option<FlatSet>, k: (Name, bool)) -> bool {
+        self.lemma_names.contains(&k) || (!self.erased.contains(&k) && flat.is_some_and(|f| f.has_lemma(k.0, k.1)))
+    }
+    fn is_unfold(&self, flat: Option<FlatSet>, decl: Name) -> bool {
+        self.unfold.iter().any(|u| u.0 == decl) || (!self.unfold_erased.contains(&decl) && flat.is_some_and(|f| f.unfold().any(|u| u.0 == decl)))
+    }
+    /// Lean's `eraseCore`: the theorems of `(declaration, inv)` erased, the declaration no longer unfolded, and its
+    /// equation lemmas erased.
+    fn erase_core(&mut self, flat: Option<FlatSet>, k: (Name, bool)) {
+        self.erased.insert(k);
+        self.lemma_names.remove(&k);
+        self.unfold.retain(|u| u.0 != k.0);
+        self.unfold_erased.insert(k.0);
+        let thms: Option<Vec<Name>> = match self.unfold_thms.get(&k.0) {
+            Some((ns, _)) => Some(ns.clone()),
+            None => flat.and_then(|f| f.unfold_thms(k.0)).map(|(ns, _)| ns.to_vec()),
+        };
+        for t in thms.into_iter().flatten() {
+            if !self.erased.contains(&(t, false)) {
+                self.erase_core(flat, (t, false));
+            }
         }
     }
 }

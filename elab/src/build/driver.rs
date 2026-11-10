@@ -1,13 +1,15 @@
-//! `leap-elab build PROJECT EXPORT META PARSE KERNEL OUT` (bench/file-build.md): builds every module of the project
-//! checked out at PROJECT, in import order. The environment starts as the project's dependencies alone, from their stock
-//! export (EXPORT, per module, their elaboration data in META, and their parser-extension entries in PARSE,
-//! `ParseExport.lean`'s output, of which the project's own modules are dropped; and KERNEL, their lean4export, which
-//! the kernel check trusts); a project module sees its imports only as our own
+//! `leap-elab build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]` (bench/file-build.md): builds every module of the
+//! project checked out at PROJECT, in import order, or the named modules and the project modules they import. The
+//! environment starts as the project's dependencies alone, from their stock export (EXPORT, per module, their
+//! elaboration data in META, and their parser-extension entries in PARSE, `ParseExport.lean`'s output, of which the
+//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base (the kernel's snapshot of it,
+//! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
 //! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module whose
 //! import was not built is blocked by it. `OUT/status.jsonl` has a line per project module: its status, the stage
 //! and command it stopped at and why, the import that blocked it, and the user instructions of each stage.
+//! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
 use serde_json::json;
 use std::io::Write;
@@ -27,15 +29,20 @@ struct Stages {
     parse: u64,
     elaborate: u64,
     write: u64,
-    /// The CPU seconds of the kernel check, which runs in `leap-gate modules` on its own threads.
-    check_cpu: f64,
+    /// The kernel check's, its worker threads' included.
+    check: u64,
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
     std::fs::create_dir_all(out).expect("create OUT");
     let layout = Layout::new(export, project);
+    let selected = layout.closure(only);
     let deps = out.join("deps");
     let (dexport, dmeta) = layout.deps_dirs(export, meta, &deps);
+    let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
+    std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
+    // The meta layer imports the dependencies alone; the project's modules are the build's own.
+    crate::elab::lean_meta::set_imports(&roots);
     let snap = deps.join("snap");
     deps_snapshot(&dexport, &dmeta, &snap);
     let i0 = crate::instr::count();
@@ -61,9 +68,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let e = crate::elab::Elab::new(m);
     let checker = Checker::start(kernel);
     let mut cx = Cx { e, ps, export: pexport, checker, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
+    // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
+    cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
     let mut built = vec![false; layout.names.len()];
     for k in layout.deps..layout.names.len() {
+        if !selected[k] {
+            continue;
+        }
         let m = &layout.names[k];
         let blocker = layout.imports[k].iter().map(|&(j, _)| j).find(|&j| j >= layout.deps && !built[j]);
         let mut stages = Stages::default();
@@ -71,7 +83,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Some(j) => Status::Blocked { by: layout.names[j].clone() },
             None => {
                 let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
-                module(&mut cx, project, m, layout.stock[k], exported, k as u64, &mut stages)
+                module(&mut cx, project, m, layout.stock[k], exported, &mut stages)
             }
         };
         built[k] = matches!(s, Status::Built { .. });
@@ -85,20 +97,50 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Blocked { by } => json!({"module": m, "status": "blocked", "by": by}),
         };
         let mut line = line;
-        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "write": stages.write});
-        line["checkCpu"] = json!(stages.check_cpu);
+        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write});
         writeln!(status, "{line}").expect("write status");
     }
     status.flush().expect("write status");
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export (reusing what `snap` has of it).
-fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
+/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
+/// stock's.
+pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+    let key = inputs_key(&[export, meta]);
+    let keyfile = snap.join("inputs.key");
+    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) {
+        return;
+    }
+    let _ = std::fs::remove_file(&keyfile);
     let (mut st, env, modules, table) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
     let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table).expect("save the dependencies' snapshot");
     info.save(snap, stamp).expect("save the dependencies' elaboration data");
+    crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
+}
+
+/// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
+/// its contents.
+fn inputs_key(dirs: &[&Path]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
+    stamp(std::fs::metadata(std::env::current_exe().expect("this program")).expect("this program")).hash(&mut h);
+    for d in dirs {
+        let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
+        names.sort();
+        for p in names {
+            p.file_name().hash(&mut h);
+            if std::fs::symlink_metadata(&p).expect("an entry").file_type().is_symlink() {
+                stamp(std::fs::metadata(&p).expect("a link's target")).hash(&mut h);
+            } else {
+                std::fs::read(&p).expect("an input file").hash(&mut h);
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
@@ -116,7 +158,7 @@ struct Cx {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, index: u64, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -124,6 +166,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let text = std::fs::read_to_string(super::layout::source(project, m));
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
+    // Lean code run for the module sees what a build of it imports, as the engine does.
+    let view = cx.e.m.module_view();
+    crate::elab::lean_meta::enter_module(&cx.e, &view);
+    // Theorems made of constants under one module's entries.
+    cx.e.simp_const_thms.clear();
     stages.load += crate::instr::count() - i0;
     let text = match text {
         Ok(t) => t,
@@ -174,14 +221,17 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             match p {
                 ParserEffect::Register(entry, scope) => {
                     let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
-                    if let Err(x) = fe.register(&mut cx.ps, &mut src, &entry, scope) {
-                        return Status::Failed { stage: "parse", command: Some(k), kind, reason: x };
-                    }
+                    let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
+                        Ok(added) => added,
+                        Err(x) => return Status::Failed { stage: "parse", command: Some(k), kind, reason: x },
+                    };
                     // What importers see: the global and scoped entries.
-                    match scope {
-                        crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
-                        crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
-                        crate::parse::module::Kind::Local => {}
+                    for entry in added {
+                        match scope {
+                            crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
+                            crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
+                            crate::parse::module::Kind::Local => {}
+                        }
                     }
                 }
                 ParserEffect::PushScope => fe.push_scope(),
@@ -198,14 +248,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // Every constant the module added, checked by leap-kernel in the environment of the modules built before.
-        let mut w = crate::export::Writer::new(&cx.e.m.st, (1u64 << 41) + (index << 28));
-        w.constants(&refs);
-        let path = cx.out.join(format!("{m}.ndjson"));
-        std::fs::write(&path, &w.out).expect("write the module's records");
-        let (ok, error, cpu) = cx.checker.check(&path);
-        stages.check_cpu += cpu;
-        if !ok {
-            return Status::Failed { stage: "check", command: None, kind: None, reason: error.unwrap_or_default() };
+        let i0 = crate::instr::count_with_threads();
+        let r = cx.checker.check(&cx.e.m.st, &refs);
+        stages.check += crate::instr::count_with_threads() - i0;
+        if let Err(reason) = r {
+            return Status::Failed { stage: "check", command: None, kind: None, reason };
         }
     }
     let s = finish(cx, m, stock, &refs, &entries, stages);
@@ -214,38 +261,43 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     s
 }
 
-/// `leap-gate modules`, the kernel check: one process for the build, whose environment grows by the modules it
-/// accepts.
+/// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
+/// constants of every module it accepted.
 struct Checker {
-    child: std::process::Child,
-    answers: std::io::BufReader<std::process::ChildStdout>,
+    /// The kernel's input, or why the dependencies' base did not load: every module with constants then fails the
+    /// check.
+    k: Result<leap_kernel::parse::Input, String>,
+    to: crate::kernel::ToKernel,
 }
 
+/// The kernel's worker threads, as the gate's.
+const KERNEL_THREADS: usize = 4;
+
 impl Checker {
-    /// The checker on the dependencies' export `kernel`; `leap-gate` is built next to this program's crate.
+    /// The checker on the trusted base of the dependencies' export `kernel`: the kernel's snapshot of it, made again
+    /// when there is none for this kernel (it is the export's prebuilt state, as the dependencies' own snapshot is).
     fn start(kernel: &Path) -> Checker {
-        let exe = std::env::current_exe().expect("this program's path");
-        let gate = exe.ancestors().nth(3).expect("the crate's directory").join("gate/target/release/leap-gate");
-        let mut child = std::process::Command::new(&gate)
-            .arg("modules")
-            .arg(kernel)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|e| panic!("{}: {e}", gate.display()));
-        let answers = std::io::BufReader::new(child.stdout.take().expect("the checker's output"));
-        Checker { child, answers }
+        let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
+        let i0 = crate::instr::count_with_threads();
+        let k = leap_kernel::snapshot::load(kernel, threads)
+            .or_else(|e| {
+                eprintln!("kernel base of {}: {e}; making it", kernel.display());
+                leap_kernel::snapshot::create(kernel)?;
+                leap_kernel::snapshot::load(kernel, threads)
+            })
+            .map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
+        match &k {
+            Ok(_) => eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9),
+            Err(e) => eprintln!("kernel check: {e}"),
+        }
+        Checker { k, to: crate::kernel::ToKernel::new() }
     }
-    /// Check a module's records: accepted, the kernel's error, CPU seconds.
-    fn check(&mut self, records: &Path) -> (bool, Option<String>, f64) {
-        use std::io::BufRead;
-        let stdin = self.child.stdin.as_mut().expect("the checker's input");
-        writeln!(stdin, "{}", records.display()).expect("ask the checker");
-        stdin.flush().expect("ask the checker");
-        let mut line = String::new();
-        self.answers.read_line(&mut line).expect("the checker's answer");
-        let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("the checker's answer {line:?}: {e}"));
-        (v["ok"].as_bool() == Some(true), v["error"].as_str().map(String::from), v["cpu"].as_f64().unwrap_or(0.0))
+    /// Declare and check a module's constants.
+    fn check(&mut self, st: &crate::env::Store, consts: &[&crate::env::Const]) -> Result<(), String> {
+        let k = self.k.as_mut().map_err(|e| e.clone())?;
+        let r = self.to.constants(st, k, consts);
+        self.to.reset();
+        r
     }
 }
 

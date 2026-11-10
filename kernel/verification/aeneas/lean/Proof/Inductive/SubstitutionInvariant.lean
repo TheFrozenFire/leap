@@ -128,7 +128,7 @@ theorem checker_subst_many_inv {W G Δ names} {before : check.Checker}
       Terms.StoreInvariant terms before.en.env assignment ∧
       ExprReads terms before.en.env assignment result (Terms.instantiateMany expressions 0 expression) := by
   obtain ⟨nodes, metadata, universes⟩ := subst_many_prefix call
-  have bound := Terms.subst_many_count_bound invariant.termStore.choose_spec.2.2.2.2 call
+  have bound := Terms.subst_many_count_bound (invariant.termStore.choose_spec.1.nodes) invariant.termStore.choose_spec.2.2.2.2 call
   have preserved := store.subst_many source arguments call
   obtain ⟨extension, valid⟩ := inv_withTerms gate invariant nodes metadata
     (by rw [universes]) preserved.terms bound
@@ -162,7 +162,7 @@ theorem checker_subst_inv {W G Δ names} {before : check.Checker}
       ExprReads terms before.en.env assignment result (expression.instantiate1Lift argument 0) := by
   obtain ⟨nodes, metadata, universes⟩ := subst_prefix call
   have bound : (arenaData terms.scope.nodes).length ≤ U32.max :=
-    Terms.subst_at_count_bound
+    Terms.subst_at_count_bound (invariant.termStore.choose_spec.1.nodes)
       invariant.termStore.choose_spec.2.2.2.2 call
   have preserved := store.subst_at source input call
   obtain ⟨extension, valid⟩ := inv_withTerms gate invariant nodes metadata

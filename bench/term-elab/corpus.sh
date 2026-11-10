@@ -6,8 +6,9 @@
 # listed in FILES (files.txt for the benchmark corpus, heldout-files.txt for the held-out one),
 # samples 1,000 of them (at most 12 per file, seeded), replays the sample against all of Mathlib,
 # and keeps the declarations whose replay reproduces the original. Writes OUT/corpus.jsonl (the
-# benchmark input) and OUT/baseline.jsonl (stock Lean's instructions per declaration), and prints
-# the totals.
+# benchmark input, each line with its replay's auxiliary constants, `replayAux`), OUT/baseline.jsonl
+# (stock Lean's instructions per declaration) and OUT/aux-divergence.jsonl (the lines whose replay
+# names its auxiliary constants otherwise than the original build), and prints the totals.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mathlib=$(cd "$1" && pwd)
@@ -55,8 +56,12 @@ assert len(sample) == len(replay)
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:
-        c.write(json.dumps(s, separators=(',', ':')) + '\n')
+        c.write(json.dumps({**s, 'replayAux': r['replayAux']}, separators=(',', ':')) + '\n')
         b.write(json.dumps({'name': r['name'], 'instructions': r['instructions']}) + '\n')
+with open(f'{out}/aux-divergence.jsonl', 'w') as d:
+    for s, r in keep:
+        if r['auxDivergence'] is not None:
+            d.write(json.dumps({'module': s['module'], 'name': r['name'], **r['auxDivergence']}) + '\n')
 fails = collections.Counter(r['reason'][:80] for r in replay if not r['ok'])
 instr = sorted(r['instructions'] for _, r in keep)
 print(f'corpus: {len(keep)} of {len(replay)} replayed declarations; dropped: {dict(fails)}')

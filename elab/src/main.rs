@@ -7,6 +7,7 @@ mod instr;
 mod info;
 mod ingest;
 mod json;
+mod kernel;
 mod known;
 mod level;
 mod meta;
@@ -15,6 +16,7 @@ mod name;
 mod parse;
 mod core;
 mod pp;
+mod pretty;
 mod qlog;
 mod probe;
 mod run;
@@ -33,10 +35,10 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build") => {
-            // build PROJECT EXPORT META PARSE KERNEL OUT: build every module of the project checked out at PROJECT
-            // (build/driver.rs).
+            // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
+            // PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7));
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..]);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
@@ -138,6 +140,20 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::predef::dev::rec_census(&mut e);
         }
+        Some("match-congr-check") => {
+            // match-congr-check ENV: the match congruence equations leap-elab makes against the stock ones.
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::match_congr_check(&mut e);
+        }
+        Some("matcher-transform-check") => {
+            // matcher-transform-check ENV: every matcher transformed onto its splitter, type-checked.
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::matcher_transform_check(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
             let mut m = load(&args[2]);
@@ -148,6 +164,14 @@ fn command() {
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
+        }
+        Some("pretty-check") => {
+            // pretty-check FORMATS: Std.Format layouts against Lean's (FormatCases.lean).
+            pretty::check::main(&args[2..]);
+        }
+        Some("parse-stage") => {
+            // parse-stage PROJECT EXPORT META STOCK OUT: the parse stage of a file build against stock's trees.
+            parse::stage::main(&args[2..]);
         }
         Some("syntax-check") => {
             // syntax-check STOCK P=ROOT=ENV...: the syntax-extending commands' constants and parser entries against stock's.

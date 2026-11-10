@@ -81,10 +81,12 @@ theorem structural_world_withLevels {W names engine terms assignment}
     · cases present
   · obtain ⟨image, invariant⟩ := matching.installer
     exact ⟨image, installer_terms_mono invariant
-      ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
+      ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩ wellformed.nodes wellformed.levels.storage⟩
   · intro handle authorized
     exact matching.authorized handle (Native.nativeTermsFrame _ _ _ handle
       ⟨matching.installer.choose, matching.installer.choose_spec.reading⟩
+      (by simpa only [scope] using wellformed.nodes) wellformed.nodes
+      matching.installer.choose_spec.lookup.levelStorage wellformed.levels.storage
       (by rw [scope]) levels authorized)
   · exact NeedsBE.levelsComplete_of_construction wellformed.levels rfl
   · let target := worldWithLevels W engine terms
@@ -230,7 +232,7 @@ theorem param_locals_loop_state (names : verified_arena.Arena env.NameKey)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at run
     obtain ⟨node, indexed, run⟩ := Proof.Fixpoint.bind_eq_ok run
     have stored : (arenaData before.en.t.scope.nodes)[type.val]? = some node := by
-      simpa using Terms.node_index indexed
+      simpa using Terms.node_index indexed state.store.terms.nodes
     obtain ⟨expression, reading⟩ := source
     obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node reading
     have equal := Option.some.inj (entry.symm.trans stored)

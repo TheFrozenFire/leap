@@ -86,7 +86,7 @@ theorem RuleCheckCalls.right_template {application before rule after names param
       (checker_infer_spec core readback calls.rightInference state.invariant (inv_closed state.invariant)
         state.ambient state.store.terms state.telescope state.invariant.store.rootEnv (by trivial)
         (checker_input_scoping_of_inv state.invariant state.telescope reading))
-  have applications := (calls.rightApplications.mono (arenaExtends_of_prefix extension.nodes)).in_world target.invariant
+  have applications := ((calls.rightApplications state.store.terms.nodes).mono (arenaExtends_of_prefix extension.nodes)).in_world target.invariant
   exact ⟨target, extension, FullCheckTemplate.of_applied applications
     (extension.frame.params.trans universes) checked⟩
 
@@ -107,7 +107,7 @@ theorem RuleCheckCalls.right_template_bounded {application before rule after nam
     (checker_input_scoping_of_inv state.invariant state.telescope reading)
   obtain ⟨target, extension, _, retained, type, handle, expr, checked, resultRead, readback⟩ :=
     constructorState_post_issued state bounds post
-  have applications := (calls.rightApplications.mono (arenaExtends_of_prefix extension.nodes)).in_world target.invariant
+  have applications := ((calls.rightApplications state.store.terms.nodes).mono (arenaExtends_of_prefix extension.nodes)).in_world target.invariant
   exact ⟨target, extension, retained, FullCheckTemplate.of_applied applications
     (extension.frame.params.trans universes) checked⟩
 

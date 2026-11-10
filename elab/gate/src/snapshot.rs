@@ -12,6 +12,43 @@ use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use std::io::{BufWriter, Write};
 use std::sync::Arc;
+use crate::storage::{Base, Map, StableHash};
+
+impl<T: Snap> Snap for Base<T> {
+    fn put(&self, w: &mut W) {
+        self.len().put(w);
+        // Gate snapshots contain ordinary frozen storage, so the bulk codec
+        // applies to the entire prefix.
+        let values = self.contiguous();
+        assert_eq!(values.len(), self.len(), "gate snapshot of packed storage");
+        T::put_slice(values, w);
+    }
+    fn get(r: &mut Rd) -> Self {
+        let mut values = Vec::get(r);
+        let mut base = Base::new();
+        base.append(&mut values);
+        base
+    }
+}
+
+impl<K: Snap + Eq + Hash + StableHash + Clone, V: Snap> Snap for Map<K, V> {
+    fn put(&self, w: &mut W) {
+        self.len().put(w);
+        for (k, v) in self.iter() {
+            k.put(w);
+            v.put(w);
+        }
+    }
+    fn get(r: &mut Rd) -> Self {
+        let n = usize::get(r);
+        let mut map = Map::default();
+        for _ in 0..n {
+            let key = K::get(r);
+            map.insert(key, V::get(r));
+        }
+        map
+    }
+}
 
 const MAGIC: &[u8; 8] = b"leapgate";
 pub const VERSION: &str = env!("GATE_SNAPSHOT_VERSION");
