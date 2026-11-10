@@ -164,18 +164,18 @@ theorem false_record_survives {bytes history finalState env}
     (reading : EnvironmentReads finalState.t finalState.env env) :
     ∃ d ∈ env.consts, Installed history d.name ∧
       d.toConstantVal.type = .const ConLeche.falseName [] := by
-  obtain ⟨d, member, ⟨entry, installedMember, name, _⟩, type⟩ :=
+  obtain ⟨d, member, ⟨entry, installedMember, named, _⟩, type⟩ :=
     false_record_survives_safe hasFalse preserved installed reading
-  exact ⟨d, member, ⟨entry, installedMember, name⟩, type⟩
+  exact ⟨d, member, ⟨entry, installedMember, named⟩, type⟩
 
 /-- The main theorem proves the standalone byte headline without assuming the existence of a set-theory model. The caller supplies that hypothesis. -/
 theorem byteCorollary_of_main (main : MainTheorem.{u,w}) : ByteCorollary.{u,w} := by
   intro V theory T R input bytes threads size approved hasFalse accepted
   obtain ⟨finalState, accepted⟩ := accepted
   obtain ⟨history, env, checked, preserved, reading, model⟩ := main R input bytes threads size finalState accepted
-  obtain ⟨d, hd, ⟨entry, member, name, safe⟩, ht⟩ :=
+  obtain ⟨d, hd, ⟨entry, member, named, safe⟩, ht⟩ :=
     false_record_survives_safe hasFalse preserved checked.1 reading
-  have clean : Clean history d.name := name ▸
+  have clean : Clean history d.name := named ▸
     clean_of_approved_bytes approved preserved checked.1 member safe
   exact (model V).no_false hd clean ht
 

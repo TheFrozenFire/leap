@@ -1,7 +1,7 @@
 import Proof.Reader.DeclarationCapture
 import Proof.Inductive.HistoryBridge
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Proof.Fixpoint
 
 namespace Kernel.Proof.Reader
 open Spec
@@ -21,18 +21,37 @@ theorem declaration_uninterpreted {before after : parse.Input} {decl : env.Decl}
       ∀ id, value = some id → parse.Input.check_uninterpreted_expr before id
         (alloc.vec.Vec.deref decl.params)
         (match decl.kind with | .Definition .. => some decl.name | _ => none) = ok (.Ok ()) := by
-  cases unsafeEq : decl.unsafe_ <;> cases partialEq : decl.partial
-  all_goals simp only [unsafeEq, partialEq, Bool.false_eq_true, Bool.true_eq_true, false_or, or_false] at flagged
-  all_goals cases value <;> cases kindEq : decl.kind <;> unfold parse.Input.declaration at called
-  all_goals simp only [unsafeEq, partialEq, kindEq, Bool.false_eq_true, Bool.true_eq_true,
-    ↓reduceIte] at called ⊢
-  all_goals repeat' dependency_step called
+  have flagCall :
+      (if decl.unsafe_ then (ok true : Result Bool) else ok decl.partial) = ok true := by
+    rcases flagged with unsafeFlag | partialFlag
+    · simp only [unsafeFlag, ↓reduceIte]
+    · simp only [partialFlag, ite_self]
+  cases value <;> cases kindEq : decl.kind
+  all_goals unfold parse.Input.declaration at called
+  all_goals simp only [flagCall, kindEq, bind_ok, ↓reduceIte] at called ⊢
+  all_goals repeat' (first
+    | contradiction
+    | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and] at called; done)
+    | (guard_cursor_call called parse.Input.check_uninterpreted_expr
+       have step := bind_eq_ok called
+       clear called
+       obtain ⟨result, checked, called⟩ := step
+       cases result)
+    | (guard_cursor_call called env.Environment.insert
+       have step := bind_eq_ok called
+       clear called
+       obtain ⟨⟨result, state⟩, installed, called⟩ := step
+       cases result)
+    | (guard_cursor_call called storage.Map.contains_key
+       have step := bind_eq_ok called
+       clear called
+       obtain ⟨value, checked, called⟩ := step)
+    | dependency_step called)
   all_goals cases Result.ok_injective called
   all_goals refine ⟨rfl, rfl, by assumption, ?_⟩
   all_goals intro handle body
-  all_goals first
-  | cases body
-  | (cases Option.some.inj body; assumption)
+  all_goals cases body
+  all_goals assumption
 
 /-- The actual flagged declaration path supplies the structural installation certificate from its source and prefix readings. It creates no typing obligation. -/
 def uninterpretedInstalled_of_call {history entry source before after decl value theoremFlag}
