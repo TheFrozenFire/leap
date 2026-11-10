@@ -111,7 +111,7 @@ theorem level_record_reachable {before after : parse.Input} {tables index number
         unfold term.Terms.succ at built
         obtain ⟨⟨_, universes⟩, levelCall, built⟩ := bind_eq_ok built
         cases Result.ok_injective built
-        exact .levels reachable afterLevels (Levels.succ_spec reading levelCall).1
+        exact .levels reachable afterLevels (Levels.succ_spec wellformed.storage reading levelCall).1
     | param argRead argAt =>
       obtain ⟨result, lookup, called⟩ := bind_eq_ok called
       cases result with
@@ -124,7 +124,7 @@ theorem level_record_reachable {before after : parse.Input} {tables index number
         unfold term.Terms.level at built
         obtain ⟨⟨_, universes⟩, levelCall, built⟩ := bind_eq_ok built
         cases Result.ok_injective built
-        exact .levels reachable afterLevels (Levels.level_spec (.param reading) levelCall).1
+        exact .levels reachable afterLevels (Levels.level_spec wellformed.storage (.param reading) levelCall).1
     | max aRead bRead aAt bAt =>
       obtain ⟨result, lookupA, called⟩ := bind_eq_ok called
       cases result with

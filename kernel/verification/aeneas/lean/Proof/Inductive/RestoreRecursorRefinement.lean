@@ -45,6 +45,7 @@ theorem restoration_recursor_name {terms environment locals nested recmap m hand
 /-- The generated parent-restoration closure reads the original container name at the head of its saved family body. -/
 theorem restoration_parent_head {terms environment locals template pair out} {family : NestedFamily}
     (body : ExprReads terms environment locals template family.body)
+    (storage : ArenaWF terms.scope.nodes)
     (pairBody : pair.2 = template)
     (h : inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
       terms pair = ok out) : CNameReads environment out family.original := by
@@ -58,7 +59,7 @@ theorem restoration_parent_head {terms environment locals template pair out} {fa
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData terms.scope.nodes)[head.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed storage
   generalize headEq : ConLeche.Expr.const family.original family.levels = expr at headRead
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node headRead
   cases Option.some.inj (entry.symm.trans stored)
@@ -148,7 +149,7 @@ theorem restore_recursor_refines {locals nested recmap m before after raw out re
           | some entry =>
             simp only [math, FindReading] at selected
             simp only [core.option.Option.map_or] at parentCall
-            have read := restoration_parent_head (selected.2.2.mono growth) rfl parentCall
+            have read := restoration_parent_head (selected.2.2.mono growth) ruleInv.terms.nodes rfl parentCall
             simpa [math] using read
       cases Result.ok_injective h
       let restored : Recursor := {

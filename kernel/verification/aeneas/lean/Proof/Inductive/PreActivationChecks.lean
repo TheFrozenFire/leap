@@ -104,8 +104,9 @@ structure RecursorCheckCalls (before : check.Checker) (declaration : env.Decl)
   majorArguments : small_args.Arguments
   majorUniverses : expr_ast.universe_args.UniverseArgs
   majorSpineCall : term.Terms.spine ruleChecker.en.t majorType = ok (majorHead, majorArguments)
-  majorNode : (arenaData ruleChecker.en.t.scope.nodes)[majorHead.val]? =
-    some (.Const application.induct majorUniverses)
+  majorNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+    ruleChecker.en.t.scope.nodes (UScalar.cast .Usize majorHead) =
+      ok (.Const application.induct majorUniverses)
   majorUniverseSlice : expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
     majorUniverses = ok application.induct_levels
   majorArgumentSlice : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
@@ -188,7 +189,10 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   ruleChecker := exposed, majorType := major, majorBody := body, majorCall := majorCall,
                   majorHead := head, majorArguments := arguments, majorUniverses := universeArguments,
                   majorSpineCall := majorSpineCall,
-                  majorNode := by simpa only [offsetEq] using Terms.node_index indexed,
+                  majorNode := by
+                    have castEq : offset = UScalar.cast .Usize head :=
+                      UScalar.eq_of_val_eq (offsetEq.trans (U32.cast_Usize_val_eq head).symm)
+                    simpa only [castEq] using indexed,
                   majorUniverseSlice := majorUniverseSlice, majorArgumentSlice := majorArgumentSlice }⟩
               | inr result =>
                 cases Result.ok_injective run
@@ -209,7 +213,10 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   ruleChecker := exposed, majorType := major, majorBody := body, majorCall := majorCall,
                   majorHead := head, majorArguments := arguments, majorUniverses := universeArguments,
                   majorSpineCall := majorSpineCall,
-                  majorNode := by simpa only [offsetEq] using Terms.node_index indexed,
+                  majorNode := by
+                    have castEq : offset = UScalar.cast .Usize head :=
+                      UScalar.eq_of_val_eq (offsetEq.trans (U32.cast_Usize_val_eq head).symm)
+                    simpa only [castEq] using indexed,
                   majorUniverseSlice := majorUniverseSlice, majorArgumentSlice := majorArgumentSlice }⟩
 
 /-- Every proposed recursor in an accepted computation phase has its pre-install checker creation, signature check and ordered successful rule checks. -/

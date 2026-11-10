@@ -48,7 +48,7 @@ theorem restore_template_loop_refines {locals nested recmap m}
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok, Aeneas.Std.bind_assoc] at h
       obtain ⟨node, indexed, h⟩ := bind_eq_ok h
       have stored : (arenaData before.t.scope.nodes)[current.val]? = some node := by
-        simpa using Terms.node_index indexed
+        simpa using Terms.node_index indexed hw.terms.nodes
       obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node templateRead
       have equal := Option.some.inj (entry.symm.trans stored)
       subst node

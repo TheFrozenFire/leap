@@ -64,7 +64,7 @@ theorem withoutMetadata_not_termViewWF {W : World} {engine : nbe.Engine}
     ¬ TermViewWF W {engine with t := withoutMetadata engine.t} := by
   rintro ⟨assignment, wellformed, _⟩
   have lengths := wellformed.lengths
-  simp only [withoutMetadata, arenaData, alloc.vec.Vec.new] at lengths
+  simp only [withoutMetadata, arenaData, baseData, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.vec.Vec.new, List.nil_append] at lengths
   exact occupied (List.length_eq_zero_iff.mp lengths)
 
 /-- Matching installed declarations alone does not supply the term-store premise of
@@ -100,7 +100,7 @@ theorem checker_new_withoutMetadata_no_inv
   intro invariant
   obtain ⟨assignment, wellformed, _⟩ := checker_new_storage_required created invariant
   have lengths := wellformed.lengths
-  simp only [withoutMetadata, arenaData, alloc.vec.Vec.new] at lengths
+  simp only [withoutMetadata, arenaData, baseData, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.vec.Vec.new, List.nil_append] at lengths
   exact occupied (List.length_eq_zero_iff.mp lengths)
 
 end Kernel.Proof.Inductive

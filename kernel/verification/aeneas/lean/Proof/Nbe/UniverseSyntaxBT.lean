@@ -523,8 +523,8 @@ theorem scopeIndependentInfer_of_stringExposureBT {W names}
   obtain ⟨pm, hpm, hp⟩ := bind_eq_ok hp
   have hpoly := Result.ok_injective hp
   obtain ⟨locals, wf, nodes, metas, source, _⟩ := hi.termStore
-  have hmeta := view_meta_stored metas hlm
-  have hpmeta := view_meta_stored metas hpm
+  have hmeta := view_meta_stored wf.metas metas hlm
+  have hpmeta := view_meta_stored wf.metas metas hpm
   cases hmeta.symm.trans hpmeta
   have he : e.val < (Spec.arenaData self.t.scope.nodes).length := by
     rw [wf.lengths]

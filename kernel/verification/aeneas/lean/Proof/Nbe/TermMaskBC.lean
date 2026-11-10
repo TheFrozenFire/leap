@@ -71,7 +71,7 @@ theorem NeedsBC.maskSound_of_inv {W G Δ names self} (hi : Inv W G Δ names self
   obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
   obtain ⟨locals, wf, nodes, metas, source, _⟩ := hi.termStore
-  have hmeta := view_meta_stored metas hm
+  have hmeta := view_meta_stored wf.metas metas hm
   have he : e.val < (Spec.arenaData self.t.scope.nodes).length := by
     rw [wf.lengths]
     exact (List.getElem?_eq_some_iff.mp hmeta).1

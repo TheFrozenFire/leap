@@ -40,7 +40,7 @@ theorem restore_constructor_template_refines {before original base result terms 
   simp only [lift, bind_ok, Terms.clone_node] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.t.scope.nodes)[head.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed invariant.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node headRead
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node

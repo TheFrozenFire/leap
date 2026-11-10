@@ -232,7 +232,7 @@ theorem param_locals_loop_state (names : verified_arena.Arena env.NameKey)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at run
     obtain ⟨node, indexed, run⟩ := Proof.Fixpoint.bind_eq_ok run
     have stored : (arenaData before.en.t.scope.nodes)[type.val]? = some node := by
-      simpa using Terms.node_index indexed
+      simpa using Terms.node_index indexed state.store.terms.nodes
     obtain ⟨expression, reading⟩ := source
     obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node reading
     have equal := Option.some.inj (entry.symm.trans stored)

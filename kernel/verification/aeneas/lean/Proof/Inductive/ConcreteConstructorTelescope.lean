@@ -42,7 +42,7 @@ theorem constructor_telescope_loop_state (names : verified_arena.Arena env.NameK
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at call
   obtain ⟨node, indexed, call⟩ := bind_eq_ok call
   have stored : (arenaData before.en.t.scope.nodes)[body.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed state.store.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node

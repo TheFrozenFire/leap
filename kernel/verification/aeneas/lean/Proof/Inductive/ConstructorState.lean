@@ -303,7 +303,7 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
     repeat' first
       | (guard_cursor_call call check.Checker.local
          obtain ⟨⟨handle, allocated⟩, allocation, call⟩ := bind_eq_ok call
-         have stored := Terms.node_index (by assumption)
+         have stored := Terms.node_index (by assumption) current.store.terms.nodes
          simp only [U32.cast_Usize_val_eq] at stored
          obtain ⟨domainExpression, bodyExpression, domainRead, bodyRead⟩ := exprReads_pi_parts currentRead stored
          obtain ⟨allocatedState, allocationGrowth, handleRead⟩ := constructorState_local gate current domainRead allocation
