@@ -2,6 +2,7 @@ import Proof.Inductive.HasOccurrence
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.IteratorQuantifiers
 import Proof.Terms.NodeEq
+import Proof.Levels.Substitution
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -148,6 +149,24 @@ def FormersRead (environment : env.Environment) (nindices : ConLeche.Name → Na
   List.Forall₂ (fun (ind : inductive.Ind) n =>
     (∃ nm, NameReads environment.name_keys ind.d.name nm ∧ n = ConLeche.Name.ofLeanName nm) ∧
       nindices n = ind.indices.val) inds.val names
+
+/-- Under exact name interning, a handle reading a member name is a member's handle. -/
+theorem FormersRead.memberHandles {environment nindices inds names}
+    (injective : Levels.NamesInjective environment.name_keys) (formers : FormersRead environment nindices inds names) :
+    ∀ n nm, NameReads environment.name_keys n nm → ConLeche.Name.ofLeanName nm ∈ names →
+      ∃ ind ∈ inds.val, ind.d.name = n := by
+  intro n nm nameRead member
+  obtain ⟨ind, indMember, ⟨nm', indRead, same⟩, -⟩ := forall₂_mem_right formers member
+  exact ⟨ind, indMember, injective _ _ _ _ indRead nameRead same.symm⟩
+
+/-- Under exact name interning, the former records' name handles are exactly the handles reading member names. -/
+theorem FormersRead.memberHandlesRead {environment nindices inds names} {handles : Slice U32}
+    (injective : Levels.NamesInjective environment.name_keys) (formers : FormersRead environment nindices inds names)
+    (data : handles.val = inds.val.map (·.d.name)) : MemberHandlesRead environment handles names := by
+  intro n nm nameRead member
+  obtain ⟨ind, indMember, same⟩ := formers.memberHandles injective n nm nameRead member
+  rw [data]
+  exact List.mem_map.mpr ⟨ind, indMember, same⟩
 
 /-- **A recognized family application reads as one**: when `ind_app` returns member position `val` and index handles `args`, the expression reads as an application of that member at the block's levels and parameters to index arguments free of members, which the returned handles read as. -/
 theorem ind_app_family {ck out : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
