@@ -79,6 +79,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+        // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
+        // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
+        // first alternative, its error the command's.
+        if stx.node_kind() == Some(self.k.choice) {
+            return self.elab_command_core(&stx.args()[0]);
+        }
         // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ cmd₂ end`.
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
