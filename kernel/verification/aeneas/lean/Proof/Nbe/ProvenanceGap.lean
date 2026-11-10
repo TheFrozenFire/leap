@@ -95,8 +95,7 @@ theorem lambda_vacuous {a'} (hw : Derives world frame (.whnf a a') ) : ¬ IsLam 
   exact id
 
 theorem reductionWF : ReductionWF world where
-  boolCtor _ h := by rcases h with h | h <;> exact absurd h.1 (by simp [world])
-  stringCtor _ h := absurd h.1 (by simp [world])
+  boolCtor _ _ _ _ _ _ h := by rcases h with h | h <;> exact absurd h.1 (by simp [world])
   charNotSucc _ h := absurd h.1 (by simp [world])
   kLike _ _ _ _ _ _ _ _ hd := by simp [world] at hd
   ruleCtor _ _ _ _ _ _ _ _ _ _ hd := by simp [world] at hd

@@ -74,8 +74,10 @@ chosen as the denotation of its closed body. Only its dependencies need
 agreement first; the new definition's value is the conclusion. Each side's
 formal universe names are instantiated independently by position. -/
 theorem definitionValue_fixedSupport {actual source : Nbe.Reading V}
-    (actualLocality : Native.CvalParameterLocality actual)
-    (sourceLocality : Native.CvalParameterLocality source)
+    (actualLocality : ∀ n ci, actual.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → actual.cval n φ = actual.cval n ψ)
+    (sourceLocality : ∀ n ci, source.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → source.cval n φ = source.cval n ψ)
     {a b : ConstantVal} {body sourceBody : Expr} {hint sourceHint : ReducibilityHint}
     (same : Native.BoundReadingEq (.defnInfo a body hint) (.defnInfo b sourceBody sourceHint))
     (closed : body.bvarBound = 0) (us : List Level)
