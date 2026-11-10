@@ -57,7 +57,6 @@ theorem checker_new_scope_bounds {terms environment store params checker}
     obtain ⟨tag, _, context⟩ := bind_eq_ok context
     cases Result.ok_injective context
     rfl
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   exact engine_new_scope_boundsBT (by simpa only [StoreScopeBoundsBT, scopes] using bounds) call
