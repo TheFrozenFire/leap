@@ -199,6 +199,8 @@ impl<C: Core> Elab<C> {
         let nparams = (used.len() + params.len()) as u32;
         let param_ids: Vec<u32> = params.iter().map(|&x| self.m.fvar_id(x)).collect();
         let ty_full = self.m.mk_binding(false, &used, header, false)?;
+        // The binders' types from the context take the universe assignments too.
+        let ty_full = self.closed_type(ty_full, name)?;
         let mut out = vec![Const {
             name,
             lparams: lparams.clone(),
@@ -223,6 +225,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.mk_binding(false, &param_ids, t, false)?;
             let t = self.m.mk_binding(false, &used, t, false)?;
             let t = self.explicit_to_implicit(t, all.len());
+            let t = self.closed_type(t, *cname)?;
             let mut nfields = 0;
             let mut r = t;
             for _ in 0..nparams {
@@ -397,6 +400,16 @@ impl<C: Core> Elab<C> {
             t = self.m.st().instantiate1(a, v);
         }
         t
+    }
+
+    /// `t` with its metavariables instantiated; an error naming `n` when one is left (Lean's
+    /// `ensureNoUnassignedMVars`).
+    fn closed_type(&mut self, t: Expr, n: Name) -> R<Expr> {
+        let t = self.m.instantiate_mvars(t);
+        if self.m.st_ref().ex.has_any_mvar(t) {
+            return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(n)));
+        }
+        Ok(t)
     }
 
     /// The first `n` binders of `t`, explicit ones made implicit.

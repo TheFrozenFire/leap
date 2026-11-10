@@ -3,7 +3,7 @@
 use super::decl::Var;
 use super::{Elab, Scope};
 use crate::core::Core;
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
@@ -263,12 +263,30 @@ impl<C: Core> Elab<C> {
         };
         self.scope = scope;
         let block = r?;
-        let _ = block;
+        // `addDecl`: the kernel declares the block and adds its types, constructors and recursor.
+        let exported = if !self.module_file {
+            crate::modules::Exported::AsIs
+        } else if private {
+            crate::modules::Exported::Absent
+        } else {
+            crate::modules::Exported::AsIs
+        };
+        self.m.declare_inductive(&block, exported).map_err(Ex::Error)?;
+        let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
+        names.push(self.m.st().names.str(name, "rec"));
+        for n in names {
+            self.register_name_prefixes(n)?;
+            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            self.effects.consts.push(added);
+        }
+        if c.arg(1).kind() == self.k.structure {
+            return err("structure projections not supported yet");
+        }
         let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
         if deriving.arg(0).nargs() > 0 {
-            return err("inductive types: declaring through the kernel is not available yet; deriving not supported yet");
+            return err("deriving not supported yet");
         }
-        err("inductive types: declaring through the kernel is not available yet")
+        Ok(())
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its

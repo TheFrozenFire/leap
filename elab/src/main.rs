@@ -161,6 +161,12 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::predef::dev::eqns_check(&mut e);
         }
+        Some("constructions-check") => {
+            // constructions-check ENV: casesOn and recOn made for every inductive type against the stock ones.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::constructions::constructions_check(&mut e);
+        }
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
