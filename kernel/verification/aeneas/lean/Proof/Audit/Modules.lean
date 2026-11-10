@@ -1286,6 +1286,7 @@ import Proof.Spec.CleanModelInterface
 import Proof.Spec.DependencyEdgeCoverage
 import Proof.Spec.DependencySyntax
 import Proof.Spec.ExecutionAgreement
+import Proof.Spec.ExecutionApplication
 import Proof.Spec.ExecutionApply
 import Proof.Spec.ExecutionArguments
 import Proof.Spec.ExecutionBeta
