@@ -888,6 +888,117 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `introArrayLit`: quantify an array's elements and its equality to their literal,
+    /// applying the new goal to `Array.getLit` and `Array.toArrayLit_eq`.
+    fn intro_array_lit(&mut self, g: u32, a: Expr, n: usize, size_eq: Expr) -> R<u32> {
+        let target = self.goal_type(g);
+        let at = self.m.infer(a)?;
+        let at = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(at));
+        let array = self.m.n("Array");
+        let (f, args) = self.m.st_ref().app_args(at);
+        if self.m.st_ref().const_name(f) != Some(array) || args.len() != 1 {
+            return err("array expected");
+        }
+        let alpha = args[0];
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut xs = Vec::new();
+            let mut args = Vec::new();
+            let nat = self.mk_const_app("Nat", &[], &[]);
+            let lt_inst = self.mk_const_app("instLTNat", &[], &[]);
+            let nlit = self.m.st().nat_lit(n as u64);
+            for i in 0..n {
+                let name = self.m.n(&format!("x_{}", i + 1));
+                xs.push(self.m.push_local(name, alpha, None, BI::Default, false));
+                let ilit = self.m.st().nat_lit(i as u64);
+                let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, lt_inst, ilit, nlit]);
+                let lt_proof = self.mk_decide_proof(lt)?;
+                args.push(self.mk_app_m("Array.getLit", &[a, ilit, size_eq, lt_proof])?);
+            }
+            let lit = self.mk_array_lit(alpha, &xs);
+            let eq = self.mk_eq(a, lit)?;
+            let eq_proof = self.mk_app_m("Array.toArrayLit_eq", &[a, nlit, size_eq])?;
+            let hname = self.m.n("hEqALit");
+            let h = self.m.push_local(hname, eq, None, BI::Default, false);
+            xs.push(h);
+            args.push(eq_proof);
+            let t = self.m.mk_forall(&xs, target)?;
+            self.m.set_lctx(saved);
+            let ng = self.new_goal_of(g, t);
+            let value = self.m.st().apps(ng, &args);
+            self.m.assign(g, value);
+            Ok(self.mvar_id(ng))
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `processArrayLit` and `caseArraySizes`: split on each literal length, replace the
+    /// array by its elements in each branch, and keep the other lengths as the catchall branch.
+    fn process_array_lit(&mut self, p: &Problem) -> R<Vec<Problem>> {
+        self.goal_type(p.g);
+        let a = p.vars[0];
+        let xid = self.m.fvar_id(a);
+        let mut sizes = Vec::new();
+        for alt in &p.alts {
+            if let Some(Pattern::ArrayLit(_, ps)) = alt.patterns.first()
+                && !sizes.contains(&ps.len())
+            {
+                sizes.push(ps.len());
+            }
+        }
+        let size = self.mk_app_m("Array.size", &[a])?;
+        let nat = self.mk_const_app("Nat", &[], &[]);
+        let name = self.m.n("aSize");
+        let g = self.assert_ext(p.g, name, nat, size)?;
+        let (hs, g) = self.intro_n(g, 2, &[], false, true)?;
+        let values: Vec<Expr> = sizes.iter().map(|&n| self.m.st().nat_lit(n as u64)).collect();
+        let subgoals = self.case_values(g, hs[0], &values, true)?;
+        let mut out = Vec::new();
+        for (i, (g, subst)) in subgoals.into_iter().enumerate() {
+            self.goal_type(g);
+            let heq = self.m.st().fvar(hs[1]);
+            let heq = self.fsub_apply(&subst, heq);
+            let hid = self.m.fvar_id(heq);
+            if let Some(&n) = sizes.get(i) {
+                let symm = self.mk_eq_symm(heq)?;
+                let g = self.intro_array_lit(g, a, n, symm)?;
+                let (xs, g) = self.intro_n(g, n + 1, &[], false, true)?;
+                let g = self.clear(g, hid)?;
+                let (subst, g) = self.subst_core(g, xs[n], false, subst, false)?;
+                let elems: Vec<Expr> = xs[..n].iter().map(|&x| self.m.st().fvar(x)).collect();
+                let mut vars = elems.clone();
+                vars.extend_from_slice(&p.vars[1..]);
+                let vars = vars.iter().map(|&x| self.fsub_apply(&subst, x)).collect();
+                let ex = Example::ArrayLit(xs[..n].iter().map(|&x| Example::Var(x)).collect());
+                let examples: Vec<Example> = p.examples.iter().map(|e| self.example_replace(e, xid, &ex)).collect();
+                let examples = examples.iter().map(|e| self.example_subst(e, &subst)).collect();
+                let mut alts = Vec::new();
+                for alt in &p.alts {
+                    if matches!(alt.patterns.first(), Some(Pattern::ArrayLit(_, ps)) if ps.len() != n) {
+                        continue;
+                    }
+                    let mut alt = self.alt_subst(alt, &subst, None);
+                    let first = alt.patterns.remove(0);
+                    let mut pats = match first {
+                        Pattern::ArrayLit(_, ps) => ps,
+                        Pattern::Inaccessible(_) => elems.iter().map(|&x| Pattern::Inaccessible(x)).collect(),
+                        _ => unreachable!(),
+                    };
+                    pats.append(&mut alt.patterns);
+                    alt.patterns = pats;
+                    alts.push(alt);
+                }
+                out.push(Problem { g, vars, alts, examples });
+            } else {
+                let (_, g) = self.subst_core(g, hid, false, subst, false)?;
+                let alts = p.alts.iter().filter(|a| matches!(a.patterns.first(), Some(Pattern::Inaccessible(_)))).cloned().collect();
+                out.push(Problem { g, vars: p.vars.clone(), alts, examples: p.examples.clone() });
+            }
+        }
+        Ok(out)
+    }
+
     /// Lean's `caseValues`: a goal `x = vᵢ ⊢ C vᵢ` per value, then the goal with `x ≠ vᵢ` for each.
     fn case_values(&mut self, g: u32, x: u32, values: &[Expr], need_hyps: bool) -> R<Vec<(u32, FVarSubst)>> {
         if values.is_empty() {
@@ -1296,7 +1407,10 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if self.is_array_lit_transition(&p) {
-            return err("match: array literal patterns are not supported");
+            for q in self.process_array_lit(&p)? {
+                self.process(q, st)?;
+            }
+            return Ok(());
         }
         if self.has_nat_val_pattern(&p) {
             let q = self.expand_nat_value_pattern(&p);
