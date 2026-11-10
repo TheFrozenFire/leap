@@ -320,16 +320,21 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
+    let i = module_of_const(rt, a[1] as O)?;
+    Ok(match i {
+        Some(i) => some(bx(i)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
+/// The module (image index) that declares the constant named `n` (a Lean name, borrowed), when an image does.
+pub fn module_of_const<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     if rt.host.exts.module_of.is_none() {
         let (m, d) = crate::instr::excluding(|| module_map(rt));
         rt.host.exts.excluded += d;
         rt.host.exts.module_of = Some(m?);
     }
-    let i = rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(a[1] as O)).copied();
-    Ok(match i {
-        Some(i) => some(bx(i)) as u64,
-        None => bx(0) as u64,
-    })
+    Ok(rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(n)).copied())
 }
 
 /// Each constant's module: the constant names of every module's `.olean` (its private part, which lists them all).

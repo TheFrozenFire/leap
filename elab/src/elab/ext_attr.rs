@@ -1,0 +1,237 @@
+//! Lean's `ext` attribute in a file build, on a theorem: its `extExtension` entry (the discrimination tree keys of
+//! the type its equation is about, priority) as the elaboration-data record stock writes (`TermElab.lean meta`),
+//! and the `ext_iff` theorem Lean realizes for it (`realizeExtIffTheorem`), whose proof (not compared, as no
+//! theorem's is) is built as a term.
+use super::Elab;
+use super::instances::AttrKind;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{Ex, R, Transparency, err};
+use crate::name::{Name, Part};
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// The `ext` attribute `inst` (`ext (iff := false)? (flat := false)? prio?`) on the constant `decl` (hook in
+    /// `apply_attr`).
+    pub(super) fn ext_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        self.m.set_hidden(&[]);
+        let kind = AttrKind::of(&inst.arg(0));
+        if kind == AttrKind::Local {
+            return err("local ext attribute not supported yet");
+        }
+        let attr = inst.arg(1);
+        let iff = attr.arg(1).nargs() == 0;
+        let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
+        if self.m.info().structures.contains_key(&decl) {
+            return err("ext attribute on a structure (realizeExtTheorem) not supported yet");
+        }
+        let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constant".into()))?;
+        // Validate it and take the keys of the equation's type (at default transparency, as Lean's `withDefault`).
+        let s = self.m.save();
+        self.m.enter_depth();
+        let r = (|| {
+            let mut t = ty;
+            loop {
+                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                    t = self.m.with_transparency(Transparency::Default, |m| m.whnf(t));
+                }
+                let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
+                let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
+                t = self.m.st().instantiate1(b, x);
+            }
+            let eq = self.m.k().eq;
+            let (f, args) = self.m.st_ref().app_args(t);
+            let is_mvar = |m: &Self, e: Expr| matches!(m.m.st_ref().get(e), E::MVar(_));
+            if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 || !is_mvar(self, args[1]) || !is_mvar(self, args[2]) {
+                return err("`[ext]` attribute only applies to structures and to theorems proving `x = y` where `x` and `y` are variables");
+            }
+            let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))?;
+            keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()
+        })();
+        self.m.exit_depth();
+        self.m.restore(s);
+        let keys = r?;
+        let names = &self.m.st_ref().names;
+        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
+        let rec = serde_json::json!({ "ext": crate::run::name_json(names, decl), "priority": prio, "keys": keys, "scope": scope });
+        self.new_entries.push(rec);
+        if iff {
+            self.realize_ext_iff(decl)?;
+        }
+        Ok(())
+    }
+
+    /// `realizeExtIffTheorem`: `x = y ↔ h₁ ∧ … ∧ hₙ` (`mkExtIffType`) under `extName_iff`, unless it exists, proved
+    /// forward by reflexivity along `x = y` and backward by the ext theorem.
+    fn realize_ext_iff(&mut self, ext: Name) -> R<()> {
+        let name = match self.m.st_ref().names.part(ext) {
+            Part::Str(s) => {
+                let s = format!("{}_iff", self.m.st_ref().names.sym_str(s));
+                let p = self.m.st_ref().names.prefix(ext);
+                self.m.st().names.str(p, &s)
+            }
+            Part::Num(_) => self.m.st().names.str(ext, "ext_iff"),
+        };
+        if self.m.find(name).is_some() {
+            return Ok(());
+        }
+        let c = self.m.find(ext).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
+        let lctx = self.m.lctx();
+        let r = self.ext_iff_decl(&c);
+        self.m.set_lctx(lctx);
+        let (ty, value) = r?;
+        self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
+        if !self.m.st_ref().names.prefix(name).is_anon() {
+            self.new_entries.push(serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, name) }));
+        }
+        Ok(())
+    }
+
+    fn ext_iff_decl(&mut self, c: &crate::env::Const) -> R<(Expr, Expr)> {
+        let (args, ty) = self.m.forall_telescope_reducing(c.ty);
+        let eq = self.m.k().eq;
+        let (f, eargs) = self.m.st_ref().app_args(ty);
+        if self.m.st_ref().const_name(f) != Some(eq) || eargs.len() != 3 {
+            return err("Expected a theorem proving a proposition of the form `x = y`");
+        }
+        let (x, y) = (eargs[1], eargs[2]);
+        let (Some(xi), Some(yi)) = (args.iter().position(|&a| a == x), args.iter().position(|&a| a == y)) else {
+            return err("Expected a theorem proving a proposition of the form `x = y`");
+        };
+        if xi + 1 != yi {
+            return err("Expected `x` and `y` to be consecutive arguments");
+        }
+        let start = yi + 1;
+        let hyps: Vec<Expr> = args[start..].to_vec();
+        let mut hyp_tys = Vec::new();
+        for &h in &hyps {
+            if !self.m.is_proof(h) {
+                return err("all arguments after `x` and `y` must be proofs");
+            }
+            hyp_tys.push(self.m.infer(h)?);
+        }
+        let and = self.m.n("And");
+        let true_c = self.m.n("True");
+        let iff_c = self.m.n("Iff");
+        // `mkAndN`.
+        let conj = match hyp_tys.split_last() {
+            None => self.m.st().cnst(true_c, &[]),
+            Some((&last, init)) => {
+                let a = self.m.st().cnst(and, &[]);
+                init.iter().rev().fold(last, |acc, &t| self.m.st().apps(a, &[t, acc]))
+            }
+        };
+        let iff = self.m.st().cnst(iff_c, &[]);
+        let body = self.m.st().apps(iff, &[ty, conj]);
+        let lead = &args[..start];
+        let full = self.m.mk_forall(lead, body)?;
+        // Everything implicit except instance implicits.
+        let full = self.implicit_but_inst(full, lead.len());
+        // The proof: `Iff.intro (fun h => h ▸ ⟨refl…⟩) (fun c => ext … x y c.1 … )`.
+        let hn = self.m.n("h");
+        let h = self.m.push_local(hn, ty, None, BI::Default, false);
+        // The conjunction with `y` replaced by `x`, proved by reflexivity, transported along `h`.
+        let alpha = eargs[0];
+        let lvl = self.m.get_level(alpha)?;
+        let motive = self.m.mk_lambda(&[y], conj)?;
+        let mx = self.m.st().app(motive, x);
+        let conj_x = self.m.st().head_beta(mx);
+        let refl = self.prove_refl_conj(conj_x)?;
+        let ndrec = self.m.n("Eq.ndrec");
+        let ndrec = self.m.st().cnst(ndrec, &[crate::level::LevelStore::ZERO, lvl]);
+        let fwd_body = self.m.st().apps(ndrec, &[alpha, x, motive, refl, y, h]);
+        let fwd = self.m.mk_lambda(&[h], fwd_body)?;
+        let cn = self.m.n("c");
+        let cv = self.m.push_local(cn, conj, None, BI::Default, false);
+        let mut parts = Vec::new();
+        let mut rest = cv;
+        for i in 0..hyps.len() {
+            if i + 1 == hyps.len() {
+                parts.push(rest);
+            } else {
+                parts.push(self.m.st().mk(E::Proj(and, 0, rest)));
+                rest = self.m.st().mk(E::Proj(and, 1, rest));
+            }
+        }
+        let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let ext_c = self.m.st().cnst(c.name, &us);
+        let mut app = self.m.st().apps(ext_c, lead);
+        app = self.m.st().apps(app, &parts);
+        let bwd = self.m.mk_lambda(&[cv], app)?;
+        let intro = self.m.n("Iff.intro");
+        let intro = self.m.st().cnst(intro, &[]);
+        let pf = self.m.st().apps(intro, &[ty, conj, fwd, bwd]);
+        let pf = self.m.mk_lambda(lead, pf)?;
+        let pf = self.implicit_but_inst(pf, lead.len());
+        Ok((full, pf))
+    }
+
+    /// A proof of a conjunction of reflexive equations (`a = a`, `HEq a a`, `p ↔ p`, each under binders).
+    fn prove_refl_conj(&mut self, t: Expr) -> R<Expr> {
+        let t = self.m.whnf_r(t);
+        let and = self.m.n("And");
+        let (f, args) = self.m.st_ref().app_args(t);
+        if self.m.st_ref().const_name(f) == Some(and) && args.len() == 2 {
+            let (a, b) = (self.prove_refl_conj(args[0])?, self.prove_refl_conj(args[1])?);
+            let intro = self.m.n("And.intro");
+            let intro = self.m.st().cnst(intro, &[]);
+            return Ok(self.m.st().apps(intro, &[args[0], args[1], a, b]));
+        }
+        let true_c = self.m.n("True");
+        if self.m.st_ref().const_name(f) == Some(true_c) {
+            let i = self.m.n("True.intro");
+            return Ok(self.m.st().cnst(i, &[]));
+        }
+        let lctx = self.m.lctx();
+        let (xs, body) = self.m.forall_telescope_reducing(t);
+        let (g, gs) = self.m.st_ref().app_args(body);
+        let head = self.m.st_ref().const_name(g).map(|n| self.m.st_ref().names.display(n));
+        let pf = match (head.as_deref(), gs.as_slice()) {
+            (Some("Eq"), [a, l, _]) => {
+                let u = self.m.get_level(*a)?;
+                let r = self.m.n("Eq.refl");
+                let r = self.m.st().cnst(r, &[u]);
+                self.m.st().apps(r, &[*a, *l])
+            }
+            (Some("HEq"), [a, l, _, _]) => {
+                let u = self.m.get_level(*a)?;
+                let r = self.m.n("HEq.refl");
+                let r = self.m.st().cnst(r, &[u]);
+                self.m.st().apps(r, &[*a, *l])
+            }
+            (Some("Iff"), [p, _]) => {
+                let r = self.m.n("Iff.refl");
+                let r = self.m.st().cnst(r, &[]);
+                self.m.st().app(r, *p)
+            }
+            _ => {
+                self.m.set_lctx(lctx);
+                return err("ext_iff: a hypothesis that is no reflexive equation");
+            }
+        };
+        let pf = self.m.mk_lambda(&xs, pf)?;
+        self.m.set_lctx(lctx);
+        Ok(pf)
+    }
+
+    /// `e` with its first `n` binders implicit unless they are instance implicit (`withNewBinderInfos`).
+    fn implicit_but_inst(&mut self, e: Expr, n: usize) -> Expr {
+        if n == 0 {
+            return e;
+        }
+        let st = self.m.st();
+        match st.get(e) {
+            E::Pi(x, bi, t, b) => {
+                let b = self.implicit_but_inst(b, n - 1);
+                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                self.m.st().pi(x, bi, t, b)
+            }
+            E::Lam(x, bi, t, b) => {
+                let b = self.implicit_but_inst(b, n - 1);
+                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                self.m.st().lam(x, bi, t, b)
+            }
+            _ => e,
+        }
+    }
+}

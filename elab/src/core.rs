@@ -54,6 +54,8 @@ pub trait Core {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
+    fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
@@ -234,6 +236,9 @@ impl Core for Meta {
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
+    }
+    fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
+        Meta::adopt_const(self, c, export)
     }
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)

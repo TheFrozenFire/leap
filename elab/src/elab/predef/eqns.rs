@@ -17,7 +17,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
-    fn is_recursive_definition(&self, c: Name) -> bool {
+    pub(in crate::elab) fn is_recursive_definition(&self, c: Name) -> bool {
         let i = self.m.info();
         i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c)
     }
@@ -158,7 +158,18 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.add_derived(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, Exported::AsIs, &[])?;
+        let c = Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false };
+        // A module that does not import the one that realized `name` realizes it again, as its own constant too (Lean
+        // merges such realizations on import).
+        if self.m.adopt_const(&c, Exported::AsIs) {
+            self.register_name_prefixes(name)?;
+            let adopted = self.m.env().get(name).cloned().expect("an adopted constant");
+            self.effects.consts.push(adopted);
+        } else if self.m.env().get(name).is_some() {
+            return err(format!("equation lemma {} differs from the one another module realized", self.m.st_ref().names.display(name)));
+        } else {
+            self.add_derived(c, Exported::AsIs, &[])?;
+        }
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope(ty);
         let strict = match self.match_eq(body) {
