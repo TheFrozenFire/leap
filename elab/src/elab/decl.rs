@@ -96,6 +96,12 @@ impl<C: Core> Elab<C> {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(AuxRestore::Red(d.name, prev));
         }
+        // With `Elab.async`, `addDecl` checks in a task and `compileDecls` compiles in one (a definition's), each
+        // forking the declaration name generator (`wrapAsync`'s `mkChild`), which moves its index past one more.
+        self.aux_name_idx += match d.kind {
+            AuxKind::Thm | AuxKind::ExposedThm => 1,
+            AuxKind::Def(_) | AuxKind::Opaque => 2,
+        };
         self.aux_decls.push(d);
     }
 
