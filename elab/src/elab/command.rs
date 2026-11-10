@@ -354,6 +354,13 @@ impl<C: Core> Elab<C> {
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
             self.add_derived(t, exported, &["reducible", "protected"])?;
+            let c = self.mk_no_confusion_const(ind)?;
+            let n = c.name;
+            self.add_derived(c, exported, &["reducible", "protected"])?;
+            let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
+            let k = nparams + nindices + 1;
+            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 1 + 3 * k, "lhs": nparams + nindices + 1, "rhs": 2 * nparams + 2 * nindices + 2 });
+            self.new_entries.push(rec);
         }
         Ok(())
     }

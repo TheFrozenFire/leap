@@ -1,7 +1,7 @@
 //! Lean's auxiliary constructions of an inductive type from its recursor (`Lean.Meta.Constructions`): `casesOn`
 //! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
 //! `ctorIdx` (`mkCtorIdx`), `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`), and
-//! `noConfusionType` (`mkNoConfusionType`).
+//! `noConfusionType` (`mkNoConfusionType`) and `noConfusion` (`mkNoConfusionCoreImp`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -951,6 +951,167 @@ impl<C: Core> Elab<C> {
     }
 }
 
+
+impl<C: Core> Elab<C> {
+    /// Lean's `mkEqRefl a`.
+    fn eq_refl_of(&mut self, a: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        let f = self.cnst_named("Eq.refl", &[u]);
+        Ok(self.m.st().apps(f, &[t, a]))
+    }
+
+    /// Lean's `mkHEqRefl a`.
+    fn heq_refl_of(&mut self, a: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        let f = self.cnst_named("HEq.refl", &[u]);
+        Ok(self.m.st().apps(f, &[t, a]))
+    }
+
+    /// Lean's `mkEqNDRecTelescope motive e xs ys`: from `e : motive xs`, a term of `x₁ = y₁ → … → motive ys`
+    /// (`HEq` where needed), substituting each equation in turn (`substEq`).
+    fn eq_ndrec_telescope(&mut self, motive: Expr, e: Expr, xs: &[Expr], ys: &[Expr]) -> R<Expr> {
+        let lctx = self.m.lctx();
+        let mut eqs = Vec::new();
+        for (i, (&x, &y)) in xs.iter().zip(ys).enumerate() {
+            let eq = self.eq_heq_of(x, y)?;
+            let name = if xs.len() > 1 { self.m.n(&format!("eq_{}", i + 1)) } else { self.m.n("eq") };
+            eqs.push(self.m.push_local(name, eq, None, crate::expr::BI::Default, false));
+        }
+        let goal = self.m.st().beta(motive, ys);
+        let result = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
+        let mut g = self.mvar_id(result);
+        let mut subst: super::goal::FVarSubst = Default::default();
+        for &eq in &eqs {
+            // Our `FVarSubst` keeps each step's entry as made; Lean's `insert` rewrites the earlier entries, which
+            // following the chain does too.
+            let mut cur = eq;
+            while let E::FVar(x) = self.m.st_ref().get(cur) {
+                match subst.get(&x) {
+                    Some(&v) if v != cur => cur = v,
+                    _ => break,
+                }
+            }
+            let E::FVar(cid) = self.m.st_ref().get(cur) else { return err("an equation's local") };
+            let (s2, g2) = self.subst_eq(g, cid, subst)?;
+            subst = s2;
+            g = g2;
+        }
+        // `Expr.applyFVarSubst`, to a fixpoint as Lean's composed substitution gives.
+        let mut e2 = e;
+        loop {
+            let next = self.m.st().replace(e2, &mut |st, x, _| match st.get(x) {
+                E::FVar(f) => subst.get(&f).copied().filter(|&v| v != x),
+                _ => None,
+            });
+            if next == e2 {
+                break;
+            }
+            e2 = next;
+        }
+        self.m.assign(g, e2);
+        let r = self.m.instantiate_mvars(result);
+        let lam = self.m.mk_lambda(&eqs, r)?;
+        self.m.set_lctx(lctx);
+        Ok(lam)
+    }
+
+    /// Lean's `mkNoConfusionCoreImp`: `I.noConfusion : noConfusionType P x y` for `x = y` (indices and values
+    /// equal), by `casesOn` on `x` at the diagonal, each constructor's case applying its continuation to `rfl`s,
+    /// and the equations substituted.
+    pub fn mk_no_confusion_const(&mut self, ind: Name) -> R<Const> {
+        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let (np, ni) = (nparams as usize, nindices as usize);
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let lv = self.lparam_levels(&cases);
+        let us = lv[1..].to_vec();
+        let nct = self.m.st().names.str(ind, "noConfusionType");
+        let nctc = self.m.st().cnst(nct, &lv);
+        let t0 = self.m.infer(nctc)?;
+        let lctx = self.m.lctx();
+        // `withImplicitBinderInfos ((xs1 ++ xs2).push P)`.
+        let implicit = |me: &mut Self, t: Expr, n: usize| -> R<(Vec<Expr>, Expr)> {
+            let mut xs = Vec::new();
+            let mut t = t;
+            for _ in 0..n {
+                let E::Pi(x, _, d, b) = me.m.st_ref().get(t) else { return err("not enough binders") };
+                let h = me.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
+                xs.push(h);
+                t = me.m.st().instantiate1(b, h);
+            }
+            Ok((xs, t))
+        };
+        let (ps, t) = implicit(self, t0, 1)?;
+        let p = ps[0];
+        let (xs1, t) = implicit(self, t, np + ni + 1)?;
+        let (xs2, _) = implicit(self, t, np + ni + 1)?;
+        let params1 = xs1[..np].to_vec();
+        let ysx1 = xs1[np..].to_vec();
+        let mut a1 = vec![p];
+        a1.extend(&xs1);
+        a1.extend(&xs1);
+        let target1 = self.m.st().apps(nctc, &a1);
+        let motive1 = self.m.mk_lambda(&ysx1, target1)?;
+        let mut alts = Vec::new();
+        for &ctor in &ctors {
+            let cf = self.m.st().cnst(ctor, &us);
+            let capp = self.m.st().apps(cf, &params1);
+            let ct = self.m.infer(capp)?;
+            let inner = self.m.lctx();
+            let (fs1, _) = self.telescope_reducing_primed(ct, false);
+            let k = self.no_confusion_ctor_arg(ctor, p)?;
+            let mut ka = params1.clone();
+            ka.extend(&fs1);
+            ka.extend(&params1);
+            ka.extend(&fs1);
+            let ktype = self.m.st().beta(k, &ka);
+            let kn = self.m.n("k");
+            let kk = self.m.push_local(kn, ktype, None, crate::expr::BI::Default, false);
+            let mut e = kk;
+            let mut t = ktype;
+            while let E::Pi(_, _, d, b) = self.m.st_ref().get(t) {
+                let (f, args) = self.m.st().app_args(d);
+                let hn = self.m.st_ref().const_name(f).map(|n| self.m.st_ref().names.display(n));
+                let r = match (hn.as_deref(), args.len()) {
+                    (Some("Eq"), 3) => self.eq_refl_of(args[1])?,
+                    (Some("HEq"), 4) => self.heq_refl_of(args[1])?,
+                    _ => return err("unexpected equation in mkNoConfusionCtorArg"),
+                };
+                e = self.m.st().app(e, r);
+                t = self.m.st().instantiate1(b, r);
+            }
+            let mut bs = fs1.clone();
+            bs.push(kk);
+            let alt = self.m.mk_lambda(&bs, e)?;
+            self.m.set_lctx(inner);
+            alts.push(alt);
+        }
+        let cf = self.m.st().cnst(cases_on, &lv);
+        let mut args = params1.clone();
+        args.push(motive1);
+        args.extend(&ysx1);
+        args.extend(&alts);
+        let e = self.m.st().apps(cf, &args);
+        let mut a2 = vec![p];
+        a2.extend(&xs1);
+        a2.extend(&xs2);
+        let target2 = self.m.st().apps(nctc, &a2);
+        let motive2 = self.m.mk_lambda(&xs2, target2)?;
+        let e = self.eq_ndrec_telescope(motive2, e, &xs1, &xs2)?;
+        let mut bs = vec![p];
+        bs.extend(&xs1);
+        bs.extend(&xs2);
+        let value = self.m.mk_lambda(&bs, e)?;
+        let ty = self.m.infer(value)?;
+        self.m.set_lctx(lctx);
+        let name = self.m.st().names.str(ind, "noConfusion");
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+    }
+}
+
 /// `constructions-check ENV`: `casesOn` and `recOn` made for every inductive type of the environment against the
 /// stock ones: type and value up to binder names, binder kinds, universe parameters.
 pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
@@ -1032,7 +1193,19 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 "recOn" => e.mk_rec_on(ind),
                 "noConfusion" => match e.is_enum_type(ind) {
                     true => e.mk_no_confusion_enum(ind).map(|(_, c)| rename_first_lparam(e, c, stock.lparams[0])),
-                    false => crate::meta::err("noConfusion of a type that is not an enumeration not ported yet"),
+                    false => {
+                        let elims = e.mk_ctor_elims(ind).unwrap_or_default();
+                        for c in elims {
+                            e.m.add_aux(c);
+                        }
+                        match e.mk_no_confusion_type(ind) {
+                            Ok(t) => {
+                                e.m.add_aux(t);
+                                e.mk_no_confusion_const(ind)
+                            }
+                            Err(x) => Err(x),
+                        }
+                    }
                 },
                 "noConfusionType" => match e.is_enum_type(ind) {
                     // The fresh universe `v` under the stock one's name (hygienic names compare up to renaming).
@@ -1057,6 +1230,9 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 Err(x) => {
                     failed += 1;
                     let s = format!("{x:?}");
+                    if show {
+                        eprintln!("{which} {}: failed: {}", e.m.st_ref().names.display(ind), &s[..s.len().min(160)]);
+                    }
                     *reasons.entry(s[..s.len().min(100)].to_string()).or_default() += 1;
                     continue;
                 }
