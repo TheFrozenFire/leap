@@ -1,6 +1,6 @@
 # leap-kernel
 
-A Lean 4 kernel checker for lean4export NDJSON streams, part of leap, a faster Lean stack. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
+A Lean 4 kernel checker for lean4export NDJSON streams, part of leap, a faster Lean stack. It reads the export on standard input, type checks safe, total declarations, installs unsafe and partial plain declarations as uninterpreted entries, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
 On Mathlib it executes **626 G user instructions** (all threads) and peaks at **9.2 GB**; the Arena leaderboard's virtual time for that is about 1.7 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
@@ -8,7 +8,7 @@ On Mathlib it executes **626 G user instructions** (all threads) and peaks at **
 
 ## The statement being assessed
 
-The corrected membership condition excludes constants that depend, through their types or values and transitively through other constants, on any axiom except `propext`, `Classical.choice`, and `Quot.sound`. Valid declarations and uses of other axioms, including `sorryAx`, remain accepted. The intended model fixes False to the empty set and equality to the truth value of equality of denotations, even though membership of the excluded constants is not asserted.
+The corrected membership condition excludes constants that depend, through their types or values and transitively through other constants, on any unsafe or partial entry or on any axiom except `propext`, `Classical.choice`, and `Quot.sound`. An unsafe or partial entry is excluded even if it has one of those three structural names. Valid declarations and uses of other axioms, including `sorryAx`, remain accepted. The intended model fixes False to the empty set and equality to the truth value of equality of denotations, even though membership of the excluded constants is not asserted.
 
 Dependence includes the constructor expansion of literals. This qualification matters independently of implementation details. `verification/counterexamples/literal-excluded-axiom.ndjson` makes String empty and declares an arbitrary axiom `String.ofList : List Char → String`. Its accepted `bad : False` eliminates the empty string literal. The theorem's written syntax does not explicitly reference that axiom; the literal's constructor reading does. Excluding such implicit dependencies would make the corrected statement false. The example is an acceptance control, not a rejection manufactured to avoid the correction. The exact treatment of all dependencies and extension over excluded declarations remains an open proof obligation.
 
@@ -67,13 +67,17 @@ The engine keeps the premises the supplied soundness sketch needs from the runti
 
 Arithmetic stays in range without runtime overflow checks: the verified modules prove their arithmetic, input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and every other subtraction in unverified code is preceded by a comparison that guards it. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
 
+Unsafe axioms and opaque constants, and unsafe or partial definitions, receive closed-syntax, universe-parameter and dependency-scope checks, without typing or reduction. Recursive definitions may refer to themselves in their bodies; their signatures must use preceding declarations. Their original kinds, bodies and safety flags remain available for identity and snapshot read-back. The evaluator rejects their use by safe declarations, prevents their delta unfolding, and excludes their defining packages from native arithmetic authorization.
+
+The acceptance-to-model refinement must distinguish installed entries from checked jobs. `JobReads` retains its safe, total flags; typing certificates in `HistoryChecked` apply only to safe, total source entries. Uninterpreted entries require installation and structural-scope evidence, without a typing or membership claim. The history must retain safety flags, permit the self-dependency of an uninterpreted recursive body, and exclude unsafe and partial entries and their dependent closure from its relevant fragment. In particular, an axiom-only exclusion in `Spec.Clean` is insufficient for admitted unsafe/partial definitions and opaques; these are explicit obligations of the whole-executable theorem.
+
 ## Regression oracle and validation
 
 `tests/regress.py` runs inputs whose intended verdict is known independently of this checker, each in its own memory-capped systemd scope:
 
 - the Arena's 226 small tests, with the outcome from their YAML files;
 - con-leche's 496 end-to-end fixtures (github.com/leanprover/con-leche at `e3fd221`), with con-leche's own expectations; where con-leche gives no verdict, this checker must decline or run out of time or memory too;
-- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected; those that declare unsafe or partial constants may be declined instead;
+- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings: safe False proofs must be rejected; those that declare unsafe or partial constants may be declined instead. `tests/catalog-acceptances.tsv` records the five inputs whose only False claims are uninterpreted unsafe/partial entries, which must be accepted;
 - 2 slices of CompPoly (`tests/slices/`, made by `tests/slice.py`): `KoalaBear.sextic_trace_chain` and `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, proofs by computation over a Lean 4.35.0 environment, which must be accepted within the timeout.
 
 `tests/deviations.tsv` lists the 75 con-leche fixtures where this checker deliberately differs, each with its reason. In short: recursor records must equal the generated recursors (con-leche installs its own and ignores the stream's) and type records the block's metadata; auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, where con-leche identifies them up to definitional equality; malformed streams are rejected; custom axioms are ordinary declarations; `Empty` and `And` are not pinned; and a few accepts rest on proof irrelevance or level equivalence where con-leche declines or rejects.
