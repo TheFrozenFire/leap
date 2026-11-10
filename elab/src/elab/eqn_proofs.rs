@@ -463,3 +463,79 @@ impl<C: Core> Elab<C> {
         Ok((d, self.m.st().lower_loose(b, 1, 1)))
     }
 }
+
+impl<C: Core> Elab<C> {
+    /// The proof of a structural unfolding equation `∀ xs, f xs = body` that one case split on the recursive
+    /// argument (at `pos`) proves: its `casesOn`, each case by `Eq.refl` (the left side unrolls `brecOn` on the
+    /// constructor, the right side reduces on it). `None` where a case is not definitional, or the argument's type
+    /// has indices.
+    pub(in crate::elab) fn structural_unfold_proof(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+        let saved = self.m.lctx();
+        let r = self.structural_unfold_proof_core(ty, pos);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn structural_unfold_proof_core(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+        let (xs, goal) = self.m.forall_telescope(ty);
+        if pos >= xs.len() {
+            return Ok(None);
+        }
+        let x = xs[pos];
+        let xt = self.m.infer(x)?;
+        let xt = self.m.whnf(xt);
+        let (ih, iargs) = self.m.st_ref().app_args(xt);
+        let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
+        let Some(Kind::Induct { nparams, nindices, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
+        if nindices != 0 || iargs.len() != nparams as usize {
+            return Ok(None);
+        }
+        let ius = self.m.st_ref().lv.list_get(ius).to_vec();
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(co) = self.m.find(cases_on).cloned() else { return Ok(None) };
+        let mut levels = Vec::new();
+        if co.lparams.len() > ius.len() {
+            levels.push(LevelStore::ZERO);
+        }
+        levels.extend(&ius);
+        let later = xs[pos + 1..].to_vec();
+        let body = self.m.mk_forall(&later, goal)?;
+        let motive = self.m.mk_lambda(&[x], body)?;
+        let xid = self.m.fvar_id(x);
+        let body_abs = self.m.st().abstract_fvars(body, &[xid]);
+        let co_c = self.m.st().cnst(cases_on, &levels);
+        let mut proof = self.m.st().apps(co_c, &iargs);
+        proof = self.m.st().apps(proof, &[motive, x]);
+        for ctor in ctors {
+            let Some(ck) = self.m.find(ctor).cloned() else { return Ok(None) };
+            let s = self.m.lctx();
+            let minor = (|| {
+                let mut t = self.m.st().instantiate_lparams(ck.ty, &ck.lparams, &ius);
+                for &p in &iargs {
+                    let tw = self.m.whnf(t);
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return Ok(None) };
+                    t = self.m.st().instantiate1(b, p);
+                }
+                let (fields, _) = self.m.forall_telescope(t);
+                let cc = self.m.st().cnst(ctor, &ius);
+                let mut e = self.m.st().apps(cc, &iargs);
+                e = self.m.st().apps(e, &fields);
+                let case = self.m.st().instantiate1(body_abs, e);
+                let (later2, goal2) = self.m.forall_telescope(case);
+                let Some((alpha, lhs, rhs)) = self.match_eq(goal2) else { return Ok(None) };
+                if !self.m.is_def_eq(lhs, rhs)? {
+                    return Ok(None);
+                }
+                let u = self.m.get_level(alpha)?;
+                let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
+                let inner = self.m.mk_lambda(&later2, refl)?;
+                Ok(Some(self.m.mk_lambda(&fields, inner)?))
+            })();
+            self.m.set_lctx(s);
+            let Some(minor) = minor? else { return Ok(None) };
+            proof = self.m.st().app(proof, minor);
+        }
+        proof = self.m.st().apps(proof, &later);
+        Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+}

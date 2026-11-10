@@ -33,60 +33,60 @@ Wall time is not recorded. A module that is not built is reported with the first
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built | 8 | 32 | 10 |
+| built | 8 | 41 | 13 |
 | built and equal to stock exactly | 5 | 2 | 1 |
-| failed | 15 | 22 | 9 |
-| measured on stand-ins (not ours) | 247 | 412 | 185 |
-| built and equal to stock up to hygienic names | 1 | 6 | 0 |
+| failed | 15 | 19 | 9 |
+| measured on stand-ins (not ours) | 247 | 406 | 182 |
+| built and equal to stock up to hygienic names | 1 | 7 | 0 |
 | blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
 | **first blockers** | | | |
-| command elaboration | 15 | 22 | 9 |
+| command elaboration | 15 | 19 | 9 |
 | **failures by stage** | | | |
-| elaborate | 15 | 22 | 9 |
+| elaborate | 15 | 19 | 9 |
 | **on stand-ins** | | | |
-| built | 25 | 148 | 36 |
-| blocked | 171 | 104 | 83 |
-| failed | 51 | 160 | 66 |
+| built | 25 | 151 | 38 |
+| blocked | 171 | 125 | 95 |
+| failed | 51 | 130 | 49 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
-| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 27 |
-| rfl: the two sides are not definitionally equal | 0 | 13 | 4 |
-| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 2 | 10 |
+| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 26 |
+| split: splitting a match is not supported | 1 | 4 | 6 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
 | meta layer: building the entries of a module's records failed: an E-matching theorem kind  (in _priv | 0 | 8 | 0 |
-| split: splitting a match is not supported | 1 | 2 | 4 |
 | unsupported syntax Lean.Parser.Term.letrec | 6 | 0 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
 | failed to prove index is valid | 1 | 4 | 0 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
 | omega could not prove the goal | 0 | 3 | 1 |
-| simp made no progress | 0 | 2 | 2 |
+| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 1 | 3 |
+| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 4 | 0 |
 | tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
 | `grind` failed | 0 | 3 | 0 |
 | aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
+| invalid field on a function | 0 | 2 | 1 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
-| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 3 | 0 |
 | unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
-| invalid field on a function | 0 | 2 | 1 |
 | deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
 | unknown identifier 'go' | 1 | 1 | 0 |
 | unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
 | attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
+| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.97 | 0.51 | 0.08 |
-| parse | 1.43 | 0.18 | 0.04 |
-| elaborate | 0.03 | 0.17 | 0.01 |
-| check | 0.02 | 0.02 | 0.00 |
+| load | 3.97 | 0.67 | 0.08 |
+| parse | 1.43 | 0.21 | 0.04 |
+| elaborate | 0.03 | 0.22 | 0.01 |
+| check | 0.02 | 0.04 | 0.00 |
 | write | 0.00 | 0.00 | 0.00 |
-| stock | 8.63 | 15.04 | 4.37 |
+| stock | 8.63 | 18.25 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.5x | 17.1x | 33.4x |
+| geomean of stock over ours | 10.5x | 16.6x | 33.4x |
 | **interpreted core tactics** | | | |
-| modules | 14 | 70 | 20 |
-| runs | 27 | 133 | 102 |
-| instructions (G) | 0.39 | 9.98 | 1.19 |
-| share of elaboration (%) | 19.1 | 3.7 | 2.5 |
+| modules | 14 | 74 | 20 |
+| runs | 27 | 146 | 104 |
+| instructions (G) | 0.39 | 10.61 | 1.22 |
+| share of elaboration (%) | 18.3 | 3.5 | 2.5 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
