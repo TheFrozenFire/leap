@@ -441,6 +441,7 @@ impl<C: Core> Elab<C> {
         self.decl_short = Name::ANON;
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
+        self.let_recs_to_lift.clear();
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {
@@ -468,13 +469,10 @@ impl<C: Core> Elab<C> {
             let unsafe_ = if stx.arg(0).has_atom("unsafe") { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
         } else if val.kind() == self.k.decl_val_simple {
-            val.arg(1)
+            // `expandWhereDeclsOpt`.
+            if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
         } else if val.kind() == self.k.decl_val_eqns {
-            let maw = val.arg(0);
-            if maw.arg(2).nargs() > 0 {
-                return err("unsupported declaration body: where declarations");
-            }
-            self.expand_match_alts_into_match(&maw.arg(0), true)
+            self.expand_match_alts_where_decls(&val.arg(0))
         } else if val.kind() == self.k.where_struct_inst {
             self.expand_where_struct_inst(&val)?
         } else {
@@ -570,6 +568,12 @@ impl<C: Core> Elab<C> {
         } else {
             return Ok(super::predef::TerminationHints::none());
         };
+        self.termination_suffix(&suffix)
+    }
+
+    /// Lean's `elabTerminationHints` on a `Termination.suffix`.
+    pub(super) fn termination_suffix(&mut self, suffix: &Syntax) -> R<super::predef::TerminationHints> {
+        let suffix = suffix.clone();
         let mut h = super::predef::TerminationHints::none();
         h.ref_ = suffix.clone();
         let t = suffix.arg(0).arg(0);
@@ -744,6 +748,11 @@ impl<C: Core> Elab<C> {
             }
             n - bfvars.len()
         };
+        // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
+        if !self.let_recs_to_lift.is_empty() {
+            let main = super::let_rec::MainDef { kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            return self.let_rec_closure(main);
+        }
         let used: Vec<u32> = match used_for_thm {
             Some(u) => u,
             None => self.used_vars(&var_ids, &[header, value]),
