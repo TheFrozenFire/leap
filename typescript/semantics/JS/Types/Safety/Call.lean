@@ -130,5 +130,28 @@ theorem callSafe_of {k : Nat} (hcl : ClosureCallSafe k) : CallSafe k := by
       args hs hl.toRealmOK ho hk (ht.of_subtype (sub_subst σ _ _ hr)) htv
       (ArgsHaveTypes.of_paramsSub _ _ _ _ _ (paramsSub_subst_of σ hps) ha) hav
     exact (hout.callOut hkeep).mono (sub_subst σ _ _ hres)
+  | intrinsic name =>
+    have hsub' : sub (ObjTy.intrinsic name).view (.fn tps recv ps rest res) = true := hsub
+    simp only [ObjTy.view] at hsub'
+    generalize hI : intrinsicTy name = I at hsub'
+    have hIn : ∃ c, I = .intrinsic name c := ⟨_, by rw [← hI]; rfl⟩
+    obtain ⟨c, rfl⟩ := hIn
+    cases c with
+    | none => simp [sub] at hsub'
+    | some g =>
+      have hg : sub g (.fn tps recv ps rest res) = true := by simpa only [sub] using hsub'
+      have hb := hl.intrinsicCalls name g hI
+      have hgfn : ∃ tps' recv' ps' rest' res', g = .fn tps' recv' ps' rest' res' := by
+        simp only [intrinsicTy, Ty.intrinsic.injEq, true_and] at hI
+        split at hI
+        · cases hI; exact ⟨_, _, _, _, _, rfl⟩
+        · cases hI
+      obtain ⟨tps', recv', ps', rest', res', rfl⟩ := hgfn
+      simp only [sub, Bool.and_eq_true, beq_iff_eq] at hg
+      obtain ⟨⟨⟨rfl, hr⟩, hres⟩, hps⟩ := hg
+      obtain ⟨hout, hkeep⟩ := hb _ recv' ps' rest' res' σ rfl hσ W s k l o thisV
+        args hs hl.toRealmOK ho hok.1 (ht.of_subtype (sub_subst σ _ _ hr)) htv
+        (ArgsHaveTypes.of_paramsSub _ _ _ _ _ (paramsSub_subst_of σ hps) ha) hav
+      exact (hout.callOut hkeep).mono (sub_subst σ _ _ hres)
 
 end JS.Types

@@ -120,7 +120,7 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
       obtain ⟨l, d, h1, h2, h3⟩ := hv
       exact .inr ⟨l, d, h1, h2, _, _, h3⟩
   have key {l : Loc} {d : ObjTy} (hd : W.objs l = some d) (hview : ¬ ∃ fs, d = .record fs)
-      (hfn : ¬ ∃ F, d = .function F ∨ ∃ name, d = .builtin name F) :
+      (hfn : ¬ ∃ F, d = .function F ∨ ∃ name, d = .builtin name F) (hint : ∀ n, d ≠ .intrinsic n) :
       ∃ len, len < 2^32 ∧ (s.obj? l).map (·.kind) = some (.array len true) ∧
         FindsProp s (.string lengthKey) l (some (.data (.number (.ofNat len)) true false false)) := by
     obtain ⟨o, ho, hok⟩ := hs.objs l d hd
@@ -128,6 +128,7 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
     | record fs => exact absurd ⟨fs, rfl⟩ hview
     | function F => exact absurd ⟨F, .inl rfl⟩ hfn
     | builtin name F => exact absurd ⟨F, .inr ⟨name, rfl⟩⟩ hfn
+    | intrinsic n => exact absurd rfl (hint n)
     | array t =>
       obtain ⟨⟨len, hk, hlen, _⟩, _⟩ := hok
       exact ⟨len, hlen, by simp [ho, hk], .own ho (by simp [Obj.ownProperty?, hk])⟩
@@ -139,11 +140,13 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
       (by rintro ⟨fs, rfl⟩; cases ro <;> simp [ObjTy.view, sub] at hview)
       (by rintro ⟨F, rfl | ⟨_, rfl⟩⟩ <;> obtain ⟨o, _, hok⟩ := hs.objs l _ hd <;>
           obtain ⟨_, _, _, _, _, rfl⟩ := hok.1 <;> cases ro <;> simp [ObjTy.view, sub] at hview)
+      (by rintro n rfl; rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h)
     exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
   · obtain ⟨len, hlen, hf⟩ := key hd
       (by rintro ⟨fs, rfl⟩; simp [ObjTy.view, sub] at hview)
       (by rintro ⟨F, rfl | ⟨_, rfl⟩⟩ <;> obtain ⟨o, _, hok⟩ := hs.objs l _ hd <;>
           obtain ⟨_, _, _, _, _, rfl⟩ := hok.1 <;> simp [ObjTy.view, sub] at hview)
+      (by rintro n rfl; rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h)
     exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
 
 /-- A record field a typed object view has is found by a lookup: as an own data property, or
@@ -201,6 +204,8 @@ theorem ValueHasType.record_finds {W : StoreTy} {s : State} {σ : List (String �
     | function F | builtin _ F =>
       obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
       simp [ObjTy.view, sub] at hview
+    | intrinsic _ =>
+      rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
   | _ => simp [Ty.field?] at hf
 
 theorem List.mapM_option_mem {α β : Type} {g : α → Option β} :
@@ -287,6 +292,63 @@ theorem readField_read {call : CallFn} {σ : List (String × Ty)} {W : StoreTy} 
   · exact ⟨_, run_propertyValue_none, trivial, typed _ ((hr.fieldRead ho).2 rfl)⟩
   · exact ⟨v', run_propertyValue_data, hr.valid hs.cells rfl, typed _ ((hr.fieldRead ho).1 v' w e c rfl)⟩
 
+theorem intrinsicMembers_ty {n m : String} {b : Option String} {τ : Ty} (h : (m, b, τ) ∈ intrinsicMembers n) :
+    (b.isSome ∧ τ = predicateFn) ∨ (b = none ∧ τ = .number) := by
+  unfold intrinsicMembers at h
+  split at h
+  · simp only [List.mem_append, List.mem_map, Prod.mk.injEq] at h
+    rcases h with ⟨_, _, rfl, rfl, rfl⟩ | ⟨_, _, rfl, rfl, rfl⟩
+    · exact .inl ⟨rfl, rfl⟩
+    · exact .inr ⟨rfl, rfl⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact .inl ⟨rfl, rfl⟩
+  · simp at h
+
+theorem intrinsicMembers_closed {n m : String} {b : Option String} {τ : Ty} (h : (m, b, τ) ∈ intrinsicMembers n) :
+    τ.freeVars = [] := by
+  rcases intrinsicMembers_ty h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [predicateFn, Ty.freeVars]
+/-- The object of a value of an intrinsic object's type. -/
+theorem ValueHasType.intrinsic_obj {W : StoreTy} {s : State} {v : Value} {n : String} {c : Option Ty}
+    (hs : StoreOK W s) (hv : ValueHasType W v (.intrinsic n c)) :
+    ∃ l o, v = .object l ∧ W.objs l = some (.intrinsic n) ∧ s.obj? l = some o ∧ ObjOK W s o (.intrinsic n) := by
+  obtain ⟨l, d, rfl, hd, hview⟩ := hv
+  obtain ⟨o, ho, hok⟩ := hs.objs l d hd
+  cases d with
+  | record _ | array _ | tuple _ => simp [ObjTy.view, sub] at hview
+  | function F | builtin _ F =>
+    obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
+    simp [ObjTy.view, sub] at hview
+  | intrinsic n' =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h
+    exact ⟨l, o, rfl, hd, ho, hok⟩
+
+/-- Reading a static member of an intrinsic object: an own data property, of the member's type, and
+a method's built-in function. -/
+theorem ValueHasType.intrinsic_member {call : CallFn} {W : StoreTy} {s : State} {v : Value} {n : String}
+    {c : Option Ty} {m : String} {b : Option String} {τ : Ty} (hs : StoreOK W s)
+    (hv : ValueHasType W v (.intrinsic n c)) (hm : (intrinsicMembers n).lookup m = some (b, τ)) :
+    ∃ l o fv, v = .object l ∧ s.obj? l = some o ∧
+      run (getMember call v (.string (ofString m))) s = (.ok fv, s) ∧
+      FieldRead s (.ofString m) o fv ∧ fv.Valid s ∧ ValueHasType W fv τ ∧
+      ∀ bn, b = some bn → ∃ f, fv = .object f ∧ W.objs f = some (.builtin bn τ) := by
+  obtain ⟨l, o, rfl, _, ho, hk, hmem⟩ := hv.intrinsic_obj hs
+  have hin := lookup_mem_beq hm
+  obtain ⟨fv, w, e, cf, hown, _, hval⟩ := hmem m b τ hin
+  have hfind : FindsProp s (.string (ofString m)) l (some (.data fv w e cf)) := .own ho hown
+  refine ⟨l, o, fv, rfl, ho, by rw [run_getMember_object hs hfind, run_propertyValue_data],
+    (hfind.fieldRead ho).1 _ _ _ _ rfl, hfind.valid hs.cells rfl, ?_, ?_⟩
+  · cases b with
+    | none => exact hval
+    | some bn =>
+      obtain ⟨f, rfl, hf⟩ := hval
+      rcases intrinsicMembers_ty hin with ⟨_, rfl⟩ | ⟨h, _⟩
+      · exact ⟨f, _, rfl, hf, sub_refl _⟩
+      · cases h
+  · intro bn hb
+    subst hb
+    exact hval
+
 theorem readField_out {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {s : State}
     {env : EnvLoc} {v : Value} {so τ : Ty} {name : String} {Φv : Fl} (hs : StoreOK W s)
     (hv : ValueHasType W v (so.subst σ)) (hm : so.readField name = some τ)
@@ -344,6 +406,14 @@ theorem safe_member {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} 
       simp only [memberTy, Option.ite_none_right_eq_some, Option.some.injEq, beq_iff_eq] at hm
       exact stringLength (by rw [Ty.subst_lit] at hv; exact ⟨_, hv⟩) hm.1 hm.2.symm
     | _ => exact readField_out hs₁ hv (by simpa [memberTy] using hm) hval
+  | intrinsic n c =>
+    obtain ⟨⟨b, τ'⟩, hl, rfl⟩ := Option.map_eq_some_iff.mp hm
+    rw [Ty.subst_intrinsic] at hv
+    obtain ⟨l, o, fv, rfl, ho, hrun, _, hfv, hty, _⟩ := hv.intrinsic_member (call := callFunction k) hs₁ hl
+    rw [hrun]
+    refine ⟨W₁, Step.refl hs₁ env {} [], .of_val hfv ?_ hval⟩
+    rw [Ty.subst_closed (intrinsicMembers_closed (lookup_mem_beq hl))]
+    exact hty
   | _ => exact readField_out hs₁ hv (by simpa [memberTy] using hm) hval
 
 end JS.Types

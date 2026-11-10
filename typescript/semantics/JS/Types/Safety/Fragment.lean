@@ -6,6 +6,7 @@ import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.AssignPattern
 import JS.Types.Safety.Template
 import JS.Types.Safety.CallArgs
+import JS.Types.Safety.IsArray
 
 /-!
 # Expressions of the fragment
@@ -13,7 +14,7 @@ import JS.Types.Safety.CallArgs
 Literals, template literals, variables, `this`, the operators and tests, conditionals and logical
 operators, property and index reads, assignments and updates of variables, properties and
 elements, destructuring assignments, function literals, calls of values and methods with
-expression and spread arguments, array literals, and object literals of initialized properties
+expression and spread arguments, `Array.isArray` tests, array literals, and object literals of initialized properties
 and methods.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
@@ -367,6 +368,9 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_callMethod ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall hfo.1
       (ArrayElem.elemsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
+  case isArray =>
+    intro va vt τ Γ Φ a x c ha _ hta hx _ hτ Φ₀ σ W st env hΦ _ _ ht; cases hΦ
+    exact safe_isArray ha hta hx hτ ht
   case call =>
     intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht

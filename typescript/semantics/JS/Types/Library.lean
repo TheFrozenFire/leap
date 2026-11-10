@@ -31,17 +31,38 @@ def mathFields : List Field :=
 
 /-- The admitted callable globals and their contracts. -/
 def globalFnTy : String → Option Ty
-  | "Number" => some numberFn
   | "Boolean" => some (.fn ["T"] .unknown [.var "T"] none .boolean)
   | _ => none
+
+/-- `(x: unknown) => boolean`, ignoring its receiver: a predicate on any value. -/
+def predicateFn : Ty := .fn [] .unknown [.unknown] none .boolean
+
+/-- The type of the intrinsic object of the given name: `Number`, callable as a conversion, and
+`Array`, whose call typed code does not use. -/
+def intrinsicTy (name : String) : Ty :=
+  .intrinsic name (if name = "Number" then some numberFn else none)
+
+/-- The intrinsic objects typed code may name. -/
+def intrinsicNames : List String := ["Number", "Array"]
+
+/-- The static members of an intrinsic object typed code may read: each with the built-in function
+it holds, if it is a method, and its type. -/
+def intrinsicMembers : String → List (String × Option String × Ty)
+  | "Number" =>
+    (["isInteger", "isSafeInteger", "isFinite", "isNaN"].map fun m => (m, some ("Number." ++ m), predicateFn)) ++
+    (["MAX_SAFE_INTEGER", "MIN_SAFE_INTEGER", "EPSILON", "MAX_VALUE", "MIN_VALUE", "POSITIVE_INFINITY",
+      "NEGATIVE_INFINITY", "NaN"].map fun m => (m, none, .number))
+  | "Array" => [("isArray", some "Array.isArray", predicateFn)]
+  | _ => []
 
 /-- The global bindings typed code may use: their types and that they are immutable. -/
 def globals : List (String × VarTy) := [
   ("Math", ⟨.object mathFields, false⟩),
   ("NaN", ⟨.number, false⟩),
   ("Infinity", ⟨.number, false⟩),
-  ("Number", ⟨numberFn, false⟩),
-  ("Boolean", ⟨.fn ["T"] .unknown [.var "T"] none .boolean, false⟩)]
+  ("Number", ⟨intrinsicTy "Number", false⟩),
+  ("Boolean", ⟨.fn ["T"] .unknown [.var "T"] none .boolean, false⟩),
+  ("Array", ⟨intrinsicTy "Array", false⟩)]
 
 /-- The context of a module's top level. -/
 def moduleCtx : Ctx where
@@ -85,12 +106,16 @@ def stringMethodNames : List String :=
     "concat", "replace", "replaceAll"]
 
 /-- The type of a method called on a value of type `t`: a function-typed property of an object
-type, or an admitted array or string method. -/
+type, an admitted array or string method, or a static method of an intrinsic object. -/
 def methodTy (t : Ty) (m : String) : Option Ty :=
   match t with
   | .array e ro => arrayMethod e ro m
   | .tuple ts _ => arrayMethod (Ty.ofMembers ts) true m
   | .string | .lit (.str _) => stringMethod m
+  | .intrinsic n _ =>
+    match (intrinsicMembers n).lookup m with
+    | some (some _, f) => some f
+    | _ => none
   | .object _ =>
     match t.field? m with
     | some (mode, f@(.fn ..)) => if mode.optional then none else some f
@@ -103,6 +128,7 @@ def memberTy (t : Ty) (n : String) : Option Ty :=
   match t with
   | .array .. | .tuple .. => if n == "length" then some .nat else none
   | .string | .lit (.str _) => if n == "length" then some .number else none
+  | .intrinsic c _ => ((intrinsicMembers c).lookup n).map (·.2)
   | _ => t.readField n
 
 /-- The type of reading `o[k]`. Array elements may be absent unless a bounds fact says otherwise;

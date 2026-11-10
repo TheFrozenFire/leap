@@ -154,7 +154,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hstorage := h.storage
-  refine ⟨h.toRealmOK.step hst, ?_, ?_, ?_⟩
+  refine ⟨h.toRealmOK.step hst, ?_, ?_, ?_, h.intrinsicCalls⟩
   · intro l name F hl
     cases hw : W.objs l with
     | none => exact absurd rfl ((hst.newObjs l _ hl hw).2 name F)
@@ -245,7 +245,8 @@ theorem RealmOK.grows {W : StoreTy} {s s' : State} (h : RealmOK W s) (hg : Grows
 theorem LibraryOK.grows {W : StoreTy} {s s' : State} (h : LibraryOK W s) (hg : Grows s s') : LibraryOK W s' :=
   ⟨h.toRealmOK.grows hg, h.builtins,
     fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩,
-    fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩⟩
+    fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩,
+    h.intrinsicCalls⟩
 
 
 end JS.Types

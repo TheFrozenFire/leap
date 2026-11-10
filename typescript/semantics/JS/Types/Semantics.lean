@@ -19,13 +19,15 @@ namespace JS.Types
 open JSString (ofString)
 
 /-- The storage type of an object: an ordinary object with these properties, a dense array, a
-dense array of fixed length, a closure, or the built-in function of the given name. -/
+dense array of fixed length, a closure, the built-in function of the given name, or the intrinsic
+object of the given name. -/
 inductive ObjTy where
   | record (fields : List Field)
   | array (elem : Ty)
   | tuple (elems : List Ty)
   | function (F : Ty)
   | builtin (name : String) (F : Ty)
+  | intrinsic (name : String)
 
 /-- The type of an object with a storage type, as a view. -/
 def ObjTy.view : ObjTy → Ty
@@ -34,10 +36,11 @@ def ObjTy.view : ObjTy → Ty
   | .tuple ts => .tuple ts false
   | .function F => F
   | .builtin _ F => F
+  | .intrinsic name => intrinsicTy name
 
 /-- Whether typed code may write the object: records, arrays and tuples. -/
 def ObjTy.storage : ObjTy → Bool
-  | .function _ | .builtin _ _ => false
+  | .function _ | .builtin _ _ | .intrinsic _ => false
   | _ => true
 
 structure StoreTy where
@@ -71,7 +74,7 @@ def ValueHasType (W : StoreTy) (v : Value) : Ty → Prop
   | .lit (.num n) => ∃ m, v = .number m ∧ Number.equal m n = true
   | .lit (.str s) => v = .string s
   | .union ms => AnyHasType W v ms
-  | t@(.array ..) | t@(.tuple ..) | t@(.object _) | t@(.fn ..) =>
+  | t@(.array ..) | t@(.tuple ..) | t@(.object _) | t@(.fn ..) | t@(.intrinsic ..) =>
     ∃ l d, v = .object l ∧ W.objs l = some d ∧ sub d.view t = true
 
 def AnyHasType (W : StoreTy) (v : Value) : List Ty → Prop
@@ -203,7 +206,9 @@ from `Object.prototype`; properties its type does not mention are unconstrained,
 property is writable and not unmodelled, and an absent optional property is not unmodelled and
 is absent throughout the prototype chain. Arrays have length below 2^32 and are dense and
 extensible, with a writable length; their elements are writable, enumerable and configurable
-data properties, and their other own properties are canonical numeric keys. -/
+data properties, and their other own properties are canonical numeric keys. An intrinsic object
+is the built-in function of its name, whose static members are own data properties: a method
+holds its built-in function, typed with the member's type, and a constant a value of its type. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
     o.kind = .ordinary ∧ o.extensible = true ∧ o.proto = some s.intrinsics.objectPrototype ∧
@@ -228,6 +233,12 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     | .closure c => ClosureHasType W s c F
     | _ => False
   | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
+  | .intrinsic name => o.kind = .builtin name ∧ ∀ m b t, (m, b, t) ∈ intrinsicMembers name →
+    ∃ v w e c, o.ownProperty? (.ofString m) = some (.data v w e c) ∧
+      o.unmodelled.contains (.ofString m) = false ∧
+      match b with
+      | some bn => ∃ f, v = .object f ∧ W.objs f = some (.builtin bn t)
+      | none => ValueHasType W v t
 
 /-- An import binding `x` of the typed record `l`, declared `bs`, imports the binding `y` of the typed
 record `t` of another module (CreateImportBinding, §9.1.1.5.5), an older one: the import binding is
@@ -406,13 +417,14 @@ def BuiltinOK (name : String) (F : Ty) : Prop :=
 
 /-- The library as its types say: a typed realm whose built-in functions typed code can reach
 satisfy their contracts, the array and string methods the library admits for every element
-type. -/
+type, and the intrinsic objects their call signatures. -/
 structure LibraryOK (W : StoreTy) (s : State) : Prop extends RealmOK W s where
   builtins : ∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F
   arrayMethods : ∀ t ro m F, arrayMethod t ro m = some F →
     ∃ b, MethodAt W s s.intrinsics.arrayPrototype m b ∧ BuiltinOK b F
   stringMethods : ∀ m F, stringMethod m = some F →
     ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F
+  intrinsicCalls : ∀ name F, intrinsicTy name = .intrinsic name (some F) → BuiltinOK name F
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later

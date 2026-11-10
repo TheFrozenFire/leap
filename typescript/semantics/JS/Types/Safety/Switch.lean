@@ -167,6 +167,12 @@ theorem member_read {W : StoreTy} {s : State} {σ : List (String × Ty)} {xv : V
       simp only [memberTy, Option.ite_none_right_eq_some, beq_iff_eq] at hm
       exact str (by rw [Ty.subst_lit] at hv; exact ⟨_, hv⟩) hm.1
     | _ => exact fields (by simpa [memberTy] using hm)
+  | intrinsic n c =>
+    obtain ⟨⟨b, τ'⟩, hl, rfl⟩ := Option.map_eq_some_iff.mp hm
+    rw [Ty.subst_intrinsic] at hv
+    obtain ⟨l, o, fv, rfl, ho, hrun, hfr, _⟩ := hv.intrinsic_member (call := call) hs hl
+    exact ⟨fv, hrun, fun loc o' he ho' => by
+      cases he; rw [ho] at ho'; cases ho'; exact hfr⟩
   | _ => exact fields (by simpa [memberTy] using hm)
 
 /-- A discriminant evaluates as `Disc` says. -/

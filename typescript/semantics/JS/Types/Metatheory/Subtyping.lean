@@ -58,6 +58,26 @@ private theorem paramsSub_self (ps : List Ty) (rest : Option Ty)
   | nil => cases rest <;> simp_all [paramsSub]
   | cons p ps ih => simp [paramsSub, h p (by simp), ih (fun u hu => h u (by simp [hu]))]
 
+/-- The supertypes of an intrinsic object's type: `unknown`, unions, its own type, and function
+types. -/
+theorem intrinsic_sub_cases {n : String} {c : Option Ty} {t : Ty} (h : sub (.intrinsic n c) t = true) :
+    t = .unknown ∨ (∃ ts, t = .union ts) ∨ (∃ c', t = .intrinsic n c') ∨
+      ∃ a r ps rest res, t = .fn a r ps rest res := by
+  cases t with
+  | unknown => exact .inl rfl
+  | union ts => exact .inr (.inl ⟨ts, rfl⟩)
+  | intrinsic n' c' =>
+    simp only [sub, Bool.and_eq_true, beq_iff_eq] at h
+    exact .inr (.inr (.inl ⟨c', by rw [h.1]⟩))
+  | fn a r ps rest res => exact .inr (.inr (.inr ⟨a, r, ps, rest, res, rfl⟩))
+  | _ => cases c <;> simp [sub] at h
+
+/-- The view of an intrinsic object's storage type has only these supertypes. -/
+theorem ObjTy.intrinsic_view_sub {n : String} {t : Ty} (h : sub (ObjTy.intrinsic n).view t = true) :
+    t = .unknown ∨ (∃ ts, t = .union ts) ∨ (∃ c', t = .intrinsic n c') ∨
+      ∃ a r ps rest res, t = .fn a r ps rest res :=
+  intrinsic_sub_cases h
+
 theorem sub_refl (t : Ty) : sub t t = true := by
   cases t with
   | union ts =>
@@ -175,7 +195,7 @@ theorem literal_sub_of_type {W : StoreTy} {v : Value} (t : Ty) (l : Lit)
     | undefined | null =>
       subst v
       cases l <;> simp [Lit.value, isStrictlyEqual] at he
-    | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+    | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
       obtain ⟨loc, d, rfl, _, _⟩ := hv
       cases l <;> simp [Lit.value, isStrictlyEqual] at he
 termination_by sizeOf t
@@ -263,7 +283,7 @@ theorem ValueHasType.sub_of_trans
     cases b
     · exact litBelow.sound (l := .bool false) t rfl hh.2
     · exact litBelow.sound (l := .bool true) t rfl hh.1
-  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
     obtain ⟨l, d, he, hw, hview⟩ := hv
     cases t with
     | unknown => trivial
@@ -271,7 +291,7 @@ theorem ValueHasType.sub_of_trans
       rw [sub.eq_def] at hst
       obtain ⟨u, hu, hsu⟩ := subAny_iff.mp hst
       exact ValueHasType.union_intro hu (ValueHasType.sub_of_trans htrans _ _ hsu ⟨l, d, he, hw, hview⟩)
-    | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+    | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
       exact ⟨l, d, he, hw, htrans _ _ _ hview hst⟩
     | _ => simp [sub] at hst
   | lit l =>

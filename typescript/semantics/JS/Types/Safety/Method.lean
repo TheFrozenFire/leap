@@ -93,6 +93,8 @@ theorem ValueHasType.array_obj {σ : List (String × Ty)} {v : Value} {st : Ty} 
         obtain ⟨o, _, hok⟩ := hs.objs l _ hd
         obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
         simp [ObjTy.view, sub] at hview
+      | intrinsic _ =>
+        rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
     · rw [Ty.subst_tuple] at hv
       obtain ⟨l, d, rfl, hd, hview⟩ := hv
       refine ⟨l, d, rfl, hd, ?_⟩
@@ -104,6 +106,8 @@ theorem ValueHasType.array_obj {σ : List (String × Ty)} {v : Value} {st : Ty} 
         obtain ⟨o, _, hok⟩ := hs.objs l _ hd
         obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
         simp [ObjTy.view, sub] at hview
+      | intrinsic _ =>
+        rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
   obtain ⟨l, d, rfl, hd, hdk⟩ := this
   obtain ⟨o, ho, hok⟩ := hs.objs l d hd
   rcases hdk with ⟨e, rfl⟩ | ⟨ts, rfl⟩
@@ -458,6 +462,33 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
       hvv
     rw [← inst_subst hcl hlen (argsAvoid_hyg hav (by simp))] at hco
     exact hco
+  | intrinsic n c =>
+    simp only [methodTy] at hm
+    split at hm
+    · rename_i bn F hlk
+      cases hm
+      have hin := lookup_mem_beq hlk
+      have hF : Ty.fn tps recv ps rest res = predicateFn := by
+        rcases intrinsicMembers_ty hin with ⟨_, h⟩ | ⟨h, _⟩
+        · exact h
+        · cases h
+      simp only [predicateFn, Ty.fn.injEq] at hF
+      obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+      obtain rfl : targs = [] := List.eq_nil_of_length_eq_zero hlen
+      rw [Ty.subst_intrinsic] at hbt
+      obtain ⟨l, o, fv, rfl, ho, hrun, _, hfv, _, hfb⟩ :=
+        hbt.intrinsic_member (call := callFunction j) hs₁ hlk
+      obtain ⟨f, rfl, hWf⟩ := hfb bn rfl
+      obtain ⟨fo, hf, hfok⟩ := hs₁.objs f _ hWf
+      have hbo := hl₁.builtins f bn _ hWf
+      rw [hrun]
+      refine ⟨W₁, Step.refl hs₁ env {} [], hfv, fun W₂ s₂ vs hst₂ hargs hvv => ?_⟩
+      simp only [List.zip_nil_left, Ty.subst_nil, List.map_cons, List.map_nil, Option.map_none,
+        Ty.subst_unknown, Ty.subst_boolean] at hargs hthis ⊢
+      exact builtin_call_out hbo hf hfok.2 (fun d hd => by rw [hWf] at hd; cases hd; rfl) hst₂
+        (ValueHasType.mono hst₂.ext _ hthis) (Value.Valid.mono hst₂.preserves.objs_size hbv) hargs hvv
+        (hl₁.step hst₂).toRealmOK
+    · cases hm
   | _ => simp [methodTy] at hm
 
 end methodcall

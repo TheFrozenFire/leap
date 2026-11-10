@@ -191,6 +191,27 @@ macro "check_decreasing" : tactic => `(tactic| ((try simp_wf); all_goals first
   | omega
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp at this; omega)))
 
+/-- The derivation of `A.isArray(x)` when `A` holds the intrinsic `Array`, which narrows `x`. -/
+def isArrayCall (Γ : Ctx) (Φ : Flow) (o : Expr) (m : String) (args : List ArrayElem) :
+    Option {r : Ty × Fl × Fl // HasType Γ (some Φ) (.call (.member o m) args) r.1 r.2.1 r.2.2} :=
+  match o, args with
+  | .ident a, [.expr (.ident x)] =>
+    if hm : m = "isArray" then
+      match ha : Γ.lookup a, hta : Φ.typeOf Γ a, hx : Γ.lookup x, htx : Φ.typeOf Γ x with
+      | some _, some (.intrinsic n _), some _, some τ =>
+        if hn : n = "Array" then
+          if hua : Φ.uninit.contains a = false then
+            if hux : Φ.uninit.contains x = false then
+              some ⟨(.boolean, Φ.refine x (τ.narrowArray true), Φ.refine x (τ.narrowArray false)), by
+                subst hm hn
+                exact HasType.isArray ha hua hta hx hux htx⟩
+            else none
+          else none
+        else none
+      | _, _, _, _ => none
+    else none
+  | _, _ => none
+
 /-- The type assertions on an expression, innermost first, applied to its synthesized type: each
 is an up-cast, possibly of a type narrowed by the flow facts. -/
 def applyCasts {Γ Φ e} : List Ty → {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2} → Path →
@@ -436,6 +457,7 @@ decreasing_by all_goals check_decreasing
 def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayElem) → Path →
     CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.call callee args) r.1 r.2.1 r.2.2}
   | .member o m, args, p => do
+    if let some r := isArrayCall Γ Φ o m args then return r
     let ⟨⟨s, ot, of⟩, ho⟩ ← synth Γ (some Φ) o (p ++ [0, 0])
     match hm : methodTy s m with
     | some (.fn tps recv ps rest res) =>
@@ -452,7 +474,13 @@ def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayEle
     | _ => fail p s!"type '{s}' has no method '{m}'"
   | callee, args, p => do
     if hp : isPropRef callee = false then
-      let ⟨⟨τf, ct, cf⟩, hf⟩ ← synth Γ (some Φ) callee (p ++ [0])
+      let ⟨⟨τc, ct, cf⟩, hc⟩ ← synth Γ (some Φ) callee (p ++ [0])
+      -- An intrinsic object is called through its call signature.
+      let ⟨τf, hf⟩ : {τf : Ty // HasType Γ (some Φ) callee τf ct cf} ← match τc with
+        | .intrinsic _ (some g) => do
+          let ⟨hs⟩ ← needSub τc g (p ++ [0])
+          pure ⟨g, .subsume hc hs⟩
+        | _ => pure ⟨τc, hc⟩
       match τf, hf with
       | .fn tps recv ps rest res, hf =>
         let targs ← typeArgsAt p

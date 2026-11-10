@@ -11,7 +11,8 @@ subset. `number` is binary64, including `-0` and NaN; strings are UTF-16. Unions
 Arrays, tuples and object types with mutable properties are invariant in what can be written;
 readonly views are covariant. Object types have width subtyping. Function types have an explicit
 receiver, contravariant parameters and a covariant result; type parameters make a function type
-a rank-1 scheme.
+a rank-1 scheme. The type of an intrinsic object of the realm, such as `Number`, is nominal: its
+values are that object, which has its call signature when it is callable.
 
 `nat` is not written in TypeScript: it is the type of finite, non-negative, integral Numbers,
 which array lengths have and counters keep, so that bounds facts can make indexed reads exact.
@@ -53,6 +54,10 @@ inductive Ty where
   `undefined`, so a parameter is optional when its type contains `undefined`. -/
   | fn (tparams : List String) (recv : Ty) (params : List Ty) (rest : Option Ty) (result : Ty)
   | var (name : String)
+  /-- `typeof N`: the realm's intrinsic object `N`, such as the `Number` and `Array` constructors,
+  a nominal type whose values are that built-in object; the library fixes its static members, and
+  `call` is the function type it has when called. -/
+  | intrinsic (name : String) (call : Option Ty)
   deriving Repr, Inhabited
 
 abbrev Field := String × FieldMode × Ty
@@ -87,6 +92,7 @@ def Ty.beq : Ty → Ty → Bool
   | .object fs, .object gs => fieldsBeq fs gs
   | .fn a r ps rest res, .fn a' r' ps' rest' res' =>
     a == a' && r.beq r' && typesBeq ps ps' && restBeq rest rest' && res.beq res'
+  | .intrinsic n c, .intrinsic n' c' => n == n' && restBeq c c'
   | _, _ => false
 termination_by s t => sizeOf s + sizeOf t
 
@@ -117,7 +123,7 @@ theorem Ty.beq_iff (s t : Ty) : s.beq t = true ↔ s = t := by
   cases s <;> cases t <;>
     simp only [Ty.beq, Bool.and_eq_true, beq_iff_eq, Ty.lit.injEq,
       Ty.union.injEq, Ty.array.injEq, Ty.tuple.injEq, Ty.object.injEq, Ty.fn.injEq,
-      Ty.var.injEq, reduceCtorEq, Bool.false_eq_true, iff_self]
+      Ty.var.injEq, Ty.intrinsic.injEq, reduceCtorEq, Bool.false_eq_true, iff_self]
   case union.union ss ts => exact typesBeq_iff ss ts
   case array.array s ro t ro' => rw [Ty.beq_iff s t]
   case tuple.tuple ss ro ts ro' => rw [typesBeq_iff ss ts]
@@ -125,6 +131,7 @@ theorem Ty.beq_iff (s t : Ty) : s.beq t = true ↔ s = t := by
   case fn.fn a r ps rest res a' r' ps' rest' res' =>
     rw [Ty.beq_iff r r', typesBeq_iff ps ps', restBeq_iff rest rest', Ty.beq_iff res res']
     simp only [and_assoc]
+  case intrinsic.intrinsic n c n' c' => rw [restBeq_iff c c']
 termination_by sizeOf s + sizeOf t
 
 theorem typesBeq_iff (ss ts : List Ty) : typesBeq ss ts = true ↔ ss = ts := by
@@ -238,6 +245,7 @@ def Ty.showPrec (atom : Bool) : Ty → String
       ps.attach.map (fun ⟨p, _⟩ => p.showPrec false) ++ rest) ++ ") => " ++ res.showPrec false
     if atom then "(" ++ s ++ ")" else s
   | .var a => a
+  | .intrinsic n _ => "typeof " ++ n
 termination_by t => sizeOf t
 decreasing_by all_goals ty_decreasing
 
@@ -277,6 +285,7 @@ def Ty.subst (σ : List (String × Ty)) : Ty → Ty
     let σ' := σ.filter fun (a, _) => !tps.contains a
     .fn tps (recv.subst σ') (ps.attach.map fun ⟨p, _⟩ => p.subst σ')
       (rest.attach.map fun ⟨r, _⟩ => r.subst σ') (res.subst σ')
+  | .intrinsic n c => .intrinsic n (c.attach.map fun ⟨g, _⟩ => g.subst σ)
   | t => t
 termination_by t => sizeOf t
 decreasing_by all_goals ty_decreasing
@@ -291,6 +300,7 @@ def Ty.freeVars : Ty → List String
   | .fn tps recv ps rest res =>
     (recv.freeVars ++ res.freeVars ++ ps.attach.flatMap (fun ⟨p, _⟩ => p.freeVars) ++
       (rest.attach.map fun ⟨r, _⟩ => r.freeVars).getD []).filter (!tps.contains ·)
+  | .intrinsic _ c => (c.attach.map fun ⟨g, _⟩ => g.freeVars).getD []
   | _ => []
 termination_by t => sizeOf t
 decreasing_by all_goals ty_decreasing
@@ -304,6 +314,7 @@ def Ty.binders : Ty → List String
   | .fn tps recv ps rest res =>
     tps ++ recv.binders ++ res.binders ++ ps.attach.flatMap (fun ⟨p, _⟩ => p.binders) ++
       (rest.attach.map fun ⟨r, _⟩ => r.binders).getD []
+  | .intrinsic _ c => (c.attach.map fun ⟨g, _⟩ => g.binders).getD []
   | _ => []
 termination_by t => sizeOf t
 decreasing_by all_goals ty_decreasing
@@ -352,6 +363,8 @@ def sub (s t : Ty) : Bool :=
   | .object fs, .object gs => fs == gs || fieldsSub fs gs
   | .fn tps r ps rest res, .fn tps' r' ps' rest' res' =>
     tps == tps' && sub r' r && sub res res' && paramsSub ps rest ps' rest'
+  | .intrinsic n c, .intrinsic n' c' => n == n' && c == c'
+  | .intrinsic _ (some g), t@(.fn ..) => sub g t
   | _, _ => false
 termination_by sizeOf s + sizeOf t
 

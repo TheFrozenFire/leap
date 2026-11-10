@@ -255,7 +255,83 @@ theorem globalFnTy_contract {name : String} {F : Ty} (h : globalFnTy name = some
     (∃ a r ps rest res, F = .fn a r ps rest res) ∧ BuiltinOK name F := by
   unfold globalFnTy at h
   split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
-  · subst h; exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_Number⟩
-  · subst h; exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_Boolean⟩
+  subst h; exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_Boolean⟩
+
+/-- The intrinsic objects satisfy their call signatures. -/
+theorem intrinsicCall_contract {name : String} {F : Ty} (h : intrinsicTy name = .intrinsic name (some F)) :
+    BuiltinOK name F := by
+  simp only [intrinsicTy, Ty.intrinsic.injEq, true_and] at h
+  split at h
+  · rename_i hn; subst hn; cases h; exact builtinOK_Number
+  · cases h
+
+/-- A predicate on its first argument that changes nothing satisfies `(x: unknown) => boolean`. -/
+theorem builtinOK_predicate {name : String} {f : CallFn → Value → List Value → M Value}
+    (hb : findBuiltin name = some { name := name, call := fun _ => f })
+    (hrun : ∀ (s : State) (call : CallFn) (thisV : Value) (args : List Value), (∀ a ∈ args, a.Valid s) →
+      ∃ b, run (f call thisV args) s = (.ok (.bool b), s)) :
+    BuiltinOK name predicateFn := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ _ hav
+  simp only [predicateFn, Ty.fn.injEq] at hF
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+  cases k with
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
+  | succ k =>
+    show CallOutcome W s (Ty.boolean.subst σ) (run (callFunction (k + 1) (.object l) thisV args) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV args) s)
+    rw [run_callFunction_builtin ho hk hb]
+    obtain ⟨b, hv⟩ := hrun s (callFunction k) thisV args hav
+    rw [hv, Ty.subst_boolean]
+    exact CallOutcome.unchanged hs ⟨b, rfl⟩ trivial
+
+set_option maxRecDepth 100000 in
+theorem findBuiltin_numberPredicate {m : String} (h : m ∈ ["isInteger", "isSafeInteger", "isFinite", "isNaN"]) :
+    findBuiltin ("Number." ++ m) =
+      some { name := "Number." ++ m, call := fun _ => Builtins.Number.predicate m } := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl <;> rfl
+
+/-- `Number.isInteger`, `isSafeInteger`, `isFinite` and `isNaN` test their argument without
+coercion. -/
+theorem builtinOK_numberPredicate {m : String} (h : m ∈ ["isInteger", "isSafeInteger", "isFinite", "isNaN"]) :
+    BuiltinOK ("Number." ++ m) predicateFn := by
+  refine builtinOK_predicate (findBuiltin_numberPredicate h) fun s call thisV args _ => ?_
+  simp only [Builtins.Number.predicate]
+  split
+  · exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+set_option maxRecDepth 100000 in
+theorem findBuiltin_isArray :
+    findBuiltin "Array.isArray" = some { name := "Array.isArray", call := fun _ => Builtins.Array.isArray } := rfl
+
+/-- Whether a value is an array object, as `Array.isArray` tests in a state. -/
+def arrayTest (s : State) : Value → Bool
+  | .object l => match s.obj? l with
+    | some o => match o.kind with
+      | .array .. => true
+      | _ => false
+    | none => false
+  | _ => false
+
+/-- `Array.isArray` reads the kind of an existing object. -/
+theorem run_isArray {s : State} {call : CallFn} {thisV : Value} {args : List Value}
+    (hav : ∀ a ∈ args, a.Valid s) :
+    run (Builtins.Array.isArray call thisV args) s = (.ok (.bool (arrayTest s (arg args 0))), s) := by
+  have hv : (arg args 0).Valid s := by
+    cases args with
+    | nil => trivial
+    | cons a _ => exact hav a (by simp)
+  simp only [Builtins.Array.isArray, Builtins.Array.isArrayValue]
+  generalize arg args 0 = v at hv ⊢
+  cases v with
+  | object l =>
+    have ho : s.obj? l = some s.objs[l] := Array.getElem?_eq_getElem hv
+    simp [getObj, run_bind, ho, run_pure, arrayTest]
+    cases s.objs[l].kind <;> rfl
+  | _ => rfl
+
+theorem builtinOK_isArray : BuiltinOK "Array.isArray" predicateFn :=
+  builtinOK_predicate findBuiltin_isArray fun _ _ _ _ hav => ⟨_, run_isArray hav⟩
 
 end JS.Types

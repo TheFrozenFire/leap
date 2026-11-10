@@ -130,6 +130,7 @@ theorem ObjOK.write_data {o : Obj} {d : ObjTy} (hd : ∀ F, d ≠ .function F) (
   | tuple => exact h
   | function F => exact absurd rfl (hd F)
   | builtin => exact h
+  | intrinsic => exact h
 
 theorem nodup_mem_eq {bs : List (String × Ty)} (hnd : (bs.map (·.1)).Nodup) {x : String} {t t' : Ty}
     (h : (x, t) ∈ bs) (h' : (x, t') ∈ bs) : t = t' := by

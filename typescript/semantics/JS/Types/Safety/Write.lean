@@ -141,6 +141,7 @@ theorem setObj_objOK (hl : RealmOK W s) (hne : s.intrinsics.objectPrototype ≠ 
     · exact setObj_closureHasType ho hk
     · exact id
   | builtin name F => exact h
+  | intrinsic name => exact h
 
 include ho hk in
 /-- The write keeps the state typed when the new object agrees with the storage type, if any, and
@@ -320,7 +321,7 @@ theorem LibraryOK.setObj_other (h : LibraryOK W s) (hlib : l ∉ libraryObjects 
     fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ =>
       ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩,
     fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ =>
-      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩⟩
+      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩, h.intrinsicCalls⟩
 
 end other
 

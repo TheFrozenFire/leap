@@ -257,6 +257,8 @@ theorem ValueHasType.writable_field {σ : List (String × Ty)} {b : Value} {fs :
     | function F | builtin _ F =>
       obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
       simp [ObjTy.view, sub] at hview
+    | intrinsic _ =>
+      rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 /-- `b.name = v` on a value of an object type with a mutable property `name` writes a storage
 record: a step that keeps every flow fact. -/
@@ -348,6 +350,8 @@ theorem put_element {j : Nat} {σ : List (String × Ty)} {loc : Loc} {τ : Ty} {
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 theorem tupleSub_get_mut : ∀ {ds ts : List Ty}, tupleSub ds ts false = true →
     ∀ i (h : i < ds.length) (h' : i < ts.length), sub ts[i] ds[i] = true
@@ -403,6 +407,8 @@ theorem put_tuple {j : Nat} {σ : List (String × Ty)} {b : Value} {ts : List Ty
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 end typed
 

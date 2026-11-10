@@ -288,6 +288,18 @@ def Ty.narrowTruthy (t : Ty) (truthy : Bool) : Ty :=
     | .array .., false | .tuple .., false | .object _, false | .fn .., false => none
     | _, _ => some m
 
+/-- Whether the values of a member type are arrays, as `Array.isArray` tests: those of arrays and
+tuples are, those of the other types of objects and the primitives are not, and those of
+`unknown` and type variables may be either. -/
+def Ty.arrayKind : Ty → Option Bool
+  | .array .. | .tuple .. => some true
+  | .unknown | .var _ => none
+  | _ => some false
+
+/-- The members of a type whose values may pass, or fail, `Array.isArray`. -/
+def Ty.narrowArray (t : Ty) (pass : Bool) : Ty :=
+  Ty.ofMembers <| t.members.filter fun m => (m.arrayKind.map (· == pass)).getD true
+
 /-- A type with a single value: a literal type, `null` or `undefined`. -/
 def Ty.isSingleton : Ty → Bool
   | .lit _ | .null | .undefined => true
