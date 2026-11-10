@@ -103,6 +103,8 @@ pub enum UnfoldPre {
     Delta(Name),
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
+    /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
+    Match { matcher: Name, eqn: Name },
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -324,15 +326,18 @@ impl<C: Core> Elab<C> {
 
     // The main loop.
 
-    /// Simp's `Meta` configuration (`withSimpContext`): `zetaDelta` as configured, the let variables given as
-    /// arguments unfolding regardless.
+    /// Simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`): reducible transparency, `zetaDelta` as
+    /// configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = self.simp_loop(ctx, e);
+        self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }
@@ -405,6 +410,25 @@ impl<C: Core> Elab<C> {
                     let d = self.m.fdecl(x);
                     let v = if d.nondep { e } else { d.val.unwrap_or(e) };
                     return Ok(Step::Done(SRes::same(self.replace_fvar(e, x, v))));
+                }
+                UnfoldPre::Match { matcher, eqn } => {
+                    let f = self.m.st_ref().app_fn(e);
+                    if self.m.st_ref().const_name(f) != Some(matcher) {
+                        return Ok(Step::Continue(None));
+                    }
+                    // `reduceRecMatcher?`, then the equation at reducible transparency.
+                    if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
+                        return Ok(Step::Done(SRes::same(r)));
+                    }
+                    let old = self.m.transparency();
+                    self.m.set_transparency(T::Reducible);
+                    let rfl = self.m.info().defeq.contains(&eqn);
+                    let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+                    self.m.set_transparency(old);
+                    return Ok(match r? {
+                        Some(r) => Step::Done(r),
+                        None => Step::Continue(None),
+                    });
                 }
                 UnfoldPre::EqDef { .. } => {}
             }
@@ -575,7 +599,7 @@ impl<C: Core> Elab<C> {
                     let sunfold = self.m.st().names.str(c, "_sunfold");
                     let partial_ok = ctx.cfg.unfold_partial_app || self.m.find(sunfold).is_some();
                     if (partial_ok || arity <= args.len()) && self.m.info().red(c) != crate::info::Red::Irreducible {
-                        if let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e)) {
+                        if let Some(r) = self.m.unfold_definition_any(e) {
                             return Ok(r);
                         }
                     }
@@ -2325,7 +2349,10 @@ impl<C: Core> Elab<C> {
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }

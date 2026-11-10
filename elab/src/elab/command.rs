@@ -217,8 +217,24 @@ impl<C: Core> Elab<C> {
         if el.aux_before >= aux.len() {
             consts.push(main);
         }
-        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now.
-        self.aux_restore.clear();
+        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now, as
+        // their records (`Match.Extension`'s entries, `setReducibilityStatus`).
+        for r in std::mem::take(&mut self.aux_restore) {
+            let rec = match r {
+                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
+                    Some(mi) => self.matcher_record(n, &mi),
+                    None => continue,
+                },
+                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
+                    Some(r) => match red_status(r) {
+                        Some(status) => serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, n), "status": status, "scope": null }),
+                        None => continue,
+                    },
+                    None => continue,
+                },
+            };
+            self.new_entries.push(rec);
+        }
         for (c, e) in consts {
             let name = c.name;
             self.m.add_const(c, e);
@@ -553,6 +569,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The record of the matcher `n` (`Match.Extension`'s entry).
+    fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
+        let names = &self.m.st_ref().names;
+        let nj = |x: Name| crate::run::name_json(names, x);
+        serde_json::json!({
+            "matcher": nj(n),
+            "numParams": mi.num_params,
+            "numDiscrs": mi.num_discrs,
+            "altNumParams": mi.alt_num_params,
+            "altInfos": mi.alt_infos.iter().map(|a| serde_json::json!({ "numFields": a.num_fields, "numOverlaps": a.num_overlaps, "hasUnitThunk": a.has_unit_thunk })).collect::<Vec<_>>(),
+            "uElimPos": mi.uelim_pos,
+            "discrInfos": mi.discr_hnames.iter().map(|h| serde_json::json!({ "hName": h.map(nj) })).collect::<Vec<_>>(),
+            "overlaps": mi.overlaps.iter().map(|(i, js)| serde_json::json!([i, js])).collect::<Vec<_>>(),
+        })
+    }
+
     /// The positions of the binders of `c`'s type that are out-parameters (`outParam T`).
     fn out_params(&mut self, c: Name) -> Vec<u32> {
         let mut t = self.m.env().get(c).map(|k| k.ty).expect("a constant");
@@ -855,5 +887,16 @@ impl<C: Core> Elab<C> {
         }
         self.effects = CommandEffects::default();
         Ok(self.scope.vars.clone())
+    }
+}
+
+/// A reducibility status's name in the records; semireducible, the default, has none.
+fn red_status(r: crate::info::Red) -> Option<&'static str> {
+    match r {
+        crate::info::Red::Reducible => Some("reducible"),
+        crate::info::Red::Semireducible => None,
+        crate::info::Red::Irreducible => Some("irreducible"),
+        crate::info::Red::ImplicitReducible => Some("implicitReducible"),
+        crate::info::Red::InstanceReducible => Some("instanceReducible"),
     }
 }

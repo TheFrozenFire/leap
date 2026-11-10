@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(cfg.post);
         let post = self.congr_pre(g);
         self.m.set_transparency(old);
-        for g in post? {
+        if let Some(g) = post? {
             let t = self.goal_type(g);
             match self.match_eq(t) {
                 Some((a, l, r)) if self.m.st_ref().get(a) == crate::expr::E::Sort(crate::level::LevelStore::ZERO) => {

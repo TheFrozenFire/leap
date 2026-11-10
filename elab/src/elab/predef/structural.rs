@@ -38,11 +38,9 @@ pub struct RecArgInfo {
     pub ind_idx: usize,
 }
 
-/// The clique's functions defined without recursion, with the heights of the `_f` helpers made on the way
-/// (`setDefHeightOverride`) and each function's recursion argument.
+/// The clique's functions defined without recursion, and each function's recursion argument.
 pub(super) struct NonRec {
     pub preds: Vec<PreDef>,
-    pub heights: Vec<(Name, u32)>,
     pub rec_arg_pos: Vec<usize>,
     /// The fixed parameters, those recursed on (and their indices) varying.
     pub perms: FixedParamPerms,
@@ -566,19 +564,18 @@ impl<C: Core> Elab<C> {
         }
         // The functionals as `_f` helper definitions (abbreviations, reducible, with their body's height).
         let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let mut heights = Vec::new();
         for (i, fa) in f_args.iter_mut().enumerate() {
             let f_name = self.m.st().names.str(preds[i].name, "_f");
             let f_value = self.m.mk_lambda(xs, *fa)?;
             let f_type = self.m.infer(f_value)?;
             let f_type = self.m.instantiate_mvars(f_type);
-            let f_height = self.max_height_with(f_value, &heights);
+            let f_height = self.max_height(f_value);
             self.add_aux_decl(
                 super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, kind: super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev) , unsafe_: false },
                 None,
                 Some(crate::info::Red::Reducible),
             );
-            heights.push((f_name, f_height));
+            self.height_overrides.insert(f_name, f_height);
             let c = self.cnst(f_name, &us);
             *fa = self.m.st().apps(c, xs);
         }
@@ -608,7 +605,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.instantiate_mvars(r?);
             out.push(PreDef { value, ..preds[i].clone() });
         }
-        Ok(NonRec { preds: out, heights, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect(), perms: perms.clone() })
+        Ok(NonRec { preds: out, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect(), perms: perms.clone() })
     }
 
     /// Lean's `isInductivePredicate` on the type of an inductive.
@@ -618,33 +615,6 @@ impl<C: Core> Elab<C> {
         let t = self.whnf_d(t);
         self.m.set_lctx(saved);
         matches!(self.m.st_ref().get(t), E::Sort(l) if l == Level(0))
-    }
-
-    /// Lean's `getMaxHeight` with heights given for some constants (`setDefHeightOverride`).
-    pub(super) fn max_height_with(&self, e: Expr, overrides: &[(Name, u32)]) -> u32 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut stack = vec![e];
-        let mut h = 0;
-        while let Some(e) = stack.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            match self.m.st_ref().get(e) {
-                E::Const(c, _) => {
-                    if let Some((_, k)) = overrides.iter().find(|(n, _)| *n == c) {
-                        h = h.max(*k);
-                    } else if let Some(Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
-                        h = h.max(*k);
-                    }
-                }
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                _ => {}
-            }
-        }
-        h
     }
 
     /// Lean's `mkBRecOnMotive`.
