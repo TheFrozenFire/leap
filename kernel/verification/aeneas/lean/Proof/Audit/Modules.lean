@@ -66,6 +66,7 @@ import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorFieldBounds
+import Proof.Inductive.ConstructorFrameClosed
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorInstallation
 import Proof.Inductive.ConstructorMutations
@@ -103,6 +104,7 @@ import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.FormerInstallation
+import Proof.Inductive.FrameAnnotations
 import Proof.Inductive.GenerateConstructorState
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
@@ -145,6 +147,8 @@ import Proof.Inductive.LocalRenamingMinor
 import Proof.Inductive.LocalRenamingRecursor
 import Proof.Inductive.LocalRenamingSupport
 import Proof.Inductive.LocalRenamingTelescope
+import Proof.Inductive.LocalTelescopeClosed
+import Proof.Inductive.LocalTelescopeComplete
 import Proof.Inductive.LocalTelescopeRenaming
 import Proof.Inductive.Metadata
 import Proof.Inductive.MetadataComparison
@@ -239,6 +243,7 @@ import Proof.Inductive.SuppliedUniverseGuard
 import Proof.Inductive.SuppliedUniverseSupport
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
+import Proof.Inductive.TelescopeClosed
 import Proof.Inductive.TelescopeRefinement
 import Proof.Inductive.TelescopeState
 import Proof.Inductive.TemplateBinderTyping
@@ -1307,6 +1312,7 @@ import Proof.Terms.Apps
 import Proof.Terms.Arena
 import Proof.Terms.Base
 import Proof.Terms.Block
+import Proof.Terms.BlockClosed
 import Proof.Terms.BlockMemo
 import Proof.Terms.BlockPublic
 import Proof.Terms.BlockResult
