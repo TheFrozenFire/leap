@@ -22,7 +22,7 @@ A project module's output is only ever produced by our stack: stock's version of
 | number | what |
 | --- | --- |
 | modules built | share of a project's modules whose every command elaborates without error and whose output matches stock |
-| equivalence | for every built module: the same constants as stock's (auxiliary constants included), the same universe parameters, types definitionally equal, values of non-theorems definitionally equal, and the same elaboration-data entries; any mismatch counts the module as failed |
+| equivalence | for every built module: the same constants as stock's (auxiliary constants included), the same universe parameters, types definitionally equal, values of non-theorems definitionally equal, and the same elaboration-data entries; any mismatch counts the module as failed. Names compare exactly, except hygienic names (those carrying macro scopes, `…._@.…._hyg.N`: universe parameters from `mkFreshUserName`, hygienic binder names and constant names), which compare up to one injective renaming per module; no file can write such a name, and the kernel and every importer's elaboration are invariant under it. Modules equal exactly and modules equal only up to that renaming are counted separately |
 | instructions | user instructions per module for our build (load, parse, elaborate, check, write) against stock `lean` building the same file (import, elaborate, check, write), linters off on both sides; per project totals and the geometric mean over built modules |
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
