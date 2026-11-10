@@ -83,7 +83,7 @@ def absent_scan (self : nbe.Engine) (n : U32) (decl : env.Decl) (value body : U3
     (iter : core.ops.range.Range I32) : Result U64 :=
   nbe.Engine.absent_arguments_loop1 self self.t self.env self.s self.params self.locals
     self.scope self.known self.eager self.d self.depth self.probe self.exhausted self.aborted
-    n decl.name decl.params decl.ty value hints decl.unsafe_ decl.partial value body arity used ty absent
+    n decl.name decl.params decl.ty value hints decl.unsafe_ decl.partial decl.identity value body arity used ty absent
     iter scope_backend.ALL_VARIABLES self.nodes self.meta self.env
 
 /-- Every selected bit of the generated scanner has an absent-argument certificate. -/
@@ -138,7 +138,7 @@ theorem absent_scan_cert {W names self n decl value body hints arity used G Δ d
           (∀ j, j < 64 → mask.val.testBit j = true → AbsentArg W n j) →
           nbe.Engine.absent_arguments_loop1 self self.t self.env self.s self.params self.locals
             self.scope self.known self.eager self.d self.depth self.probe self.exhausted self.aborted
-            n decl.name decl.params decl.ty value hints decl.unsafe_ decl.partial value body arity used rest mask
+            n decl.name decl.params decl.ty value hints decl.unsafe_ decl.partial decl.identity value body arity used rest mask
             iter1 scope_backend.ALL_VARIABLES self.nodes self.meta self.env = ok out →
           ∀ j, j < 64 → out.val.testBit j = true → AbsentArg W n j := by
         intro mask hm hcall

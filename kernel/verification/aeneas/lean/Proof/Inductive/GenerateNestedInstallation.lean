@@ -37,8 +37,8 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
     ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref)
 
 /-- A successful nested generator either uses ordinary generation directly or rolls back temporary declarations, checks the original constructors, and validates restored recursors before activating their rules. -/
-theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
-    (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
+theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive nestedCount records}
+    (h : inductive.generate_nested before inds ctors recnames records = ok (.Ok (decls, recursive, reflexive, nestedCount), after)) :
     (∃ expanded, expanded.env.decls = before.env.decls ∧
       inductive.generate expanded inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) ∨
       NestedReinstallation inds ctors recnames decls recursive reflexive before after := by
@@ -53,20 +53,32 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
     cases replaced with
     | Err error => simp at h
     | Ok unit =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨mismatch, _⟩, _, h⟩ := bind_eq_ok h
-      dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-      cases mismatch with
-      | true =>
-        simp only [↓reduceIte] at h
+      cases records
+      case' Generated => simp only [bind_ok] at h
+      case' Export exported =>
+        dsimp! only at h
+        simp only [Aeneas.Std.bind_assoc] at h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
-        simp at h
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨mismatch, _⟩, _, h⟩ := bind_eq_ok h
+        dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+        cases mismatch
+        case true =>
+          simp only [↓reduceIte, Aeneas.Std.bind_assoc] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          simp at h
+        case' false => simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+      all_goals
         split at h
-        · refine .inl ⟨translated, ?_, h⟩
-          exact ((replace_ctors_declarations replacement).trans
-            (congrArg env.Environment.decls (nested_new_environment creation)))
+        · obtain ⟨⟨generated, ordinaryAfter⟩, generation, h⟩ := bind_eq_ok h
+          dsimp! only at h
+          cases generated with
+          | Err error => simp at h
+          | Ok result =>
+            rcases result with ⟨ordinaryDecls, ordinaryRecursive, ordinaryReflexive⟩
+            cases Result.ok_injective h
+            refine .inl ⟨translated, ?_, generation⟩
+            exact ((replace_ctors_declarations replacement).trans
+              (congrArg env.Environment.decls (nested_new_environment creation)))
         · obtain ⟨counted, _, h⟩ := bind_eq_ok h
           obtain ⟨⟨named, prepared⟩, naming, h⟩ := bind_eq_ok h
           dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -171,8 +183,8 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                             · simpa only [alloc.vec.Vec.deref, Slice.from_val] using check_computation_rules_kinds rulesChecks
 
 /-- Nested generation installs exactly the original formers, original constructors and returned restored recursors. Every binding in the original input survives, and no temporary auxiliary declaration leaks through rollback. -/
-theorem generate_nested_declarations {before after inds ctors recnames decls recursive reflexive}
-    (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
+theorem generate_nested_declarations {before after inds ctors recnames decls recursive reflexive nestedCount records}
+    (h : inductive.generate_nested before inds ctors recnames records = ok (.Ok (decls, recursive, reflexive, nestedCount), after)) :
     ∃ first names, Slice.index_usize inds 0#usize = ok first ∧
       names.val = inds.val.map (·.d.name) ∧
       DeclarationAdditions before.env after.env

@@ -15,8 +15,8 @@ theorem generate_recursor_kinds {before after inds ctors recnames declarations r
   exact ⟨_, _, _, _, _, _, _, kind⟩
 
 /-- Both ordinary generation and restored nested generation return only checked recursor declarations. -/
-theorem generate_nested_recursor_kinds {before after inds ctors recnames declarations recursive reflexive}
-    (call : inductive.generate_nested before inds ctors recnames = ok (.Ok (declarations, recursive, reflexive), after)) :
+theorem generate_nested_recursor_kinds {before after inds ctors recnames declarations recursive reflexive nestedCount records}
+    (call : inductive.generate_nested before inds ctors recnames records = ok (.Ok (declarations, recursive, reflexive, nestedCount), after)) :
     RecursorDeclarations declarations.val := by
   rcases generate_nested_installation call with ⟨expanded, baseline, ordinary⟩ | nested
   · exact generate_recursor_kinds ordinary

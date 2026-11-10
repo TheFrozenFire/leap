@@ -172,8 +172,8 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
                     nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine) ←
                     Proof.Core.projection_type_loop0 fs iter self3 s st n i
                       check1 val sn ls sp params indices ctors
-                      val1.name val1.params val1.ty params indices b1 v2
-                      val1.unsafe_ val1.partial prop (nbe.Ty.Value val2)
+                      val1.name val1.params val1.ty params indices b1 reflexive nested v2
+                      val1.unsafe_ val1.partial val1.identity prop (nbe.Ty.Value val2)
                       type_args s2 self.nodes self.meta self.env
                       view.nodes view.meta view.env self2.nodes self2.meta
                       self2.env self3.nodes self3.meta self3.env
@@ -309,7 +309,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
                   have hh := forall2_enrichBT hreads hscArgs
                   exact hh.imp (fun a A ⟨⟨ha, hoa⟩, hsc⟩ =>
                     ⟨ha, hsc, hoa.trans (by rw [hg02.valBT hV]; exact hov)⟩)
-                obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive reflexive nested all d.unsafe_ d.partial prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
+                obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive reflexive nested all d.unsafe_ d.partial d.identity prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
                   G2 Δ2 S key o (.value T) (As.take params.val) hi2 (hS.mono hs02) hscS
                   (by rw [hg02.valBT hS]; exact hos) (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
                   (.value hT (fun k _ => hscT k trivial) hot') (by simpa using hargs') (hnm.imp fun _ h => hs02.cname h)

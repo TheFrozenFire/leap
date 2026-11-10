@@ -65,8 +65,10 @@ theorem positive_mutations (inds : Slice inductive.Ind) (params levels : Slice U
     ∀ before term earlier recursive after,
       inductive.positive before term inds params levels earlier = ok (.Ok recursive, after) →
       ConstructorMutations before after := by
+  intro before term earlier
+  revert before term
   partial_induct inductive.positive
-  intro rec ih before term earlier recursive after call
+  intro rec ih before term recursive after call
   dsimp only at call
   obtain ⟨⟨verdict, normalized⟩, normalization, call⟩ := bind_eq_ok call
   cases verdict with
@@ -87,7 +89,7 @@ theorem positive_mutations (inds : Slice inductive.Ind) (params levels : Slice U
          subst inspected)
       | dependency_step call
     all_goals first
-      | exact chain.append (ih _ _ _ _ _ call)
+      | exact chain.append (ih _ _ _ _ call)
       | (cases Result.ok_injective call; exact chain)
       | cases Result.ok_injective call
 

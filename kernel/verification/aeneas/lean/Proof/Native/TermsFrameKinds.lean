@@ -104,7 +104,7 @@ theorem match_kind_terms {t t' : term.Terms} {e cv a ci m b out}
 
   all_goals
     obtain ⟨value, equation, call⟩ := bind_eq_ok call
-    have replay := match_kind_loop_terms (e := e) nodes levels _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation ha
+    have replay := match_kind_loop_terms (e := e) sourceNodes targetNodes sourceLevels targetLevels nodes levels _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation ha
       (by
         intro p hp
         dsimp only [rulePairs] at hp

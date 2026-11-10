@@ -71,9 +71,9 @@ theorem generate_verify_recs_generated_phase
 
 /-- Nested generation supplies restored generated bindings, rather than supplied replacements, throughout the subsequent verification phase. -/
 theorem generate_nested_verify_recs_generated_phase
-    {before generatedState after inds ctors recnames generated recursive reflexive supplied names}
-    (generation : inductive.generate_nested before inds ctors recnames =
-      ok (.Ok (generated, recursive, reflexive), generatedState))
+    {before generatedState after inds ctors recnames generated recursive reflexive supplied names nestedCount records}
+    (generation : inductive.generate_nested before inds ctors recnames records =
+      ok (.Ok (generated, recursive, reflexive, nestedCount), generatedState))
     (verification : inductive.verify_recs generatedState supplied generated.deref names = ok (.Ok (), after)) :
     ∀ actual ∈ supplied.val, ∃ start finish,
       inductive.verify_rec start actual generated.deref names = ok (.Ok (), finish) ∧
