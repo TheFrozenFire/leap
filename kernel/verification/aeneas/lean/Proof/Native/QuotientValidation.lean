@@ -49,15 +49,13 @@ private theorem checked_pair_success {α β : Type} {computation : Result (core.
   rw [run]
   exact congrArg Result.ok (Prod.ext status rfl)
 
-private theorem quotient_signature_witness {source record rawKind declaration checker pair kind quot mk eq u v returned}
-    (parsed : parse.Input.base_decl source record (.Quot rawKind) = ok (.Ok declaration))
+private theorem quotient_signature_witness {declaration checker pair kind quot mk eq u v returned}
     (checked : quotient.check_quotient_type checker declaration kind quot mk eq u v = ok pair)
     (status : pair.1 = .Ok returned) :
-    ∃ source rawKind declaration checker checked kind quot mk eq u v,
-      parse.Input.base_decl source record (.Quot rawKind) = ok (.Ok declaration) ∧
+    ∃ checker checked quot mk eq u v,
       quotient.check_quotient_type checker declaration kind quot mk eq u v = ok (.Ok (), checked) := by
   cases returned
-  exact ⟨_, _, _, _, _, _, _, _, _, _, _, parsed, checked_pair_success checked status⟩
+  exact ⟨_, _, _, _, _, _, _, checked_pair_success checked status⟩
 
 private theorem quotient_successful_status {α : Type} {r : core.result.Result Unit error_ast.Error} {state after : α}
     (run : (ok (r, state) : Result (core.result.Result Unit error_ast.Error × α)) = ok (.Ok (), after)) :
@@ -70,7 +68,6 @@ private theorem quotient_status_contradiction {r : core.result.Result Unit error
 
 open Lean Meta Elab Tactic in
 elab "finish_quotient_site " accepted:ident : tactic => withMainContext do
-  let mut parsed : Option Expr := none
   let mut checked : Option Expr := none
   let mut equalities : Array (Expr × Expr × Expr) := #[]
   for decl in ← getLCtx do
@@ -78,21 +75,18 @@ elab "finish_quotient_site " accepted:ident : tactic => withMainContext do
       let some (_, lhs, rhs) := decl.type.eq? | continue
       let proof := mkFVar decl.fvarId
       equalities := equalities.push (lhs, rhs, proof)
-      if lhs.isAppOf ``parse.Input.base_decl && rhs.isAppOf ``Result.ok &&
-          rhs.appArg!.isAppOf ``core.result.Result.Ok then parsed := some proof
       if lhs.isAppOf ``quotient.check_quotient_type && rhs.isAppOf ``Result.ok then
         checked := some proof
-  if let some parsedProof := parsed then
-    if let some checkedProof := checked then
-      let (_, _, rhs) := (← inferType checkedProof).eq?.get!
-      let pair := rhs.appArg!
-      let first ← whnf (← mkAppM ``Prod.fst #[pair])
-      for (lhs, rhs, status) in equalities do
-        if (← whnf lhs) == first && rhs.isAppOf ``core.result.Result.Ok then
-          let proof ← mkAppM ``quotient_signature_witness #[parsedProof, checkedProof, status]
-          (← getMainGoal).assign proof
-          replaceMainGoal []
-          return
+  if let some checkedProof := checked then
+    let (_, _, rhs) := (← inferType checkedProof).eq?.get!
+    let pair := rhs.appArg!
+    let first ← whnf (← mkAppM ``Prod.fst #[pair])
+    for (lhs, rhs, status) in equalities do
+      if (← whnf lhs) == first && rhs.isAppOf ``core.result.Result.Ok then
+        let proof ← mkAppM ``quotient_signature_witness #[checkedProof, status]
+        (← getMainGoal).assign proof
+        replaceMainGoal []
+        return
   let run := mkFVar (← getFVarId accepted)
   let good ← mkAppM ``quotient_successful_status #[run]
   let (_, r, _) := (← inferType good).eq?.get!
@@ -105,16 +99,13 @@ elab "finish_quotient_site " accepted:ident : tactic => withMainContext do
       return
   throwError "no successful quotient signature site or error contradiction"
 
-/-- A successful quotient installation contains the actual quotient signature
-check for the declaration parsed from that source record. The checked type
-comparison is retained in its source checker, before commit rewinds scratch
-syntax. No typing of a reduced quotient representative is asserted. -/
-theorem quotient_add_signature_site {before after : parse.Input} {record}
-    (accepted : quotient.add before record = ok (.Ok (), after)) :
-    ∃ source rawKind declaration checker checked kind quot mk eq u v,
-      parse.Input.base_decl source record (.Quot rawKind) = ok (.Ok declaration) ∧
+/-- A successful typed quotient installation contains the actual signature
+check for its declaration, before the installer's scratch syntax is rewound. -/
+theorem quotient_declare_signature_site {before after : parse.Input} {declaration kind}
+    (accepted : quotient.declare before declaration kind = ok (.Ok (), after)) :
+    ∃ checker checked quot mk eq u v,
       quotient.check_quotient_type checker declaration kind quot mk eq u v = ok (.Ok (), checked) := by
-  unfold quotient.add at accepted
+  unfold quotient.declare at accepted
   repeat' first
   | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and] at accepted; done)
   | (fail_if_no_progress dsimp! (config := {zeta := true, iota := true, proj := true}) only at accepted)

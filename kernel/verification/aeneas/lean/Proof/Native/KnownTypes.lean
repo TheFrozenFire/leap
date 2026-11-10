@@ -7,10 +7,13 @@ open Nbe Reader
 /-- The known Nat type is selected by the exact display lookup at engine creation. -/
 theorem known_new_nat_type {environment : env.Environment} {known : nbe.Known}
     (run : nbe.Known.new environment = ok known) :
-    known.nat = environment.name_map.contents.lookup (toStr "Nat") := by
+    displayLookup environment (toStr "Nat") = ok known.nat := by
   simp only [nbe.Known.new, known_lookup_display, bind_ok] at run
+  obtain ⟨_, nat, run⟩ := bind_eq_ok run
+  iterate 11
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
-  rfl
+  exact nat
 
 /-- Exact rendering selects the structural Nat type's own handle in the
 known-name table. Engine initialization establishes the supplied table equation. -/
@@ -25,7 +28,6 @@ theorem known_nat_type_of_rendering {environment : env.Environment} {known : nbe
   have literal : StrReads (toStr "Nat") "Nat" :=
     str_of_string_reads (FixedEval.runtime_string_eq _ (by rw [U32.max_eq]; decide))
   have found := NamesRendered.lookup_name coherent rendered reading literal (by decide) (by decide)
-  rw [known_new_nat_type run]
-  exact found
+  exact Result.ok_injective ((known_new_nat_type run).symm.trans found)
 
 end Kernel.Proof.Native

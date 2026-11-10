@@ -58,7 +58,7 @@ theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
     ((pins version).packageLayout reference loaded) hoperation
   exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
     (pins version).referenceLayout hc hpackage hz hs op
-    hoperation hbool (matches_dispatch_name rendered hd' hmatch hop) hC
+    hoperation hbool (matches_dispatch_name ha.displayStorage rendered hd' hmatch hop) hC
 
 /-- The generated authorization gate satisfies `SemWorld.native` from fixed
 successful-load certificates, the whole-package matcher, and the named model

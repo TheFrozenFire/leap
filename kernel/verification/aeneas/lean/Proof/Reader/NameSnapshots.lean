@@ -1,4 +1,5 @@
 import Proof.Reader.NameLifecycle
+import Proof.Reader.NameRendering
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 

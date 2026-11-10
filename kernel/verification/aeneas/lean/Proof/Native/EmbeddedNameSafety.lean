@@ -27,7 +27,7 @@ theorem embeddedReference_lookup_self {version : ReferenceVersion} {reference : 
     (rendered : Reader.NamesRendered reference.input.env) {id decl text}
     (declared : reference.declarations.contents.lookup id = some decl)
     (slot : (Spec.arenaData reference.input.env.names)[id.val]? = some text) :
-    reference.input.env.name_map.contents.lookup text = some id := by
+    Reader.displayLookup reference.input.env text = ok (some id) := by
   obtain ⟨ci, member, ⟨nm, nameRead, nameEq⟩, _⟩ := reads.entry declared
   obtain ⟨owner, display, ownerRead, shown, equation⟩ := rendered id text slot
   have same := ownerRead.functional nameRead

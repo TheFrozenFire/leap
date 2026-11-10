@@ -79,7 +79,7 @@ theorem nativePackagesRead_of_authorized {V : Type v} {W : World} {R : Reading V
     NativePackagesRead W R pins := by
   intro n op hgate hop
   obtain ⟨version, reference, hload, hmatch⟩ := authorized_version (hg n hgate)
-  refine ⟨matches_dispatch_name rendered hd hmatch hop, ?_⟩
+  refine ⟨matches_dispatch_name ha.displayStorage rendered hd hmatch hop, ?_⟩
   obtain rfl := Result.ok_injective (hload.symm.trans (pins version).loaded)
   obtain ⟨ids, hc, hp, ho⟩ := matches_operation_package hmatch ha (hb version) hd rendered hop hr hw
     (pins version).reads (pins version).groups

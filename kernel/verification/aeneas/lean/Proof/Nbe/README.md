@@ -498,7 +498,7 @@ The composed theorem takes successful environment/checker creation, public insta
 
 `Native/QuotientValidation.lean` extracts the actual positive `Checker.defeq` comparison and full `infer_sort` check from every successful `quotient.check_quotient_type` call. Its certificate concerns the declared signature and the checking source; it makes no result-typing claim after reduction.
 
-`Native/QuotientValidation.lean` extracts the actual source declaration and signature-check invocation from successful `quotient.add`. `quotient_signature_comparison` retains the positive `Checker.defeq` comparison and the subsequent full sort check in their actual source snapshots. Quotient signatures use conversion; ordinary reserved signatures use syntactic `same_structure`. Identifying the generated quotient representative with `quotientExpectedType` belongs to the native signature clause.
+`Native/QuotientValidation.lean` extracts the signature-check invocation from successful typed `quotient.declare`. `quotient_signature_comparison` retains the positive `Checker.defeq` comparison and the subsequent full sort check in their actual source snapshots. Quotient signatures use conversion; ordinary reserved signatures use syntactic `same_structure`. Identifying the generated quotient representative with `quotientExpectedType` belongs to the native signature clause.
 
 `Native/BuiltinChecks.lean` obtains successful builtin validation from actual `parse.check_job` runs and for every used name in a successful `inductive.validate_all`. The latter retains the returned installed environment and covers the complete used-name set under every admitted hash iteration order. Each comparison keeps its actual term snapshot.
 
