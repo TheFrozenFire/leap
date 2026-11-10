@@ -139,9 +139,9 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
                 intro Δ'' hcur ho hps hscope
                 obtain ⟨k, B, C, TL, TC, ps, sc, hfσ, hfN, hfP, hfD, hfE, hAppL, hAppN, hInf, hCheck, hTypes, hVals⟩ :=
                   hbodies Δ'' hcur ho hps hscope
-                exact ⟨.convEta (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
-                    (hE Δ'' hcur ho) (hDE Δ'' hcur ho) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck hTypes hVals,
-                  .convEtaR (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
-                    (hE Δ'' hcur ho) (hDE Δ'' hcur ho) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck hTypes hVals⟩
+                exact ⟨.convEta (dirD := true) (dirT := true) (dirB := true) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
+                    (hE Δ'' hcur ho) (fun _ => hDE Δ'' hcur ho) (by intro h; cases h) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck (fun _ => hTypes) (by intro h; cases h) (fun _ => hVals) (by intro h; cases h),
+                  .convEtaR (dirD := true) (dirT := true) (dirB := true) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
+                    (hE Δ'' hcur ho) (fun _ => hDE Δ'' hcur ho) (by intro h; cases h) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck (fun _ => hTypes) (by intro h; cases h) (fun _ => hVals) (by intro h; cases h)⟩
 
 end Kernel.Proof.Nbe

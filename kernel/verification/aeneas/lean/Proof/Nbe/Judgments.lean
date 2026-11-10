@@ -1027,6 +1027,15 @@ theorem ConvD.of_oriented {W Δ x y} {dir : Bool} (h₁ : dir = true → ConvD W
   · exact .inr (h₂ rfl)
   · exact .inl (h₁ rfl)
 
+/-- Conditional congruence evidence preserves its recorded orientation. -/
+theorem Derives.cong_of_oriented {W Δ x y} {dir : Bool}
+    (forward : dir = true → Derives W Δ (.cong x y))
+    (backward : dir = false → Derives W Δ (.cong y x)) :
+    Derives W Δ (.cong x y) ∨ Derives W Δ (.cong y x) := by
+  cases dir
+  · exact .inr (backward rfl)
+  · exact .inl (forward rfl)
+
 abbrev InferD (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) (e : Std.U32) (τ : CVal) : Prop :=
   Derives W Δ (.infer g σ e τ)
 

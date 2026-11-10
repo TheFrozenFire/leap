@@ -199,10 +199,10 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
                           cases hop; cases hr
                           exact ⟨C, hC.mono (hx5.trans hx6), hscC,
                             by rw [hg6.val_read (hC.mono hx5), hg5.val_read hC]; exact huC,
-                            fun d hc ho hp hs => .kCtor (htyped d hc ho hp hs)
+                            fun d hc ho hp hs => .kCtor (dir := true) (htyped d hc ho hp hs)
                               (hwhnf d hc ho hp hs) rfl (hes ▸ appArgs_appElims codes) hbound'
                               hdi (hread.kind.trans hkind) hctor hnamed (happly d hc ho hp hs)
-                              (hctype d hc ho hp hs) (hconv d hc ho hp hs)⟩
+                              (hctype d hc ho hp hs) (fun _ => hconv d hc ho hp hs) (by intro h; cases h)⟩
                         · cases Result.ok_injective h
                           exact ⟨G6, Δ6, hg12345.trans hg6 hx12345, hfg12345.trans hfg6, hinv6,
                             hx12345.trans hx6, fun opt hop _ hr => by cases hop; cases hr⟩

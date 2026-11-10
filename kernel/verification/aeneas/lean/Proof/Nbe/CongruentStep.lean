@@ -133,8 +133,8 @@ theorem cong_binder {W Δ useApply d σ b d' σ' b' D E k B C}
     (hBC : Derives W Δ (.cong B C)) :
     Derives W Δ (.cong (congruentBinder useApply d σ b) (congruentBinder useApply d' σ' b')) := by
   cases useApply <;> simp only [congruentBinder, Bool.false_eq_true, ite_false, ite_true] at *
-  · exact .congPi hd he hde hf hf' hD hE hB hC hBC
-  · exact .congLam hd he hde hf hf' hD hE hB hC hBC
+  · exact .congPi (dirD := true) (dirB := true) hd he (fun _ => hde) (by intro h; cases h) hf hf' hD hE hB hC (fun _ => hBC) (by intro h; cases h)
+  · exact .congLam (dirD := true) (dirB := true) hd he (fun _ => hde) (by intro h; cases h) hf hf' hD hE hB hC (fun _ => hBC) (by intro h; cases h)
 
 /-- The domain-and-body branch of structural binder congruence. -/
 noncomputable def compareBinders (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) (budget : U32) :

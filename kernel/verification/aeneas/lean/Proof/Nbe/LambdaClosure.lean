@@ -184,6 +184,6 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
                 have hTC' := hTC (Δ''.rescope Δ3.params Δ3.scope) hcur
                   (by simpa only [LocalOrigin.allows_rescope] using ho) hf4.extends_.params.symm hf4.scope.symm
                 exact ⟨B, C, hAppB Δ'' hcur ho, hAppC Δ'' hcur ho,
-                  .bodiesTyped hTB' hTC' (htypes Δ'' hcur ho), hconv Δ'' hcur ho hps hscope⟩
+                  .bodiesTyped (dir := true) hTB' hTC' (fun _ => htypes Δ'' hcur ho) (by intro h; cases h), hconv Δ'' hcur ho hps hscope⟩
 
 end Kernel.Proof.Nbe

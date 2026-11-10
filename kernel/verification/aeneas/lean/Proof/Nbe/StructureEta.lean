@@ -223,8 +223,8 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                               have hCT := (((hq3 same rfl hsame).evidence trivial).grow hg4.locals).restrict
                                 (LocalOrigin.Refines.join (huTX2.trans hol) (huTY.trans hor))
                               intro Δ'' hcur ho hps hscope
-                              exact .etaConv hnX hvs hdi (hrdi.kind.trans hkind) hnr hreadsLen
-                                (hTX Δ'' hcur ho) (hTY Δ'' hcur ho) (hCT Δ'' hcur ho)
+                              exact .etaConv (dir := true) hnX hvs hdi (hrdi.kind.trans hkind) hnr hreadsLen
+                                (hTX Δ'' hcur ho) (hTY Δ'' hcur ho) (fun _ => hCT Δ'' hcur ho) (by intro h; cases h)
                                 (by simpa only [UScalar.ofNatCore_val_eq, Nat.add_zero] using hfieldsD Δ'' hcur ho hps hscope)
                           · cases Result.ok_injective h
                             exact ⟨G3, Δ3, hg03, hf03, hi3, hs03, fun verdict hr ht => by cases hr; contradiction⟩

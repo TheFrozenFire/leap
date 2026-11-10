@@ -140,7 +140,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
           have htail' : Derives W Δ'' (.etaConvFields X induct (iter.start.val + 1)
               (vs.drop (params.val + iter.start.val + 1))) := by
             simpa only [hf, hstart, Nat.add_assoc] using htail
-          exact .etaConvCons (by simpa only [hiv] using hproj) hcompare htail'
+          exact .etaConvCons (dir := true) (by simpa only [hiv] using hproj) (fun _ => hcompare) (by intro h; cases h) htail'
         · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
           exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun b hr ht => by cases hr; contradiction⟩
