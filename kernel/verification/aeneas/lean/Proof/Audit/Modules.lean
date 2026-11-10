@@ -1511,6 +1511,7 @@ import Proof.Terms.Metadata
 import Proof.Terms.NameExtension
 import Proof.Terms.NodeEq
 import Proof.Terms.NodePrefix
+import Proof.Terms.OverlayEntry
 import Proof.Terms.OverlayMap
 import Proof.Terms.PackedMemo
 import Proof.Terms.PublicConstruction
