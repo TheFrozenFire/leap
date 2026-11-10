@@ -1,3 +1,4 @@
+import Proof.Nbe.PrefixContracts
 import Proof.Nbe.Bodies
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -47,7 +48,7 @@ theorem whnf_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
   · rename_i hne
     simp only [bind_ok] at h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv; exact hinv.whnfMemo hs ha (by simpa using hne)⟩
   · simp only [Aeneas.Std.bind_assoc] at h
     obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
@@ -94,7 +95,7 @@ theorem whnf_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
           | (cases Result.ok_injective h
              apply finish
              exact ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1,
-               StoreExtends.refl _, fun _ hv => by cases hv; exact
+               EngineExtends.refl _, fun _ hv => by cases hv; exact
                  ⟨b, hr, fun _ h => h, LocalOrigin.Refines.refl _, fun _ _ _ _ _ => .whnfRefl⟩⟩)
           | (apply finish
              exact ih.whnf_loop self1 i next i1 env out h G1 Δ1 b hinv1 hr
@@ -186,7 +187,7 @@ theorem HandlesOK.setWhnf {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }, R.environment⟩ := by
   have hx := StoreExtends.whnfMemo R i slot hs whnf
   have hsv := slotVal_setWhnf R i slot hs whnf
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl, ⟨by rw [hsv]; exact h.unused.1, h.unused.2⟩, h.substRoots⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setWhnf hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩
@@ -201,8 +202,8 @@ theorem HandlesOK.setWhnf {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
-      · obtain ⟨info, hi', h1, h2⟩ := h3
-        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · obtain ⟨info, hi', h1, h2, back, origin⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2, by rw [hsv]; exact back, origin⟩
       · trivial
     · exact this
     · exact this
@@ -223,7 +224,8 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     (h : Inv W G Δ names en) (ha : ReadsVal (Rd.ofEngine names en) v a)
     (hd : ReadsVal (Rd.ofEngine names en) whnf D) (hsc : ScopedBy a.Below D)
     (hu : UsableBy (G.handles.val v) (G.handles.val whnf))
-    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D)) :
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D))
+    (bound : ∀ n, a.LocalPrefix W n → D.LocalPrefix W n) :
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with whnf := whnf } } } where
   frame := by
     have hx := StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf
@@ -238,13 +240,13 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
+      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _, h.store.frameStorage⟩
     · rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
       exact hw
     · intro w e hw
@@ -261,11 +263,15 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   prefixes := h.prefixes.transfer (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf) rfl rfl
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w) rfl rfl
+  clearable := { h.clearable with }
+  memoPrefixes := h.memoPrefixes.setWhnf hi hs ⟨a, D, ha, hd, bound⟩
+  localFresh := h.localFresh
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/
 theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (loopPrefix : WhnfLoopPrefixContract W names (Proof.Core.whnf_loop fs)) :
     Contract.whnf W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   obtain ⟨x, hx⟩ : ∃ x, Rd.slotVal (Rd.ofEngine names self) v = some x := by
@@ -278,7 +284,7 @@ theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases hv : slot.val <;> simp only [hv, bind_ok, ite_true, Bool.false_eq_true, ite_false] at h
   all_goals try
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hr => by cases hr; exact
         ⟨a, ha, fun _ h => h, LocalOrigin.Refines.refl _, fun _ _ _ _ _ => .whnfRefl⟩⟩
   simp only [lift, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, bind_ok,
@@ -286,7 +292,7 @@ theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
   split at h
   · rename_i hne
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hr => by cases hr; exact hinv.whnfMemo hs ha (by simpa using hne)⟩
   · obtain ⟨res, hl, h⟩ := bind_eq_ok h
     have hp := ih.whnf_loop self v v nbe.NONE self.env res hl G Δ a hinv ha hb hu
@@ -309,7 +315,12 @@ theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
         (by rw [hcast]; exact hs1) cur
       refine ⟨G1, Δ1, hg, hfg,
         hinv1.setWhnf hcast (by rw [hcast]; exact hs1) (ha.mono hx1) hr hsc
-          (by rw [hgo]; exact hus) (by rw [hgo]; exact hat.evidence trivial), hx1.trans hm,
+          (by rw [hgo]; exact hus) (by rw [hgo]; exact hat.evidence trivial) (by
+            intro n within
+            obtain ⟨b', read, pref⟩ := (loopPrefix self v v nbe.NONE self.env (.inl (en, cur)) hl
+              G Δ a hinv ha hb hu hinv.memoPrefixes n hinv.prefixes within).1.2.2 cur rfl
+            exact Reads.functional read hr ▸ pref), hx1.trans (hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+              (funext fun w => slotVal_setWhnf _ _ _ (by rw [hcast]; exact hs1) _ w) rfl rfl)),
         fun _ hv => ?_⟩
       cases hv
       exact ⟨b, hr.mono hm, hsc, hus, hat⟩

@@ -35,7 +35,7 @@ theorem projectionProp_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ => .projPropIO⟩
   | true =>
     obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
@@ -124,7 +124,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
       match r1 with
       | core.result.Result.Ok val1 =>
         match val1.kind with
-        | env.Kind.Inductive params indices ctors b1 v2 =>
+        | env.Kind.Inductive params indices ctors b1 reflexive nested v2 =>
           let i1 := alloc.vec.Vec.len ctors
           if i1 != 1#usize
           then
@@ -172,8 +172,8 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
                     nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine) ←
                     Proof.Core.projection_type_loop0 fs iter self3 s st n i
                       check1 val sn ls sp params indices ctors
-                      val1.name val1.params val1.ty params indices b1 v2
-                      val1.unsafe_ val1.partial prop (nbe.Ty.Value val2)
+                      val1.name val1.params val1.ty params indices b1 reflexive nested v2
+                      val1.unsafe_ val1.partial val1.identity prop (nbe.Ty.Value val2)
                       type_args s2 self.nodes self.meta self.env
                       view.nodes view.meta view.env self2.nodes self2.meta
                       self2.env self3.nodes self3.meta self3.env
@@ -194,7 +194,6 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- Structure-name, declaration-shape, arity, and telescope checks establish projection typing. -/
 theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names)
     {self view s st n i check val sn ls sp out G Δ S us cls es key o}
     (h : projectionNamedBT fs self view s st n i check val sn ls sp = ok out)
     (hi : Inv W G Δ names self) (hview : nbe.Engine.view self = ok view)
@@ -214,7 +213,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
   split at h
   · obtain ⟨err, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
   · rename_i hname
     have heq : sn = n := UScalar.eq_of_val_eq (by simpa using hname)
     subst sn
@@ -223,22 +222,22 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
     | true =>
       obtain ⟨err, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
     | false =>
       obtain ⟨decl, hd, h⟩ := bind_eq_ok h
       cases decl with
       | Err err =>
         simp only [] at h
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
       | Ok d =>
         obtain ⟨di, hdi, hkind⟩ := (declKind_of_worldBT W names) self view n d G Δ hview hd hi
-        cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩)
-        rename_i params indices ctors recursive all
+        cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩)
+        rename_i params indices ctors recursive reflexive nested all
         split at h
         · obtain ⟨err, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+          exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
         · rename_i hctors
           have hctorsLen : ctors.val.length = 1 := by simpa using hctors
           obtain ⟨len, hlength, h⟩ := bind_eq_ok h
@@ -252,7 +251,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
           split at h
           · obtain ⟨err, _, h⟩ := bind_eq_ok h
             cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+            exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
           · rename_i harity
             have hsumEq : cast.val = sum.val := by simpa using harity
             obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
@@ -288,7 +287,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
                 obtain ⟨T, hT, hscT, hot, hatT⟩ := hq2 t rfl
                 obtain ⟨view2, hv2, h⟩ := bind_eq_ok h
                 obtain ⟨args, ha, h⟩ := bind_eq_ok h
-                obtain ⟨As, hAs, hreads⟩ := hargs en2 view2 val (.Const n ls cls) sp es args G2 Δ2 hv2 ha hi2
+                obtain ⟨As, hAs, hreads⟩ := neutralArgs_of_invBT W names en2 view2 val (.Const n ls cls) sp es args G2 Δ2 hv2 ha hi2
                   (hs02.vals _ _ hslot) (hes.mono hs02)
                 have hAsLen : As.length = params.val + indices.val := by
                   have hesLen := appArgs_lengthBT hAs
@@ -310,7 +309,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
                   have hh := forall2_enrichBT hreads hscArgs
                   exact hh.imp (fun a A ⟨⟨ha, hoa⟩, hsc⟩ =>
                     ⟨ha, hsc, hoa.trans (by rw [hg02.valBT hV]; exact hov)⟩)
-                obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive all d.unsafe_ d.partial prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
+                obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check val n ls sp params indices ctors d.name d.params d.ty params indices recursive reflexive nested all d.unsafe_ d.partial d.identity prop (.Value t) args prefArgs self.nodes self.meta self.env view.nodes view.meta view.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env res hloop
                   G2 Δ2 S key o (.value T) (As.take params.val) hi2 (hS.mono hs02) hscS
                   (by rw [hg02.valBT hS]; exact hos) (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
                   (.value hT (fun k _ => hscT k trivial) hot') (by simpa using hargs') (hnm.imp fun _ h => hs02.cname h)
@@ -339,7 +338,7 @@ theorem Derives.projType_whnfBT {W Δ g S T U n i D}
 constructor parameters and fields at the requested checking grade. -/
 theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names) :
+    :
     Contract.projection_type W names (Proof.Core.body fs) := by
   intro self s st n i check out h G Δ S T hi hS hT hbS hbT huS huT
   dsimp only [Proof.Core.projection_type, Proof.Core.body] at h
@@ -378,7 +377,7 @@ theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameK
           exact LocalOrigin.Refines.join_left _ _
         have hov' : (G1.handles.val v).Refines o := hov.trans (LocalOrigin.Refines.join_right huS huT)
         change projectionNamedBT fs en1 view' s st n i check v sn ls sp = ok out at h
-        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih hargs (key := key) (o := o) h hi1 hvw'
+        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih (key := key) (o := o) h hi1 hvw'
           hv hnm hls hes (hS.mono hs1) (fun _ hk => hk.1) (fun k hk => hscV k hk.2)
           hos hov' ⟨hf1.depth ▸ hbS, hf1.depth ▸ hbT⟩ (LocalOrigin.allows_frameBT hu hf1)
         have hwhnf := (((hatV.restrict (LocalOrigin.Refines.join_right huS huT)).grow hg2.locals)).frameBT hf2

@@ -46,7 +46,7 @@ theorem ConstructionTrace.canonical {t t' node index} (ht : ConstructionTrace t 
   | trans _ _ ih ih' => exact ih' (ih hc)
   | node h => exact request_node (P := fun s => CanonicalRepresentative s node index) hc h
   | import_node h => exact request_import_node (P := fun s => CanonicalRepresentative s node index) hc h
-  | append h => exact hc.hint_frame (append_hint_frame h)
+  | append h => exact hc.hint_frame (append_hint_frame h) (append_node_arena_wf hc.storage h)
   | shift h => exact request_shift (P := fun s => CanonicalRepresentative s node index) hc h
   | subst h => exact request_subst (P := fun s => CanonicalRepresentative s node index) hc h
   | close h => exact request_close (P := fun s => CanonicalRepresentative s node index) hc h
@@ -68,6 +68,7 @@ theorem ConstructionTrace.canonical {t t' node index} (ht : ConstructionTrace t 
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact hc.hint_frame ⟨fun _ _ hi => by simpa only [arena_reserve hn] using hi, rfl, rfl⟩
+      (by simpa only [arena_reserve_eq hn] using hc.storage)
 
 /-- A public construction request in reachable storage either reuses its existing state or installs a canonical representative. Ownership follows from reachability. -/
 theorem node_canonical_or_retained {t t' env locals node result}
@@ -75,7 +76,7 @@ theorem node_canonical_or_retained {t t' env locals node result}
     (h : term.Terms.node t node = ok (result, t')) :
     t' = t ∨ CanonicalRepresentative t'.scope node result := by
   obtain ⟨hs, ht⟩ := scope_node_request hn h
-  rcases storage_node_canonical_or_retained hn hr.interner_owned hs with he | hc
+  rcases storage_node_canonical_or_retained hr.nodes_wf hn hr.interner_owned hs with he | hc
   · left
     rw [ht, he]
   · exact .inr hc

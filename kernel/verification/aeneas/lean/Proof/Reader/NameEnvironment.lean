@@ -65,7 +65,7 @@ theorem replace_prefix_names_coherent (before : env.Environment) (old new : U32)
        have step := bind_eq_ok h
        clear h
        obtain ⟨key, hk, h⟩ := step
-       have hslot := Levels.arena_get hk
+       have hslot := Levels.arena_get hk hw.storage
        have hc : (UScalar.cast .Usize n).val = n.val := by scalar_tac
        rw [hc] at hslot
        have hr := hw.key_readable hslot

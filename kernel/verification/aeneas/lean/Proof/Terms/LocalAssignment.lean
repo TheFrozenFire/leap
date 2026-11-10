@@ -27,7 +27,7 @@ theorem TermsWF.locals_mono {t environment locals locals'}
     (valid : TermsWF t environment locals)
     (extension : ∀ i type, locals i = some type → locals' i = some type) :
     TermsWF t environment locals' := by
-  refine ⟨valid.levels, valid.lengths, valid.earlier, ?_, ?_⟩
+  refine ⟨valid.levels, valid.lengths, valid.earlier, ?_, ?_, valid.nodes, valid.metas⟩
   · intro e node stored
     obtain ⟨expr, read⟩ := valid.reads e node stored
     exact ⟨expr, exprReads_locals_mono read extension⟩

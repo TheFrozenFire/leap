@@ -97,6 +97,17 @@ theorem Evidence.grow {W T T' origin f} (hT : LocalTable.Grows T T') (h : Eviden
   refine hd.locals_mono ⟨rfl, fun i l hl => ?_⟩
   rw [hc]; exact hT _ _ _ hl
 
+/-- Unordered conversion evidence persists when local tables grow. -/
+theorem ConversionEvidence.grow {W T T' o a b} (h : ConversionEvidence W T o a b)
+    (hT : LocalTable.Grows T T') : ConversionEvidence W T' o a b := by
+  intro Δ hc ho
+  have hd := h (Δ.restrictTo T) rfl (by cases o <;> exact ho)
+  have hx : FrameExtends (Δ.restrictTo T) Δ := by
+    refine ⟨rfl, fun i l hl => ?_⟩
+    rw [hc]
+    exact hT _ _ _ hl
+  exact hd.imp (fun hh => hh.locals_mono hx) (fun hh => hh.locals_mono hx)
+
 theorem ScopedEvidence.grow {W G G' origin stamp f} (hs : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps)
     (hT : LocalTable.Grows G.locals G'.locals) (h : ScopedEvidence W G origin stamp f) :
     ScopedEvidence W G' origin stamp f := by
@@ -135,5 +146,37 @@ theorem InferEvidence.restrict {W G a b stamp σ e τ} (ho : a.Refines b)
     InferEvidence W G b stamp σ e τ :=
   ⟨fun z => (h.1 z).restrict ho, fun z => (h.2.1 z).restrict ho,
     fun hz ha => (h.2.2 hz ha).restrict ho⟩
+
+/-- Frame extension preserves the actual derivation of a tag-variant check. -/
+theorem VariantVTypeD.locals_mono {W frame frame' grade subject type}
+    (checked : VariantVTypeD W frame grade subject type) (growth : FrameExtends frame frame') :
+    VariantVTypeD W frame' grade subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact ⟨actual, related, derived.locals_mono growth⟩
+
+/-- Variant value-type memos replay when a local table grows. -/
+theorem ValueTypingEvidence.grow {W T T' origin grade subject type}
+    (growth : LocalTable.Grows T T') (checked : ValueTypingEvidence W T origin grade subject type) :
+    ValueTypingEvidence W T' origin grade subject type := by
+  intro frame current allowed
+  have retained := checked (frame.restrictTo T) rfl (by cases origin <;> exact allowed)
+  apply retained.locals_mono
+  refine ⟨rfl, fun index declaration present => ?_⟩
+  rw [current]
+  exact growth _ _ _ present
+
+/-- Scoped variant checks retain their original scope when ghost locals and issued scopes grow. -/
+theorem ScopedValueTypingEvidence.grow {W} {G G' : Ghost} {origin stamp subject type}
+    (scopes : ∀ scope parameters, G.scopes scope = some parameters → G'.scopes scope = some parameters)
+    (growth : LocalTable.Grows G.locals G'.locals)
+    (checked : ScopedValueTypingEvidence W G.locals G.scopes origin stamp subject type) :
+    ScopedValueTypingEvidence W G'.locals G'.scopes origin stamp subject type := by
+  obtain ⟨parameters, present, checked⟩ := checked
+  refine ⟨parameters, scopes _ _ present, fun frame current params scope allowed => ?_⟩
+  have retained := checked (frame.restrictTo G.locals) rfl params scope (by cases origin <;> exact allowed)
+  apply retained.locals_mono
+  refine ⟨rfl, fun index declaration present => ?_⟩
+  rw [current]
+  exact growth _ _ _ present
 
 end Kernel.Proof.Nbe

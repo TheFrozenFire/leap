@@ -14,7 +14,7 @@ theorem matches_checked_package {r : native.Reference} {t : term.Terms}
     ∃ text root members,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
-      r.input.env.name_map.contents.lookup text = some root ∧
+      Reader.displayLookup r.input.env text = ok (some root) ∧
       root ∈ members ∧ CheckedPackage t e r members := by
   unfold native.matches at h
   simp only [lift, bind_ok] at h
@@ -34,8 +34,7 @@ theorem matches_checked_package {r : native.Reference} {t : term.Terms}
       have trace := matches_loop_trace _ _ _ _ _ _ _ ht
       obtain ⟨members, hm, hc⟩ := trace.closed (default_cache_empty hs)
       refine ⟨text, root, members, htext, ?_, hm root ?_, hc⟩
-      · exact Result.ok_injective
-          ((Terms.map_get_lookup Reader.display_eq_spec _ _).symm.trans hroot)
+      · exact hroot
       · simp [alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make, alloc.vec.Vec.val]
 
 end Kernel.Proof.Native

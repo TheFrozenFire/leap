@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# board.sh OUT [PROJECT...]: the file-build board. Builds the elaborator, runs `leap-elab build` on every module of each
+# project (comppoly, compstark and aeneas when none is named) into OUT/PROJECT, and prints board.py's table against
+# stock's per-module baseline. Reads, from the scratch directory: the pinned projects, their environment exports
+# (verif-elab/P-env, env.sh's), stock's parser export (parse/stock/P, parse.sh's), the dependencies' lean4export
+# (kernel-deps/P.ndjson, whose kernel base the build makes when there is none) and the baseline (baseline-run/out,
+# baseline.sh's).
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+elab=$(cd "$here/../../elab" && pwd)
+s=${SCRATCH:-$HOME/code/leap-scratch}
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+shift
+projects=${*:-comppoly compstark aeneas}
+(cd "$elab" && cargo build --release -q)
+(cd "$elab/lean-meta" && lake build -q)
+declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
+for p in $projects; do
+  export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$elab/lean-meta/.lake/build/lib/lean"
+  systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH "$elab/target/release/leap-elab" build "${checkout[$p]}" \
+    "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$s/kernel-deps/$p.ndjson" \
+    "$out/$p" > "$out/$p.log" 2>&1 || echo "build failed: $p (see $out/$p.log)"
+done
+python3 "$here/board.py" "$out" "$s/baseline-run/out"

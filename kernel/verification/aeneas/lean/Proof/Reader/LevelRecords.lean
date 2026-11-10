@@ -89,7 +89,7 @@ theorem succ_record_tables {before after : parse.Input} {tables : RecordTables}
       unfold term.Terms.succ at hbuild
       obtain ⟨⟨level', universes⟩, hu, hbuild⟩ := bind_eq_ok hbuild
       cases Result.ok_injective hbuild
-      obtain ⟨hext, hlevel⟩ := Levels.succ_spec hread hu
+      obtain ⟨hext, hlevel⟩ := Levels.succ_spec hw.storage hread hu
       constructor
       · apply level_insert_tables (t := { before.t with u := universes })
           ht hv hf ⟨.refl _, hext, .refl _⟩ hlevel _ hmap
@@ -126,7 +126,7 @@ theorem param_record_tables {before after : parse.Input} {tables : RecordTables}
       unfold term.Terms.level at hbuild
       obtain ⟨⟨level', universes⟩, hu, hbuild⟩ := bind_eq_ok hbuild
       cases Result.ok_injective hbuild
-      obtain ⟨hext, hlevel⟩ := Levels.level_spec (.param hread) hu
+      obtain ⟨hext, hlevel⟩ := Levels.level_spec hw.storage (.param hread) hu
       exact ⟨level_insert_tables (t := { before.t with u := universes })
         ht hv hf ⟨.refl _, hext, .refl _⟩ hlevel (fun _ => rfl) hmap,
         Levels.level_wf hw (.param hread) hu⟩

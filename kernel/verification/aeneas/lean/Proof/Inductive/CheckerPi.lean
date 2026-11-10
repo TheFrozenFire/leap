@@ -43,20 +43,20 @@ theorem checker_pi_spec {W names}
       simp at h }
     case Pi a b =>
       cases Result.ok_injective h
-      obtain ⟨world, wx, environment, locals, nodes, levels, wf,
+      obtain ⟨world, wx, environment, locals, nodes, levels, carry, wf,
         ghost, frame, hg, hf, invariant, hs, checked⟩ :=
         checker_whnf_spec core readback normalization inv closed ambient hw telescope root below scopeInput
           handle rfl
       dsimp only at wx environment locals nodes levels wf
       have indexed : (arenaData after.en.t.scope.nodes)[handle.val]? = some (.Pi domain body) := by
-        simpa using Terms.node_index indexed
+        simpa using Terms.node_index indexed wf.nodes
       have growth : ReadingExtends before.en.t after.en.t before.en.env after.en.env := by
         refine ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, ?_⟩
         rw [environment]
         exact .refl _
       intro pair positive
       cases positive
-      refine ⟨world, wx, environment, locals, nodes, levels, wf,
+      refine ⟨world, wx, environment, locals, nodes, levels, carry, wf,
         ghost, frame, hg, hf, invariant, hs, ?_⟩
       rcases checked with same | ⟨value, normal, result, evaluation, reduction, reading, reification⟩
       · subst handle

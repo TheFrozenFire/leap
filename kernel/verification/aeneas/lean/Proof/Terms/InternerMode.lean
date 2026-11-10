@@ -72,8 +72,9 @@ instance ownedRequestInvariant : RequestInvariant InternerOwned where
   frame := fun hw hf _ => by simpa [InternerOwned, hf.base, hf.hints] using hw
 
 private theorem interner_freeze_private {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K}
     {copy : core.marker.Copy K} {clone : core.clone.Clone V} {m m'} {flag}
-    (h : verified_interner.Interner.freeze hash eq copy clone m = ok (flag, m')) : m'.private = m.private := by
+    (h : verified_interner.Interner.freeze hash eq stable copy clone m = ok (flag, m')) : m'.private = m.private := by
   unfold verified_interner.Interner.freeze at h
   obtain ⟨empty, _, h⟩ := bind_eq_ok h
   cases empty with
@@ -94,8 +95,9 @@ private theorem interner_freeze_private {K V : Type} {hash : core.hash.Hash K} {
         rfl
 
 private theorem interner_remove_private {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K} {clone : core.clone.Clone K}
     {m m' : verified_interner.Interner K V} {key flag}
-    (h : verified_interner.Interner.remove hash eq m key = ok (flag, m')) : m'.private = m.private := by
+    (h : verified_interner.Interner.remove hash eq stable clone m key = ok (flag, m')) : m'.private = m.private := by
   unfold verified_interner.Interner.remove at h
   obtain ⟨⟨old, tail⟩, _, h⟩ := bind_eq_ok h
   cases old with
@@ -116,8 +118,9 @@ private theorem interner_remove_private {K V : Type} {hash : core.hash.Hash K} {
         rfl
 
 private theorem interner_clear_private {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K} {clone : core.clone.Clone K}
     {m m' : verified_interner.Interner K V}
-    (h : verified_interner.Interner.clear_local hash eq m = ok m') : m'.private = m.private := by
+    (h : verified_interner.Interner.clear_local hash eq stable clone m = ok m') : m'.private = m.private := by
   unfold verified_interner.Interner.clear_local at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   split at h <;> obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -292,11 +295,69 @@ theorem StoreReachable.interner_owned {env locals t} (hr : StoreReachable env lo
       cases Result.ok_injective h
       exact ih'.rewind hs
 
+/-- Reachable construction, cache, snapshot and rewind states have valid physical syntax arenas. -/
+theorem StoreReachable.nodes_wf {env locals t} (hr : StoreReachable env locals t) : ArenaWF t.scope.nodes := by
+  induction hr with
+  | initial h => exact (terms_default_wf (env := env) (locals := locals) h).nodes
+  | node _ _ h ih => exact request_node (P := fun s => ArenaWF s.nodes) ih h
+  | import_node _ _ h ih => exact request_import_node (P := fun s => ArenaWF s.nodes) ih h
+  | append _ _ _ _ _ h ih =>
+    exact append_node_arena_wf ih h
+  | shift _ _ h ih => exact request_shift (P := fun s => ArenaWF s.nodes) ih h
+  | subst _ _ _ h ih => exact request_subst (P := fun s => ArenaWF s.nodes) ih h
+  | set_arguments _ _ h ih => exact request_set_arguments (P := fun s => ArenaWF s.nodes) ih h
+  | block _ _ _ h ih => exact request_block (P := fun s => ArenaWF s.nodes) ih h
+  | many _ _ _ h ih => exact request_many (P := fun s => ArenaWF s.nodes) ih h
+  | close _ _ _ h ih => exact request_close (P := fun s => ArenaWF s.nodes) ih h
+  | subst_at _ _ _ h ih => exact request_subst_at (P := fun s => ArenaWF s.nodes) ih h
+  | subst_many _ _ _ h ih => exact request_subst_many (P := fun s => ArenaWF s.nodes) ih h
+  | abstract_free _ _ _ h ih => exact request_abstract_free (P := fun s => ArenaWF s.nodes) ih h
+  | abstract_range _ _ h ih => exact (abstract_range_effect (R := fun t t' => ArenaWF t.scope.nodes → ArenaWF t'.scope.nodes) h).holds ih
+  | instantiate_levels _ _ _ _ _ h ih => exact instantiate_levels_scope_effect (R := fun s s' => ArenaWF s.nodes → ArenaWF s'.nodes) h ih
+  | apps _ _ _ h ih => exact (apps_effect (R := fun t t' => ArenaWF t.scope.nodes → ArenaWF t'.scope.nodes) h).holds ih
+  | levels _ _ _ ih => exact ih
+  | reserve _ h ih =>
+    unfold term.Terms.reserve at h
+    obtain ⟨nodes, nodeCall, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    simpa only [arena_reserve_eq nodeCall] using ih
+  | freeze _ h ih =>
+    unfold term.Terms.freeze at h
+    obtain ⟨⟨flag, next⟩, hs, h⟩ := bind_eq_ok h
+    cases flag with
+    | false => simp [massert] at h
+    | true =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact storage_freeze_node_wf ih hs
+  | fork _ h ih =>
+    unfold term.Terms.fork at h
+    obtain ⟨_, hs, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact storage_fork_node_wf ih hs
+  | rewind _ _ _ _ _ _ h ih ih' =>
+    unfold term.Terms.rewind at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨flag, next⟩, hs, h⟩ := bind_eq_ok h
+    cases flag with
+    | false => simp [massert] at h
+    | true =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact storage_rewind_node_wf ih' hs
+
 /-- Equal consecutive requests in any reachable store share unconditionally. -/
 theorem node_repeated_reachable {t next final env locals node first second}
     (hr : StoreReachable env locals t) (hn : ScopeNode node)
     (hfirst : term.Terms.node t node = ok (first, next))
     (hsecond : term.Terms.node next node = ok (second, final)) : second = first ∧ final = next :=
-  node_repeated hn hr.interner_owned hfirst hsecond
+  node_repeated hr.nodes_wf hn hr.interner_owned hfirst hsecond
 
 end Kernel.Proof.Terms

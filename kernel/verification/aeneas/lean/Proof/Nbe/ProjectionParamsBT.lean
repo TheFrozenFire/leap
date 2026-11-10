@@ -14,7 +14,7 @@ then starts field traversal at zero. -/
 theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.projection_type_loop0 W names (Proof.Core.body fs) := by
-  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h G Δ S key o tc As hi hS hscS hos hk hu ht hargs hnm
+  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h G Δ S key o tc As hi hS hscS hos hk hu ht hargs hnm
   dsimp only [Proof.Core.projection_type_loop0, Proof.Core.body] at h
   obtain ⟨⟨next, iter1⟩, hn, h⟩ := bind_eq_ok h
   unfold core.slice.iter.IteratorSliceIter.next at hn
@@ -60,7 +60,7 @@ theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env
         | Ok ty' =>
           cases Result.ok_injective hr
           obtain ⟨tc', ht', hatInst⟩ := hq2 ty' rfl
-          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty' type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h
+          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.projection_type_loop0 _ en2 s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty' type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h
             G2 Δ2 S key o tc' As hi2 (hS.mono hs02) hscS
             (by rw [hg02.valBT hS]; exact hos) (hf02.depth ▸ hk)
             (LocalOrigin.allows_frameBT hu hf02) ht' (hAs.imp (fun a A ⟨ha, hsc, ho⟩ =>
@@ -81,7 +81,7 @@ theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env
     rw [hempty] at hargs
     cases hargs
     obtain ⟨res, hc, h⟩ := bind_eq_ok h
-    have hpost := ih.projection_type_loop0_loop0 ⟨0#u32, i⟩ self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 self.nodes self.meta self.env res hc
+    have hpost := ih.projection_type_loop0_loop0 ⟨0#u32, i⟩ self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 self.nodes self.meta self.env res hc
       G Δ S key o tc hi hS hscS hos hk hu ht rfl (by simp) hnm
     have heq : res = out := by cases res <;> exact Result.ok_injective h
     subst res

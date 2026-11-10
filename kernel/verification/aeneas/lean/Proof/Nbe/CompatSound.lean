@@ -41,10 +41,13 @@ inductive CompatPi (W : World) (Δ : Ctx) : CVal → CVal → Prop
       EvalD W Δ σ' d D → CompatPi W Δ (.lam d σ b) (.lamType D σ' b)
   | link {v P P'} : CompatPi W Δ v P → (PiLinked W Δ P P' ∨ PiLinked W Δ P' P) → CompatPi W Δ v P'
 
-/-- Conversion soundness on the domains the kernel compares: they are types,
-so their denotations are equal. -/
-def DomainConvSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
-  ∀ dx dy X Y, ConvD W Δ dx dy → ValDenotes W R Δ θ dx X → ValDenotes W R Δ θ dy Y → X = Y
+/-- Conversion soundness on certified domain codes (`certD`: domains of
+certified Π-like codes, with the typing, valuation and goodness facts that
+make them types): converted domains have equal denotations. -/
+def DomainConvSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (certD : CVal → Prop) :
+    Prop :=
+  ∀ dx dy X Y, certD dx → certD dy → ConvD W Δ dx dy → ValDenotes W R Δ θ dx X →
+    ValDenotes W R Δ θ dy Y → X = Y
 
 /-- **Head-normal-form determinacy, domain form**: two evaluations of the
 domain of one code (a Π-like code or closure, the codes with domains) denote
@@ -80,10 +83,12 @@ theorem dom_lamType_inv {W : World} {Δ D σ b D'} (h : Derives W Δ (.dom (.lam
     D' = D := by
   cases h; rfl
 
-/-- Every evaluation of a Π-like code's domain the kernel meets denotes some
-set; the joint induction's goodness of codes supplies it. -/
-def DomainsDenote (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
-  ∀ P D, Derives W Δ (.dom P D) → ∃ X, ValDenotes W R Δ θ D X
+/-- Every evaluation of a certified Π-like code's domain denotes some set; the
+joint induction's goodness of codes supplies it. (Uncertified codes need not:
+`dom (lamType unused σ b) unused` holds and `.unused` denotes nothing.) -/
+def DomainsDenote (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (cert : CVal → Prop) :
+    Prop :=
+  ∀ P D, cert P → Derives W Δ (.dom P D) → ∃ X, ValDenotes W R Δ θ D X
 
 omit [SetTheory V] in
 theorem SameClosure.symm {W : World} {x y} (h : SameClosure W x y) : SameClosure W y x := by
@@ -96,8 +101,10 @@ theorem SameClosure.symm {W : World} {x y} (h : SameClosure W x y) : SameClosure
 /-- **Soundness**: a Π-like code compatible with a closure has the closure's
 own domain as its domain set. -/
 theorem CompatPi.domain_eq {W : World} {R : Reading V} {Δ θ}
-    (hconv : DomainConvSound W R Δ θ) (hdet : DomainDeterminacy W R Δ θ) (hagree : DomainAgree W Δ)
-    (hden : DomainsDenote W R Δ θ) {d σ b S} (hown : OwnDomainEval W R Δ θ d σ b S) {v P}
+    {cert certD : CVal → Prop} (hconv : DomainConvSound W R Δ θ certD)
+    (hdet : DomainDeterminacy W R Δ θ) (hagree : DomainAgree W Δ) (hden : DomainsDenote W R Δ θ cert)
+    {d σ b S} (hown : OwnDomainEval W R Δ θ d σ b S) {v P}
+    (hcert : ∀ P, CompatPi W Δ v P → cert P) (hcertD : ∀ P D, cert P → Derives W Δ (.dom P D) → certD D)
     (h : CompatPi W Δ v P) (hv : v = .lam d σ b) : DomainIs W R Δ θ P S := by
   induction h with
   | own hs hc hev =>
@@ -105,21 +112,31 @@ theorem CompatPi.domain_eq {W : World} {R : Reading V} {Δ θ}
     intro D X hD hX
     rw [dom_lamType_inv hD] at hX
     exact hown _ _ X hs hc hev hX
-  | @link v P P' _ hl ih =>
-    have ih := ih hv
+  | @link v P P' hP hl ih =>
+    have ih := ih hcert hv
+    have cP := hcert P hP
+    have cP' := hcert P' (.link hP hl)
     intro D X hD hX
     rcases hl with (rfl | hsc | ⟨dx, dy, hdx, hdy, hc⟩) | (rfl | hsc | ⟨dx, dy, hdx, hdy, hc⟩)
     · exact ih D X hD hX
     · exact ih D X (hagree _ _ D hsc.symm hD) hX
-    · obtain ⟨Y, hY⟩ := hden _ _ hdy
-      obtain ⟨Z, hZ⟩ := hden _ _ hdx
-      rw [hdet _ _ _ _ _ hD hdy hX hY, ← hconv _ _ _ _ hc hZ hY]
+    · obtain ⟨Y, hY⟩ := hden _ _ cP' hdy
+      obtain ⟨Z, hZ⟩ := hden _ _ cP hdx
+      have eq : Z = Y := by
+        rcases hc with hc | hc
+        · exact hconv _ _ _ _ (hcertD _ _ cP hdx) (hcertD _ _ cP' hdy) hc hZ hY
+        · exact (hconv _ _ _ _ (hcertD _ _ cP' hdy) (hcertD _ _ cP hdx) hc hY hZ).symm
+      rw [hdet _ _ _ _ _ hD hdy hX hY, ← eq]
       exact ih dx Z hdx hZ
     · exact ih D X hD hX
     · exact ih D X (hagree _ _ D hsc hD) hX
-    · obtain ⟨Y, hY⟩ := hden _ _ hdy
-      obtain ⟨Z, hZ⟩ := hden _ _ hdx
-      rw [hdet _ _ _ _ _ hD hdx hX hZ, hconv _ _ _ _ hc hZ hY]
+    · obtain ⟨Y, hY⟩ := hden _ _ cP hdy
+      obtain ⟨Z, hZ⟩ := hden _ _ cP' hdx
+      have eq : Z = Y := by
+        rcases hc with hc | hc
+        · exact hconv _ _ _ _ (hcertD _ _ cP' hdx) (hcertD _ _ cP hdy) hc hZ hY
+        · exact (hconv _ _ _ _ (hcertD _ _ cP hdy) (hcertD _ _ cP' hdx) hc hY hZ).symm
+      rw [hdet _ _ _ _ _ hD hdx hX hZ, eq]
       exact ih dy Y hdy hY
 
 /-- **The advisor's counterexample is excluded.** A closure whose own domain
@@ -128,11 +145,14 @@ a member outside `S₀`: `λ h : False, h` (own domain empty) with `True → Tru
 (domain containing the proof point). Denotation-equal types do not help:
 compatibility is read off the recorded domain comparisons. -/
 theorem CompatPi.excludes {W : World} {R : Reading V} {Δ θ}
-    (hconv : DomainConvSound W R Δ θ) (hdet : DomainDeterminacy W R Δ θ) (hagree : DomainAgree W Δ)
-    (hden : DomainsDenote W R Δ θ) {d σ b S₀} (hown : OwnDomainEval W R Δ θ d σ b S₀) {P D S z}
+    {cert certD : CVal → Prop} (hconv : DomainConvSound W R Δ θ certD)
+    (hdet : DomainDeterminacy W R Δ θ) (hagree : DomainAgree W Δ) (hden : DomainsDenote W R Δ θ cert)
+    {d σ b S₀} (hown : OwnDomainEval W R Δ θ d σ b S₀)
+    (hcert : ∀ P, CompatPi W Δ (.lam d σ b) P → cert P)
+    (hcertD : ∀ P D, cert P → Derives W Δ (.dom P D) → certD D) {P D S z}
     (hD : Derives W Δ (.dom P D)) (hS : ValDenotes W R Δ θ D S) (hz : z ∈ˢ S) (hz₀ : ¬ z ∈ˢ S₀) :
     ¬ CompatPi W Δ (.lam d σ b) P := fun h => by
-  rw [h.domain_eq hconv hdet hagree hden hown rfl D S hD hS] at hz
+  rw [h.domain_eq hconv hdet hagree hden hown hcert hcertD rfl D S hD hS] at hz
   exact hz₀ hz
 
 /-! ## Established at a checked application -/
@@ -206,7 +226,8 @@ Both are evaluation soundness of checked domain terms under cells of equal
 denotations. Then `τ`'s domain set is `S`, and so is every Π-like reduct's when
 `τ` is Π-like. -/
 theorem return_syntactic {W : World} {R : Reading V} {Δ θ θk : _} {Eg Sg τ : CVal} {S : V}
-    (hconvk : DomainConvSound W R Δ θk) (hlink : ConvD W Δ Eg Sg ∨ ConvD W Δ Sg Eg)
+    {certD : CVal → Prop} (hconvk : DomainConvSound W R Δ θk certD) (hcEg : certD Eg) (hcSg : certD Sg)
+    (hlink : ConvD W Δ Eg Sg ∨ ConvD W Δ Sg Eg)
     (hEg : ∃ X, ValDenotes W R Δ θk Eg X) (hSg : ∃ X, ValDenotes W R Δ θk Sg X)
     (hown : ∀ X, ValDenotes W R Δ θk Eg X → X = S)
     (hτ : ∀ D Y X, Derives W Δ (.dom τ D) → ValDenotes W R Δ θ D Y →
@@ -217,8 +238,8 @@ theorem return_syntactic {W : World} {R : Reading V} {Δ θ θk : _} {Eg Sg τ :
   obtain ⟨Z, hZ⟩ := hEg
   have hZX : Z = X := by
     rcases hlink with h | h
-    · exact hconvk _ _ _ _ h hZ hX
-    · exact (hconvk _ _ _ _ h hX hZ).symm
+    · exact hconvk _ _ _ _ hcEg hcSg h hZ hX
+    · exact (hconvk _ _ _ _ hcSg hcEg h hX hZ).symm
   rw [hτ D Y X hD hY hX, ← hZX]
   exact hown Z hZ
 

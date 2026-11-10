@@ -30,13 +30,15 @@ theorem import_app_appends {t t' a b index}
 
 /-- Equal imported applications occupy distinct consecutive handles. -/
 theorem repeated_import_app_distinct {t t' t'' a b first second}
+    (hw : BaseWF (alloc.sync.Arc.deref t.scope.nodes.base))
     (hfirst : term.Terms.import_compound t (.App a b) = ok (first, t'))
     (hsecond : term.Terms.import_compound t' (.App a b) = ok (second, t'')) :
     second.val = first.val + 1 ∧ first ≠ second := by
   obtain ⟨_, ha⟩ := import_app_appends hfirst
   obtain ⟨_, hb⟩ := import_app_appends hsecond
-  obtain ⟨hi, hn, _⟩ := append_spec ha
-  obtain ⟨hj, _, _⟩ := append_spec hb
+  obtain ⟨hi, hn, _⟩ := append_spec hw ha
+  have hw' := append_base_wf hw ha
+  obtain ⟨hj, _, _⟩ := append_spec hw' hb
   have hnext : second.val = first.val + 1 := by
     simp only [hj, hn, List.length_append, List.length_singleton, hi]
   refine ⟨hnext, ?_⟩

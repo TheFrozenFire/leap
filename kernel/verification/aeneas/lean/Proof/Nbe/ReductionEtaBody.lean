@@ -34,7 +34,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
     Contract.structure_eta W names (Proof.Core.body fs) := by
   intro self induct major out h G Δ m hinv hm hbm hum hnot
   have same : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       EnginePost W names G Δ self (.Ok major, en) (fun d g =>
         ValOut m.Below (G.handles.val major) (fun d' r => Derives W d' (.iotaEta induct m r)) d g) := by
     intro G' Δ' en hg hfg hi hx
@@ -53,14 +53,14 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
     cases hvslot : slot <;> try simp only [hvslot, bind_ok, ite_true, Bool.false_eq_true, ite_false] at h
     all_goals try
       cases Result.ok_injective h
-      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _)
+      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _)
     rename_i head msp
     have hmneutral : m.IsNeutral := by
       obtain ⟨_, _, rfl, _, _⟩ := reads_neutral (hs.trans (congrArg some hvslot)) hm
       trivial
     obtain ⟨⟨rt, en1⟩, ht, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-      ih.value_type self major _ ht G Δ m hinv hm hbm hum
+      (ih.value_type.exact) self major _ ht G Δ m hinv hm hbm hum
     cases rt with
     | Err err =>
       dsimp! at h
@@ -146,7 +146,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                   | false =>
                     dsimp! at hchoice
                     cases Result.ok_injective hchoice
-                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, StoreExtends.refl _,
+                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, EngineExtends.refl _,
                       fun _ hv args ha d hc ho hp hs => .etaNotProp (hpropOrigin d hc ho hp hs)⟩
                   | true =>
                     dsimp! at hchoice
@@ -202,7 +202,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                     all_goals try
                       cases Result.ok_injective h
                       exact same hg1234 hfg1234 hinv4 hx1234
-                    rename_i params ni ctors recursive all
+                    rename_i params ni ctors recursive reflexive nested all
                     obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
                     have hctor0 : ctors.val[0]? = some ctor := by simpa using vec_index hctor
                     obtain ⟨rcd, hcd, h⟩ := bind_eq_ok h
@@ -259,7 +259,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                           obtain ⟨tail, htail, h⟩ := bind_eq_ok h
                           obtain ⟨G7, Δ7, hg7, hfg7, hinv7, hx7, hq7⟩ :=
                             ih.structure_eta_loop ⟨0#usize, fields⟩ en6 induct major ty tyw induct ls sp params ctors
-                              decl.name decl.params decl.ty params ni recursive all decl.unsafe_ decl.partial ctor fields
+                              decl.name decl.params decl.ty params ni recursive reflexive nested all decl.unsafe_ decl.partial decl.identity ctor fields
                               args c acc self.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env
                               en4.nodes en4.meta en4.env en4.nodes en4.meta en4.env en5.nodes en5.meta en5.env
                               tail htail G6 Δ6 m ACC m.Below (G.handles.val major) hinv6 (hm.mono hx123456)
@@ -287,6 +287,6 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                                 (hcread.kind.trans hckind) (by rw [← hai.length_eq]; exact hbound)
                                 hnamed (happly d hc ho hp hs) (hatR d hc ho hp hs))⟩
   · cases Result.ok_injective h
-    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _)
+    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _)
 
 end Kernel.Proof.Nbe

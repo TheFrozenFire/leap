@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.GuardBE
+import Proof.Nbe.ReductionSpines
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -72,7 +73,7 @@ def TelescopeBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun _ G' _ sig =>
         ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
           ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p dom).Allows Δ'' →
-            ∃ x B, P.Fresh x ∧ D.Fresh x ∧
+            ∃ x B, P.Below x ∧ D.Below x ∧
               InstD W Δ'' P (.rigidVar x D) B ∧
               Derives W Δ'' (.teleArg B (k.val + 1) i))
 
@@ -91,7 +92,7 @@ def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             InstD W Δ'' P (.rigidVar x D) B ∧ InstD W Δ'' Q (.rigidVar x D) C ∧
             ConvD W Δ'' B C)
 
@@ -110,7 +111,7 @@ def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom → IsLam P → IsLam Q →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             Derives W Δ'' (.apply P (.rigidVar x D) B) ∧
             Derives W Δ'' (.apply Q (.rigidVar x D) C) ∧
             Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ ConvD W Δ'' B C)
@@ -132,8 +133,8 @@ def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C TL TC ps sc, σ.Fresh x ∧ (CVal.neutral h es).Fresh x ∧
-            P.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C TL TC ps sc, σ.Below x ∧ (CVal.neutral h es).Below x ∧
+            P.Below x ∧ D.Below x ∧ E.Below x ∧
             Derives W Δ'' (.apply (.lam d σ body) (.rigidVar x D) B) ∧
             Derives W Δ'' (.apply (.neutral h es) (.rigidVar x D) C) ∧
             InferD W (Δ''.rescope ps sc) .full (σ.push (.rigidVar x D)) body TL ∧
@@ -160,9 +161,18 @@ def PairKey (key : U64) (x y : nbe.V) : Prop :=
 def SameClosureSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ConvContract W names nbe.Engine.same_closure
 
-/-- Equality-cache replay certifies conversion in the requested orientation.
- The unordered-key case requires symmetry of the conversion judgment. -/
+/-- An equality-cache hit supplies a conversion derivation in either orientation. -/
 def EqualCacheReplaySpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self x y eager key t hit,
+    Array.index_usize self.s.equal eager = ok t →
+    table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault t key = ok hit →
+    hit.isSome = true → PairKey key x y →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → G.UsableVal Δ x → G.UsableVal Δ y →
+      AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a
+
+/-- The oriented evaluator contracts require the cache hit in the query orientation. -/
+def OrientedCacheReplaySpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self x y eager key t hit,
     Array.index_usize self.s.equal eager = ok t →
     table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault t key = ok hit →
@@ -179,13 +189,14 @@ def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) 
       ReadsVal (Rd.ofEngine names self) x a → ReadsVal (Rd.ofEngine names self) y b →
       (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b) →
       Inv W G Δ names {self with s := store} ∧
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
+        EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
 
 /-- Fresh rigid-variable allocation preserves the engine and gives the new
  handle an origin usable wherever its type is. -/
 def FreshSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self i dom v self', nbe.Engine.fresh self i dom = ok (v, self') →
     ∀ G Δ D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      G.UsableVal Δ dom →
       EnginePost W names G Δ self (.Ok v, self') (fun _ G' R result =>
         ReadsVal R result (.rigidVar i.val D) ∧
           UsableBy (G.handles.val dom) (G'.handles.val result))
@@ -205,7 +216,7 @@ def RecordComparisonsSpec (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ iter self eager verdict self', nbe.Engine.conv_loop1 iter self eager verdict = ok self' →
     ∀ G Δ, Inv W G Δ names self →
       (verdict = true → ConversionBatch W G (Rd.ofEngine names self) iter.remaining) →
-      Inv W G Δ names self' ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self')
+      Inv W G Δ names self' ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names self')
 
 /-- Guarding the verified conversion continuation preserves its step contract. -/
 def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)
@@ -263,5 +274,70 @@ def SameHeadGeneralSpec (W : World) (names : verified_arena.Arena env.NameKey) :
       ReadsVal (Rd.ofEngine names self) y b → G.UsableVal Δ x → G.UsableVal Δ y →
       EnginePost W names G Δ self (.Ok same, en) (fun _ _ _ r => r = true →
         ∃ hx ex hy ey, a = .neutral hx ex ∧ b = .neutral hy ey ∧ SameHead hx hy)
+
+/-- The generated zero test recognizes a literal zero or the known zero constructor. -/
+theorem natZero_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    NatZeroSpec W names := by
+  intro self view v a hv hr G Δ hi hz
+  cases Result.ok_injective hv
+  cases hr with
+  | neutral hs hh hsp =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    unfold nbe.View.nat_zero at hz
+    rw [hval] at hz
+    simp only [bind_ok] at hz
+    cases hh with
+    | rigid => simp at hz
+    | loc => simp at hz
+    | @const n l c us hn hl =>
+      dsimp! at hz
+      cases hsp with
+      | nil =>
+        split at hz
+        · cases c <;> try { have hbad : (false : Bool) = true := Result.ok_injective hz; cases hbad }
+          change core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+            (some n) self.known.nat_zero = ok true at hz
+          cases hk : self.known.nat_zero with
+          | none => simp [hk, core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hz
+          | some z =>
+            simp only [hk, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+              core.cmp.impls.PartialEqU32.eq, Result.ok.injEq, decide_eq_true_eq] at hz
+            subst z
+            simpa only [NatZero, hi.world.known] using hk
+        · simp at hz
+      | @snoc sp node es e hne hn hs he =>
+        repeat' split at hz <;> simp_all only [Result.ok.injEq, Bool.false_eq_true]
+        all_goals exact False.elim (hne (by apply UScalar.eq_of_val_eq; rfl))
+  | nat hs hn =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    unfold nbe.View.nat_zero at hz
+    rw [hval] at hz
+    simp only [bind_ok, lift] at hz
+    obtain ⟨_, hindex, hz⟩ := bind_eq_ok hz
+    have hindex' := vec_index hindex
+    rw [U32.cast_Usize_val_eq] at hindex'
+    obtain ⟨b, hb, rfl⟩ := hn
+    rw [hb] at hindex'
+    cases hindex'
+    simpa [NatZero, lift, bind_ok,
+      num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero] using hz
+  | lam hs | pi hs | lamType hs | sort hs | str hs | unused hs =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    simp [nbe.View.nat_zero, hval] at hz
+
+/-- Spine readings and coherent origins certify the generated argument reader. -/
+theorem neutralArguments_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    NeutralArgumentsSpec W names := by
+  intro self v rh sp ch es args hv hr ha G Δ key o hi hb ho
+  cases hr with
+  | neutral hv' hh hs =>
+    rw [hv] at hv'
+    cases Option.some.inj hv'
+    obtain ⟨vs, hes, hargs⟩ := args_in_spec hi.handles hs
+      ((hi.handles.part (.neutral hv)).trans ho) (fun k hk => (hb k hk).2) ha
+    exact ⟨vs, hes ▸ appArgs_appElims vs, hargs⟩
 
 end Kernel.Proof.Nbe.NeedsBC

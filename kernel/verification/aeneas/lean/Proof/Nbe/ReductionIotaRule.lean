@@ -72,7 +72,7 @@ theorem iotaRuleChoice_spec {W names fs} (ih : CoreSpec W names fs)
   | none =>
     simp only [hm] at h
     obtain ⟨⟨r1, en1⟩, hsub, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hx1, hq1⟩ := hroot self n levels _ hsub G Δ us d hi hls hd
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hx1, hq1⟩ := hroot self n levels _ hsub G Δ us d hi hls hd harity
     cases r1 with
     | Err err =>
       dsimp! at h
@@ -106,7 +106,7 @@ theorem iotaRuleChoice_spec {W names fs} (ih : CoreSpec W names fs)
           ⟨d, np, ni, nm, nmin, rules, k, induct, us, a, hd, hk, ⟨rule, hr, rfl⟩,
             (hx1.trans hx2).lvls hls, harity, ha, hclosed, ho.eq_independent, hat.evidence trivial⟩
         have hxmem := StoreExtends.setRules (Rd.ofEngine names en2) memo
-        exact ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hmem, (hx1.trans hx2).trans hxmem,
+        exact ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hmem, (hx1.trans hx2).trans hxmem.issued,
           fun _ hv => by cases hv; exact ⟨a, ha.mono hxmem, hb, ho, hat⟩⟩
 
 end Kernel.Proof.Nbe

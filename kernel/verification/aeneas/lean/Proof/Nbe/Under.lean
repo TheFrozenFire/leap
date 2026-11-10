@@ -14,7 +14,7 @@ structure BinderEntry (W : World) (names : verified_arena.Arena env.NameKey)
     (G1 : Ghost) (Δ1 : Ctx) (en : nbe.Engine) (x : nbe.V) : Prop where
   ghost : GhostExtends G G1 (Rd.ofEngine names source)
   frame : FrameGrows Δ {Δ1 with depth := Δ.depth}
-  store : StoreExtends (Rd.ofEngine names source) (Rd.ofEngine names en)
+  store : EngineExtends G G1 (Rd.ofEngine names source) (Rd.ofEngine names en)
   inv : Inv W G1 Δ1 names en
   depth : Δ1.depth = Δ.depth + 1
   reads : ReadsVal (Rd.ofEngine names en) x (.rigidVar Δ.depth D)
@@ -122,6 +122,7 @@ theorem under_contract {α β : Type} {W names G Δ self dom D capture out}
     (Q : Ctx → Ghost → Rd → α → Prop)
     (call : nbe.Engine.under fn self dom capture = ok out)
     (inv : Inv W G Δ names self) (read : ReadsVal (Rd.ofEngine names self) dom D)
+    (active : G.UsableVal Δ dom)
     (restore : ∀ Δ' g R a, Q Δ' g R a → Q {Δ' with depth := Δ.depth} g R a)
     (callback : ∀ en x G1 Δ1 result,
       BinderEntry W names G Δ self dom D G1 Δ1 en x →
@@ -130,7 +131,7 @@ theorem under_contract {α β : Type} {W names G Δ self dom D capture out}
   unfold nbe.Engine.under at call
   obtain ⟨⟨x, en1⟩, allocated, call⟩ := bind_eq_ok call
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, result1⟩ :=
-    fresh_spec W names self self.d dom x en1 allocated G Δ D inv read
+    fresh_spec W names self self.d dom x en1 allocated G Δ D inv read active
   obtain ⟨rx, ux⟩ := result1 x rfl
   obtain ⟨up, incremented, call⟩ := bind_eq_ok call
   have hu : up.val = Δ.depth + 1 := by

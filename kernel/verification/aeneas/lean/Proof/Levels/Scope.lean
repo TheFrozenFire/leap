@@ -35,7 +35,7 @@ theorem ParamsRead.mem {names ps ns p ln}
 
 /-- Every parameter accepted by the generated scope check belongs to the declaration's structural parameter list. -/
 theorem allowed_sound {names source i u ps ns}
-    (hr : LevelReads names source i u) (hp : ParamsRead names ps.val ns)
+    (hw : ArenaWF source) (hr : LevelReads names source i u) (hp : ParamsRead names ps.val ns)
     (h : verified_level_scope.allowed source i ps = ok true) :
     u.allParamsDefined ns = true := by
   induction hr with
@@ -44,7 +44,7 @@ theorem allowed_sound {names source i u ps ns}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [contains_spec, bind_ok] at h
@@ -54,7 +54,7 @@ theorem allowed_sound {names source i u ps ns}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     try dsimp at h
@@ -69,7 +69,7 @@ theorem allowed_sound {names source i u ps ns}
     rw [verified_level_scope.allowed.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [bind_ok] at h
@@ -88,10 +88,10 @@ theorem allowed_sound {names source i u ps ns}
 
 /-- Scope validation makes evaluation independent of assignments outside the declared universe parameters. -/
 theorem allowed_eval_ext {names source i u ps ns φ ψ}
-    (hr : LevelReads names source i u) (hp : ParamsRead names ps.val ns)
+    (hw : ArenaWF source) (hr : LevelReads names source i u) (hp : ParamsRead names ps.val ns)
     (h : verified_level_scope.allowed source i ps = ok true)
     (hφ : ∀ n ∈ ns, φ n = ψ n) :
     ConLeche.Level.eval φ u = ConLeche.Level.eval ψ u :=
-  ConLeche.Level.eval_ext (allowed_sound hr hp h) hφ
+  ConLeche.Level.eval_ext (allowed_sound hw hr hp h) hφ
 
 end Kernel.Proof.Levels

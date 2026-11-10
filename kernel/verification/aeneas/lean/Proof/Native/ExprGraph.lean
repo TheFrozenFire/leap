@@ -41,6 +41,7 @@ def ExprGraph (m : native.Match) (pairs levels : List (U32 × U32)) : Prop :=
 
 private theorem level_list_reads {m : native.Match} {pairs : List (U32 × U32)}
     (hg : LevelGraph m pairs) {ps qs : List Name}
+    (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (hia : ∀ a b nm, Spec.CNameReads m.env a nm → Spec.CNameReads m.env b nm → a = b)
     (hib : ∀ a b nm, Spec.CNameReads m.reference.input.env a nm →
       Spec.CNameReads m.reference.input.env b nm → a = b)
@@ -61,7 +62,7 @@ private theorem level_list_reads {m : native.Match} {pairs : List (U32 × U32)}
     | cons head' tail' =>
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
       simp only [List.map_cons]
-      exact congrArg₂ List.cons (hg.reads hia hib hp hq head head' (he _ (by simp)) us hu)
+      exact congrArg₂ List.cons (hg.reads hw hw' hia hib hp hq head head' (he _ (by simp)) us hu)
         (ih tail' hlen (fun p hm => he p (by simp [hm])) )
 
 private theorem congrArg3 {α β γ δ : Sort _} (f : α → β → γ → δ)
@@ -74,6 +75,7 @@ The induction is over the finite actual reading, so cached ancestors create
 no circular semantic premise. -/
 theorem ExprGraph.reads {m : native.Match} {pairs levels : List (U32 × U32)}
     (hg : ExprGraph m pairs levels) (hl : LevelGraph m levels) {ps qs : List Name}
+    (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (hia : ∀ a b nm, Spec.CNameReads m.env a nm → Spec.CNameReads m.env b nm → a = b)
     (hib : ∀ a b nm, Spec.CNameReads m.reference.input.env a nm →
       Spec.CNameReads m.reference.input.env b nm → a = b)
@@ -99,7 +101,7 @@ theorem ExprGraph.reads {m : native.Match} {pairs levels : List (U32 × U32)}
     cases hs with
     | sort hedge =>
       cases hb <;> simp_all only [Option.some.injEq, reduceCtorEq, expr_ast.Node.Sort.injEq]
-      exact congrArg Expr.sort (hl.reads hia hib hp hq hlevel (by assumption) hedge us hu)
+      exact congrArg Expr.sort (hl.reads hw hw' hia hib hp hq hlevel (by assumption) hedge us hu)
   | const hA hn hlevels =>
     obtain ⟨u, v, hU, hV, hs⟩ := hg _ _ hm
     rw [hA] at hU
@@ -107,10 +109,10 @@ theorem ExprGraph.reads {m : native.Match} {pairs levels : List (U32 × U32)}
     cases hs with
     | const hname hlen hedge =>
       cases hb <;> simp_all only [Option.some.injEq, reduceCtorEq, expr_ast.Node.Const.injEq]
-      have hnames := match_name_reads ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ hname
+      have hnames := match_name_reads hw hw' ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ hname
       dsimp only [Expr.instantiateLevelParams]
       exact congrArg₂ Expr.const hnames
-        (level_list_reads hl hia hib hp hq hlevels (by assumption) hlen hedge us hu)
+        (level_list_reads hl hw hw' hia hib hp hq hlevels (by assumption) hlen hedge us hu)
   | app hA _ _ ih₁ ih₂ | lam hA _ _ ih₁ ih₂ | pi hA _ _ ih₁ ih₂ =>
     obtain ⟨u, v, hU, hV, hs⟩ := hg _ _ hm
     rw [hA] at hU
@@ -139,7 +141,7 @@ theorem ExprGraph.reads {m : native.Match} {pairs levels : List (U32 × U32)}
     cases hs with
     | proj hname hedge =>
       cases hb <;> simp_all only [Option.some.injEq, reduceCtorEq, expr_ast.Node.Proj.injEq]
-      have hnames := match_name_reads ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ hname
+      have hnames := match_name_reads hw hw' ⟨_, hn, rfl⟩ ⟨_, by assumption, rfl⟩ hname
       dsimp only [Expr.instantiateLevelParams]
       rw [hnames, ih (by assumption) hedge]
   | nat hA hn =>

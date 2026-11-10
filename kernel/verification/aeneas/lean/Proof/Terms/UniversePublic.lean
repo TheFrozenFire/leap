@@ -128,7 +128,7 @@ theorem instantiate_levels_of_memo {t env locals e x ps us ks vs result t'}
   | false =>
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
     obtain ⟨metadata, hmetadata, h⟩ := bind_eq_ok h
-    have hmeta := hw.metadata.index hr hmetadata
+    have hmeta := hw.metadata.index hw.metas hr hmetadata
     cases hpoly : metadata.polymorphic with
     | false =>
       simp only [hpoly, Bool.false_eq_true, ↓reduceIte] at h
@@ -141,7 +141,7 @@ theorem instantiate_levels_of_memo {t env locals e x ps us ks vs result t'}
       cases identity with
       | true =>
         cases Result.ok_injective h
-        rw [Kernel.Proof.Levels.identity_spec hp ha hid, Kernel.Proof.Levels.instantiate_params]
+        rw [Kernel.Proof.Levels.identity_spec hw.levels.storage hp ha hid, Kernel.Proof.Levels.instantiate_params]
         exact ⟨hw, readingExtends_refl _ _, hm, .of_reads hr⟩
       | false =>
         obtain ⟨⟨cache, replacement⟩, htake, h⟩ := bind_eq_ok h

@@ -56,6 +56,44 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
+/-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
+pending synthetic metavariables synthesized: the term, the metavariable context, the next macro scope and the trace
+messages, `none` when the elaborator postpones, or the error message. As `runTactic` otherwise. -/
+def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
+    (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
+    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (Option (Expr × MetavarContext × Nat × String))) := do
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let coreCtx : Core.Context := {
+    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
+    quotContext := mainModule, currMacroScope := nextMacroScope }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let x : TermElabM (Except Exception (Option Expr)) := do
+    try
+      let e ← elabFn stx expectedType?
+      Term.synthesizeSyntheticMVarsNoPostponing
+      return .ok (some (← instantiateMVars e))
+    catch ex =>
+      if let .internal id _ := ex then
+        if id == postponeExceptionId then return .ok none
+        throw ex
+      return .error ex
+  let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  match r with
+  | .ok ((e?, ms), s) =>
+    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
+    let e? ← match e? with
+      | .ok e? => pure e?
+      | .error ex =>
+        let msg ← ex.toMessageData.toString
+        return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
+    if s.messages.hasErrors then
+      let msgs ← s.messages.toList.filterMapM fun m =>
+        if m.severity == .error then some <$> m.data.toString else pure none
+      return .error (String.intercalate "\n" msgs)
+    return .ok (e?.map fun e => (e, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs))
+  | .error e => return .error (toString e)
+
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))

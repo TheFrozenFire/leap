@@ -47,7 +47,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
       rw [hlen]
       rw [hend] at hstep
       omega
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, ?_⟩
     intro b hr ht
     cases hr
     rw [hdrop]

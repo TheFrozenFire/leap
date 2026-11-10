@@ -91,72 +91,169 @@ private theorem dense_write {m out : parse.IndexMap} {n : U64} {id : U32}
         exact he (UScalar.eq_of_val_eq hv)
       simp [indexLookup, hd, hs, he, hv]
 
+private theorem sparse_logged_write {m out : parse.IndexMap} {ix : ingest.Index}
+    {id : U32} (key : Option ingest.Index)
+    (absent : ∀ n, ix = .Small n → m.dense.val[n.val]? = none)
+    (h : (do
+      let (old, sparse) ← std.collections.hash.map.HashMap.insert ingest.Index.Insts.CoreCmpEq
+        ingest.Index.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        m.sparse ix id
+      match key with
+      | none => ok {m with sparse := sparse}
+      | some saved =>
+        let (o, back) ← core.option.Option.as_mut m.undo
+        let (undo, back') ← core.option.Option.unwrapMut0T0 o
+        let history ← alloc.vec.Vec.push undo.sparse (saved, old)
+        ok {m with sparse := sparse, undo := back (back' {undo with sparse := history})}) = ok out)
+    (q : ingest.Index) : indexLookup out q = if q = ix then some id else indexLookup m q := by
+  obtain ⟨⟨old, sparse⟩, hs, h⟩ := bind_eq_ok h
+  cases key with
+  | none =>
+    cases Result.ok_injective h
+    apply sparse_write (m := m) (ix := ix)
+    · rfl
+    · exact absent
+    · exact sparse_insert_result hs
+  | some saved =>
+    obtain ⟨⟨o, back⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨undo, back'⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨history, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    apply sparse_write (m := m) (ix := ix)
+    · rfl
+    · exact absent
+    · exact sparse_insert_result hs
+
+private theorem dense_set_write {m : parse.IndexMap} {n : U64} {i : Usize}
+    {id old : U32} {back : U32 → alloc.vec.Vec U32} (undo : Option parse.IndexUndo)
+    (cast : i.val = n.val) (bound : i.val < m.dense.val.length)
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) m.dense i =
+      ok (old, back)) (q : ingest.Index) :
+    indexLookup {dense := back id, sparse := m.sparse, undo := undo} q =
+      if q = .Small n then some id else indexLookup m q := by
+  simp only [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize] at h
+  obtain ⟨value, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  apply dense_write (hs := by intros; rfl)
+  intro k
+  simp only [alloc.vec.Vec.set_val_eq]
+  have bound' : n.val < m.dense.val.length := by omega
+  simp [List.getElem?_set, cast, bound', eq_comm]
+
+private theorem dense_push_write {m : parse.IndexMap} {n : U64} {id : U32}
+    {dense : alloc.vec.Vec U32} {sparse : std.collections.hash.map.HashMap ingest.Index U32
+      rustc_hash.FxBuildHasher alloc.alloc.Global} (undo : Option parse.IndexUndo)
+    (length : n.val = m.dense.val.length)
+    (hs : ∀ q, sparse.contents.lookup q =
+      if q = .Small n then none else m.sparse.contents.lookup q)
+    (hp : alloc.vec.Vec.push m.dense id = ok dense) (q : ingest.Index) :
+    indexLookup {dense := dense, sparse := sparse, undo := undo} q =
+      if q = .Small n then some id else indexLookup m q := by
+  apply dense_write (hs := fun query hne => by simpa [hne] using hs query)
+  intro k
+  rw [Levels.vec_push_val hp]
+  by_cases hk : k < m.dense.val.length
+  · simp [List.getElem?_append, hk, show k ≠ n.val by omega]
+  · by_cases he : k = n.val
+    · simp [he, length]
+    · simp [List.getElem?_append, hk, length,
+        show k ≠ m.dense.val.length by omega,
+        show k - m.dense.val.length ≠ 0 by omega]
+
 /-- Every successful generated insertion updates exactly its key in the complete dense/sparse export map. -/
 theorem index_insert_result {m out : parse.IndexMap} {ix : ingest.Index} {id : U32}
     (h : parse.IndexMap.insert m ix id = ok out) (q : ingest.Index) :
     indexLookup out q = if q = ix then some id else indexLookup m q := by
+  unfold parse.IndexMap.insert at h
   cases ix with
   | Big b =>
-    unfold parse.IndexMap.insert at h
-    obtain ⟨⟨old, sparse⟩, hs, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact sparse_write (m := m) (out := { m with sparse := sparse })
-      (ix := .Big b) rfl (by intro n he; cases he) (sparse_insert_result hs) q
+    try simp only [bind_ok] at h
+    try dsimp! only at h
+    obtain ⟨o, _, h⟩ := bind_eq_ok h
+    obtain ⟨key, _, h⟩ := bind_eq_ok h
+    exact sparse_logged_write key (by intro n he; cases he) h q
   | Small n =>
-    unfold parse.IndexMap.insert at h
     simp only [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
       core.num.tryFromUScalar] at h
+    try dsimp! only at h
+    try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
     split at h
     · rename_i hb
       have hc := UScalar.cast_inBounds_spec .Usize n hb
       simp only [lift, spec_ok] at hc
-      simp only [bind_ok] at h
+      try simp only [bind_ok, Aeneas.Std.bind_assoc] at h
       split at h
       · rename_i hlt
-        simp only [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize] at h
-        obtain ⟨⟨old, back⟩, hm, h⟩ := bind_eq_ok h
-        obtain ⟨value, _, hm⟩ := bind_eq_ok hm
-        cases Result.ok_injective hm
-        cases Result.ok_injective h
-        apply dense_write (hs := by intros; rfl)
-        intro k
-        simp only [alloc.vec.Vec.set_val_eq]
-        have hbound : n.val < m.dense.val.length := by scalar_tac
-        have hcast : (UScalar.cast .Usize n).val = n.val := hc
-        simp [List.getElem?_set, hcast, hbound, eq_comm]
+        have bound : (UScalar.cast .Usize n).val < m.dense.val.length := by scalar_tac
+        cases hu : m.undo with
+        | none =>
+          try simp only [hu, bind_ok] at h
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          try dsimp! only at h
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          obtain ⟨⟨old, back⟩, hm, h⟩ := bind_eq_ok h
+          try simp only [bind_ok] at h
+          cases Result.ok_injective h
+          exact dense_set_write _ hc bound hm q
+        | some undo =>
+          try simp only [hu] at h
+          split at h
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          · obtain ⟨old, _, h⟩ := bind_eq_ok h
+            try dsimp! only at h
+            try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+            obtain ⟨history, _, h⟩ := bind_eq_ok h
+            obtain ⟨⟨old, back⟩, hm, h⟩ := bind_eq_ok h
+            try simp only [bind_ok] at h
+            cases Result.ok_injective h
+            exact dense_set_write _ hc bound hm q
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          try dsimp! only at h
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          obtain ⟨⟨old, back⟩, hm, h⟩ := bind_eq_ok h
+          try simp only [bind_ok] at h
+          cases Result.ok_injective h
+          exact dense_set_write _ hc bound hm q
       · rename_i hlt
         split at h
         · rename_i heq
+          try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+          try dsimp! only at h
           obtain ⟨⟨old, sparse⟩, hs, h⟩ := bind_eq_ok h
-          obtain ⟨dense, hp, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          apply dense_write (hs := fun query hne => by
-            simpa [hne] using sparse_remove_result hs query)
-          intro k
-          have hlen : n.val = m.dense.val.length := by scalar_tac
-          rw [Levels.vec_push_val hp]
-          by_cases hk : k < m.dense.val.length
-          · simp [List.getElem?_append, hk, show k ≠ n.val by omega]
-          · by_cases he : k = n.val
-            · simp [he, hlen]
-            · simp [List.getElem?_append, hk, hlen,
-                show k ≠ m.dense.val.length by omega,
-                show k - m.dense.val.length ≠ 0 by omega]
+          have length : n.val = m.dense.val.length := by scalar_tac
+          cases hu : m.undo with
+          | none =>
+            try simp only [hu, bind_ok] at h
+            try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+            obtain ⟨dense, hp, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact dense_push_write _ length (sparse_remove_result hs) hp q
+          | some undo =>
+            try simp only [hu] at h
+            split at h
+            try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+            · obtain ⟨history, _, h⟩ := bind_eq_ok h
+              obtain ⟨dense, hp, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              exact dense_push_write _ length (sparse_remove_result hs) hp q
+            try simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+            · obtain ⟨dense, hp, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              exact dense_push_write _ length (sparse_remove_result hs) hp q
         · rename_i heq
-          obtain ⟨⟨old, sparse⟩, hs, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          apply sparse_write (m := m) (out := { m with sparse := sparse })
-            (ix := .Small n) rfl (hs := sparse_insert_result hs)
+          try simp only [bind_ok] at h
+          obtain ⟨o, _, h⟩ := bind_eq_ok h
+          obtain ⟨key, _, h⟩ := bind_eq_ok h
+          apply sparse_logged_write key (h := h)
           intro k he
           cases ingest.Index.Small.inj he
           apply List.getElem?_eq_none_iff.mpr
           scalar_tac
     · rename_i hb
-      simp only [bind_ok] at h
-      obtain ⟨⟨old, sparse⟩, hs, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      apply sparse_write (m := m) (out := { m with sparse := sparse })
-        (ix := .Small n) rfl (hs := sparse_insert_result hs)
+      try simp only [bind_ok] at h
+      obtain ⟨o, _, h⟩ := bind_eq_ok h
+      obtain ⟨key, _, h⟩ := bind_eq_ok h
+      apply sparse_logged_write key (h := h)
       intro k he
       cases ingest.Index.Small.inj he
       apply List.getElem?_eq_none_iff.mpr
@@ -221,6 +318,34 @@ theorem index_fresh_push_adds {m : parse.IndexMap} {n : U64} {id : U32}
         subst query
         simp [index_get_eq, habsent] at hg
       exact ⟨query, hq, by simpa [index_get_eq, index_fresh_push hf hp, he] using hg⟩
+
+/-- A failed generated membership test excludes every representation of the mathematical index. -/
+theorem index_contains_false_resolves {map index number}
+    (reading : IndexValue index number)
+    (called : parse.IndexMap.contains_key map index = ok false) :
+    ∀ handle, ¬ IndexResolves map number handle := by
+  have checked := index_contains_spec map index
+  rw [called, spec_ok] at checked
+  have absent : indexLookup map index = none := by
+    cases stored : indexLookup map index with
+    | none => rfl
+    | some value => rw [stored] at checked; cases checked
+  rintro handle ⟨other, otherRead, found⟩
+  have same := reading.injective otherRead
+  cases same
+  rw [index_get_eq, absent] at found
+  cases Result.ok_injective found
+
+/-- A successful new-key probe certifies absence from the complete source universe table. -/
+theorem level_contains_false_source {before tables index number}
+    (tablesRead : RecordTablesRead before tables) (indexRead : IndexValue index number)
+    (called : parse.IndexMap.contains_key before.levels index = ok false) : tables.levels number = none := by
+  cases present : tables.levels number with
+  | none => rfl
+  | some source =>
+    obtain ⟨handle, value, resolved, _, _⟩ := tablesRead.levels number source present
+    exact (index_contains_false_resolves indexRead called handle resolved).elim
+
 
 end
 

@@ -52,7 +52,7 @@ theorem generate_constructor_metadata {before after inds ctors recnames decls re
       DeclarationAdditions before.env after.env
         ((inds.val.map (formerDeclaration first.params names recursive) ++
           ctors.val.map (constructorDeclaration first.params)) ++ decls.val) := by
-  obtain ⟨first, names, head, order, effect⟩ := generate_declarations h
+  obtain ⟨first, names, head, order, effect, _⟩ := generate_declarations h
   obtain ⟨lists, parents⟩ := generate_constructor_links h
   exact ⟨first, names, head, order,
     constructor_package_metadata _ _ _ _ _ _ lists parents, effect⟩

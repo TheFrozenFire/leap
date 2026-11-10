@@ -56,9 +56,9 @@ inductive UniverseSequence : native.Match → List (U32 × U32) → native.Match
 /-- Successful completion of the generated constant-argument loop supplies
 one successful comparison trace per zipped argument, in order. -/
 theorem match_expr_loop_sequence (actual expected a us b vs s s1 s2 s3 t e t1 e1 im im1 im2 i nz
-    v v1 v2 s4 v3 hm hm1) : ∀ iter m out,
+    v v1 v2 s4 v3 checkpoint captures capturing hm hm1) : ∀ iter m out,
     native.Match.expr_loop iter m actual expected a us b vs s s1 s2 s3 t e t1 e1 im im1 im2
-      i nz v v1 v2 s4 v3 hm hm1 = ok (Sum.inl out) →
+      i nz v v1 v2 s4 v3 checkpoint captures capturing hm hm1 = ok (Sum.inl out) →
       UniverseSequence m (universePairs iter) out := by
   partial_induct native.Match.expr_loop
   intro rec ih iter m out h
@@ -105,9 +105,9 @@ theorem UniverseSequence.memo {m out pairs} (ht : UniverseSequence m pairs out) 
 /-- A sequence preserves the closed local universe graph needed by the next
 expression or declaration comparison. -/
 theorem UniverseSequence.graph {m out pairs} (ht : UniverseSequence m pairs out)
-    {holes} (hg : LevelGraphOpen m holes) : LevelGraphOpen out holes := by
+    (storage : MatchStorage m) {holes} (hg : LevelGraphOpen m holes) : LevelGraphOpen out holes := by
   induction ht with
   | nil => exact hg
-  | cons head _ ih => exact ih (head.graph _ hg)
+  | cons head _ ih => exact ih (storage.frame head.frame) (head.graph storage _ hg)
 
 end Kernel.Proof.Native

@@ -29,13 +29,14 @@ inductive ShapeReads (t : term.Terms) (env : env.Environment)
 
 /-- The executable shape query exposes exactly the reading's outer constructor. -/
 theorem shape_spec {t env locals i x shape}
+    (hw : TermsWF t env locals)
     (hr : ExprReads t env locals i x)
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape t.scope i = ok shape) :
     ShapeReads t env locals shape x := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hindex, h⟩ := bind_eq_ok h
-  have hs : (arenaData t.scope.nodes)[i.val]? = some node := by simpa using node_index hindex
+  have hs : (arenaData t.scope.nodes)[i.val]? = some node := by simpa using node_index hindex hw.nodes
   cases hr with
   | bound hi => rw [hi] at hs; cases Option.some.inj hs; cases Result.ok_injective h; exact .bound
   | free hi hl =>
@@ -73,7 +74,7 @@ theorem bound_spec {t env locals i x bound}
   simp only [lift, bind_ok] at h
   obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact (hw.metadata.index hr hm).loose
+  exact (hw.metadata.index hw.metas hr hm).loose
 
 /-- Interning a scope shape preserves the store invariant and realizes its expression. -/
 theorem scope_intern_spec {t env locals shape x out}
@@ -96,27 +97,27 @@ theorem scope_intern_spec {t env locals shape x out}
   | bound =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.bound) trivial h, storage_node_spec (.bound) h⟩
+    exact ⟨storage_node_wf hw (.bound) trivial h, storage_node_spec hw.nodes (.bound) h⟩
   | app ha hb =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.app ha hb) trivial h, storage_node_spec (.app ha hb) h⟩
+    exact ⟨storage_node_wf hw (.app ha hb) trivial h, storage_node_spec hw.nodes (.app ha hb) h⟩
   | lam ha hb =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.lam ha hb) trivial h, storage_node_spec (.lam ha hb) h⟩
+    exact ⟨storage_node_wf hw (.lam ha hb) trivial h, storage_node_spec hw.nodes (.lam ha hb) h⟩
   | pi ha hb =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.pi ha hb) trivial h, storage_node_spec (.pi ha hb) h⟩
+    exact ⟨storage_node_wf hw (.pi ha hb) trivial h, storage_node_spec hw.nodes (.pi ha hb) h⟩
   | letE ha hv hb =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.letE ha hv hb) trivial h, storage_node_spec (.letE ha hv hb) h⟩
+    exact ⟨storage_node_wf hw (.letE ha hv hb) trivial h, storage_node_spec hw.nodes (.letE ha hv hb) h⟩
   | proj hn ha =>
     simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern,
       scope_backend.make_node, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-    exact ⟨storage_node_wf hw (.proj hn ha) trivial h, storage_node_spec (.proj hn ha) h⟩
+    exact ⟨storage_node_wf hw (.proj hn ha) trivial h, storage_node_spec hw.nodes (.proj hn ha) h⟩
 
 /-- Scope updates extend expression readings when universe and name storage are fixed. -/
 theorem scope_extends {t : term.Terms} {s s' : scope_backend.Storage} {env : env.Environment}

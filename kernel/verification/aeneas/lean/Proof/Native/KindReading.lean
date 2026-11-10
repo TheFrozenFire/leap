@@ -16,13 +16,13 @@ theorem RuleSequence.growth {m out : native.Match} {pairs} (h : RuleSequence m p
 
 /-- Ordered rule checks preserve the expression and universe memo graphs. -/
 theorem RuleSequence.graph {m out : native.Match} {pairs} (h : RuleSequence m pairs out)
-    {holes} (he : ExprGraphOpen m holes) (hl : LevelGraphOpen m []) :
+    (storage : MatchStorage m) {holes} (he : ExprGraphOpen m holes) (hl : LevelGraphOpen m []) :
     ExprGraphOpen out holes ∧ LevelGraphOpen out [] := by
   induction h with
   | nil => exact ⟨he, hl⟩
   | cons _ _ head _ ih =>
-    obtain ⟨he, hl⟩ := head.graph holes he hl
-    exact ih he hl
+    obtain ⟨he, hl⟩ := head.graph storage holes he hl
+    exact ih (storage.frame head.growth.1.frame) he hl
 
 /-- Instantiation of the denotation reading of one recursor rule. -/
 def instantiateRule (ps : List Name) (us : List Level) (rule : RecRule) : RecRule :=
@@ -54,9 +54,9 @@ theorem RuleSequence.reads {m out : native.Match} {xs ys : List env.Rule}
           | rule hname hbody =>
             cases head' with
             | rule hname' hbody' =>
-              have hnm := match_name_reads hname hname' hn
+              have hnm := match_name_reads hi.actualStorage hi.referenceStorage hname hname' hn
               have hexpr := child.reads hi he hl hbody hbody' us hu
-              obtain ⟨he', hl'⟩ := child.graph [] he hl
+              obtain ⟨he', hl'⟩ := child.graph hi.storage [] he hl
               have hi' := hi.frame child.growth.1.frame
               have hactual := child.growth.1.frame.1
               have henv := child.growth.1.frame.2.1
@@ -80,12 +80,12 @@ theorem KindTrace.growth {m out : native.Match} {a b} (ht : KindTrace m a b out)
 /-- Every successful kind trace preserves closed memo graphs from the type
 comparison, so definition and rule bodies may reuse their entries. -/
 theorem KindTrace.graph {m out : native.Match} {a b} (ht : KindTrace m a b out)
-    {holes} (he : ExprGraphOpen m holes) (hl : LevelGraphOpen m []) :
+    (storage : MatchStorage m) {holes} (he : ExprGraphOpen m holes) (hl : LevelGraphOpen m []) :
     ExprGraphOpen out holes ∧ LevelGraphOpen out [] := by
   cases ht with
   | axiomK | opaqueK | inductiveK | constructorK | quot => exact ⟨he, hl⟩
-  | definition h => exact h.graph holes he hl
-  | recursor _ h => exact h.graph he hl
+  | definition h => exact h.graph storage holes he hl
+  | recursor _ h => exact h.graph storage he hl
 
 /-- Kind matching preserves complete denotation readings up to reducibility
 hints, with the declaration's universe parameters bound independently on
@@ -115,8 +115,8 @@ theorem KindTrace.reads {m out : native.Match} {a b : env.Kind} (ht : KindTrace 
     | inductiveK ha hc =>
       cases hb with
       | inductiveK hb hd =>
-        have hn := hall.reads ha hb
-        have hc := hctors.reads hc hd
+        have hn := hall.reads hi.actualStorage hi.referenceStorage ha hb
+        have hc := hctors.reads hi.actualStorage hi.referenceStorage hc hd
         simp only [instantiateReading, ReadingEq, eraseHint, hsig, hn, hc]
   | constructorK =>
     cases ha; cases hb

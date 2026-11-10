@@ -54,7 +54,7 @@ theorem Inv.insertConstInferBT {W names G Δ self subst e key t l stamp tab}
       (TupleVUT.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault nbe.List.Insts.CoreDefaultDefault core.default.DefaultU32)
       self.s.const_infer key (t, l, stamp) = ok tab) :
     Inv W G Δ names { self with s := { self.s with const_infer := tab } } := by
-  apply hi.setConstInferBT tab
+  apply hi.setConstInferBT tab (hi.clearable.constInfer.insert h)
   intro k' t' l' stamp' hk
   rcases table_insertBT h hk with ⟨rfl, heq⟩ | hold
   · cases heq

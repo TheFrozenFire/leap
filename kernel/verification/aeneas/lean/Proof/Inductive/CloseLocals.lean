@@ -65,7 +65,7 @@ theorem checker_bind_loop1_spec (environment : env.Environment)
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
       obtain ⟨node, hnode, h⟩ := bind_eq_ok h
       have hslot : (arenaData before.scope.nodes)[localHandle.val]? = some node := by
-        simpa using Terms.node_index hnode
+        simpa using Terms.node_index hnode hw.terms.nodes
       have he : node = .Free var := Option.some.inj (hslot.symm.trans hfree)
       subst node
       simp only at h
@@ -87,7 +87,7 @@ theorem checker_bind_loop1_spec (environment : env.Environment)
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       rw [he, bind_ok] at h
       obtain ⟨⟨closed, final⟩, hc, h⟩ := bind_eq_ok h
-      obtain ⟨more, reading⟩ := Terms.node_spec hn hc
+      obtain ⟨more, reading⟩ := Terms.node_spec invariant.terms.nodes hn hc
       obtain ⟨hw'', hg, hout⟩ := ih next final closed after out _ _
         (invariant.node hi hn hc) reading
         (hbs.imp fun _ _ hr => hr.mono (Terms.readingExtends_trans growth more)) h

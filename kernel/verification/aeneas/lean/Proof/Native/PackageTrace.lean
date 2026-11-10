@@ -25,7 +25,7 @@ def DeclarationCheck (t : term.Terms) (e : env.Environment) (r : native.Referenc
     (typed : native.Match) (display : alloc.sync.Arc Str),
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r.input.env.names
       (UScalar.cast .Usize n) = ok display ∧
-    e.name_map.contents.lookup display = some actualId ∧
+    Reader.displayLookup e display = ok (some actualId) ∧
     r.declarations.contents.lookup n = some expected ∧
     Spec.lookupDecl e actualId = ok (some actual) ∧ cacheKeys memo = [] ∧
     actual.params.val.length = expected.params.val.length ∧
@@ -224,7 +224,7 @@ theorem matches_loop_trace : ∀ todo r t e nm root seen,
                apply PackageTrace.checked (out := packageOut) hp hins
                · unfold DeclarationCheck
                  refine ⟨actualId, actual, expected, packageMemo, packageTyped, display, hd, ?_, ?_, ha, ?_, ?_, ?_, ?_, packageName, packageType, packageKind⟩
-                 · exact Result.ok_injective ((Terms.map_get_lookup Reader.display_eq_spec _ _).symm.trans hi)
+                 · exact hi
                  · exact Result.ok_injective ((Terms.map_get_lookup Terms.u32_eq_spec _ _).symm.trans he)
                  · exact default_cache_empty packageEmpty
                  · scalar_tac

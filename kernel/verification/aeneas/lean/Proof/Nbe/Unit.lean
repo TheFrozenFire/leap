@@ -28,19 +28,19 @@ theorem nonrec_structure_of_test {W G Δ names self n}
   unfold nbe.View.nonrec_structure at h
   simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   rcases hi.world.decls n with ⟨d, di, hd, hw, hr⟩ | ⟨hd, -⟩
-  · rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
+  · rw [show storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
         self.env.decls n = ok (some d) from hd] at h
     simp [bind_ok, core.option.Option.map,
       nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
       lift, alloc.sync.Arc.deref] at h
-    have hk : ∃ np ni ctors recursive all, d.kind = .Inductive np ni ctors recursive all := by
+    have hk : ∃ np ni ctors recursive reflexive nested all, d.kind = .Inductive np ni ctors recursive reflexive nested all := by
       split at h
-      · rename_i np ni ctors recursive all hk
-        exact ⟨np, ni, ctors, recursive, all, hk⟩
+      · rename_i np ni ctors recursive reflexive nested all hk
+        exact ⟨np, ni, ctors, recursive, reflexive, nested, all, hk⟩
       · simp at h
-    obtain ⟨np, ni, ctors, recursive, all, hk⟩ := hk
+    obtain ⟨np, ni, ctors, recursive, reflexive, nested, all, hk⟩ := hk
     simp only [hk] at h
     cases hz : ni.val with
     | zero =>
@@ -52,14 +52,14 @@ theorem nonrec_structure_of_test {W G Δ names self n}
         simp only [show (0#usize : Usize).val = 0 from rfl, Bool.false_eq_true, ite_false] at h
         split at h
         · rename_i hlen
-          refine ⟨di, np, ctors, all, hw, hr.kind.trans hk, ?_⟩
+          refine ⟨di, np, ctors, reflexive, nested, all, hw, hr.kind.trans hk, ?_⟩
           have hv := congrArg UScalar.val hlen
           simpa [alloc.vec.Vec.len] using hv
         · simp at h
     | succ k => simp [hz] at h
-  · rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
+  · rw [show storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
         self.env.decls n = ok none from hd] at h
     simp [bind_ok, core.option.Option.map] at h
 
@@ -94,7 +94,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases xType with
   | true =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   | false =>
     have hnX := not_isTypeV hx hxt
@@ -102,12 +102,12 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases yType with
     | true =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
         fun _ hr ht => by cases hr; cases ht⟩
     | false =>
       have hnY := not_isTypeV hy hyt
       obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self x _ hc1 G Δ a hi hx hba hux
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self x _ hc1 G Δ a hi hx hba hux
       cases r1 with
       | Err err =>
         cases Result.ok_injective h
@@ -162,7 +162,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                     obtain ⟨di, hdi, hrdi⟩ := declared_info hi2 hdr
                     dsimp only at h
                     split at h
-                    · rename_i np ni ctors recursive all hkind
+                    · rename_i np ni ctors recursive reflexive nested all hkind
                       obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
                       have hctor0 : ctors.val[0]? = some ctor := by
                         simpa using vec_index hctor
@@ -189,7 +189,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             · simp at hfieldless
                           obtain ⟨parent, params, hck⟩ := hck
                           obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-                          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.value_type en2 y _ hc3 G2 Δ2 b hi2
+                          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := (ih.value_type.exact) en2 y _ hc3 G2 Δ2 b hi2
                             (hy.mono hs02) (by rw [hf02.depth]; exact hbb) (hg02.usableVal hf02 hy huy)
                           have hg03 := hg02.trans hg3 hs02
                           have hf03 := hf02.trans hf3
@@ -219,8 +219,9 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             have hconv := (hq4 verdict hr hv).restrict
                               (LocalOrigin.Refines.join (huP3.trans hol) (huY.trans hor))
                             intro Δ'' hcur ho hps hscope
-                            exact .convUnit hnX hnY (hT Δ'' hcur ho) (hP Δ'' hcur ho) hnr hdi
-                              (hrdi.kind.trans hkind) hctor0 hci hck (hY Δ'' hcur ho) (hconv Δ'' hcur ho hps hscope)
+                            exact .convUnit (dir := true) hnX hnY (hT Δ'' hcur ho) (hP Δ'' hcur ho) hnr hdi
+                              (hrdi.kind.trans hkind) hctor0 hci hck (hY Δ'' hcur ho)
+                              (fun _ => hconv Δ'' hcur ho hps hscope) (fun h => Bool.noConfusion h)
                     · exact hfalse out h
               · exact hfalse out h
             · exact hfalse out h

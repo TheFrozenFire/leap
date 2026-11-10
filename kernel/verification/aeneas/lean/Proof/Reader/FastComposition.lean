@@ -110,21 +110,23 @@ theorem fast_const_reads {before tables nm ua levels sources} (ht : RecordTables
   exact ⟨_, _, .const hname (by simpa [Terms.universe_args_new hu] using hr), .const ha⟩
 
 theorem compound_source_reads {before : parse.Input} {node id terms}
+    (storage : ArenaWF before.t.scope.nodes)
     (h : term.Terms.import_compound before.t node = ok (id, terms))
     (hn : FastNodeReads before node) :
     ∃ source value, ReadingExtends before.t terms before.env before.env ∧
       ExprReads terms before.env noLocals id value ∧ SyntaxAgrees source value := by
   obtain ⟨source, value, hn, ha⟩ := hn
-  obtain ⟨he, hr⟩ := import_compound_reads hn h
+  obtain ⟨he, hr⟩ := import_compound_reads storage.base hn h
   exact ⟨source, value, he, hr, ha⟩
 
 theorem node_source_reads {before : parse.Input} {node id terms}
+    (storage : ArenaWF before.t.scope.nodes)
     (h : term.Terms.import_node before.t node = ok (id, terms))
     (hn : FastNodeReads before node) :
     ∃ source value, ReadingExtends before.t terms before.env before.env ∧
       ExprReads terms before.env noLocals id value ∧ SyntaxAgrees source value := by
   obtain ⟨source, value, hn, ha⟩ := hn
-  obtain ⟨he, hr⟩ := import_node_reads hn h
+  obtain ⟨he, hr⟩ := import_node_reads storage hn h
   exact ⟨source, value, he, hr, ha⟩
 
 /-- A successful optional pair component determines the complete returned pair. -/
@@ -158,6 +160,7 @@ theorem fast_loop_no_success {before tables cursor tag constant us a a1 a2 s s1 
 /-- Composition of the generated fast reader preserves complete tables and canonical names while committing exactly one fresh binding. -/
 theorem fast_line_tables {before after : parse.Input} {tables : RecordTables} {rest len}
     (ht : RecordTablesRead before tables) (hw : NamesCoherent before.env)
+    (storage : ArenaWF before.t.scope.nodes)
     (h : parse.Input.fast_line before rest = ok (some len, after)) :
     ∃ next, FastTableStep tables next ∧ RecordTablesRead after next ∧ NamesCoherent after.env := by
   unfold parse.Input.fast_line at h
@@ -169,7 +172,7 @@ theorem fast_line_tables {before after : parse.Input} {tables : RecordTables} {r
        have step := bind_eq_ok h
        clear h
        obtain ⟨⟨id, terms⟩, hi, h⟩ := step
-       obtain ⟨source, value, he, hr, ha⟩ := compound_source_reads hi (by
+       obtain ⟨source, value, he, hr, ha⟩ := compound_source_reads storage hi (by
          first
          | exact fast_app_reads ht ⟨_, by assumption⟩ ⟨_, by assumption⟩
          | exact fast_lam_reads ht (pair_result_some (by assumption) (by assumption))
@@ -178,7 +181,7 @@ theorem fast_line_tables {before after : parse.Input} {tables : RecordTables} {r
        have step := bind_eq_ok h
        clear h
        obtain ⟨⟨id, terms⟩, hi, h⟩ := step
-       obtain ⟨source, value, he, hr, ha⟩ := node_source_reads hi (by
+       obtain ⟨source, value, he, hr, ha⟩ := node_source_reads storage hi (by
          apply fast_const_reads ht ⟨_, by assumption⟩ (by assumption)
          first
          | exact .nil

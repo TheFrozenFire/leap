@@ -7,19 +7,31 @@ namespace Kernel.Proof.Inductive
 /-- Engine creation retains the supplied syntax, environment and parameters and starts with an empty local telescope and binder depth. -/
 theorem engine_new_shape {terms nodes metadata environment store params unsafe_ partial_ engine}
     (h : nbe.Engine.new terms nodes metadata environment store params unsafe_ partial_ = ok engine) :
-    engine.t = terms ∧ engine.nodes = nodes ∧ engine.meta = metadata ∧
+    engine.t = terms ∧
+    engine.nodes = (nodes.map (fun base => alloc.vec.Vec.deref base.values)).getD
+      (Array.to_slice (Std.Array.empty expr_ast.Node)) ∧
+    engine.meta = (metadata.map (fun base => alloc.vec.Vec.deref base.values)).getD
+      (Array.to_slice (Std.Array.empty scope_backend.Meta)) ∧
     engine.env = environment ∧ engine.params = params ∧ engine.locals.val = [] ∧
     engine.d = 0#u32 ∧ engine.depth = 0#u32 := by
-  unfold nbe.Engine.new at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  cases nodes <;> cases metadata
+  all_goals
+    unfold nbe.Engine.new at h
+    simp only [core.option.Option.map_or,
+      nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode,
+      nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BaseNodeShared2SliceNode.call_once,
+      nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta,
+      nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1BaseMetaShared2SliceMeta.call_once,
+      storage.Base.contiguous, lift, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Checker creation retains its terms, environment and universe parameters, independently of the new checking scope's identity. -/
 theorem checker_new_shape {terms environment store params checker}
@@ -28,7 +40,6 @@ theorem checker_new_shape {terms environment store params checker}
     checker.en.locals.val = [] ∧ checker.en.d = 0#u32 ∧ checker.en.depth = 0#u32 := by
   unfold check.Checker.new at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
   obtain ⟨engine, he, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨ht, _, _, he, hp, hl, hd, hdepth⟩ := engine_new_shape he

@@ -8,7 +8,7 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-- A successful declaration view returns the world's declaration with the same kind. -/
-theorem WorldMatches.view_decl {W names self view n d} (hm : WorldMatches W names self)
+theorem StructuralWorldMatches.view_decl {W names self view n d} (hm : StructuralWorldMatches W names self)
     (hv : nbe.Engine.view self = ok view) (hd : nbe.View.decl view n = ok (.Ok d)) :
     ∃ di, W.decl n = some di ∧ di.kind = d.kind := by
   cases Result.ok_injective hv
@@ -86,7 +86,7 @@ theorem ProjectPrep.grow {W G G' o Δ a b}
 /-- Projection selects a fitting constructor field, extends a stuck neutral, or expands a string. -/
 theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hneutral : NeedsBE.NeutralAppSpec W names) (hspines : NeedsBE.SpineViewSpec W names) :
+    (hneutral : NeedsBE.NeutralAppSpec W names) :
     Contract.project W names (Proof.Core.body fs) := by
   intro self s n i out h G Δ a hinv ha hba hu hnm
   dsimp only [Proof.Core.project, Proof.Core.body] at h
@@ -96,7 +96,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨prep, hprep, h⟩ := bind_eq_ok h
   have after : ∀ self1 s1 G1 Δ1 b,
       GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 →
-      Inv W G1 Δ1 names self1 → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self1) →
+      Inv W G1 Δ1 names self1 → EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names self1) →
       ReadsVal (Rd.ofEngine names self1) s1 b → ScopedBy a.Below b →
       (G1.handles.val s1).Refines (G.handles.val s) →
       AtOrigin G1 (G.handles.val s) Δ1 (fun Δ'' => ProjectPrep W Δ'' a b) →
@@ -147,7 +147,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨ch, es, rfl, hh, hsp⟩ := hb.neutral_inv hslot1
           cases hh with
           | const hnm hlevels =>
-            have hpn := hspines.projections hinv1 hv1 hsp hprojs
+            have hpn := (NeedsBE.spineView_spec W names).projections hinv1 hv1 hsp hprojs
             cases projs with
             | true =>
               apply neutral _ _ rfl ?_ h
@@ -198,7 +198,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
                     obtain ⟨pos32, hpos32, h⟩ := bind_eq_ok h
                     simp only [lift] at hpos32; cases Result.ok_injective hpos32
                     obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-                    have hlen' := hspines.length hinv1 hv1 hsp hlen
+                    have hlen' := (NeedsBE.spineView_spec W names).length hinv1 hv1 hsp hlen
                     split at h
                     · obtain ⟨args, hargs, h⟩ := bind_eq_ok h
                       obtain ⟨j, hj, h⟩ := bind_eq_ok h
@@ -220,7 +220,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
                         · rename_i x hx
                           cases Result.ok_injective hindex
                           exact hx
-                      obtain ⟨xs, hes, hrs, hargsorig⟩ := hspines.args hinv1 hv1 hsp hargs
+                      obtain ⟨xs, hes, hrs, hargsorig⟩ := (NeedsBE.spineView_spec W names).args hinv1 hv1 hsp hargs
                       obtain ⟨r, hxr, hr⟩ := readsVals_index hrs pos'.val v hindex'
                       have her : es[params.val + i.val]? = some (.app r) := by
                         rw [hes, appElims, List.getElem?_map, ← hpos'', hxr]; rfl

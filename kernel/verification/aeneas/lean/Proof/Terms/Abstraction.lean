@@ -5,13 +5,14 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Terms
 
 private theorem source_shape {t env locals s e x shape}
+    (hw : ArenaWF s.nodes)
     (hg : ArenaExtends t.scope.nodes s.nodes) (hr : ExprReads t env locals e x)
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape s e = ok shape) :
     ShapeReads t env locals shape x := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hi, h⟩ := bind_eq_ok h
-  have hindex : (arenaData s.nodes)[e.val]? = some node := by simpa using node_index hi
+  have hindex : (arenaData s.nodes)[e.val]? = some node := by simpa using node_index hi hw
   obtain ⟨stored, hs, hn⟩ := exprReads_node hr
   have he : stored = node := Option.some.inj ((hg _ _ hs).symm.trans hindex)
   subst node
@@ -70,7 +71,7 @@ theorem close_atom_spec (t : term.Terms) (env : env.Environment) (locals : U32 �
         (by cases choice with
             | inl p => cases p; exact h
             | inr p => exact h)
-      have hshape := source_shape hg hr hs
+      have hshape := source_shape hw.nodes hg hr hs
       cases hshape with
       | bound =>
         cases Result.ok_injective hc

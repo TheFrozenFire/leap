@@ -11,20 +11,20 @@ set_option backward.split false
 set_option maxHeartbeats 500000
 
 /-- The name reader identifies the world's native operation. -/
-theorem WorldMatches.nativeOpRead {W names en n s op} (hw : WorldMatches W names en)
+theorem StructuralWorldMatches.nativeOpRead {W names en n s op} (hw : StructuralWorldMatches W names en)
     (hn : nbe.View.name ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ n = ok s)
     (ho : nbe.nat_op s = ok (some op)) : W.natOp n = some op := by
   unfold nbe.View.name at hn
   simp only [lift, bind_ok] at hn
   obtain ⟨str, hs, hn⟩ := bind_eq_ok hn
   cases Result.ok_injective hn
-  have hr := Terms.node_index hs
+  have hr := Terms.node_index hs hw.installer.choose_spec.lookup.displayStorage
   rw [U32.cast_Usize_val_eq] at hr
   exact Result.ok_injective ((hw.natOp n str hr).symm.trans ho)
 
 
 /-- A successful known-constant reader checks existence in the declaration world. -/
-theorem WorldMatches.knownRead {W names en k what n} (hw : WorldMatches W names en)
+theorem StructuralWorldMatches.knownRead {W names en k what n} (hw : StructuralWorldMatches W names en)
     (h : nbe.View.impl.known ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ k what = ok (.Ok n)) :
     W.Known k n := by
   unfold nbe.View.impl.known at h
@@ -65,7 +65,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
   intro self n levels sp out h G Δ v us cls es hinv hcls hv hr hb hu
   subst cls
   have empty : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       ∀ res, (∀ r, res = .Ok (some r) → False) → EnginePost W names G Δ self (res, en)
         (fun d g R opt => ∀ r, opt = some r → ValOut (CVal.neutral (.const n us .Definition) es).Below
           (G.handles.val v) (fun d' b => Derives W d' (.step (.neutral (.const n us .Definition) es) b)) d g R r) := by
@@ -79,20 +79,20 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
   split at h
   · cases Result.ok_injective h
-    exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) _ (by simp)
+    exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) _ (by simp)
   · rename_i htwo
     have htwo : len = 2#u32 := UScalar.eq_of_val_eq (by simpa using htwo)
     obtain ⟨bp, hp, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h
-      exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) _ (by simp)
+      exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) _ (by simp)
     · obtain ⟨str, hname, h⟩ := bind_eq_ok h
       obtain ⟨op, hop, h⟩ := bind_eq_ok h
       cases op with
       | none =>
         dsimp! at h
         cases Result.ok_injective h
-        exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) _ (by simp)
+        exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) _ (by simp)
       | some op =>
         dsimp! at h
         have hopW := hinv.world.nativeOpRead hname hop
@@ -115,7 +115,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
             exact ⟨hinv.setNative hi (fun ht => hinv.world.authorized n (ht ▸ hyes)),
               fun ht => hinv.world.authorized n (ht ▸ hyes)⟩
         obtain ⟨hinv0, hauth⟩ := hinv0
-        have hx0 := StoreExtends.setNative (Rd.ofEngine names self) memo
+        have hx0 := (StoreExtends.setNative (Rd.ofEngine names self) memo).issued (G := G) (G' := G)
         dsimp! at h
         split at h
         · rename_i hyes
@@ -173,12 +173,12 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
             dsimp! at h
             cases Result.ok_injective h
             exact empty (.refl _ _) (.refl _) (hinv0.setClosed closed)
-              (hx0.trans (StoreExtends.setClosed _ closed)) _ (by simp)
+              (hx0.trans (StoreExtends.setClosed _ closed).issued) _ (by simp)
           | inl ready =>
             obtain ⟨closed, rfl⟩ := hchoiceFrame
             have hxClosed := StoreExtends.setClosed (Rd.ofEngine names {self with s := {self.s with native := memo}}) closed
             have hinv0 := hinv0.setClosed closed
-            have hx0 := hx0.trans hxClosed
+            have hx0 := hx0.trans hxClosed.issued
             have ha := And.intro (ha.1.mono hxClosed) ha.2
             have hb' := And.intro (hb'.1.mono hxClosed) hb'.2
             dsimp! at h
