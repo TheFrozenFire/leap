@@ -281,7 +281,7 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           have hbodies := (hq4 verdict hr hv).restrict hcaptures
           have hd0 := ((((hatD.evidence trivial).grow hg2.locals).grow hg3.locals).grow hg4.locals).restrict hol
           have he0 := (((hatE.evidence trivial).grow hg3.locals).grow hg4.locals).restrict hor
-          have hdc := ((hq3 true rfl rfl).grow_congruence hg4.locals).restrict hdoms
+          have hdc := (((hq3 true rfl rfl).grow_congruence hg4.locals).reframe hf4).restrict hdoms
           intro Δ'' hcur ho hps hscope
           obtain ⟨B, C, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
           have hσ : σ.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hba

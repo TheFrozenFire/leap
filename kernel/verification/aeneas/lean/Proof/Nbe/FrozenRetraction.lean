@@ -189,11 +189,11 @@ elab "frozen_finish" : tactic => withMainContext do
   let authorization := mkIdent `authorization
   let source := mkIdent `W
   let caseName := last.toString
-  let comparisonDirection (name : Name) : TacticM (TSyntax `term) := do
+  let comparisonDirection : Name → TacticM (TSyntax `term) := fun wanted => do
     for declaration in (← getLCtx) do
-      if declaration.userName.eraseMacroScopes == name then
+      if declaration.userName.eraseMacroScopes == wanted then
         return ← Term.exprToSyntax declaration.toExpr
-    throwError "missing comparison direction {name}"
+    throwError "missing comparison direction {wanted}"
   let application ← if ["convLam", "congLam", "congPi"].contains caseName then
       `(term| $(mkIdent ctor) (dirD := $(← comparisonDirection `dirD)) (dirB := $(← comparisonDirection `dirB)))
     else if ["convEta", "convEtaR"].contains caseName then
