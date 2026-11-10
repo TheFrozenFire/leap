@@ -97,8 +97,9 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
-    /// A `by` block: its tactic sequence and the local context it was written in.
-    Tactic { stx: Syntax, lctx: Ctx },
+    /// A `by` block: its tactic sequence, the local context it was written in and the declaration it belongs to
+    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads).
+    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -519,13 +520,15 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx } => {
+            SynthKind::Tactic { stx, lctx, decl_name } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
+                let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
                 let r = self.run_tactic(id, &stx);
+                self.decl_name = saved_name;
                 self.m.set_lctx(saved);
                 r.map(|()| true)
             }

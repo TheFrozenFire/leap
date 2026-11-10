@@ -27,8 +27,21 @@ struct Initializer {
 thread_local! {
     /// The initializers the build's modules declared, in order.
     static INITIALIZERS: RefCell<Vec<Initializer>> = const { RefCell::new(Vec::new()) };
-    /// The macro scopes given to `initFn`s so far.
-    static SCOPES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The quotation context of the top-level command being elaborated.
+    static QUOT: RefCell<Quot> = RefCell::new(Quot::default());
+}
+
+/// Lean's quotation context of a top-level command (`withInitQuotContext` in `elabCommandTopLevel`): the context
+/// name `<module>.<idx>._hygCtx`, `idx` the hash of the command's source, and the macro scopes it has given, which
+/// start after `firstFrontendMacroScope` (1). `used` holds the indices the module's commands have taken. Lean also
+/// takes one per declaration (the hash of its name); this skips those, which a command's index meets only on a
+/// 32-bit hash collision.
+#[derive(Default)]
+struct Quot {
+    module: Option<Name>,
+    used: rustc_hash::FxHashSet<u32>,
+    idx: Option<u32>,
+    scope: u64,
 }
 
 impl<C: Core> Elab<C> {
@@ -42,7 +55,7 @@ impl<C: Core> Elab<C> {
         }
         let meta = mods.arg(4);
         let unsafe_ = mods.arg(5);
-        let init_fn = self.hygienic("initFn");
+        let init_fn = self.hygienic("initFn")?;
         let fn_id = Syntax::ident(init_fn);
         let user_attrs: Vec<Syntax> = attr_instances(&mods.arg(1));
         let quoted = self.quoted_names(&seq);
@@ -186,18 +199,48 @@ impl<C: Core> Elab<C> {
 
     /// `base` with a fresh macro scope of the module (`base._@.M._hyg.k`), as a quotation gives an identifier of its
     /// own.
-    fn hygienic(&mut self, base: &str) -> Name {
-        let k = SCOPES.with(|s| {
-            s.set(s.get() + 1);
-            s.get()
+    /// Enter the top-level command `stx` of the module's source `text` (Lean's `elabCommandTopLevel`): its quotation
+    /// context from the hash of its source between its first and last token, without surrounding whitespace, the
+    /// index past those the module has used, its macro scopes starting afresh.
+    pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
+        let module = self.module;
+        let span = source_span(stx);
+        QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            if q.module != Some(module) {
+                *q = Quot { module: Some(module), ..Quot::default() };
+            }
+            q.idx = span.and_then(|(a, b)| text.get(a as usize..b as usize)).map(|src| {
+                let mut idx = lean_rt::name::string_hash(src.trim_matches([' ', '\t', '\r', '\n']).as_bytes()) as u32;
+                while q.used.contains(&idx) {
+                    idx = idx.wrapping_add(1);
+                }
+                q.used.insert(idx);
+                idx
+            });
+            q.scope = 1;
         });
+    }
+
+    /// A fresh hygienic name `base`, as a quotation in the command's context makes it:
+    /// `base._@.<module>.<idx>._hygCtx._hyg.<scope>`.
+    fn hygienic(&mut self, base: &str) -> R<Name> {
+        let Some((idx, k)) = QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            q.scope += 1;
+            q.idx.map(|i| (i, q.scope))
+        }) else {
+            return err("initialize: the command has no source to name its quotation context after");
+        };
         let names = &mut self.m.st().names;
         let mut n = names.str(Name::ANON, base);
         n = names.str(n, "_@");
         let module = self.module;
         n = names.append(n, module);
+        n = names.num(n, idx as u64);
+        n = names.str(n, "_hygCtx");
         n = names.str(n, "_hyg");
-        names.num(n, k)
+        Ok(names.num(n, k))
     }
 
     /// The names `seq` quotes (`` `x ``): what its code registers.
@@ -302,4 +345,32 @@ fn attr_instances(attrs: &Syntax) -> Vec<Syntax> {
         return Vec::new();
     }
     attrs.arg(0).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect()
+}
+
+/// The source span of `stx` from its first token's start to its last token's end (`getSubstring?` without leading
+/// and trailing whitespace), when both come from the source.
+fn source_span(stx: &crate::parse::stx::Stx) -> Option<(u32, u32)> {
+    use crate::parse::stx::{Info, Stx};
+    fn info(s: &Stx) -> Option<Info> {
+        match s {
+            Stx::Atom(i, _) | Stx::Ident(i, ..) if *i != Info::None => Some(*i),
+            _ => None,
+        }
+    }
+    fn first(s: &Stx) -> Option<Info> {
+        match s {
+            Stx::Node(_, _, args) => args.iter().find_map(first),
+            s => info(s),
+        }
+    }
+    fn last(s: &Stx) -> Option<Info> {
+        match s {
+            Stx::Node(_, _, args) => args.iter().rev().find_map(last),
+            s => info(s),
+        }
+    }
+    match (first(stx)?, last(stx)?) {
+        (Info::Orig { pos, .. }, Info::Orig { end, .. }) => Some((pos, end)),
+        _ => None,
+    }
 }
