@@ -203,6 +203,54 @@ theorem builtinOK_Boolean : BuiltinOK "Boolean" (.fn ["T"] .unknown [.var "T"] n
         construct := some (fun _ _ _ _ => unsupported "Boolean wrapper objects") } from rfl)]
     exact CallOutcome.unchanged hs ⟨_, rfl⟩ trivial
 
+set_option maxRecDepth 100000 in
+theorem findBuiltin_random :
+    findBuiltin "Math.random" = some { name := "Math.random", call := fun _ _ _ _ => Builtins.Math.random } := rfl
+
+theorem run_random (s : State) :
+    run Builtins.Math.random s = (.ok (.number (s.host.randomOracle s.host.randomCursor).value),
+      { s with host := { s.host with randomCursor := s.host.randomCursor + 1 } }) := by
+  simp only [Logic.run, Builtins.Math.random]
+  rfl
+
+/-- `Math.random` changes only the host's random cursor. -/
+theorem builtinOK_random : BuiltinOK "Math.random" (.fn [] .unknown [] none .number) := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ _ _
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Ty.fn.inj hF
+  simp only [Ty.subst]
+  cases k with
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
+  | succ k =>
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV args) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV args) s)
+    rw [run_callFunction_builtin ho hk findBuiltin_random, run_random]
+    let s' : State := { s with host := { s.host with randomCursor := s.host.randomCursor + 1 } }
+    have hg : Grows s s' := ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl⟩
+    have hc : Logic.CellsWF s' := ⟨fun l o h => Logic.ObjWF.mono (s := s) (s' := s') (Nat.le_refl _) (Nat.le_refl _) (hs.cells.objs l o h),
+      fun e r h => Logic.EnvWF.mono (s := s) (s' := s') (Nat.le_refl _) (hs.cells.envs e r h)⟩
+    have hst : Step W s W s' s.globalEnv {} [] := hg.step hs hc (fun _ o _ h hk => ⟨o, h, hk⟩) _ _ _
+    exact ⟨⟨W, hst.ext, ⟨hst.newObjs, hst.newEnvs⟩, hst.ok, hst.preserves,
+      fun _ _ _ _ e e' _ _ _ h h' => by rw [show s'.env? _ = s.env? _ from rfl, h] at h'; cases h'; rfl,
+      ⟨_, rfl⟩, trivial⟩, fun _ o _ h hk => ⟨o, h, hk⟩⟩
+
+theorem builtinOK_sqrt : BuiltinOK "Math.sqrt" numberFn := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ hargs _
+  simp only [numberFn, Ty.fn.injEq] at hF
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+  have := typed_fn_nil hσ
+  subst this
+  simp only [List.map_cons, List.map_nil, Ty.subst_nil, Option.map_none] at hargs ⊢
+  obtain ⟨n, vs, rfl⟩ := hargs.first_number
+  cases k with
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
+  | succ k =>
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s)
+    rw [run_callFunction_builtin ho hk (show findBuiltin "Math.sqrt" =
+      some { name := "Math.sqrt", call := fun _ => Builtins.Math.sqrt } from rfl)]
+    simp only [Builtins.Math.sqrt, run_bind, toNumber, arg, List.getD_cons_zero, run_pure]
+    exact CallOutcome.number hs
+
 theorem globalFnTy_contract {name : String} {F : Ty} (h : globalFnTy name = some F) :
     (∃ a r ps rest res, F = .fn a r ps rest res) ∧ BuiltinOK name F := by
   unfold globalFnTy at h

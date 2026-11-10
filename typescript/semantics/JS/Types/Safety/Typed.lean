@@ -12,6 +12,9 @@ namespace JS.Types
 theorem litExprTy_inFragment {e : Expr} {t : Ty} (h : litExprTy e = some t) : e.inFragment = true := by
   cases e <;> simp_all [litExprTy, Expr.inFragment]
 
+theorem nullishLit_inFragment {e : Expr} (h : isNullishLit e = true) : e.inFragment = true := by
+  cases e <;> simp_all [isNullishLit, Expr.inFragment]
+
 theorem elemTargetInFragment_target {e : Expr} (h : e.targetInFragment = true) : e.elemTargetInFragment = true := by
   cases e with
   | assign op => cases op <;> simp_all [Expr.targetInFragment]
@@ -102,6 +105,7 @@ theorem HasStmts.fragment {Γ : Ctx} {Φ : Fl} {ss : List Stmt} {Φ' : Fl} {J : 
   case function => exact fragment_function ‹_› ‹_›
   case eqLit => exact litExprTy_inFragment ‹_›
   case eqField => exact litExprTy_inFragment ‹_›
+  case eqNullish => exact nullishLit_inFragment ‹_›
   case assign => exact fragment_assign_place ‹_› ‹_› ‹_›
   case destructure => exact fragment_assign_pattern ‹_› ‹_› ‹_›
   case assignOp => exact fragment_assign_place ‹_› ‹_› ‹_›

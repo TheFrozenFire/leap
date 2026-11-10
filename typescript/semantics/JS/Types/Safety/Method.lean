@@ -18,21 +18,21 @@ theorem arrayMethod_name {t : Ty} {ro : Bool} {m : String} {F : Ty} (h : arrayMe
   split at h <;> simp_all
 
 theorem stringMethod_name {m : String} {F : Ty} (h : stringMethod m = some F) :
-    m = "slice" ∨ m = "substring" ∨ m = "charCodeAt" ∨ m = "indexOf" ∨ m = "lastIndexOf" ∨
-      m = "includes" ∨ m = "startsWith" ∨ m = "endsWith" := by
+    m ∈ stringMethodNames := by
   unfold stringMethod at h
-  split at h <;> simp_all
+  split at h <;> simp_all [stringMethodNames]
 
 /-- The key of a method name, or of `constructor`, is neither a canonical numeric key nor
 `length`. -/
 theorem method_key {m : String}
-    (h : m ∈ ["push", "slice", "indexOf", "includes", "substring", "charCodeAt", "lastIndexOf",
-      "startsWith", "endsWith", "constructor"]) :
+    (h : m ∈ ["push", "constructor"] ++ stringMethodNames) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   have hd : JSString.decimalValue (JSString.ofString m).units 0 = none ∧
       PropertyKey.ofString m ≠ .string lengthKey := by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    have : ∀ m ∈ ["push", "constructor"] ++ stringMethodNames,
+        JSString.decimalValue (JSString.ofString m).units 0 = none ∧
+          PropertyKey.ofString m ≠ .string lengthKey := by decide
+    exact this m h
   refine ⟨fun i he => ?_, hd.2⟩
   have := JSString.decimalValue_ofNat i
   simp only [PropertyKey.ofString, PropertyKey.ofNat, PropertyKey.string.injEq] at he
@@ -42,12 +42,11 @@ theorem method_key {m : String}
 theorem arrayMethod_key {t : Ty} {ro : Bool} {m : String} {F : Ty} (h : arrayMethod t ro m = some F) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   apply method_key
-  rcases arrayMethod_name h with rfl | rfl | rfl | rfl <;> simp
+  rcases arrayMethod_name h with rfl | rfl | rfl | rfl <;> simp [stringMethodNames]
 
 theorem stringMethod_key {m : String} {F : Ty} (h : stringMethod m = some F) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
-  apply method_key
-  rcases stringMethod_name h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
+  exact method_key (List.mem_append_right _ (stringMethod_name h))
 
 theorem arrayMethod_subst (σ : List (String × Ty)) (t : Ty) (ro : Bool) (m : String) :
     (arrayMethod t ro m).map (·.subst σ) = arrayMethod (t.subst σ) ro m := by
@@ -57,7 +56,7 @@ theorem arrayMethod_subst (σ : List (String × Ty)) (t : Ty) (ro : Bool) (m : S
 theorem stringMethod_subst (σ : List (String × Ty)) (m : String) :
     (stringMethod m).map (·.subst σ) = stringMethod m := by
   unfold stringMethod
-  split <;> simp [Ty.under, optNumber]
+  split <;> simp [Ty.under, optNumber, optString]
 
 section found
 

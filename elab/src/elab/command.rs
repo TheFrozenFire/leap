@@ -24,6 +24,8 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
+    /// Commands the command elaborates next, as source text in its scope (a deriving handler's `elabCommand`).
+    pub commands: Vec<String>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -106,6 +108,9 @@ impl<C: Core> Elab<C> {
         }
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
+        }
+        if c.kind() == self.k.deriving_cmd {
+            return self.derive_command(&c);
         }
         if c.kind() == self.k.export {
             return self.elab_export(&c);
@@ -308,10 +313,7 @@ impl<C: Core> Elab<C> {
         if structure {
             self.add_structure(name, class, exported)?;
         }
-        let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
-        if deriving.arg(0).nargs() > 0 {
-            return err("deriving not supported yet");
-        }
+        self.derive_clause(c, &[name])?;
         Ok(())
     }
 
@@ -691,8 +693,10 @@ impl<C: Core> Elab<C> {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
             let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-            let value = self.text(&c.arg(2)).trim().to_string();
+            // The value is the node's last part (`set_option` ident ppSpace optionValue).
+            let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
             self.m.opts_mut().set(&name, &value);
+            self.scope.options.push((name, value));
         } else {
             return Ok(false);
         }

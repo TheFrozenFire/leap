@@ -198,8 +198,12 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.level_names = univs;
         self.reset();
-        let name = name?;
-        // `mkUnusedBaseName`.
+        self.unused_base_name(name?)
+    }
+
+    /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not
+    /// have yet.
+    pub(super) fn unused_base_name(&mut self, name: Name) -> R<Name> {
         let ns = self.scope.ns;
         let taken = |me: &mut Self, n: Name| {
             let full = me.m.st().names.append(ns, n);
@@ -220,7 +224,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkBaseNameWithSuffix pre type`: the winnowed type named, with the project's module suffix when the name
     /// mentions nothing of the current module or project.
-    fn base_name_with_suffix(&mut self, pre: &str, ty: Expr) -> R<Name> {
+    pub(super) fn base_name_with_suffix(&mut self, pre: &str, ty: Expr) -> R<Name> {
         let ty = self.m.instantiate_mvars(ty);
         if self.has_hygienic_const(ty) {
             return err("instance name: the type mentions a constant with macro scopes (mkFreshUserName)");

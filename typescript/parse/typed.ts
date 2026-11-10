@@ -6,8 +6,10 @@ import { erasedDeclaration } from './project.ts';
 // The typed-program encoding of `JS.Types.TypedProgram`: the module graph of a TypeScript module,
 // the entry first, each module with the index of the module each request resolves to, the declared
 // types TypeScript gives its functions, bindings and literals, the type arguments of generic calls,
-// and source positions, keyed by the path of each node in the module's JSON encoding, and the
-// positions of its requests.
+// the types of the assertions on expressions, and source positions, keyed by the path of each node
+// in the module's JSON encoding, and the positions of its requests. `any` is read as `unknown`, the
+// top type, so the checker checks every use of an `any` value; type assertions are checked as
+// up-casts of the expression's narrowed type.
 
 type Node = { tag: string; args: unknown[] };
 type Ty = Node;
@@ -48,8 +50,7 @@ function typedModule(t: Translation) {
   const stack: ts.Type[] = [];
   function tyOf(type: ts.Type, at: ts.Node): Ty {
     const f = type.flags;
-    if (f & ts.TypeFlags.Any) fail(at, `'any' is unsupported in typed code`);
-    if (f & ts.TypeFlags.Unknown) return n('unknown');
+    if (f & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return n('unknown');
     if (f & ts.TypeFlags.Never) return n('never');
     if (f & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) return n('undefined');
     if (f & ts.TypeFlags.Null) return n('null');
@@ -139,6 +140,7 @@ function typedModule(t: Translation) {
 
   const types: [Path, Ty][] = [];
   const typeArgs: [Path, Ty[]][] = [];
+  const casts: [Path, Ty[]][] = [];
   const positions: [Path, [number, number]][] = [];
   const patternNodes = new Set<Node>();
   for (const [node, path] of nodes(t.module.body, [])) {
@@ -147,6 +149,9 @@ function typedModule(t: Translation) {
     if (!origin) continue;
     const p = source.getLineAndCharacterOfPosition(origin.getStart(source));
     positions.push([path, [p.line + 1, p.character + 1]]);
+    // An expression node's origin is its outermost parentheses or assertion.
+    const { inner, assertions } = unwrap(origin);
+    if (assertions.length) casts.push([path, assertions.map(a => tyOf(checker.getTypeAtLocation(a), a)).reverse()]);
     if (node.tag === 'mk' && ts.isFunctionLike(origin)) {
       const sig = checker.getSignatureFromDeclaration(origin as ts.SignatureDeclaration);
       if (!sig) return fail(origin, 'a function without a signature');
@@ -154,18 +159,31 @@ function typedModule(t: Translation) {
     } else if (node.tag === 'ident' && patternNodes.has(node)) {
       types.push([path, tyOf(checker.getTypeAtLocation(origin), origin)]);
     } else if ((node.tag === 'array' || node.tag === 'object') && !patternNodes.has(node) && ts.isExpression(origin)) {
-      types.push([path, tyOf(checker.getTypeAtLocation(origin), origin)]);
-    } else if (node.tag === 'call' && ts.isCallExpression(origin)) {
-      const sig = checker.getResolvedSignature(origin);
+      // A literal under assertions has the type of the innermost one, its contextual type.
+      const typed = assertions.at(-1) ?? inner;
+      types.push([path, tyOf(checker.getTypeAtLocation(typed), typed)]);
+    } else if (node.tag === 'call' && ts.isCallExpression(inner)) {
+      const sig = checker.getResolvedSignature(inner);
       const args = sig && checker.getTypeArgumentsForResolvedSignature(sig);
-      if (args?.length) typeArgs.push([path, args.map(a => tyOf(a, origin))]);
+      if (args?.length) typeArgs.push([path, args.map(a => tyOf(a, inner))]);
     }
   }
   const requestPositions = t.requestNodes.map(node => {
     const p = source.getLineAndCharacterOfPosition(node.getStart(source));
     return [p.line + 1, p.character + 1];
   });
-  return { file: t.file, module: t.module, types, typeArgs, positions, requestPositions };
+  return { file: t.file, module: t.module, types, typeArgs, casts, positions, requestPositions };
+}
+
+/** An expression without its parentheses, `satisfies` and assertions (`as`, `<T>` and the non-null
+`!`), with the assertions, outermost first. */
+function unwrap(node: ts.Node): { inner: ts.Node; assertions: ts.Expression[] } {
+  const assertions: ts.Expression[] = [];
+  while (ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)) {
+    if (!ts.isParenthesizedExpression(node) && !ts.isSatisfiesExpression(node)) assertions.push(node);
+    node = node.expression;
+  }
+  return { inner: node, assertions };
 }
 
 /** Marks the pattern nodes in binding positions: declarators, `for-of` heads, parameters and
@@ -185,15 +203,12 @@ function markPatterns(node: Node, marks: Set<Node>) {
   if (node.tag === 'try' && node.args[1]) markShallow((node.args[1] as unknown[])[0]);
 }
 
-/** Rejects unchecked assertions and type syntax outside the admitted fragment. */
+/** Rejects type syntax outside the admitted fragment. */
 function rejectTypeSyntax(source: ts.SourceFile, fail: (node: ts.Node, message: string) => never) {
   const visit = (node: ts.Node): void => {
     if (erasedDeclaration(node) || ts.isImportDeclaration(node) && node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && node.isTypeOnly) return;
     switch (node.kind) {
-      case ts.SyntaxKind.AnyKeyword: fail(node, `'any' is unsupported in typed code`);
       case ts.SyntaxKind.ClassDeclaration: case ts.SyntaxKind.ClassExpression: fail(node, 'classes are unsupported in typed code');
-      case ts.SyntaxKind.AsExpression: case ts.SyntaxKind.TypeAssertionExpression: fail(node, `type assertions ('as') are unsupported in typed code`);
-      case ts.SyntaxKind.NonNullExpression: fail(node, 'non-null assertions are unsupported in typed code');
       case ts.SyntaxKind.ConditionalType: fail(node, 'conditional types are unsupported in typed code');
       case ts.SyntaxKind.MappedType: fail(node, 'mapped types are unsupported in typed code');
       case ts.SyntaxKind.IndexedAccessType: fail(node, 'indexed access types are unsupported in typed code');
