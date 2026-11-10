@@ -67,7 +67,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
     by_cases old : id.val < (arenaData en.t.scope.nodes).length
     · left
       have raw := List.getElem?_eq_getElem old
-      obtain ⟨actual, source⟩ := Option.isSome_iff_exists.mp (stored_node_in_world h.world raw)
+      obtain ⟨actual, source⟩ := Option.isSome_iff_exists.mp (stored_node_in_world h.world h.termStore.choose_spec.1.nodes raw)
       rw [nodeRead _ _ source] at hn
       cases hn
       exact source

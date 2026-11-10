@@ -33,7 +33,7 @@ theorem restore_constructor_template_refines {before original base result terms 
     ExprReads terms before.env locals result (apps (.const nm family.levels) family.parameters) := by
   unfold restoreConstructorTemplate at h
   obtain ⟨⟨head, args⟩, spine, h⟩ := bind_eq_ok h
-  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec baseRead spine
+  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec invariant.terms.nodes baseRead spine
   simp only [NestedFamily.body, apps_head, ConLeche.Expr.getAppFn,
     apps_arguments, ConLeche.Expr.getAppArgs, List.nil_append] at headRead argumentReads
   generalize headExpr : ConLeche.Expr.const family.original family.levels = exprHead at headRead
@@ -56,7 +56,7 @@ theorem restore_constructor_template_refines {before original base result terms 
     obtain ⟨arguments, viewArgs, h⟩ := bind_eq_ok h
     have reads : List.Forall₂ (ExprReads middle before.env locals) arguments.val family.parameters := by
       simpa only [arguments_slice argsWF viewArgs] using argumentReads.imp (fun _ _ r => r.mono growth1)
-    obtain ⟨growth2, output⟩ := Terms.apps_spec constantRead reads h
+    obtain ⟨growth2, output⟩ := Terms.apps_spec invariant1.terms constantRead reads h
     exact ⟨invariant1.apps names constantRead reads h, Terms.readingExtends_trans growth1 growth2,
       by simpa only [apps] using output⟩
 

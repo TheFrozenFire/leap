@@ -21,7 +21,7 @@ theorem restore_body_refines {locals nested recmap m} (expr : ConLeche.Expr) :
   intro before after handle result model hw input h
   unfold inductive.Nested.restore at h
   obtain ⟨⟨head, args⟩, spine, h⟩ := bind_eq_ok h
-  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec input spine
+  obtain ⟨argsWF, headRead, argumentReads⟩ := Terms.spine_spec hw.terms.nodes input spine
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok, Terms.clone_node] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.t.scope.nodes)[head.val]? = some node := by

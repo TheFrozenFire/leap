@@ -122,7 +122,9 @@ theorem restore_template_loop_refines {locals nested recmap m}
         simpa only [middleEnvironment] using templateRead.mono firstGrowth
       have suffixRead' : List.Forall₂ (ExprReads middle.t middle.env locals) restored.val restoredSuffix := by
         simpa only [middleEnvironment] using suffixRead
-      obtain ⟨applicationGrowth, resultRead⟩ := Terms.apps_spec (args := restored.deref) templateRead'
+      have middleTerms : Terms.TermsWF middle.t middle.env locals := by
+        simpa only [middleEnvironment] using middleInvariant.terms
+      obtain ⟨applicationGrowth, resultRead⟩ := Terms.apps_spec (args := restored.deref) middleTerms templateRead'
         (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using suffixRead') application
       have applicationInvariant :=
         (by simpa only [middleEnvironment] using middleInvariant : Terms.StoreInvariant middle.t middle.env locals).apps

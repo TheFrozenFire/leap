@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 /-- An occupied source node has the identical node in the evaluator world. -/
 theorem Inv.worldNode {W G Δ names en e node} (hi : Inv W G Δ names en)
     (hn : (Spec.arenaData en.t.scope.nodes)[e.val]? = some node) : W.node e = some node := by
-  obtain ⟨n, hW⟩ := Option.isSome_iff_exists.mp (Inductive.stored_node_in_world hi.world hn)
+  obtain ⟨n, hW⟩ := Option.isSome_iff_exists.mp (Inductive.stored_node_in_world hi.world hi.termStore.choose_spec.1.nodes hn)
   have ht := hi.termStore.choose_spec.2.2.2.1 e n hW
   rw [hn] at ht
   cases ht

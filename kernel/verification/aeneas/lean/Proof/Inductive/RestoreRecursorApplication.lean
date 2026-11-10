@@ -59,7 +59,7 @@ theorem restore_recursor_application_refines {locals nested recmap m before afte
     have resultReads' : List.Forall₂ (ExprReads middle.t middle.env locals) restored.deref.val ys := by
       simpa only [environment, alloc.vec.Vec.deref, Slice.from_val] using resultReads
     have invariant2' : Terms.StoreInvariant middle.t middle.env locals := by simpa only [environment] using invariant2
-    obtain ⟨growth3, finalRead⟩ := Terms.apps_spec headRead' resultReads' application
+    obtain ⟨growth3, finalRead⟩ := Terms.apps_spec invariant2'.terms headRead' resultReads' application
     refine ⟨?_, ?_, ?_, _, ?_, .recursor renameMember restoredArgs⟩
     · rw [frame]
     · simpa only [environment] using invariant2'.apps

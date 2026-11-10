@@ -119,7 +119,7 @@ theorem StructuralWorldMatches.ruleRoot {W names engine n d np ni nm minors rule
       cases read with
       | rule nameRead expression =>
         obtain ⟨node, stored, shape⟩ := Terms.exprReads_node expression
-        exact Inductive.stored_node_in_world world stored
+        exact Inductive.stored_node_in_world world world.installer.choose_spec.lookup.nodeStorage stored
 
 /-- Evaluator growth retaining declarations preserves their structural syntax support. -/
 theorem Inv.declarationUniverses_replay {W W' G Δ names engine} (inv : Inv W G Δ names engine)
