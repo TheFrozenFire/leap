@@ -99,6 +99,9 @@ pub struct MetaHost<C: Core> {
     record_exts: Option<Vec<String>>,
     /// The Lean attribute running whose constants must be the native elaborator's: `addDecl` from it is an error.
     adds_native: Option<String>,
+    /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
+    /// name generator as it began.
+    tasks: Vec<(usize, usize, usize, Vec<usize>)>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -108,6 +111,24 @@ impl<C: Core> MetaHost<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
+    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
+    /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
+    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
+    fn task_begin(rt: &mut Rt<Self>) {
+        let e = rt.host.elab();
+        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.aux_name_idx, e.aux_name_parents.clone());
+        e.aux_name_parents.push(e.aux_name_idx);
+        e.aux_name_idx = 1;
+        rt.host.tasks.push(mark);
+    }
+    fn task_end(rt: &mut Rt<Self>) {
+        let (decls, lemmas, idx, parents) = rt.host.tasks.pop().expect("a task began");
+        let e = rt.host.elab();
+        e.aux_decls.truncate(decls);
+        e.module_aux_lemmas.truncate(lemmas);
+        e.aux_name_idx = idx + 1;
+        e.aux_name_parents = parents;
+    }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
         let t = handles::case_tag(rt, o);
         if rt.trace {
@@ -294,6 +315,7 @@ impl<C: Core> Meta<C> {
             command: false,
             record_exts: None,
             adds_native: None,
+            tasks: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };

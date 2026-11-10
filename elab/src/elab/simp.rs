@@ -1091,13 +1091,18 @@ impl<C: Core> Elab<C> {
         if changes.is_empty() {
             return Ok(SRes::same(self.m.st().apps(f, &cur)));
         }
-        self.congr_steps(f, cur, infos, kinds, changes)
+        // Lean's `tryAutoCongrTheorem?` gives up where a dependent instance cannot be synthesized at the new
+        // arguments; `congrDefault` then simplifies by `congrArgs`.
+        match self.congr_steps(f, cur, infos, kinds, changes)? {
+            Some(r) => Ok(r),
+            None => self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos)),
+        }
     }
 
     /// `f cur = f next`, rewriting the arguments of `changes` one at a time, by `congrArg`, or by
     /// `Eq.ndrec` with the dependent instances equated by `Subsingleton.elim` (resynthesized at the
     /// new argument) and the dependent proofs cast along.
-    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<SRes> {
+    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<Option<SRes>> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
         for (i, r) in changes {
@@ -1126,7 +1131,7 @@ impl<C: Core> Elab<C> {
                 } else {
                     match self.m.synth_instance(d)? {
                         Some(v) => v,
-                        None => return err("simp: failed to synthesize a dependent instance"),
+                        None => return Ok(None),
                     }
                 };
             }
@@ -1142,7 +1147,7 @@ impl<C: Core> Elab<C> {
             });
             cur = next;
         }
-        Ok(SRes { expr: self.m.st().apps(f, &cur), proof })
+        Ok(Some(SRes { expr: self.m.st().apps(f, &cur), proof }))
     }
 
     /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
@@ -1202,7 +1207,7 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let r = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)?;
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
         }
@@ -1265,7 +1270,7 @@ impl<C: Core> Elab<C> {
             goals.push(h);
             changes.push((i, SRes { expr: r, proof: Some(h) }));
         }
-        let r = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)?;
+        let Some(r) = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)? else { return err("congruence: failed to synthesize a dependent instance") };
         Ok((r, goals))
     }
 
@@ -2916,16 +2921,41 @@ impl<C: Core> Elab<C> {
                 t
             }
         };
-        // Lean's `isRflTheorem`: the constant's `@[defeq]` tag, which its `←` form inherits.
+        // Lean's `mkSimpTheoremFromConst`: a preprocessed form is an auxiliary lemma `_simp_i` of the declaration.
         let tagged = self.m.info().defeq.contains(&c);
+        let aux = if thms.iter().any(|(p, _, _)| matches!(p, LocalProof::ConstPre(..))) { self.simp_aux_lemmas(c, inv, tagged)? } else { Vec::new() };
         for (proof, keys, perm) in thms.iter() {
+            let proof = match *proof {
+                LocalProof::ConstPre(_, j, _) => LocalProof::Const(aux[j as usize]),
+                p => p,
+            };
+            // Lean's `isRflTheorem`: the theorem's `@[defeq]` tag.
+            let rfl = match proof {
+                LocalProof::Const(n) => self.m.info().defeq.contains(&n),
+                _ => false,
+            };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            let rfl = tagged && matches!(proof, LocalProof::Const(_) | LocalProof::ConstPre(_, _, true));
-            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl, origin, keys: keys.clone(), prio });
+            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, keys: keys.clone(), prio });
         }
         Ok(())
     }
+
+    /// The auxiliary lemmas `mkSimpTheoremFromConst` makes of `c`'s preprocessed forms: over `c`'s universe
+    /// parameters, `@[defeq]` for the `←` form of a `defeq` theorem or as `inferDefEqAttr` gives it.
+    fn simp_aux_lemmas(&mut self, c: Name, inv: bool, tagged: bool) -> R<Vec<Name>> {
+        let lparams = self.m.find(c).expect("a simp argument's constant").lparams.clone();
+        let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let val = self.m.st().cnst(c, &us);
+        let mut out = Vec::new();
+        for p in self.preprocess(val, inv)? {
+            let t = self.m.infer(p)?;
+            let t = self.m.instantiate_mvars(t);
+            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged));
+        }
+        Ok(out)
+    }
+
     /// Whether the type of `h`, under its binders at reducible transparency, is an equation.
     fn concludes_in_eq(&mut self, h: Expr) -> R<bool> {
         let saved = self.m.lctx();

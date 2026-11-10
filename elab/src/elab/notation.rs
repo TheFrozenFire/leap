@@ -118,8 +118,18 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => self.m.new_type_mvar(),
             };
-            let kind = if self.in_pattern { MKind::Natural } else { MKind::SyntheticOpaque };
-            return Ok(self.m.new_mvar(ty, kind));
+            if self.in_pattern {
+                return Ok(self.m.new_mvar(ty, MKind::Natural));
+            }
+            // Lean's `elabSyntheticHole`: `?x` is a goal tagged `x`, and later `?x` are the same.
+            return Ok(match stx.arg(1).ident_name() {
+                Some(id) => {
+                    let mv = self.m.new_mvar_named(ty, MKind::SyntheticOpaque, id);
+                    self.named_mvars.push((id, mv));
+                    mv
+                }
+                None => self.m.new_mvar(ty, MKind::SyntheticOpaque),
+            });
         }
         if k == kk.inaccessible {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;

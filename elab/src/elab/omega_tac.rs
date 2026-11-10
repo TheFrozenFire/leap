@@ -1,7 +1,8 @@
 //! The `omega` tactic (Lean's `Elab/Tactic/Omega/Frontend.lean` and `OmegaM.lean`): the goal turned
 //! into `False`, hypotheses into linear facts over atoms with proofs that the linear combinations
 //! evaluate to the original terms, the core procedure of `omega.rs`, and case splits on
-//! disjunctions. The atom list in the proofs is a metavariable, assigned once the atoms are known.
+//! disjunctions. Each case of a split starts from the atoms before it, and a contradiction's proof is over the
+//! atoms its case found.
 //! As in Lean, where these proofs are `OmegaM Expr` computations, the proofs that linear combinations
 //! evaluate to their terms are built only for the assumptions a contradiction uses.
 use super::omega::{self, Coeffs, Constraint, Fact, Int, Just, Problem};
@@ -85,22 +86,34 @@ struct State {
     facts: Vec<Expr>,
     disjunctions: Vec<Expr>,
     processed: Vec<Expr>,
+    /// Lean's `Canonicalizer` state (`CanonM`, below `OmegaM`'s state, so the cases of a split share it): the
+    /// terms canonicalized so far by key, the latest first.
+    canon: std::rc::Rc<std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<Expr>>>>,
 }
 
-/// `dealWithHardEquality`'s new atom `bmod_div_term m c atoms`, over the atoms so far.
+/// `dealWithHardEquality`'s new atom `bmod_div_term m c atoms`, over the atoms so far (`atomsCoeffs`), looked up as
+/// `lookup` does.
 struct BmodAtoms<'a, C: Core> {
     el: &'a mut Elab<C>,
     atoms: &'a mut Vec<Expr>,
+    canon: &'a std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<Expr>>>,
 }
 
 impl<C: Core> omega::Atoms for BmodAtoms<'_, C> {
     fn bmod_atom(&mut self, m: &Int, c: &Coeffs) -> usize {
         let list = self.el.list_expr(self.atoms);
+        let list = self.el.oapp("Coeffs.ofList", &[list]);
         let me = self.el.nat_raw(m);
         let ce = self.el.list_int(c);
         let a = self.el.oapp("bmod_div_term", &[me, ce, list]);
-        self.atoms.push(a);
-        self.atoms.len() - 1
+        let a = self.el.omega_canon(self.canon, a).unwrap_or(a);
+        match self.atoms.iter().position(|&x| x == a) {
+            Some(i) => i,
+            None => {
+                self.atoms.push(a);
+                self.atoms.len() - 1
+            }
+        }
     }
 }
 
@@ -350,21 +363,85 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `lookup` and `analyzeAtom`: the atom's index, and facts about a new atom.
     fn omega_atom(&mut self, st: &mut State, e: Expr) -> R<(usize, Vec<Expr>)> {
-        let e = self.m.instantiate_mvars(e);
+        let e = self.omega_canon(&st.canon, e)?;
         if let Some(i) = st.atoms.iter().position(|&a| a == e) {
             return Ok((i, Vec::new()));
-        }
-        for (i, &a) in st.atoms.clone().iter().enumerate() {
-            let s = self.m.save();
-            let same = self.m.with_transparency(T::Instances, |m| m.is_def_eq(a, e))?;
-            self.m.restore(s);
-            if same {
-                return Ok((i, Vec::new()));
-            }
         }
         st.atoms.push(e);
         let facts = self.atom_facts(e)?;
         Ok((st.atoms.len() - 1, facts))
+    }
+
+    /// Lean's `canon` (`Meta.Canonicalizer`, at instances transparency): an earlier term with `e`'s key that is
+    /// definitionally equal to it, the latest first, or `e`, recorded under its key.
+    fn omega_canon(&mut self, canon: &std::cell::RefCell<rustc_hash::FxHashMap<u64, Vec<Expr>>>, e: Expr) -> R<Expr> {
+        let k = self.canon_key(e);
+        let es = canon.borrow().get(&k).cloned().unwrap_or_default();
+        for e2 in es {
+            let s = self.m.save();
+            if self.m.with_transparency(T::Instances, |m| m.is_def_eq(e, e2))? {
+                return Ok(e2);
+            }
+            self.m.restore(s);
+        }
+        canon.borrow_mut().entry(k).or_default().insert(0, e);
+        Ok(e)
+    }
+
+    /// `Canonicalizer.mkKey`: a key equal for terms equal but for universe levels, binder names and types, `let`
+    /// types, projections' structures, and the arguments of an application that are implicit or proofs (by the
+    /// function's `FunInfo`).
+    fn canon_key(&mut self, e: Expr) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mix = |a: u64, b: u64| lean_rt::name::mix_hash(a, b);
+        fn leaf(x: impl Hash) -> u64 {
+            let mut h = rustc_hash::FxHasher::default();
+            x.hash(&mut h);
+            h.finish()
+        }
+        match self.m.st_ref().get(e) {
+            E::Sort(..) | E::FVar(_) | E::BVar(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => leaf((0u8, e)),
+            E::Const(n, _) => leaf((1u8, n)),
+            E::MVar(_) => {
+                let e2 = self.m.instantiate_mvars(e);
+                if e2 == e { leaf((0u8, e)) } else { self.canon_key(e2) }
+            }
+            E::MData(_, a) => self.canon_key(a),
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                if matches!(self.m.st_ref().get(f), E::MVar(_)) {
+                    let e2 = self.m.instantiate_mvars(e);
+                    if e2 != e {
+                        return self.canon_key(e2);
+                    }
+                }
+                let info: Vec<(bool, bool)> = if self.m.st_ref().ex.lbr(f) > 0 {
+                    Vec::new()
+                } else {
+                    self.m.fun_info(f, args.len()).iter().map(|p| (p.bi == BI::Default, p.is_prop)).collect()
+                };
+                let mut k = self.canon_key(f);
+                for (i, &a) in args.iter().enumerate() {
+                    match info.get(i) {
+                        Some(&(explicit, prop)) if !explicit || prop => {}
+                        _ => k = mix(k, self.canon_key(a)),
+                    }
+                }
+                k
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                let (a, b) = (self.canon_key(t), self.canon_key(b));
+                mix(a, b)
+            }
+            E::Let(_, _, v, b, _) => {
+                let (a, b) = (self.canon_key(v), self.canon_key(b));
+                mix(a, b)
+            }
+            E::Proj(_, i, s) => {
+                let k = self.canon_key(s);
+                mix(i as u64, k)
+            }
+        }
     }
 
     /// Lean's `analyzeAtom`: the facts a new atom brings.
@@ -387,6 +464,8 @@ impl<C: Core> Elab<C> {
                     ("BitVec.toNat", 2) => facts.push(self.mk_const_app("BitVec.isLt", &[], &[a2[0], a2[1]])),
                     _ => {}
                 }
+                // `r := r.insert …`: each later fact goes before the ones before it.
+                facts.reverse();
             }
             ("HDiv.hDiv", 6) => {
                 if let Some(k) = self.nat_cast_val(a[5])
@@ -704,7 +783,11 @@ impl<C: Core> Elab<C> {
             ("HMul.hMul", 6) => {
                 let rw = self.oapp("Int.natCast_mul", &[a[4], a[5]]);
                 let (lc, p, mut f) = self.lc_rewrite(st, rw, depth)?;
-                f.push(self.oapp("Int.ofNat_mul_nonneg", &[a[4], a[5]]));
+                // `r.insert …`: the product's fact goes first.
+                let nonneg = self.oapp("Int.ofNat_mul_nonneg", &[a[4], a[5]]);
+                if !f.contains(&nonneg) {
+                    f.insert(0, nonneg);
+                }
                 return Ok((lc, p, f));
             }
             ("HDiv.hDiv", 6) => self.oapp("Int.natCast_ediv", &[a[4], a[5]]),
@@ -784,11 +867,9 @@ impl<C: Core> Elab<C> {
         if self.trace_omega {
             eprintln!("omega add {}: {:?} atoms {}", if exact { "=" } else { "≥" }, lc, st.atoms.len());
         }
-        for f in facts {
-            if !st.processed.contains(&f) {
-                st.facts.insert(0, f);
-            }
-        }
+        // `newFacts ++ p.facts`: the new facts first, in their order.
+        let new: Vec<Expr> = facts.into_iter().filter(|f| !st.processed.contains(f)).collect();
+        st.facts.splice(0..0, new);
         let i = st.assumptions.len();
         st.assumptions.push(Assumption { h, exact, lc: lc.clone(), prf: Rc::new(prf) });
         st.problem.add_assumption(&lc.constant, lc.coeffs, exact, i);
@@ -797,7 +878,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn omega_solve(&mut self, st: &mut State) {
-        let mut ba = BmodAtoms { el: self, atoms: &mut st.atoms };
+        let mut ba = BmodAtoms { el: self, atoms: &mut st.atoms, canon: &st.canon };
         st.problem.solve_equalities(&mut ba);
     }
 
@@ -977,7 +1058,10 @@ impl<C: Core> Elab<C> {
                 self.oapp_l("Decidable.and_or_not_and_not_of_iff", &[], &[a[0], a[1], d, h])
             }
             ("Or", 2) => {
-                st.disjunctions.push(h);
+                // `List.insert`: a new disjunction goes first.
+                if !st.disjunctions.contains(&h) {
+                    st.disjunctions.insert(0, h);
+                }
                 return Ok(1);
             }
             _ => return Ok(0),
@@ -1044,32 +1128,31 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Lean's `omegaImpl`: close `g : False` from the facts, splitting disjunctions.
-    /// Closes `g`; the atoms, which grow across the case splits (one atom list for every case, as
-    /// Lean's `OmegaM` state), are returned for the caller to assign to `atoms_mv` at the end.
-    fn omega_impl(&mut self, mut st: State, g: u32, atoms_mv: u32, depth: u32) -> R<Vec<Expr>> {
+    /// Lean's `omegaImpl`: close `g : False` from the facts, splitting disjunctions. The proof of a contradiction
+    /// is over the atoms found when it is found (`atomsCoeffs`, `Coeffs.ofList` of the atom list).
+    fn omega_impl(&mut self, mut st: State, g: u32, depth: u32) -> R<()> {
         if depth > 32 {
             return err("omega: too many case splits");
         }
         self.goal_type(g);
-        let atoms = self.m.st().mvar(atoms_mv);
         self.omega_process(&mut st)?;
         // Elimination works on a copy: disjunctions are split from the problem before it.
         let mut eliminated = st.problem.clone();
         if eliminated.possible() {
-            let mut ba = BmodAtoms { el: self, atoms: &mut st.atoms };
+            let mut ba = BmodAtoms { el: self, atoms: &mut st.atoms, canon: &st.canon };
             eliminated.run(&mut ba);
         }
         if self.trace_omega {
             let atoms: Vec<String> = st.atoms.iter().map(|&a| self.show(a)).collect();
             eprintln!("omega atoms: {}", atoms.join(" | "));
-            for c in &st.problem.order {
-                let f = &st.problem.constraints[c];
+            for (_, f) in st.problem.constraints.iter() {
                 eprintln!("omega constraint: {:?} in {:?}", f.coeffs, f.constraint);
             }
             eprintln!("omega: {} disjunctions, contradiction {}", st.disjunctions.len(), eliminated.contradiction.is_some());
         }
         if let Some(f) = eliminated.contradiction.clone() {
+            let list = self.list_expr(&st.atoms);
+            let atoms = self.oapp("Coeffs.ofList", &[list]);
             let p = self.just_proof(&st, &f, atoms)?;
             let (s, x) = (self.constraint_expr(&f.constraint), self.list_int(&f.coeffs));
             let b = self.m.n("Bool");
@@ -1081,7 +1164,7 @@ impl<C: Core> Elab<C> {
             let hi = self.decide_proof(eq)?;
             let v = self.oapp("Constraint.not_sat'_of_isImpossible", &[s, hi, x, atoms, p]);
             self.m.assign(g, v);
-            return Ok(st.atoms);
+            return Ok(());
         }
         // `splitDisjunction`.
         loop {
@@ -1096,17 +1179,12 @@ impl<C: Core> Elab<C> {
             self.goal_type(g1);
             let n = self.omega_process(&mut st1)?;
             if n > 0 {
-                let atoms1 = self.omega_impl(st1, g1, atoms_mv, depth + 1)?;
-                // The second case continues the atom list; the atoms the first case found are new
-                // to it, with their facts.
+                self.omega_impl(st1, g1, depth + 1)?;
+                // Each case starts from the state before the split (`OmegaM.withoutModifyingState` restores its
+                // atoms and cache): the second case finds its own atoms, with their facts.
                 let mut st2 = st.clone();
                 st2.facts = vec![h2];
-                for &a in &atoms1[st.atoms.len()..] {
-                    let f = self.atom_facts(a)?;
-                    st2.facts.extend(f);
-                }
-                st2.atoms = atoms1;
-                return self.omega_impl(st2, g2, atoms_mv, depth + 1);
+                return self.omega_impl(st2, g2, depth + 1);
             }
             self.m.restore(s);
         }
@@ -1190,13 +1268,13 @@ impl<C: Core> Elab<C> {
     /// `omega`.
     pub(super) fn tac_omega(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let g = self.false_or_by_contra(g)?;
-        self.goal_type(g);
+        let main = self.false_or_by_contra(g)?;
+        let ty = self.goal_type(main);
+        // Lean's `omegaTactic`: the problem proved for a fresh goal of the same type, whose proof becomes an
+        // auxiliary theorem (`mkAuxTheorem` with `zetaDelta`).
+        let fresh = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let g = self.mvar_id(fresh);
         let hyps: Vec<Expr> = self.m.ctx_fvars(self.m.lctx()).into_iter().map(|x| self.m.st().fvar(x)).collect();
-        let it = self.int_ty();
-        let list_int = self.mk_const_app("List", &[LevelStore::ZERO], &[it]);
-        let atoms = self.m.new_mvar(list_int, MKind::Natural);
-        let atoms_mv = self.mvar_id(atoms);
         let st = State {
             atoms: Vec::new(),
             problem: Problem::default(),
@@ -1205,10 +1283,13 @@ impl<C: Core> Elab<C> {
             facts: hyps,
             disjunctions: Vec::new(),
             processed: Vec::new(),
+            canon: Default::default(),
         };
-        let atoms = self.omega_impl(st, g, atoms_mv, 0)?;
-        let list = self.list_expr(&atoms);
-        self.m.assign(atoms_mv, list);
+        self.omega_impl(st, g, 0)?;
+        let proof = self.m.instantiate_mvars(fresh);
+        let base = self.aux_name_base;
+        let e = self.mk_aux_theorem(ty, proof, base, true)?;
+        self.m.assign(main, e);
         goals.remove(0);
         Ok(())
     }
