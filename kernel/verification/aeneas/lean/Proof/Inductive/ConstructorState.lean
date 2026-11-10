@@ -94,6 +94,20 @@ theorem exprReads_context_prefix {terms environment before after handle expressi
   exact Option.map_eq_some_iff.mpr ⟨declaration,
     by simpa only [List.getElem?_append_left (List.getElem?_eq_some_iff.mp entry).1] using entry, equal⟩
 
+/-- A handle reading an active value-free local of a constructor state, as its telescope binder. -/
+def OpenedLocal {names checker} (state : ConstructorState names checker) (handle : U32) (binder : Local) : Prop :=
+  ExprReads checker.en.t checker.en.env (localTypes state.context) handle binder.expr ∧
+    state.context[binder.id]? = some ⟨binder.type, none⟩
+
+theorem OpenedLocal.extend {names before after handle binder} {source : ConstructorState names before}
+    {target : ConstructorState names after} (opened : OpenedLocal source handle binder)
+    (extension : ConstructorStateExtension source target) : OpenedLocal target handle binder := by
+  obtain ⟨reading, entry⟩ := opened
+  refine ⟨exprReads_context_prefix (reading.mono extension.reading) extension.context, ?_⟩
+  obtain ⟨tail, same⟩ := extension.context
+  rw [← same, List.getElem?_append_left (List.getElem?_eq_some_iff.mp entry).1]
+  exact entry
+
 /-- Weak-head exposure preserves the constructor state and returns a reading in its active telescope. -/
 theorem constructorState_whnf {names before after term result expression}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
@@ -192,6 +206,29 @@ theorem constructorState_local {names before after type handle expression}
       have storeEq : after.en.s = before.en.s := by rw [shape]
       simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s, rfl⟩, resultRead⟩
 
+/-- Local allocation appends a value-free local to the active telescope; its handle reads as that local. -/
+theorem constructorState_local_opened {names before after type handle expression}
+    (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
+    (reading : ExprReads before.en.t before.en.env (localTypes state.context) type expression)
+    (call : check.Checker.local before type none = ok (handle, after)) :
+    ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+      target.context = state.context ++ [⟨expression, none⟩] ∧
+      OpenedLocal target handle ⟨state.context.length, expression⟩ := by
+  obtain ⟨world, extension, valid, store, telescope, resultRead⟩ :=
+    checker_field_local_inv gate state.invariant state.ambient state.store state.telescope reading call
+  obtain ⟨index, length, entries, interned, shape⟩ := checker_local_shape call
+  obtain ⟨nodes, metadata, universes⟩ := Terms.node_prefix interned
+  have environment : after.en.env = before.en.env := by rw [shape]
+  let target : ConstructorState names after :=
+    ⟨world, state.ghost, {state.frame with termLocals := after.en.locals.val},
+      state.context ++ [⟨expression, none⟩], state.ambient.append ⟨expression, none⟩,
+      valid, by simpa only [environment] using store, telescope⟩
+  exact ⟨target, ⟨environment, nodes, by rw [universes], extension, List.prefix_append _ _,
+    ⟨rfl, fun _ _ present => present⟩, by
+      have storeEq : after.en.s = before.en.s := by rw [shape]
+      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s, rfl⟩, rfl,
+    resultRead, by simp [target]⟩
+
 private theorem locallyScoped_lift {expression : ConLeche.Expr} {bound amount cutoff}
     (scopeBound : LocallyScoped bound expression) :
     LocallyScoped bound (expression.liftLooseBVars amount cutoff) := by
@@ -281,19 +318,23 @@ private theorem exprReads_pi_parts {terms environment assignment handle domain b
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000
 
-/-- Every accepted positivity check preserves the complete constructor state along its actual recursive path, including leaked local declarations and the substituted recursive body. -/
+/-- Every accepted positivity check preserves the complete constructor state along its actual recursive path, including leaked local declarations and the substituted recursive body. A recursive result extends the binder handles by the value-free locals it opened, after every active local, and returns a family application readable in the final state. -/
 theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (gate : Needs.NativeTermsFrame) (inds : Slice inductive.Ind) (params levels : Slice U32) :
-    ∀ before term earlier recursive after,
-      inductive.positive before term inds params levels earlier = ok (.Ok recursive, after) →
+    ∀ before term earlier xs outcome after,
+      inductive.positive before term inds params levels earlier xs = ok (.Ok outcome, after) →
       ∀ state : ConstructorState names before, ∀ expression,
         ExprReads before.en.t before.en.env (localTypes state.context) term expression →
-        ∃ target : ConstructorState names after, ConstructorStateExtension state target := by
+        ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+          ∀ family ys, outcome = some (family, ys) → ∃ fresh binders familyExpression,
+            ys.val = xs.val ++ fresh ∧ List.Forall₂ (OpenedLocal target) fresh binders ∧
+            (∀ binder ∈ binders, state.context.length ≤ binder.id) ∧
+            ExprReads after.en.t after.en.env (localTypes target.context) family familyExpression := by
   intro before term earlier
   revert before term
   partial_induct inductive.positive
-  intro rec ih before term recursive after call state expression reading
+  intro rec ih before term xs outcome after call state expression reading
   dsimp only at call
   obtain ⟨⟨verdict, normalized⟩, normalization, call⟩ := bind_eq_ok call
   cases verdict with
@@ -309,14 +350,19 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
          have stored := Terms.node_index (by assumption) current.store.terms.nodes
          simp only [U32.cast_Usize_val_eq] at stored
          obtain ⟨domainExpression, bodyExpression, domainRead, bodyRead⟩ := exprReads_pi_parts currentRead stored
-         obtain ⟨allocatedState, allocationGrowth, handleRead⟩ := constructorState_local gate current domainRead allocation
+         obtain ⟨allocatedState, allocationGrowth, allocatedContext, handleOpened⟩ :=
+           constructorState_local_opened gate current domainRead allocation
+         have handleAbove : state.context.length ≤ current.context.length := chain.context.length_le
          have bodyRead := exprReads_context_prefix (bodyRead.mono allocationGrowth.reading) allocationGrowth.context
          have chain := chain.trans allocationGrowth
          let current := allocatedState)
+      | (guard_cursor_call call alloc.vec.Vec.push
+         obtain ⟨pushedXs, pushXs, call⟩ := bind_eq_ok call)
       | (guard_cursor_call call Kernel.term.Terms.subst
          obtain ⟨⟨body, terms⟩, substitution, call⟩ := bind_eq_ok call
          obtain ⟨substitutedState, substitutionGrowth, substitutedRead⟩ :=
-           constructorState_subst gate current bodyRead handleRead substitution
+           constructorState_subst gate current bodyRead handleOpened.1 substitution
+         have handleOpened := handleOpened.extend substitutionGrowth
          have chain := chain.trans substitutionGrowth
          let current := substitutedState)
       | (guard_cursor_call call inductive.ind_app
@@ -326,59 +372,26 @@ theorem positive_constructorState (names : verified_arena.Arena env.NameKey)
       | dependency_step call
     all_goals first
       | (guard_hyp substitutedRead : _
-         obtain ⟨target, tail⟩ := ih _ _ _ _ call current _ substitutedRead
-         exact ⟨target, chain.trans tail⟩)
-      | (cases Result.ok_injective call; exact ⟨current, chain⟩)
+         obtain ⟨target, tail, recursive⟩ := ih _ _ _ _ _ call current _ substitutedRead
+         refine ⟨target, chain.trans tail, ?_⟩
+         intro family ys same
+         obtain ⟨rest, binders, familyExpression, restEq, restOpened, restAbove, familyRead⟩ :=
+           recursive family ys same
+         refine ⟨handle :: rest, _ :: binders, familyExpression, ?_, .cons (handleOpened.extend tail) restOpened, ?_,
+           familyRead⟩
+         · rw [restEq, Levels.vec_push_val pushXs]
+           simp
+         · intro binder member
+           rcases List.mem_cons.mp member with rfl | member
+           · exact handleAbove
+           · have grown := restAbove binder member
+             have prefixLength : state.context.length ≤ current.context.length := chain.context.length_le
+             omega)
+      | (cases Result.ok_injective call
+         refine ⟨current, chain, ?_⟩
+         intro family ys same
+         cases same
+         all_goals exact ⟨[], [], resultExpression, by simp, .nil, by simp, currentRead⟩)
       | cases Result.ok_injective call
-
-/-- Both successful constructor-callback branches preserve the complete readable state and return a readable parameter or field local. Positivity is discharged by its actual recursive state-preservation theorem. -/
-theorem constructor_callback_state {names before after np params result inds levels recursiveFields sourceNames flag
-    position domain handle closure back backFlag expression}
-    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
-    (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
-    (domainRead : ExprReads before.en.t before.en.env (localTypes state.context) domain expression)
-    (parameters : ∀ parameter ∈ params.val, ∃ expr,
-      ExprReads before.en.t before.en.env (localTypes state.context) parameter expr)
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back, backFlag)) :
-    ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
-      ∃ expr, ExprReads after.en.t after.en.env (localTypes target.context) handle expr := by
-  rcases constructor_callback_calls call with
-    ⟨parameter, type, inferred, selected, inference, comparison, equal⟩ |
-    ⟨level, sorted, positive, recursive, sorting, universeGuard, positivity, allocation⟩
-  · have member : parameter ∈ params.val := by
-      have entry : params.val[position.val]? = some parameter := by
-        unfold Slice.index_usize at selected
-        split at selected <;> simp_all
-      obtain ⟨bound, equal⟩ := List.getElem?_eq_some_iff.mp entry
-      rw [← equal]
-      exact List.getElem_mem bound
-    obtain ⟨parameterExpr, parameterRead⟩ := parameters parameter member
-    obtain ⟨inferredState, inferenceGrowth, typeExpr, typeRead⟩ :=
-      constructorState_infer core readback state parameterRead inference
-    have domainRead := exprReads_context_prefix (domainRead.mono inferenceGrowth.reading) inferenceGrowth.context
-    obtain ⟨target, comparisonGrowth⟩ := constructorState_defeq core inferredState domainRead typeRead comparison
-    have extension := inferenceGrowth.trans comparisonGrowth
-    exact ⟨target, extension, parameterExpr,
-      equal ▸ exprReads_context_prefix (parameterRead.mono extension.reading) extension.context⟩
-  · obtain ⟨sortedState, sortingGrowth⟩ := constructorState_infer_sort core gate state domainRead sorting
-    have sortedRead := exprReads_context_prefix (domainRead.mono sortingGrowth.reading) sortingGrowth.context
-    obtain ⟨positiveState, positivityGrowth⟩ :=
-      positive_constructorState names core readback gate inds params levels _ _ _ _ _ positivity sortedState _ sortedRead
-    have positiveRead := exprReads_context_prefix (sortedRead.mono positivityGrowth.reading) positivityGrowth.context
-    obtain ⟨target, allocationGrowth, handleRead⟩ := constructorState_local gate positiveState positiveRead allocation
-    exact ⟨target, (sortingGrowth.trans positivityGrowth).trans allocationGrowth, _, handleRead⟩
-
-/-- Constructor callbacks retain their parameter slice while updating their reflexivity flag. -/
-theorem constructor_callback_parameters {before after np params result inds levels recursiveFields sourceNames flag
-    position domain handle closure back}
-    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
-      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, position, domain) =
-        ok (.Ok (some handle), after, closure, back, backFlag)) : closure.2.1 = params := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut at call
-  dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-  repeat' dependency_step call
-  all_goals cases Result.ok_injective call <;> rfl
 
 end Kernel.Proof.Inductive
