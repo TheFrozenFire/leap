@@ -186,6 +186,9 @@ impl<C: Core> Elab<C> {
             }
             let mut p = p.clone();
             p.value = self.abstract_nested_proofs_pre_def(&p, true)?;
+            // `registerEqnsInfo` (`Structural.eqnInfoExt`).
+            let n = crate::run::name_json(&self.m.st_ref().names, p.name);
+            self.new_entries.push(serde_json::json!({ "structuralRec": n, "recArgPos": pos }));
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             self.add_non_rec(su, target, &nr.heights, true)?;
         }
@@ -208,6 +211,13 @@ impl<C: Core> Elab<C> {
             self.m.info_mut().wf_rec.insert(n);
             let rec = serde_json::json!({ "wfRec": crate::run::name_json(&self.m.st_ref().names, n) });
             self.new_entries.push(rec);
+        }
+        // `registerEqnsInfo` (`WF.eqnInfoExt`), unless the clique is all theorems or all propositions.
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+            for &n in &names {
+                let n = crate::run::name_json(&self.m.st_ref().names, n);
+                self.new_entries.push(serde_json::json!({ "wfRec": n }));
+            }
         }
         let mut out = None;
         let single = nr.unary.name == clique[0].name;

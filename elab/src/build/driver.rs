@@ -21,7 +21,7 @@ use std::path::Path;
 /// How far a module got.
 enum Status {
     Built { equivalent: bool, renamed: usize, first_difference: Option<String> },
-    Failed { stage: &'static str, command: Option<usize>, kind: Option<String>, reason: String },
+    Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
 
@@ -115,8 +115,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Built { equivalent, renamed, first_difference } => {
                 json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference})
             }
-            Status::Failed { stage, command, kind, reason } => {
-                json!({"module": m, "status": "failed", "stage": stage, "command": command, "kind": kind, "reason": reason})
+            Status::Failed { stage, command, line, kind, reason } => {
+                json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
             }
             Status::Blocked { by } => json!({"module": m, "status": "blocked", "by": by}),
         };
@@ -209,7 +209,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     stages.load += crate::instr::count() - i0;
     let text = match text {
         Ok(t) => t,
-        Err(e) => return Status::Failed { stage: "load", command: None, kind: None, reason: e.to_string() },
+        Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
     let e = &mut cx.e;
     let i0 = crate::instr::count();
@@ -226,6 +226,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     for k in 0.. {
         let i0 = crate::instr::count();
+        let start = fe.file.pos as usize;
         let stx = {
             let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
@@ -234,15 +235,22 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         stages.parse += crate::instr::count() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
             let reason = format!("parser {} is not supported", e.m.st.names.display(*d));
-            return Status::Failed { stage: "parse", command: Some(k), kind: None, reason };
+            return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason };
         }
         if fe.file.recovering {
             let line = text[..fe.file.pos as usize].matches('\n').count() + 1;
-            return Status::Failed { stage: "parse", command: Some(k), kind: None, reason: format!("parse error before line {line}") };
+            return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason: format!("parse error before line {line}") };
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
             break;
         }
+        // The command's first line, after the whitespace and comments before it.
+        let cmd_line = {
+            let pre = &text[..start];
+            let rest = &text[start..fe.file.pos as usize];
+            let lead = rest.lines().take_while(|l| { let t = l.trim(); t.is_empty() || t.starts_with("--") }).count();
+            pre.matches('\n').count() + 1 + lead
+        };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
@@ -252,7 +260,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             let stx = match e.expand_command(&stx) {
                 Ok(s) => s,
-                Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
+                Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason },
             };
             let r = e.elab_command(&stx);
             stages.elaborate += crate::instr::count() - i0;
@@ -261,7 +269,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command: {})", text.lines().find(|l| !l.starts_with("set_option")).unwrap_or(""));
                 }
-                return Status::Failed { stage: "elaborate", command: Some(k), kind, reason };
+                return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
             }
             let effects = e.take_effects();
             for p in effects.parser {
@@ -270,7 +278,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
                         let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
                             Ok(added) => added,
-                            Err(x) => return Status::Failed { stage: "parse", command: Some(k), kind, reason: x },
+                            Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },
                         };
                         // What importers see: the global and scoped entries.
                         for entry in added {
@@ -307,14 +315,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                     }
                     Err(pos) => {
                         let reason = format!("a deriving handler's command does not parse at {pos}: {text}");
-                        return Status::Failed { stage: "parse", command: Some(k), kind, reason };
+                        return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason };
                     }
                 }
             }
         }
     }
     if let Err(x) = e.end_file() {
-        return Status::Failed { stage: "elaborate", command: None, kind: None, reason: message(e, x) };
+        return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
@@ -327,7 +335,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         };
         stages.check += crate::instr::count_with_threads() - i0;
         if let Err(reason) = r {
-            return Status::Failed { stage: "check", command: None, kind: None, reason };
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
     let s = finish(cx, m, stock, &refs, &entries, stages);

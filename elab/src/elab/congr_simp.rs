@@ -1,0 +1,232 @@
+//! Lean's `mkCongrSimpForConst?` (`Meta/CongrTheorems`): simp's automatic congruence (`mkCongrSimp?`) realizes
+//! `f.congr_simp`, the congruence theorem of the constant `f` at its arity (`mkCongrSimpCore?` with
+//! `getCongrSimpKinds`), when an application headed by `f` it visits has an argument kind other than fixed or
+//! rewritten.
+use super::Elab;
+use super::simp::Kind;
+use crate::core::Core;
+use crate::env::{Const, Kind as CKind};
+use crate::expr::{BI, E, Expr};
+use crate::level::{Level, LevelStore};
+use crate::meta::R;
+use crate::name::{Name, Part};
+
+/// What a `mkCast` substitutes: the equation `h : a = b` of a rewritten argument, or a resynthesized instance.
+#[derive(Clone, Copy)]
+enum EqInfo {
+    Hyp { a: Expr, b: Expr, h: Expr },
+    DecSubsingleton,
+}
+
+impl<C: Core> Elab<C> {
+    /// `mkCongrSimp?` at the head `f` of an application simp visits: `f.congr_simp` realized for a constant `f` of
+    /// the environment (not a matcher, nor one of the declaration's own pending constants) whose kinds cast or
+    /// resynthesize an argument. Lean's realization swallows a theorem it cannot make; so does this.
+    pub(super) fn realize_congr_simp(&mut self, f: Expr) -> R<()> {
+        let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(()) };
+        if self.m.info().matchers.contains_key(&c) {
+            return Ok(());
+        }
+        let name = self.m.st().names.str(c, "congr_simp");
+        if self.m.find(name).is_some() {
+            return Ok(());
+        }
+        let Some(k) = self.m.env().get(c).cloned() else { return Ok(()) };
+        let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let fc = self.m.st().cnst(c, &us);
+        let infos = self.param_deps(fc, usize::MAX);
+        let kinds = Self::congr_kinds(&infos);
+        if kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
+            return Ok(());
+        }
+        let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
+        let saved = self.m.lctx();
+        let r = self.mk_congr_simp(fc, &backs, &kinds);
+        self.m.set_lctx(saved);
+        let Ok(Some((ty, value))) = r else { return Ok(()) };
+        self.add_realized_const(Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })
+    }
+
+    /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
+    /// resynthesized instance.
+    fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
+        let ft = self.m.infer(f)?;
+        let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
+        if lhss.len() != kinds.len() {
+            return Ok(None);
+        }
+        let mut rhss: Vec<Expr> = Vec::new();
+        let mut eqs: Vec<Option<EqInfo>> = Vec::new();
+        let mut hyps = Vec::new();
+        let mut implicit = Vec::new();
+        for (i, &lhs) in lhss.iter().enumerate() {
+            hyps.push(lhs);
+            let d = self.m.fdecl(self.m.fvar_id(lhs)).clone();
+            match kinds[i] {
+                Kind::Eq => {
+                    let rhs = self.m.push_local(d.name, d.ty, None, d.bi, false);
+                    let en = self.append_before(d.name, "e_");
+                    let et = self.mk_eq(lhs, rhs)?;
+                    let h = self.m.push_local(en, et, None, BI::Default, false);
+                    rhss.push(rhs);
+                    eqs.push(Some(EqInfo::Hyp { a: lhs, b: rhs, h }));
+                    hyps.extend([rhs, h]);
+                }
+                Kind::Fixed => {
+                    rhss.push(lhs);
+                    eqs.push(None);
+                }
+                Kind::Cast => {
+                    let t = self.replace_lhss(d.ty, &lhss, &rhss);
+                    let Some(rhs) = self.congr_cast(lhs, t, &backs[i], &eqs)? else { return Ok(None) };
+                    rhss.push(rhs);
+                    eqs.push(None);
+                }
+                Kind::Subsingleton => {
+                    implicit.push(hyps.len() - 1);
+                    let t = self.replace_lhss(d.ty, &lhss, &rhss);
+                    let rhs = self.m.push_local(d.name, t, None, BI::Inst, false);
+                    rhss.push(rhs);
+                    eqs.push(Some(EqInfo::DecSubsingleton));
+                    hyps.push(rhs);
+                }
+            }
+        }
+        let lhs = self.m.st().apps(f, &lhss);
+        let rhs = self.m.st().apps(f, &rhss);
+        let goal = self.mk_eq(lhs, rhs)?;
+        let ty = self.m.mk_forall(&hyps, goal)?;
+        let ty = self.implicit_at(ty, &implicit, 0);
+        let proof = self.congr_simp_proof(ty, kinds)?;
+        Ok(Some((ty, proof)))
+    }
+
+    /// `e` with the first `rhss.len()` left-hand arguments replaced by their right-hand ones.
+    fn replace_lhss(&mut self, e: Expr, lhss: &[Expr], rhss: &[Expr]) -> Expr {
+        let ids: Vec<u32> = lhss[..rhss.len()].iter().map(|&x| self.m.fvar_id(x)).collect();
+        let a = self.m.st().abstract_fvars(e, &ids);
+        self.m.st().instantiate_rev(a, rhss)
+    }
+
+    /// `mkCast`: the argument `lhs` at the type `t` of the right-hand side, by `subst` along the equations of the
+    /// arguments its type depends on (`Eq.ndrec`, the first equation outermost).
+    fn congr_cast(&mut self, lhs: Expr, t: Expr, deps: &[usize], eqs: &[Option<EqInfo>]) -> R<Option<Expr>> {
+        let hs: Vec<EqInfo> = deps.iter().filter_map(|&j| eqs[j]).collect();
+        if hs.is_empty() {
+            return Ok(Some(lhs));
+        }
+        let mut hyps = Vec::new();
+        for e in hs {
+            let EqInfo::Hyp { a, b, h } = e else { return Ok(None) };
+            hyps.push((a, b, h));
+        }
+        let bs: Vec<u32> = hyps.iter().map(|&(_, b, _)| self.m.fvar_id(b)).collect();
+        let v = self.m.get_level(t)?;
+        let mut term = lhs;
+        for k in (0..hyps.len()).rev() {
+            let (a, b, h) = hyps[k];
+            let alpha = self.m.infer(a)?;
+            let u = self.m.get_level(alpha)?;
+            let xn = self.m.fdecl(self.m.fvar_id(a)).name;
+            let saved = self.m.lctx();
+            let x = self.m.push_local(xn, alpha, None, BI::Default, false);
+            // `t` with the earlier rewritten arguments back at their left-hand sides and this one at `x`.
+            let mut subst: Vec<Expr> = hyps[..k].iter().map(|&(a, _, _)| a).collect();
+            subst.push(x);
+            let ab = self.m.st().abstract_fvars(t, &bs[..=k]);
+            let body = self.m.st().instantiate_rev(ab, &subst);
+            let motive = self.m.mk_lambda(&[x], body);
+            self.m.set_lctx(saved);
+            term = self.mk_const_app("Eq.ndrec", &[v, u], &[alpha, a, motive?, term, b, h]);
+        }
+        Ok(Some(term))
+    }
+
+    /// `t` with the binders at `positions` (counted from `at`) implicit (`withImplicitBinderInfos`).
+    fn implicit_at(&mut self, t: Expr, positions: &[usize], at: usize) -> Expr {
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.implicit_at(b, positions, at + 1);
+        let bi = if positions.contains(&at) { BI::Implicit } else { bi };
+        self.m.st().pi(x, bi, d, b)
+    }
+
+    /// `mkCongrSimpCore?`'s `mkProof`: `Eq.rec` along each rewritten argument's equation, `Subsingleton.elim` for a
+    /// resynthesized instance, `Eq.refl` at the end.
+    fn congr_simp_proof(&mut self, ty: Expr, kinds: &[Kind]) -> R<Expr> {
+        let saved = self.m.lctx();
+        let r = self.congr_simp_proof_go(ty, kinds, 0);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn congr_simp_proof_go(&mut self, ty: Expr, kinds: &[Kind], i: usize) -> R<Expr> {
+        if i == kinds.len() {
+            let Some((alpha, lhs, _)) = self.match_eq(ty) else { return crate::meta::err("congr_simp: an equation expected") };
+            let u = self.m.get_level(alpha)?;
+            return Ok(self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]));
+        }
+        let E::Pi(xn, _, xd, rest) = self.m.st_ref().get(ty) else { return crate::meta::err("congr_simp: a binder expected") };
+        let x = self.m.push_local(xn, xd, None, BI::Default, false);
+        let rest = self.m.st().instantiate1(rest, x);
+        match kinds[i] {
+            Kind::Fixed | Kind::Cast => {
+                let p = self.congr_simp_proof_go(rest, kinds, i + 1)?;
+                self.m.mk_lambda(&[x], p)
+            }
+            Kind::Eq => {
+                let E::Pi(rn, _, rd, r2) = self.m.st_ref().get(rest) else { return crate::meta::err("congr_simp: a binder expected") };
+                let alpha = self.m.infer(x)?;
+                let u = self.m.get_level(alpha)?;
+                let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, x]);
+                let E::Pi(_, _, _, r3) = self.m.st_ref().get(r2) else { return crate::meta::err("congr_simp: a binder expected") };
+                let sub = self.m.st().instantiate_rev(r3, &[x, refl]);
+                let proof_sub = self.congr_simp_proof_go(sub, kinds, i + 1)?;
+                let rhs = self.m.push_local(rn, rd, None, BI::Default, false);
+                let r2 = self.m.st().instantiate1(r2, rhs);
+                let E::Pi(hn, _, hd, r3) = self.m.st_ref().get(r2) else { return crate::meta::err("congr_simp: a binder expected") };
+                let heq = self.m.push_local(hn, hd, None, BI::Default, false);
+                let body = self.m.st().instantiate1(r3, heq);
+                let motive = self.m.mk_lambda(&[rhs, heq], body)?;
+                let rec = self.mk_const_app("Eq.rec", &[LevelStore::ZERO, u], &[alpha, x, motive, proof_sub, rhs, heq]);
+                self.m.mk_lambda(&[x, rhs, heq], rec)
+            }
+            Kind::Subsingleton => {
+                let E::Pi(rn, _, rd, r2) = self.m.st_ref().get(rest) else { return crate::meta::err("congr_simp: a binder expected") };
+                let sub = self.m.st().instantiate1(r2, x);
+                let proof_sub = self.congr_simp_proof_go(sub, kinds, i + 1)?;
+                let rhs = self.m.push_local(rn, rd, None, BI::Default, false);
+                let body = self.m.st().instantiate1(r2, rhs);
+                let motive = self.m.mk_lambda(&[rhs], body)?;
+                let heq = self.mk_app_m("Subsingleton.elim", &[x, rhs])?;
+                let alpha = self.m.infer(x)?;
+                let u = self.m.get_level(alpha)?;
+                let rec = self.mk_const_app("Eq.ndrec", &[LevelStore::ZERO, u], &[alpha, x, motive, proof_sub, rhs, heq]);
+                self.m.mk_lambda(&[x, rhs], rec)
+            }
+        }
+    }
+
+    /// Lean's `Name.appendBefore`, on the name without its macro scopes (`modifyBase`).
+    fn append_before(&mut self, n: Name, pre: &str) -> Name {
+        let base = self.m.st_ref().names.erase_macro_scopes(n);
+        let names = &mut self.m.st().names;
+        let base2 = match names.part(base) {
+            _ if base.is_anon() => names.str(Name::ANON, pre),
+            Part::Str(s) => {
+                let s = format!("{pre}{}", names.sym_str(s));
+                let p = names.prefix(base);
+                names.str(p, &s)
+            }
+            Part::Num(k) => {
+                let p = names.prefix(base);
+                let p = names.str(p, pre);
+                names.num(p, k)
+            }
+        };
+        if base == n {
+            return base2;
+        }
+        let tail = names.strip_prefix(base, n).expect("the macro scopes after the base");
+        names.append(base2, tail)
+    }
+}
