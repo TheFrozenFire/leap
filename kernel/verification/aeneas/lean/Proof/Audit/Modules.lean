@@ -1134,6 +1134,7 @@ import Proof.Nbe.SemanticCases
 import Proof.Nbe.SemanticCert
 import Proof.Nbe.SemanticComplete
 import Proof.Nbe.SemanticCompleteRuns
+import Proof.Nbe.SemanticFrameAgree
 import Proof.Nbe.SemanticFresh
 import Proof.Nbe.SemanticFreshInv
 import Proof.Nbe.SemanticInst
