@@ -76,6 +76,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let load = crate::instr::count() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", m.env.len(), load as f64 / 1e9);
     let unloaded = start_kernel(&mut m, kernel);
+    // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
+    m.project_opts.set("Elab.async", "true");
     let e = crate::elab::Elab::new(m);
     let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.

@@ -201,9 +201,6 @@ pub struct Elab<C: Core> {
     pub auto_bound_sorries: Vec<String>,
     /// The error of the last unknown dotted identifier whose first component may be bound implicitly.
     pub unknown_dotted: Option<String>,
-    /// Inside pattern destructuring: the variables a `casesOn` generalized, with their replacements
-    /// in its minor premise.
-    pub pat_renames: Vec<(Expr, Expr)>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
     /// The entries their matcher infos and reducibility replaced in the elaboration data, restored at `reset`.
@@ -279,7 +276,6 @@ impl<C: Core> Elab<C> {
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
-            pat_renames: Vec::new(),
             aux_decls: Vec::new(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
@@ -335,7 +331,6 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
-        self.pat_renames.clear();
         self.aux_decls.clear();
         self.simp_unify_failed.clear();
         self.omega_heads.clear();

@@ -604,9 +604,9 @@ impl<C: Core> Elab<C> {
         let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();
         xs.extend(eqs);
         let rhs = if xs.is_empty() {
+            // `mkSimpleThunk`: `fun (_ : Unit) => rhs`.
             let unit = self.mk_const_app("Unit", &[], &[]);
-            let x = self.m.n("x");
-            let x = self.inaccessible(x);
+            let x = self.m.n("_");
             let b = self.m.st().lift_loose(rhs, 0, 1);
             self.m.st().lam(x, BI::Default, unit, b)
         } else {

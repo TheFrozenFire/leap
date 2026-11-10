@@ -112,6 +112,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `Elab.async`
+    pub elab_async: bool,
 }
 
 impl Default for Opts {
@@ -123,6 +125,7 @@ impl Default for Opts {
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            elab_async: false,
         }
     }
 }
@@ -138,6 +141,7 @@ impl Opts {
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "Elab.async" => self.elab_async = on,
             _ => {}
         }
     }

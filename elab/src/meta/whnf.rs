@@ -546,7 +546,8 @@ impl Meta {
         let E::Const(c, us) = self.st.get(f) else { return Matcher::NotMatcher };
         let Some(mi) = self.info.matchers.get(&c) else { return Matcher::NotMatcher };
         let (_, args) = self.st.app_args(e);
-        if self.is_hidden(c) {
+        // A hidden stock matcher is not the declaration's own: the elaboration's auxiliary matcher of that name is.
+        if self.is_hidden(c) && self.aux_const(c).is_none() {
             return Matcher::NotMatcher;
         }
         let prefix = (mi.num_params + 1 + mi.num_discrs) as usize;
