@@ -53,6 +53,7 @@ LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lak
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$d" CompPoly > "$d/run.log" 2>&1 || true
 if python3 - "$d/status.jsonl" <<'EOF'
 import json, sys
+from pathlib import Path
 rows = [json.loads(l) for l in open(sys.argv[1])]
 assert len(rows) == 2, rows
 records, root = rows
@@ -61,6 +62,10 @@ assert not records['onStandIns'], records
 assert root['module'] == 'CompPoly' and root['status'] == 'failed', root
 assert root.get('command') == 25 and root.get('reason') == 'attribute not supported: extern', root
 assert not root['onStandIns'], root
+metadata = Path(sys.argv[1]).parent / 'CompPoly.Data.Option.Lemmas.jsonl'
+private = [j for j in map(json.loads, metadata.read_text().splitlines())
+           if j.get('proof', [])[-1:] == ['privateValue_eq']]
+assert any('simp' in j for j in private) and any('grind' in j for j in private), private
 EOF
 then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, lift/congr metavariables, instance retries, array patterns, rewrite rollback, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
 exit $fail
