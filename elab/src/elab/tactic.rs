@@ -163,7 +163,7 @@ impl<C: Core> Elab<C> {
             self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
             let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
             self.rw_transparency = T::Reducible;
-            self.rw_occs = None;
+            self.rw_occs = Occs::All;
             r?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
@@ -209,9 +209,9 @@ impl<C: Core> Elab<C> {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
-            self.rw_occs = Some(occs);
+            self.rw_occs = Occs::Pos(occs);
             let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
-            self.rw_occs = None;
+            self.rw_occs = Occs::All;
             r?;
             let s = self.save_elab();
             let mut gs = goals.clone();
@@ -1125,39 +1125,57 @@ impl<C: Core> Elab<C> {
         err("use_discharger: failed")
     }
 
-    /// The occurrences of `rw`'s configuration (`(occs := [n, …])`, a list being `.pos`); other
-    /// configuration items are not supported.
-    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Option<Vec<u32>>> {
-        let mut occs = None;
+    /// Lean's `elabRewriteConfig` for `occs`: the value elaborated as `Lean.Meta.Occurrences` and read off its
+    /// constructor.
+    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Occs> {
+        let mut occs = Occs::All;
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
             let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
             if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
                 return err("rw: unsupported configuration");
             }
-            let mut v = it.arg(3);
-            let mut ns = Vec::new();
-            loop {
-                let head = if v.kind() == self.k.app { v.arg(0).ident_name() } else { v.ident_name() };
-                let head = head.map(|n| self.m.st().names.erase_macro_scopes(n)).map(|n| self.m.st_ref().names.display(n).to_string());
-                match head.as_deref() {
-                    Some("List.nil") if v.kind() != self.k.app => break,
-                    Some("List.cons") if v.kind() == self.k.app && v.arg(1).nargs() == 2 => {
-                        let Some(n) = v.arg(1).arg(0).arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("rw: occurrence expected") };
-                        ns.push(n);
-                        v = v.arg(1).arg(1);
-                    }
-                    _ => return err("rw: unsupported occurrences"),
-                }
-            }
-            occs = Some(ns);
+            let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
+            let v = self.with_synthesize(|el| el.elab_term(&it.arg(3), Some(ty), true, true))?;
+            let v = self.m.instantiate_mvars(v);
+            let v = self.m.whnf(v);
+            let (f, args) = self.m.st_ref().app_args(v);
+            let args = args.to_vec();
+            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
+            occs = match (c.as_deref(), args.len()) {
+                (Some("Lean.Meta.Occurrences.all"), 0) => Occs::All,
+                (Some("Lean.Meta.Occurrences.pos"), 1) => Occs::Pos(self.nat_list(args[0])?),
+                (Some("Lean.Meta.Occurrences.neg"), 1) => Occs::Neg(self.nat_list(args[0])?),
+                _ => return err("rw: occurrences expected"),
+            };
         }
         Ok(occs)
     }
 
-    /// Lean's `kabstract` with `occs := .pos occs`: the instances of `p` in `e`, counted from 1 in its
-    /// traversal order, abstracted where their position is in `occs`.
-    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &[u32], off: u32, i: &mut u32) -> R<Expr> {
+    /// The natural numbers of a `List Nat` value, up to `whnf`.
+    fn nat_list(&mut self, mut e: Expr) -> R<Vec<u32>> {
+        let mut out = Vec::new();
+        loop {
+            let w = self.m.whnf(e);
+            let (f, args) = self.m.st_ref().app_args(w);
+            let args = args.to_vec();
+            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
+            match (c.as_deref(), args.len()) {
+                (Some("List.nil"), 1) => return Ok(out),
+                (Some("List.cons"), 3) => {
+                    let n = self.m.whnf(args[1]);
+                    let E::Nat(n) = self.m.st_ref().get(n) else { return err("rw: occurrence expected") };
+                    out.push(n as u32);
+                    e = args[2];
+                }
+                _ => return err("rw: a list of occurrences expected"),
+            }
+        }
+    }
+
+    /// Lean's `kabstract` with `occs`: the instances of `p` in `e`, counted from 1 in its traversal order,
+    /// abstracted where `occs` contains their position.
+    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &Occs, off: u32, i: &mut u32) -> R<Expr> {
         let head = |me: &Self, e: Expr| {
             let (f, args) = me.m.st_ref().app_args(e);
             let k = match me.m.st_ref().get(f) {
@@ -1174,7 +1192,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(e, p)? {
                 let n = *i;
                 *i += 1;
-                if occs.contains(&n) {
+                if occs.contains(n) {
                     return Ok(self.m.st().bvar(off));
                 }
                 self.m.restore(s);
@@ -1624,8 +1642,8 @@ impl<C: Core> Elab<C> {
         let e = self.m.instantiate_mvars(e);
         let rt = self.rw_transparency;
         let abst = match self.rw_occs.clone() {
-            None => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
-            Some(occs) => {
+            Occs::All => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
+            occs => {
                 let old = self.m.transparency();
                 self.m.set_transparency(rt);
                 let mut i = 1;
@@ -1779,4 +1797,22 @@ impl<C: Core> Elab<C> {
 pub(super) enum Rule<'a> {
     Stx(&'a Syntax),
     Term(Expr),
+}
+
+/// Lean's `Occurrences`: which instances of a pattern, counted from 1, a rewrite abstracts.
+#[derive(Clone, Debug)]
+pub(super) enum Occs {
+    All,
+    Pos(Vec<u32>),
+    Neg(Vec<u32>),
+}
+
+impl Occs {
+    fn contains(&self, i: u32) -> bool {
+        match self {
+            Occs::All => true,
+            Occs::Pos(v) => v.contains(&i),
+            Occs::Neg(v) => !v.contains(&i),
+        }
+    }
 }
