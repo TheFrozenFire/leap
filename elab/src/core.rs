@@ -167,6 +167,9 @@ pub trait Core {
     fn visible_module(&self, m: u32) -> bool;
     /// Whether the current declaration sees an entry module `m` added on declaration `n` (see `Meta::visible_entry`).
     fn visible_entry(&self, m: u32, n: Name) -> bool;
+    /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
+    /// current module, or with no modules.
+    fn module_of(&self, n: Name) -> Option<Name>;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -479,6 +482,12 @@ impl Core for Meta {
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
+    }
+    fn module_of(&self, n: Name) -> Option<Name> {
+        let modules = self.modules.as_ref()?;
+        let (i, _) = self.env.get_indexed(n)?;
+        let m = modules.of_const(i);
+        (Some(m) != modules.current).then(|| modules.name(m))
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

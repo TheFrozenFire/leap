@@ -263,9 +263,33 @@ impl<C: Core> Elab<C> {
         Ok((fsub, g))
     }
 
-    /// Lean's `substEq`: `h : a = b` with a free variable on either side (the right side first,
-    /// up to `whnf`).
+    /// Lean's `heqToEq`: a heterogeneous equation `x` between terms of definitionally equal types made
+    /// homogeneous (`eq_of_heq`), with the equation's local and the goal.
+    pub(super) fn heq_to_eq(&mut self, g: u32, x: u32) -> R<(u32, u32)> {
+        self.goal_type(g);
+        let d = self.m.fdecl(x).clone();
+        let t = self.m.whnf(d.ty);
+        let (hf, args) = self.m.st_ref().app_args(t);
+        if !(args.len() == 4 && self.m.st_ref().const_name(hf) == Some(self.m.n("HEq"))) {
+            return Ok((x, g));
+        }
+        if !self.m.is_def_eq(args[0], args[2])? {
+            return Ok((x, g));
+        }
+        let u = self.m.get_level(args[0])?;
+        let xe = self.m.st().fvar(x);
+        let pr = self.mk_const_app("eq_of_heq", &[u], &[args[0], args[1], args[3], xe]);
+        let eq = self.mk_eq(args[1], args[3])?;
+        let g = self.assert_hyp(g, d.name, eq, pr)?;
+        let g = self.try_clear(g, x);
+        let (ys, g) = self.intro_n(g, 1, &[], false, true)?;
+        Ok((ys[0], g))
+    }
+
+    /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
+    /// side first, up to `whnf`).
     pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
+        let (h, g) = self.heq_to_eq(g, h)?;
         self.goal_type(g);
         let (hname, hty) = {
             let d = self.m.fdecl(h);
