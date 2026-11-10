@@ -215,7 +215,11 @@ impl<C: Core> Elab<C> {
             return err("`let` with equations in `do` blocks not supported yet");
         }
         let id = d.arg(0).arg(0);
-        let Some(name) = id.ident_name() else { return err("`let` without a name in `do` blocks not supported yet") };
+        let name = match id.ident_name() {
+            Some(name) => name,
+            None if id.kind() == self.k.hole => self.m.fresh_name("x._@._hyg"),
+            None => self.m.n("this"),
+        };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.do_hole() };
         let val_stx = d.arg(4);

@@ -574,7 +574,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) && !redeclared(old, d, 1) {
                 continue;
             }
+            // At the depth Lean declared it (`LevelMetavarDecl.depth`), which decides where it is assignable.
+            set_depth(rt, unbx(unsafe { ctor_get(d, 0) }));
             let l = rt.host.elab().m.new_lmvar();
+            set_depth(rt, depth);
             let j = match rt.host.elab().m.st_ref().lv.get(l) {
                 crate::level::LNode::MVar(j) => j,
                 _ => unreachable!(),
@@ -624,7 +627,11 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let saved = rt.host.elab().m.lctx();
             rt.host.elab().m.set_lctx(c);
+            // At the depth Lean declared it (`MetavarDecl.depth`), not the version's: an earlier depth's metavariable
+            // that a deeper context first mentions stays assignable at its own depth.
+            set_depth(rt, unbx(unsafe { ctor_get(d, 3) }));
             let mv = rt.host.elab().m.new_mvar(ty, kind);
+            set_depth(rt, depth);
             rt.host.elab().m.set_lctx(saved);
             let idx = match rt.host.elab().m.st_ref().get(mv) {
                 crate::expr::E::MVar(j) => j,
