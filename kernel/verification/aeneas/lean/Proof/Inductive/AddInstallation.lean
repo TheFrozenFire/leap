@@ -52,7 +52,7 @@ theorem add_installation {before after value}
       (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) ∧
       (∀ declaration ∈ generated.val,
         lookupDecl generatedState.env declaration.name = ok (some declaration)) ∧
-      prepared.env.decls.contents = before.env.decls.contents ∧
+      prepared.env.decls = before.env.decls ∧
       Nonempty (InstallerPreparation before prepared inds recnames) := by
   unfold inductive.add at h
   obtain ⟨initialStore, defaultStore, h⟩ := bind_eq_ok h
@@ -177,7 +177,7 @@ theorem add_installation {before after value}
                                           have recFrame := read_recs_frame readRecsCall
                                           have namingFrame := reserved_recursor_names_declarations namingCall
                                           simpa only [recFrame, ctorFrame, typeFrame] using
-                                            congrArg (·.contents) namingFrame
+                                            namingFrame
                                         · refine ⟨⟨initialStore, defaultStore, first, ?_, levels, terms, ?_, blockNames.deref, recnames, rfl, ?_⟩⟩
                                           · simpa only [alloc.vec.Vec.index, core.slice.index.Usize.index, Slice.index_usize,
                                               Slice.getElem?_Usize_eq, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using firstRead

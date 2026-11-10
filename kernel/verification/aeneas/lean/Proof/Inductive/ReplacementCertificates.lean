@@ -16,8 +16,8 @@ theorem Overrides.retains_away {before after declarations handle declaration}
     apply List.find?_eq_none.mpr
     intro replacement member
     simp [absent replacement (by simpa using member)]
-  rw [lookupDecl_eq, trace.lookup handle, missing]
-  simpa only [lookupDecl_eq] using found
+  rw [trace.lookup handle, missing]
+  exact found
 
 /-- Every verified supplied declaration replaces a generated recursor, with its exact source lookup retained. -/
 theorem supplied_declarations_recursor_sources {environment : env.Environment} {generated declarations : List env.Decl}
@@ -146,7 +146,7 @@ theorem Overrides.world_coverage
       source.decl handle = some declaration ∨ ∃ raw ∈ declarations, raw.name = handle := by
   intro handle declaration found
   obtain ⟨raw, lookup, targetRead⟩ := targetMatching.declLookup found
-  rw [targetMatching.environment, lookupDecl_eq, trace.lookup handle] at lookup
+  rw [targetMatching.environment, trace.lookup handle] at lookup
   cases selected : declarations.reverse.find? (fun d => decide (d.name = handle)) with
   | some replacement =>
     exact .inr ⟨replacement, by simpa using List.mem_of_find?_eq_some selected,
@@ -154,7 +154,7 @@ theorem Overrides.world_coverage
   | none =>
     rw [selected] at lookup
     obtain ⟨original, declared, sourceRead⟩ := sourceMatching.declaration_of_lookup
-      (by simpa only [lookupDecl_eq] using lookup)
+      (lookup)
     have same := (sourceRead.mono growth).functional
       (by simpa only [targetMatching.environment] using targetRead)
     simpa only [same] using Or.inl declared

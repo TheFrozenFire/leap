@@ -190,13 +190,14 @@ theorem CheckingJobExtension.worldMatches {names before after source target}
     (extension : @CheckingJobExtension names before after source target)
     (matching : WorldMatches source.world names before.en) : WorldMatches target.world names after.en := by
   have effect : DeclarationAdditions before.en.env after.en.env [] := by
-    refine ⟨?_, ?_, ?_, ?_, by simp⟩
+    refine ⟨?_, ?_, ?_, ?_, by simp, ?_⟩
     · intro handle raw present
       simpa only [extension.environment] using present
     · simp
     · intro handle raw present
       exact .inl (by simpa only [extension.environment] using present)
     · simp
+    · intro n; simp only [List.find?_nil, extension.environment]
   have worldEffect : DeclarationAdditions source.world.environment target.world.environment [] := by
     simpa only [source.invariant.world.environment, target.invariant.world.environment] using effect
   exact worldEffect.worldMatches matching target.invariant extension.worldReading extension.world.toWorldExtends

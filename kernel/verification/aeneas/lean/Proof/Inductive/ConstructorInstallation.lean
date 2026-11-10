@@ -101,6 +101,8 @@ theorem DeclarationAdditions.package_installer
     · exact key
   obtain ⟨image, imageRead, coherent⟩ := declaration_image_exists
     (by simpa only [nameKeys] using source.lookup.nameStorage)
+    source.lookup.nodeStorage source.lookup.levelStorage
+    (effect.lookup_valid source.lookup.declarations)
     (by simpa only [nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, nameKeys] using source.lookup.names) readable
   have installed : ∀ raw ∈ declarations, MetadataGood after raw.name raw := by

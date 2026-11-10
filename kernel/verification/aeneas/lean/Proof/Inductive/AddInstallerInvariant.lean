@@ -24,7 +24,7 @@ theorem add_metadata_of_package_certificates {before after value}
   have initial : MetadataInvariant prepared.env := by
     have lookup : ∀ index, lookupDecl prepared.env index = lookupDecl before.env index := by
       intro index
-      simp only [lookupDecl_eq, baseline]
+      simp only [lookupDecl, baseline]
     intro index declaration found
     apply (old index declaration (lookup index ▸ found)).mono
     intro key declaration found

@@ -54,8 +54,8 @@ theorem Overrides.retains_constructor {before after declarations handle declarat
     apply List.find?_eq_none.mpr
     intro replacement member
     simp [disjoint replacement (by simpa using member)]
-  rw [lookupDecl_eq, trace.lookup handle, absent]
-  simpa only [lookupDecl_eq] using found
+  rw [trace.lookup handle, absent]
+  exact found
 
 /-- Successful supplied-recursors verification replaces only recursors and retains every installed constructor's exact signature and metadata. -/
 theorem verify_recs_retains_constructor {before after recs generated names handle declaration parent params fields}

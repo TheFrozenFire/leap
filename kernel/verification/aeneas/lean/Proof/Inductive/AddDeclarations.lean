@@ -26,20 +26,20 @@ theorem add_declarations {before after value}
       suppliedDeclarations generated.val supplied.val = some replacements ∧
       PrunedOverrides generatedState.env after.env replacements generated.val ∧
       ∃ removed : List U32, (∀ n ∈ removed, ∃ d ∈ generated.val, d.name = n) ∧
-      ∀ n, after.env.decls.contents.lookup n =
-        if n ∈ removed then none else match replacements.reverse.find? (fun d => decide (d.name = n)) with
-        | some d => some d
+      ∀ n, lookupDecl after.env n =
+        if n ∈ removed then ok none else match replacements.reverse.find? (fun d => decide (d.name = n)) with
+        | some d => ok (some d)
         | none => match (generatedDeclarationList inds ctors first names recursive generated).find?
             (fun d => decide (d.name = n)) with
-          | some d => some d
-          | none => before.env.decls.contents.lookup n := by
+          | some d => ok (some d)
+          | none => lookupDecl before.env n := by
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
     validation, suppliedDecls, overrides, flags, present, baseline, preparation⟩ := add_installation h
   obtain ⟨first, names, head, namesEq, effect, _⟩ := generate_nested_declarations generation
   have additions : DeclarationAdditions before.env generatedState.env
       (generatedDeclarationList inds ctors first names recursive generated) :=
-    effect.maps baseline.symm rfl
+    effect.maps (fun n => by unfold lookupDecl; rw [baseline]) (fun _ => rfl)
   refine ⟨prepared, generatedState, inds, ctors, recnames, first, names, generated,
     recursive, reflexive, supplied, replacements, generation, head, namesEq,
     flags, additions, suppliedDecls, overrides, ?_⟩

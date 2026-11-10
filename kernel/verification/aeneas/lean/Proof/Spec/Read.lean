@@ -229,6 +229,11 @@ def lookupDecl (e : env.Environment) (n : Std.U32) : Result (Option env.Decl) :=
     core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     (core.borrow.Borrow.Blanket Std.U32) e.decls n
 
+/-- The declaration table of a trusted input has a defined lookup at every handle.
+This is an input-boundary invariant, independent of the opaque loader. -/
+def DeclarationLookupValid (e : env.Environment) : Prop :=
+  ∀ handle, ∃ declaration, lookupDecl e handle = ok declaration
+
 /-- Reading a name directly into con-leche's structural name type. -/
 def CNameReads (e : env.Environment) (i : Std.U32) (n : ConLeche.Name) : Prop :=
   ∃ ln, NameReads e.name_keys i ln ∧ n = ConLeche.Name.ofLeanName ln
@@ -485,6 +490,9 @@ structure LookupCoherent (t : term.Terms) (e : env.Environment) (image : ConLech
   names : ∀ id jd n, CNameReads e id n → CNameReads e jd n → id = jd
   unique : ∀ c ∈ image.consts, ∀ d ∈ image.consts, c.name = d.name → c = d
   nameStorage : ArenaWF e.name_keys
+  nodeStorage : ArenaWF t.scope.nodes
+  levelStorage : ArenaWF t.u.levels
+  declarations : DeclarationLookupValid e
 
 /-- Every declaration reading retains its structural name. -/
 theorem DeclReads.name {t e d ci} (h : DeclReads t e d ci) : CNameReads e d.name ci.name := by

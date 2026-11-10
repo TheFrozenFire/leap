@@ -167,8 +167,8 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
                   have re : DeclarationAdditions withConstructors.env after.env decls.val := by
                     have finalEnv : after.env = activeEnv := by rw [activeFrame]
                     simpa only [alloc.vec.Vec.deref, Slice.from_val] using
-                      activatedEffect.maps (congrArg (·.contents) eliminationFrame.symm)
-                        (congrArg (fun e => e.decls.contents) finalEnv)
+                      activatedEffect.maps (fun n => by unfold lookupDecl; rw [eliminationFrame])
+                        (fun n => by rw [finalEnv])
                   exact ⟨first, names, head, namesEq, (fe.append ce).append re,
                     installed, ⟨⟨checked, checking, activation⟩⟩⟩
 

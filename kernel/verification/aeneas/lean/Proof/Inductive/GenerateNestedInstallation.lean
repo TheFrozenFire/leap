@@ -25,8 +25,8 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
       ok (.Ok (auxiliaryDecls, recursive, reflexive), temporary) ∧
     inductive.Nested.restore_recursors nested temporary auxiliaryDecls recmap.deref =
       ok (.Ok decls, restored) ∧
-    saved.contents = prepared.env.decls.contents ∧
-    prepared.env.decls.contents = before.env.decls.contents ∧
+    saved = prepared.env.decls ∧
+    prepared.env.decls = before.env.decls ∧
     Slice.index_usize inds 0#usize = ok first ∧ names.val = inds.val.map (·.d.name) ∧
     DeclarationAdditions {restored.env with decls := saved} after.env
       ((inds.val.map (formerDeclaration first.params names recursive) ++
@@ -39,7 +39,7 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
 /-- A successful nested generator either uses ordinary generation directly or rolls back temporary declarations, checks the original constructors, and validates restored recursors before activating their rules. -/
 theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
-    (∃ expanded, expanded.env.decls.contents = before.env.decls.contents ∧
+    (∃ expanded, expanded.env.decls = before.env.decls ∧
       inductive.generate expanded inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) ∨
       NestedReinstallation inds ctors recnames decls recursive reflexive before after := by
   unfold inductive.generate_nested at h
@@ -65,7 +65,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         split at h
         · refine .inl ⟨translated, ?_, h⟩
-          exact congrArg (·.contents) ((replace_ctors_declarations replacement).trans
+          exact ((replace_ctors_declarations replacement).trans
             (congrArg env.Environment.decls (nested_new_environment creation)))
         · obtain ⟨counted, _, h⟩ := bind_eq_ok h
           obtain ⟨⟨named, prepared⟩, naming, h⟩ := bind_eq_ok h
@@ -138,9 +138,9 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                             refine .inr ⟨counted, translated, prepared, temporary, restored,
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
                               naming, generation, restoration,
-                              congrArg (·.contents) (Result.ok_injective snapshot).symm,
+                              (Result.ok_injective snapshot).symm,
                               ?_, head, namesEq, ?_, ⟨withConstructors, checkedTypes, typeChecks⟩, ?_, checkedRestored, ⟨⟨checkedRules, rulesChecks, activation⟩⟩⟩
-                            · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
+                            · exact ((nested_recursor_names_declarations naming).trans
                                 ((replace_ctors_declarations replacement).trans
                                   (congrArg env.Environment.decls (nested_new_environment creation))))
                             ·
@@ -181,11 +181,13 @@ theorem generate_nested_declarations {before after inds ctors recnames decls rec
       ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref) := by
   rcases generate_nested_installation h with ⟨expanded, mapEq, ordinary⟩ | nested
   · obtain ⟨first, names, head, namesEq, effect, checking⟩ := generate_declarations ordinary
-    exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl, checking⟩
+    exact ⟨first, names, head, namesEq, effect.maps (fun n => by unfold lookupDecl; rw [mapEq]) (fun _ => rfl), checking⟩
   · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
       auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
       snapshot, baseline, head, namesEq, trace, originalTypes, recursors, checking⟩ := nested
-    refine ⟨first, names, head, namesEq, trace.maps ?_ rfl, checking⟩
-    exact (snapshot.trans baseline).symm
+    refine ⟨first, names, head, namesEq, trace.maps ?_ (fun _ => rfl), checking⟩
+    intro n
+    unfold lookupDecl
+    rw [← baseline, ← snapshot]
 
 end Kernel.Proof.Inductive

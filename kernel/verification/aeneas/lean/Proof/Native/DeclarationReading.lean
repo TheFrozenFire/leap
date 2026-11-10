@@ -16,6 +16,7 @@ theorem matched_declaration_boundReading {m typed out : native.Match} {a b : env
     (hp : m.params.val = a.params.val) (hq : m.reference_params.val = b.params.val)
     (hlen : a.params.val.length = b.params.val.length)
     (hempty : cacheKeys m.expressions = []) (hlempty : cacheKeys m.levels = [])
+    (storage : MatchStorage m)
     (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (hia : ∀ a b nm, Spec.CNameReads m.env a nm → Spec.CNameReads m.env b nm → a = b)
     (hib : ∀ a b nm, Spec.CNameReads m.reference.input.env a nm →
@@ -34,11 +35,11 @@ theorem matched_declaration_boundReading {m typed out : native.Match} {a b : env
       have hsigA := kindReads_signature hka
       have hsigB := kindReads_signature hkb
       have hi : BoundInputs m _ _ :=
-        ⟨hia, hib, by simpa only [hp] using hva.params, by simpa only [hq] using hvb.params, hw, hw'⟩
+        ⟨hia, hib, by simpa only [hp] using hva.params, by simpa only [hq] using hvb.params, hw, hw', storage⟩
       have he : ExprGraphOpen m [] := by intro p q hm; rw [hempty] at hm; cases hm
       have hl : LevelGraphOpen m [] := by intro p q hm; rw [hlempty] at hm; cases hm
       have htrace := match_expr_trace _ _ _ _ ht
-      obtain ⟨he', hl'⟩ := htrace.graph [] he hl
+      obtain ⟨he', hl'⟩ := htrace.graph hi.storage [] he hl
       have hf := htrace.growth.1.frame
       have harity : A.toConstantVal.levelParams.length = B.toConstantVal.levelParams.length := by
         rw [hsigA, hsigB, ← hva.params.length_eq, ← hvb.params.length_eq]

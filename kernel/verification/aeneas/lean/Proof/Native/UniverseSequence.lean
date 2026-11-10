@@ -105,9 +105,9 @@ theorem UniverseSequence.memo {m out pairs} (ht : UniverseSequence m pairs out) 
 /-- A sequence preserves the closed local universe graph needed by the next
 expression or declaration comparison. -/
 theorem UniverseSequence.graph {m out pairs} (ht : UniverseSequence m pairs out)
-    {holes} (hg : LevelGraphOpen m holes) : LevelGraphOpen out holes := by
+    (storage : MatchStorage m) {holes} (hg : LevelGraphOpen m holes) : LevelGraphOpen out holes := by
   induction ht with
   | nil => exact hg
-  | cons head _ ih => exact ih (head.graph _ hg)
+  | cons head _ ih => exact ih (storage.frame head.frame) (head.graph storage _ hg)
 
 end Kernel.Proof.Native

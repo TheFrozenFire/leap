@@ -32,6 +32,8 @@ image and coherent denotation lookup. The image follows name-arena order;
 there is no assumption that a target image or installer invariant exists. -/
 theorem declaration_image_exists {terms environment}
     (storage : ArenaWF environment.name_keys)
+    (nodes : ArenaWF terms.scope.nodes) (levels : ArenaWF terms.u.levels)
+    (valid : DeclarationLookupValid environment)
     (bound : (arenaData environment.name_keys).length ≤ U32.max + 1)
     (keys : ∀ handle raw, lookupDecl environment handle = ok (some raw) → raw.name = handle)
     (names : ∀ a b nm, CNameReads environment a nm → CNameReads environment b nm → a = b)
@@ -50,16 +52,17 @@ theorem declaration_image_exists {terms environment}
     have within : index < (arenaData environment.name_keys).length := List.mem_range.mp member
     have fitting : index ≤ UScalar.cMax .U32 := by scalar_tac
     let handle := U32.ofNat index fitting
-    cases found : environment.decls.contents.lookup handle with
-    | none => exact ⟨none, .missing fitting (by rw [lookupDecl_eq, found])⟩
+    obtain ⟨slot, found⟩ := valid handle
+    cases slot with
+    | none => exact ⟨none, .missing fitting (found)⟩
     | some raw =>
-      have lookup : lookupDecl environment handle = ok (some raw) := by rw [lookupDecl_eq, found]
+      have lookup : lookupDecl environment handle = ok (some raw) := found
       obtain ⟨declaration, reading⟩ := readable handle raw lookup
       exact ⟨some declaration, .present fitting lookup reading⟩
   obtain ⟨slots, readings⟩ := list_related_exists (SlotReads terms environment) _ slotsExist
   let image : ConLeche.Env := ⟨slots.filterMap id, projectionTables (slots.filterMap id)⟩
   have imageReading : EnvironmentReads terms environment image := .image coverage readings
-  refine ⟨image, imageReading, keys, names, ?_, storage⟩
+  refine ⟨image, imageReading, keys, names, ?_, storage, nodes, levels, valid⟩
   intro declaration member other included same
   obtain ⟨handle, raw, found, reading⟩ := (imageReading.mem_iff declaration).mp member
   obtain ⟨otherHandle, otherRaw, otherFound, otherReading⟩ := (imageReading.mem_iff other).mp included

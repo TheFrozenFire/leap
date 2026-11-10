@@ -40,6 +40,6 @@ structure LoadedBase (base : storage.Base α) (input : List α) : Prop where
 arena's frozen base and private append suffix. -/
 structure ArenaWF (a : verified_arena.Arena α) : Prop where
   base : BaseWF (alloc.sync.Arc.deref a.base)
-  bounded : (arenaData a).length ≤ Usize.max
+  bounded : (arenaData a).length ≤ Usize.max + 1
 
 end Kernel.Proof.Spec

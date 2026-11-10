@@ -803,14 +803,14 @@ def ProofOnlyContract (W : World) (names : verified_arena.Arena env.NameKey)
 def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
       Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 →
-      Std.Usize → Std.Usize → Bool → alloc.vec.Vec Std.U32 → Bool → Bool → nbe.V →
+      Std.Usize → Std.Usize → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → nbe.V →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
       Result (Sum (core.result.Result Bool nbe.Failure × nbe.Engine)
         (core.result.Result Bool nbe.Failure × nbe.Engine))) : Prop :=
-  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
-    f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
+  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 out,
+    f iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
     ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
       ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
@@ -847,9 +847,12 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
       Std.Usize →
       Std.Usize →
       Bool →
+      Bool →
+      Std.Usize →
       alloc.vec.Vec Std.U32 →
       Bool →
       Bool →
+      Option (alloc.sync.Arc env.Identity) →
       Std.U32 →
       Std.Usize →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
@@ -876,8 +879,8 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
   (induct : Std.U32) (major : nbe.V) (ty : nbe.V) (ty1 : nbe.V) (i : Std.U32)
   (ls : nbe.List) (sp : Std.U32) (params : Std.Usize)
   (ctors : alloc.vec.Vec Std.U32) (i1 : Std.U32) (v : alloc.vec.Vec Std.U32)
-  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool)
-  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (ctor : Std.U32)
+  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool) (reflexive : Bool) (nested : Std.Usize)
+  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (identity : Option (alloc.sync.Arc env.Identity)) (ctor : Std.U32)
   (fields : Std.Usize)
   (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (c : nbe.V)
   (r : nbe.V) (e : env.Environment) (s : Slice expr_ast.Node)
@@ -888,7 +891,7 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
   (s6 : Slice expr_ast.Node) (s7 : Slice scope_backend.Meta)
   (e4 : env.Environment) (s8 : Slice expr_ast.Node)
   (s9 : Slice scope_backend.Meta) (e5 : env.Environment) out,
-    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2 ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
+    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b reflexive nested v1 b1 b2 identity ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
     ∀ G Δ m acc key o, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) major m → ReadsVal (Rd.ofEngine names self) r acc →
       ScopedBy key m → ScopedBy key acc → UsableBy o (G.handles.val major) →
@@ -1178,9 +1181,12 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (params1 : Std.Usize) →
       (indices1 : Std.Usize) →
       (b : Bool) →
+      (reflexive : Bool) →
+      (nested : Std.Usize) →
       (v1 : alloc.vec.Vec Std.U32) →
       (b1 : Bool) →
       (b2 : Bool) →
+      (identity : Option (alloc.sync.Arc env.Identity)) →
       (prop : Bool) →
       (ty : nbe.Ty) →
       (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
@@ -1201,8 +1207,8 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (e4 : env.Environment) →
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
-  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
-    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
     ∀ G Δ S key o tc, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
       key Δ.depth → o.Allows Δ →
@@ -1234,9 +1240,12 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (params1 : Std.Usize) →
       (indices1 : Std.Usize) →
       (b : Bool) →
+      (reflexive : Bool) →
+      (nested : Std.Usize) →
       (v1 : alloc.vec.Vec Std.U32) →
       (b1 : Bool) →
       (b2 : Bool) →
+      (identity : Option (alloc.sync.Arc env.Identity)) →
       (prop : Bool) →
       (ty : nbe.Ty) →
       (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
@@ -1255,8 +1264,8 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (e3 : env.Environment) →
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
-  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
-    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
     ∀ G Δ S key o tc As, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
       key Δ.depth → o.Allows Δ →

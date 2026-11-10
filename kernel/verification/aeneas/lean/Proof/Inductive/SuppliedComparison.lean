@@ -23,9 +23,10 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
     term.Terms.instantiate_levels levelTerms type params.deref levels.deref = ok (actualType, renamedTerms) ∧
     inductive.verify_rec_loop0_loop0 {slice := rules.slice, i := 0}
       {before with t := renamedTerms} params levels (alloc.vec.Vec.new U32) = ok (prepared, rhss) ∧
-    (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
-    flags.val.length = rhss.val.length ∧
-    RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val ∧
+    (ArenaWF prepared.t.scope.nodes →
+      (tySame = true → SameTerms prepared.t prepared.env noLocals actualType expected.ty) ∧
+      flags.val.length = rhss.val.length ∧
+      RuleFlagsSound prepared.t prepared.env noLocals rhss.val expectedRules.val flags.val) ∧
     ((tySame = true ∧ flags.val.all id = true ∧ after = prepared) ∨
       ∃ checker checked,
         check.Checker.new prepared.t prepared.env prepared.checks expected.params = ok checker ∧
@@ -72,16 +73,24 @@ theorem verify_rec_loop0_comparison :
     obtain ⟨seen, initial, h⟩ := bind_eq_ok h
     obtain ⟨⟨sameType, seen'⟩, typeComparison, h⟩ := bind_eq_ok h
     obtain ⟨flags, flagComparison, h⟩ := bind_eq_ok h
-    have memo := same_term_spec prepared.t prepared.env noLocals _ _ _ _ _
-      (term_pairs_default_sound initial) typeComparison
-    obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared er rhss
-      _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
-      (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
-      (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
-      flagComparison
+    have comparison : ArenaWF prepared.t.scope.nodes →
+        (sameType = true → SameTerms prepared.t prepared.env noLocals actualType
+          ({name := i3, params := v2, ty := i4, kind := .Recursor ep ei em en er ek i5,
+            unsafe_ := b2, partial := b3, identity := none} : env.Decl).ty) ∧
+        flags.val.length = rhss.val.length ∧
+        RuleFlagsSound prepared.t prepared.env noLocals rhss.val er.val flags.val := by
+      intro storage
+      have memo := same_term_spec prepared.t prepared.env noLocals storage _ _ _ _ _
+        (term_pairs_default_sound initial) typeComparison
+      obtain ⟨flagCount, flagsSound⟩ := supplied_rule_flags prepared.env noLocals prepared storage er rhss
+        _ _ _ _ (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+        (by simp [alloc.vec.Vec.len]) (by scalar_tac) memo.1
+        (by intro index rhs rule positive; simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at positive)
+        flagComparison
+      exact ⟨memo.2, flagCount, flagsSound⟩
     obtain ⟨branch, hb, h⟩ := bind_eq_ok h
     refine ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, sameType,
-      hl, ht, hr, memo.2, flagCount, flagsSound, ?_⟩
+      hl, ht, hr, comparison, ?_⟩
     cases branch with
     | inr result =>
       cases sameType with
@@ -239,7 +248,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
       flags.val.length = rhss.val.length ∧
       RuleFlagsSound prepared.t before.env noLocals rhss.val expectedRules.val flags.val := by
   obtain ⟨levels, levelTerms, renamedTerms, prepared, actualType, rhss, flags, tySame,
-    levelCall, typeCall, rulesCall, same, count, sound, protocol⟩ := comparison
+    levelCall, typeCall, rulesCall, comparisons, protocol⟩ := comparison
   obtain ⟨invariant1, growth1, levelsRead⟩ := parameter_levels_spec hw
     (by simpa [alloc.vec.Vec.deref] using generatedParamsRead) levelCall
   obtain ⟨_, growth2, _, read2⟩ := Terms.instantiate_levels_of_memo (ks := keys) (vs := generatedKeys.map .param) hi invariant1.terms invariant1.instances
@@ -256,6 +265,7 @@ theorem SuppliedBodyComparison.instantiated {before after params type rules expe
     .nil rulesCall
   have environment := congrArg parse.Input.env frame
   change prepared.env = before.env at environment
+  obtain ⟨same, count, sound⟩ := comparisons invariant3.terms.nodes
   refine ⟨prepared, actualType, rhss, flags, tySame, invariant3,
     Terms.readingExtends_trans both growth3, read2.mono growth3, ?_, ?_, count, ?_⟩
   · simpa using read3

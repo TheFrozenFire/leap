@@ -160,12 +160,13 @@ theorem Insertions.declaration_world
     cases Result.ok_injective viewed
     exact matching.terms _ handle node rfl stored
   · intro handle
-    cases present : environment.decls.contents.lookup handle with
+    obtain ⟨slot, present⟩ := installed.lookup.declarations handle
+    cases slot with
     | none =>
-      have missing : lookupDecl environment handle = ok none := by rw [lookupDecl_eq, present]
+      have missing : lookupDecl environment handle = ok none := present
       exact .inr ⟨missing, environmentDeclarations_missing missing⟩
     | some raw =>
-      have lookup : lookupDecl environment handle = ok (some raw) := by rw [lookupDecl_eq, present]
+      have lookup : lookupDecl environment handle = ok (some raw) := present
       obtain ⟨ci, read⟩ := environment_read_lookup installed.reading lookup
       obtain ⟨info, infoRead⟩ := declaration_readable_info read
       exact .inl ⟨raw, info, lookup, environmentDeclarations_present lookup infoRead, infoRead⟩

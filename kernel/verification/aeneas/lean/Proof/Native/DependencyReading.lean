@@ -63,6 +63,7 @@ theorem ExprGraph.constant_dependency {m : native.Match}
 /-- A comparison started with empty expression and universe memos records
 all explicit constants in its reference expression on the dependency list. -/
 theorem match_expr_constant_dependency {m out : native.Match} {a b : U32}
+    (storage : MatchStorage m)
     (he : cacheKeys m.expressions = []) (hl : cacheKeys m.levels = [])
     (h : native.Match.expr m a b = ok (true, out))
     {E name_} (hr : Spec.ExprReads m.reference.input.t m.reference.input.env Spec.noLocals b E)
@@ -72,10 +73,10 @@ theorem match_expr_constant_dependency {m out : native.Match} {a b : U32}
   have hempty : ExprGraphOpen m [] := by intro p q hp; rw [he] at hp; cases hp
   have hlempty : LevelGraphOpen m [] := by intro p q hp; rw [hl] at hp; cases hp
   have hconst : ConstDependencyMemo m := by intro p q n us hp; rw [he] at hp; cases hp
-  obtain ⟨hg, _⟩ := trace.graph [] hempty hlempty
+  obtain ⟨hg, _⟩ := trace.graph storage [] hempty hlempty
   have hgraph : ExprGraph out (cacheKeys out.expressions) (cacheKeys out.levels) :=
     fun p q hp => hg p q hp (by simp)
-  obtain ⟨n, hn, hname⟩ := hgraph.constant_dependency (trace.constDependencies hconst)
+  obtain ⟨n, hn, hname⟩ := hgraph.constant_dependency (trace.constDependencies storage hconst)
     (by simpa only [trace.growth.1.frame.2.2.1] using hr) trace.growth.2 ho
   exact ⟨n, hn, by simpa only [trace.growth.1.frame.2.2.1] using hname⟩
 

@@ -89,4 +89,13 @@ theorem ArenaWF.push {a b : verified_arena.Arena α} {x : α} (hw : ArenaWF a)
   rw [arena_push h, List.length_append, List.length_singleton]
   omega
 
+/-- Appending at the last representable index fills the address space without
+allowing a wrapped prefix probe to alias an occupied tail entry. -/
+theorem ArenaWF.push_full {a b : verified_arena.Arena α} {x : α} (hw : ArenaWF a)
+    (h : verified_arena.Arena.push a x = ok b)
+    (hb : (arenaData a).length ≤ Usize.max) : ArenaWF b := by
+  refine ⟨arena_push_base_wf h hw.base, ?_⟩
+  rw [arena_push h, List.length_append, List.length_singleton]
+  omega
+
 end Kernel.Proof.Levels

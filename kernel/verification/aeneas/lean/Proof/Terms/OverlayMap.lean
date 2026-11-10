@@ -268,4 +268,127 @@ theorem overlay_default_get {K V : Type} (hash : core.hash.Hash K)
   rw [overlay_get_eq hash eqK stable heq]
   simp [Model.FiniteMap.lookup, Model.FiniteMap.empty]
 
+/-- Removing a hash-map key erases precisely that binding. -/
+theorem map_remove_lookup {K V : Type} (hash : core.hash.Hash K) (eqK : core.cmp.Eq K)
+    (heq : Model.EqSpec eqK) {before after : std.collections.hash.map.HashMap K V
+      rustc_hash.FxBuildHasher alloc.alloc.Global} {key old}
+    (call : std.collections.hash.map.HashMap.remove eqK hash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket K)
+      hash eqK before key = ok (old, after)) (query : K) :
+    after.contents.lookup query = if query = key then none else before.contents.lookup query := by
+  by_cases same : query = key
+  · have spec := Model.map_remove_spec eqK hash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher heq before key
+    erw [call, WP.spec_ok] at spec
+    simpa only [same, ↓reduceIte] using spec.2
+  · have spec := Model.map_remove_other_spec eqK hash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher heq before key query same
+    erw [call, WP.spec_ok] at spec
+    simpa only [same, ↓reduceIte, WP.uncurry'] using spec
+
+/-- Removing an overlay binding preserves every unrelated operational lookup. -/
+theorem overlay_remove_get {K V : Type} (hash : core.hash.Hash K)
+    (eqK : core.cmp.Eq K) (stable : storage.StableHash K) (clone : core.clone.Clone K)
+    (heq : Model.EqSpec eqK) (hk : ∀ k, clone.clone k = ok k)
+    {before after : storage.Map K V} {key answer}
+    (call : storage.Map.remove hash eqK stable clone before key = ok (answer, after)) (query : K) :
+    storage.Map.get hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) after query =
+      if query = key then ok none else
+        storage.Map.get hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) before query := by
+  have finish {after : storage.Map K V}
+      (flat : after.flat = before.flat)
+      (privateMap : ∀ q, after.local.contents.lookup q =
+        if q = key then none else before.local.contents.lookup q)
+      (markers : ∀ q, q ≠ key → after.removed.map.contents.lookup q =
+        before.removed.map.contents.lookup q)
+      (absent : after.flat = none ∨ after.removed.map.contents.lookup key = some () ∨
+        storage.Map.get_base hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) before key = ok none) :
+      storage.Map.get hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) after query =
+        if query = key then ok none else
+          storage.Map.get hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) before query := by
+    rw [overlay_get_eq hash eqK stable heq, privateMap]
+    by_cases same : query = key
+    · subst query
+      simp only [ite_true]
+      rcases absent with flat | marker | missing
+      · simp [flat]
+      · simp [marker]
+      · rw [map_base_frame hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K)
+          before after key flat, missing]
+        split <;> rfl
+    · rw [if_neg same, if_neg same, overlay_get_eq hash eqK stable heq]
+      cases before.local.contents.lookup query with
+      | some value => rfl
+      | none =>
+        rw [flat, markers query same,
+          map_base_frame hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K)
+            before after query flat]
+  unfold storage.Map.remove at call
+  obtain ⟨choice, hc, call⟩ := bind_eq_ok call
+  cases choice with
+  | inr result =>
+    cases Result.ok_injective call
+    cases hf : before.flat with
+    | some table => simp [hf, core.option.Option.is_none] at hc
+    | none =>
+      cases hu : before.undo with
+      | some undo => simp [hf, hu, core.option.Option.is_none] at hc
+      | none =>
+        simp only [hf, hu, core.option.Option.is_none, Option.isNone, ↓reduceIte] at hc
+        obtain ⟨⟨old, privateMap⟩, removal, hc⟩ := bind_eq_ok hc
+        cases Result.ok_injective hc
+        exact finish hf.symm (map_remove_lookup hash eqK heq removal)
+          (fun _ _ => rfl) (.inl rfl)
+  | inl ignored =>
+    obtain ⟨present, lookup, call⟩ := bind_eq_ok call
+    unfold storage.Map.contains_key at lookup
+    obtain ⟨found, getCall, presentEq⟩ := bind_eq_ok lookup
+    cases present with
+    | false =>
+      cases Result.ok_injective call
+      by_cases same : query = key
+      · subst query
+        rw [if_pos rfl, getCall]
+        cases found <;> simp_all [core.option.Option.is_some]
+      · simp [same]
+    | true =>
+      obtain ⟨removed, _, call⟩ := bind_eq_ok call
+      obtain ⟨baseValue, baseLookup, call⟩ := bind_eq_ok call
+      obtain ⟨markers, markerCall, call⟩ := bind_eq_ok call
+      have markerFields :
+          (∀ q, q ≠ key → markers.map.contents.lookup q = before.removed.map.contents.lookup q) ∧
+          (markers.map.contents.lookup key = some () ∨ baseValue = none) := by
+        cases baseValue with
+        | none =>
+          simp only [core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at markerCall
+          cases Result.ok_injective markerCall
+          exact ⟨fun _ _ => rfl, .inr rfl⟩
+        | some value =>
+          simp only [core.option.Option.is_some, Option.isSome, ↓reduceIte, hk, bind_ok,
+            std.collections.hash.set.HashSet.insert, Aeneas.Std.bind_assoc] at markerCall
+          obtain ⟨⟨old, map⟩, insertion, commitCall⟩ := bind_eq_ok markerCall
+          simp only [bind_ok] at commitCall
+          cases Result.ok_injective commitCall
+          have contents := map_insert_contents heq insertion
+          refine ⟨?_, .inl ?_⟩
+          · intro q different; rw [contents, Model.FiniteMap.lookup_put_other _ _ _ _ different]
+          · rw [contents, Model.FiniteMap.lookup_put_same]
+      obtain ⟨⟨old, privateMap⟩, removal, call⟩ := bind_eq_ok call
+      obtain ⟨length, _, call⟩ := bind_eq_ok call
+      have absent : markers.map.contents.lookup key = some () ∨
+          storage.Map.get_base hash eqK stable hash eqK stable (core.borrow.Borrow.Blanket K) before key = ok none := by
+        rcases markerFields.2 with marker | missing
+        · exact .inl marker
+        · exact .inr (by simpa only [missing] using baseLookup)
+      cases hu : before.undo with
+      | none =>
+        simp only [hu] at call
+        cases Result.ok_injective call
+        exact finish rfl (map_remove_lookup hash eqK heq removal) markerFields.1 (.inr absent)
+      | some undo =>
+        simp only [hu, hk, bind_ok] at call
+        obtain ⟨entries, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact finish rfl (map_remove_lookup hash eqK heq removal) markerFields.1 (.inr absent)
+
 end Kernel.Proof.Terms

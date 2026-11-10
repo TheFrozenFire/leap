@@ -138,7 +138,7 @@ theorem DeclarationAdditions.activate {before middle after stripped declarations
     exact reserved.fresh header headerMember
   have present : ∀ declaration ∈ declarations, lookupDecl after declaration.name = ok (some declaration) := by
     intro declaration member
-    rw [lookupDecl_eq, activated.lookup]
+    rw [activated.lookup]
     cases found : declarations.reverse.find? (fun d => decide (d.name = declaration.name)) with
     | none =>
       have absent := List.find?_eq_none.mp found declaration (by simpa using member)
@@ -148,7 +148,7 @@ theorem DeclarationAdditions.activate {before middle after stripped declarations
       have key : selected.name = declaration.name := by simpa using List.find?_some found
       have same := List.inj_on_of_nodup_map unique selectedMember member key
       rw [same]
-  refine ⟨?_, present, ?_, fresh, unique⟩
+  refine ⟨?_, present, ?_, fresh, unique, ?_⟩
   · intro handle declaration original
     have retained := reserved.retains handle declaration original
     have missing : declarations.reverse.find? (fun d => decide (d.name = handle)) = none := by
@@ -160,10 +160,10 @@ theorem DeclarationAdditions.activate {before middle after stripped declarations
         rw [equal, original] at absent
         cases Result.ok_injective absent
       simp only [different, decide_false, Bool.false_eq_true, not_false_eq_true]
-    rw [lookupDecl_eq, activated.lookup, missing]
-    simpa only [lookupDecl_eq] using retained
+    rw [activated.lookup, missing]
+    exact retained
   · intro handle declaration final
-    rw [lookupDecl_eq, activated.lookup] at final
+    rw [activated.lookup] at final
     cases selected : declarations.reverse.find? (fun d => decide (d.name = handle)) with
     | some replacement =>
       rw [selected] at final
@@ -172,7 +172,7 @@ theorem DeclarationAdditions.activate {before middle after stripped declarations
         by simpa using List.find?_some selected⟩
     | none =>
       rw [selected] at final
-      rcases reserved.coverage handle declaration (by simpa only [lookupDecl_eq] using final) with old | ⟨member, key⟩
+      rcases reserved.coverage handle declaration (final) with old | ⟨member, key⟩
       · exact .inl old
       · have included : handle ∈ declarations.map env.Decl.name := by
           rw [names, ← key]
@@ -180,5 +180,29 @@ theorem DeclarationAdditions.activate {before middle after stripped declarations
         obtain ⟨replacement, replacementMember, nameEq⟩ := List.mem_map.mp included
         have absent := List.find?_eq_none.mp selected replacement (by simpa using replacementMember)
         simp [nameEq] at absent
+
+  · intro handle
+    cases selected : declarations.find? (fun d => decide (d.name = handle)) with
+    | some declaration =>
+      have member := List.mem_of_find?_eq_some selected
+      have key : declaration.name = handle := by simpa using List.find?_some selected
+      rw [← key]
+      simpa only [selected] using present declaration member
+    | none =>
+      have missing : ∀ d ∈ declarations, d.name ≠ handle := by
+        intro d member
+        simpa using List.find?_eq_none.mp selected d member
+      have reverseMissing : declarations.reverse.find? (fun d => decide (d.name = handle)) = none := by
+        apply List.find?_eq_none.mpr
+        intro d member
+        simpa using missing d (by simpa using member)
+      have strippedMissing : stripped.find? (fun d => decide (d.name = handle)) = none := by
+        apply List.find?_eq_none.mpr
+        intro d member
+        have keyMember : d.name ∈ declarations.map env.Decl.name := by
+          rw [names]; exact List.mem_map.mpr ⟨d, member, rfl⟩
+        obtain ⟨other, otherMember, equal⟩ := List.mem_map.mp keyMember
+        simpa [← equal] using missing other otherMember
+      rw [activated.lookup, reserved.lookup, reverseMissing, strippedMissing]
 
 end Kernel.Proof.Inductive

@@ -49,7 +49,7 @@ theorem decoded_expr_record_step {before after tables doc parsed decodedDoc line
   have fresh := expr_contains_false_source tablesRead indexRead (expr_record_contains_false committed)
   obtain ⟨source, resolved, sourceRead⟩ := expr_record_success_source tablesRead constructorRead committed
   exact ⟨_, .expr shape indexAt partAt fresh resolved,
-    expr_record_tables tablesRead indexRead fresh sourceRead committed,
+    expr_record_tables tablesRead reachable.nodes_wf indexRead fresh sourceRead committed,
     expr_record_names_coherent coherent committed, expr_record_reachable tablesRead reachable sourceRead committed⟩
 
 /-- A successful expression-record decoder has a complete source-object reading. -/

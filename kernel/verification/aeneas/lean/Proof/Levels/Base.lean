@@ -111,7 +111,7 @@ theorem tail_index_no_wrap (i n : Usize) (hi : n.val ≤ i.val) :
 /-- Prefix probes wrap intentionally. The combined length bound makes their
 wrapped indices larger than every occupied private-tail index. -/
 theorem tail_index_misses_prefix (i n : Usize) (length : Nat)
-    (hi : i.val < n.val) (hb : n.val + length ≤ Usize.max) :
+    (hi : i.val < n.val) (hb : n.val + length ≤ Usize.max + 1) :
     length ≤ (core.num.Usize.wrapping_sub i n).val := by
   rw [core.num.Usize.wrapping_sub_val_eq]
   have hm : UScalar.size .Usize = Usize.max + 1 := by
@@ -127,7 +127,7 @@ theorem tail_index_misses_prefix (i n : Usize) (length : Nat)
 wrapped prefix probe aliasing the private suffix. -/
 @[simp] theorem base_get_with_tail {α : Type} {b : storage.Base α}
     (hw : BaseWF b) (tail : Slice α) (i : Usize)
-    (hb : (baseData b).length + tail.val.length ≤ Usize.max) :
+    (hb : (baseData b).length + tail.val.length ≤ Usize.max + 1) :
     storage.Base.get_with_tail b i tail = ok ((baseData b) ++ tail.val)[i.val]? := by
   have hl := hw.length
   unfold storage.Base.get_with_tail
@@ -178,7 +178,7 @@ wrapped prefix probe aliasing the private suffix. -/
 /-- A progress specification for base/private-tail lookup. -/
 @[step] theorem base_get_with_tail_spec {α : Type} {b : storage.Base α}
     (hw : BaseWF b) (tail : Slice α) (i : Usize)
-    (hb : (baseData b).length + tail.val.length ≤ Usize.max) :
+    (hb : (baseData b).length + tail.val.length ≤ Usize.max + 1) :
     storage.Base.get_with_tail b i tail
       ⦃ result => result = ((baseData b) ++ tail.val)[i.val]? ⦄ := by
   rw [base_get_with_tail hw tail i hb]

@@ -7,8 +7,8 @@ namespace Kernel.Proof.Inductive
 
 /-- Removing declarations erases exactly the selected names and retains every other lookup. -/
 def RemovedDeclarations (before after : env.Environment) (removed : List U32) : Prop :=
-  ∀ handle, after.decls.contents.lookup handle =
-    if handle ∈ removed then none else before.decls.contents.lookup handle
+  ∀ handle, lookupDecl after handle =
+    if handle ∈ removed then ok none else lookupDecl before handle
 
 /-- Verified installation replaces the supplied declarations and removes a subset of the generated names. -/
 def PrunedOverrides (before after : env.Environment) (declarations generated : List env.Decl) : Prop :=
@@ -110,28 +110,22 @@ theorem omitted_names_sources {generated : Slice env.Decl} {recs : Slice inducti
     exact (sources handle member).resolve_left (by simp)
   · simp at collection
 
-private theorem remove_declaration
-    {before after : std.collections.hash.map.HashMap U32 (alloc.sync.Arc env.Decl) rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {old : Option (alloc.sync.Arc env.Decl)} {handle : U32}
-    (call : std.collections.hash.map.HashMap.remove core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket U32)
-      U32.Insts.CoreHashHash core.cmp.EqU32 before handle = ok (old, after)) (key : U32) :
-    after.contents.lookup key = if key = handle then none else before.contents.lookup key := by
-  have removed := Model.map_remove_spec core.cmp.EqU32 U32.Insts.CoreHashHash
-    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher Terms.u32_eq_spec before handle
-  erw [call] at removed
-  simp only [spec_ok] at removed
-  by_cases same : key = handle
-  · simpa only [same, ↓reduceIte] using removed.2
-  · have retained := Model.map_remove_other_spec core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher Terms.u32_eq_spec before handle key same
-    erw [call] at retained
-    simpa [same, spec_ok] using retained
+private abbrev declarationLookup (map : storage.Map U32 (alloc.sync.Arc env.Decl)) (key : U32) :=
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket U32) map key
+
+private theorem remove_declaration {before after : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {old : Bool} {handle : U32}
+    (call : storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before handle = ok (old, after)) (key : U32) :
+    declarationLookup after key = if key = handle then ok none else declarationLookup before key :=
+  Terms.overlay_remove_get _ _ _ _ Terms.u32_eq_spec (fun _ => rfl) call key
 
 /-- The omission loop removes exactly the remaining iterator names. -/
 theorem verify_recs_removal_spec : ∀ iter before after,
     inductive.verify_recs_loop1 iter before = ok after → ∀ handle,
-      after.contents.lookup handle = if handle ∈ iter.slice.val.drop iter.i then none else before.contents.lookup handle := by
+      declarationLookup after handle = if handle ∈ iter.slice.val.drop iter.i then ok none else declarationLookup before handle := by
   partial_induct inductive.verify_recs_loop1
   intro rec ih iter before after call handle
   dsimp only at call
@@ -153,10 +147,10 @@ theorem verify_recs_removal_spec : ∀ iter before after,
 theorem RemovedDeclarations.coverage {before after removed} (effect : RemovedDeclarations before after removed)
     {handle declaration} (found : lookupDecl after handle = ok (some declaration)) :
     lookupDecl before handle = ok (some declaration) := by
-  rw [lookupDecl_eq, effect] at found
+  rw [effect] at found
   split at found
   · simp at found
-  · simpa only [lookupDecl_eq] using found
+  · exact found
 
 /-- Final bindings are exact earlier bindings or actual supplied replacements. -/
 theorem PrunedOverrides.coverage {before after declarations generated}
@@ -179,8 +173,8 @@ theorem PrunedOverrides.retains_away {before after declarations generated handle
     intro member
     obtain ⟨d, included, same⟩ := sources handle member
     exact generatedNames d included same
-  rw [lookupDecl_eq, removal, if_neg absent]
-  simpa only [lookupDecl_eq] using retained
+  rw [removal, if_neg absent]
+  exact retained
 
 /-- Verification preserves metadata targets when generated and replaced declarations are recursors. -/
 theorem PrunedOverrides.retains_target {before after declarations generated handle declaration}

@@ -55,6 +55,8 @@ theorem Insertions.former_installer
     · exact key
   obtain ⟨image, imageRead, coherent⟩ := declaration_image_exists
     (by simpa only [trace.nameKeys] using source.lookup.nameStorage)
+    source.lookup.nodeStorage source.lookup.levelStorage
+    (trace.effect.lookup_valid source.lookup.declarations)
     (by simpa only [trace.nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, trace.nameKeys] using source.lookup.names) readable
   have oldConstructor : ∀ handle raw parent np nf,

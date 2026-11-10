@@ -54,6 +54,7 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
       (m := declarationMatcher t e r actual expected memo)
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref])
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref]) hlen hmemo hmemo
+      ⟨hw.levelStorage, hp.levelStorage, hw.nodeStorage, hp.nodeStorage⟩
       hw.nameStorage hp.nameStorage hw.names hi hn' ht hk hA hb
 
 /-- A checked package reads as its fixed reference package up to renaming

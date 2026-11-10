@@ -23,7 +23,7 @@ def SourceLevelReads (before : parse.Input) (id : U32) (source : ConLeche.Level)
 
 /-- The constant-argument loop resolves every decoded index in order and preserves the reader state. -/
 theorem expr_record_loop_reads (before : parse.Input) (tables : RecordTables)
-    (ht : RecordTablesRead before tables) :
+    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) :
     ∀ iter levels after result sources accum,
       List.Forall₂ (LevelIndexReads tables) (iter.slice.val.drop iter.i) sources →
       List.Forall₂ (SourceLevelReads before) levels.val accum →
@@ -94,7 +94,7 @@ theorem source_levels_values {before ids sources}
 theorem const_record_tables {before after : parse.Input} {tables : RecordTables}
     {ix nm : ingest.Index} {index nameIndex : Nat} {args : Slice ingest.Index}
     {sourceName : ConLeche.Name} {sources : List ConLeche.Level}
-    (ht : RecordTablesRead before tables) (hv : IndexValue ix index)
+    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) (hv : IndexValue ix index)
     (hf : tables.exprs index = none) (hn : IndexValue nm nameIndex)
     (hs : tables.names nameIndex = some sourceName)
     (hus : List.Forall₂ (LevelIndexReads tables) args.val sources)
@@ -129,7 +129,7 @@ theorem const_record_tables {before after : parse.Input} {tables : RecordTables}
         obtain ⟨values, hr, ha⟩ := source_levels_values hlevels
         obtain ⟨ua, hu, h⟩ := bind_eq_ok h
         have hua := Terms.universe_args_new hu
-        apply expr_import_tables ht hv hf (.const hname (by simpa [hua] using hr))
+        apply expr_import_tables ht storage hv hf (.const hname (by simpa [hua] using hr))
           (.const (by simpa using ha)) h
 
 end
