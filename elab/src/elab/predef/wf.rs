@@ -276,9 +276,11 @@ impl<C: Core> Elab<C> {
     fn mk_fix(&mut self, p: &PreDef, prefix: &[Expr], ap: &ArgsPacker, rel: Expr, fun_names: &[Name], decr: &[Option<Syntax>]) -> R<Expr> {
         let ty = self.instantiate_forall(p.ty, prefix)?;
         let saved = self.m.lctx();
+        let mut var_name = Name::ANON;
         let wf_fix = (|| {
             let (x, body) = self.forall_bounded(ty, 1);
             let x = x[0];
+            var_name = self.m.fdecl(self.m.fvar_id(x)).name;
             let alpha = self.m.infer(x)?;
             let u = self.m.get_level(alpha)?;
             let v = self.m.get_level(body)?;
@@ -307,8 +309,12 @@ impl<C: Core> Elab<C> {
         let E::Pi(_, _, fdom, _) = self.m.st_ref().get(ft) else { return err("mkFix: unexpected fix type") };
         let saved = self.m.lctx();
         let r = (|| {
-            let (xf, _) = self.forall_bounded(fdom, 2);
-            let (x, f) = (xf[0], xf[1]);
+            // The functional's argument named as the type's (`setUserName` to `varName`).
+            let E::Pi(_, xbi, xd, rest) = self.m.st_ref().get(fdom) else { return err("mkFix: unexpected functional type") };
+            let x = self.m.push_local(var_name, xd, None, xbi, false);
+            let rest = self.m.st().instantiate1(rest, x);
+            let (fs, _) = self.forall_bounded(rest, 1);
+            let f = fs[0];
             let mut args = prefix.to_vec();
             args.push(x);
             let val = self.m.st().beta(p.value, &args);

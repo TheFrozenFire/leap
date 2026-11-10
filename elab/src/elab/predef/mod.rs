@@ -279,7 +279,8 @@ impl<C: Core> Elab<C> {
         if p.kind == DeclKind::Theorem {
             return Ok(p.value);
         }
-        self.with_aux_name_base(p.name, |me| me.abstract_nested_proofs(p.value, p.name, cache))
+        // `withDeclNameForAuxNaming` outside the body's `withDeclName`: a fresh generator.
+        self.with_aux_name_base(p.name, |me| me.with_fresh_aux_names(Vec::new(), |me| me.abstract_nested_proofs(p.value, p.name, cache)))
     }
 
     /// Lean's `addAndCompilePartial` without code generation: each function an opaque constant whose value is an
