@@ -625,29 +625,27 @@ impl<C: Core> Elab<C> {
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls. Lean's
         // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
         // the body mentions the name. The parameters come after it, introduced again from the header (Lean's
-        // `forallBoundedTelescope`), so that a parameter of the same name shadows it.
+        // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
+        // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
             let short = self.decl_short;
-            if short != Name::ANON && self.mentions_ident(body_stx, short) {
-                let t = self.m.instantiate_mvars(header);
-                let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-                let c = self.m.ctx_erase(self.m.lctx(), &ids);
-                self.m.set_lctx(c);
-                let f = self.m.push_local(short, t, None, BI::Default, false);
-                let mut xs = Vec::with_capacity(bfvars.len());
-                let mut rest = t;
-                for _ in 0..bfvars.len() {
-                    let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
-                    let d = self.m.st().instantiate_rev(d, &xs);
-                    xs.push(self.m.push_local(x, d, None, bi, false));
-                    rest = b;
-                }
-                ty = self.m.st().instantiate_rev(rest, &xs);
-                bfvars = xs;
-                Some(self.m.fvar_id(f))
-            } else {
-                None
+            let t = self.m.instantiate_mvars(header);
+            let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+            let c = self.m.ctx_erase(self.m.lctx(), &ids);
+            self.m.set_lctx(c);
+            let f = (short != Name::ANON && self.mentions_ident(body_stx, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
+            let mut xs = Vec::with_capacity(bfvars.len());
+            let mut rest = t;
+            for _ in 0..bfvars.len() {
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
+                let d = self.m.st().instantiate_rev(d, &xs);
+                let d = self.cleanup_annotations(d);
+                xs.push(self.m.push_local(x, d, None, bi, false));
+                rest = b;
             }
+            ty = self.m.st().instantiate_rev(rest, &xs);
+            bfvars = xs;
+            f.map(|f| self.m.fvar_id(f))
         };
         // Lean's `elabAsync`: a file build (`Elab.async`) elaborates a theorem's proof on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.
