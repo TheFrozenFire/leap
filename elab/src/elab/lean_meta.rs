@@ -558,14 +558,19 @@ impl<C: Core> Meta<C> {
         back.map_err(tr)?;
         let r = r? as O;
         unsafe {
-            // `EST.Out.ok (Except String (Environment × Nat))`.
+            // `EST.Out.ok (Except String (Option (Environment × Nat)))`, `none` when the elaborator rejects the syntax.
             let ex = ctor_get(r, 0);
             if tag(ex) == 0 {
                 let msg = str_ref(ctor_get(ex, 0)).to_string();
                 dec(r);
-                return if msg.contains("unsupported syntax") { Ok(None) } else { Err(msg) };
+                return Err(msg);
             }
-            let t = ctor_get(ex, 0);
+            let o = ctor_get(ex, 0);
+            if is_scalar(o) {
+                dec(r);
+                return Ok(None);
+            }
+            let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
             rt.host.next_scope = unbx(next);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
@@ -635,26 +640,25 @@ impl<C: Core> Meta<C> {
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
         };
         unsafe {
-            // `EST.Out.ok (Except String (Option (Expr × MetavarContext × Nat × String)))`.
+            // `EST.Out.ok (Except String TermResult)`: `term e mctx next traces`, or `postponed` (1) and
+            // `unsupported` (2) as scalars.
             let ex = ctor_get(r, 0);
             if tag(ex) == 0 {
                 let msg = str_ref(ctor_get(ex, 0)).to_string();
                 dec(r);
                 let first = rt.host.sync.versions[0].obj;
                 state::sync(rt, first).map_err(tr)?;
-                return if msg.contains("unsupported syntax") { Ok(TermOut::Unsupported) } else { Err(msg) };
+                return Err(msg);
             }
             let o = ctor_get(ex, 0);
             if is_scalar(o) {
+                let out = if unbx(o) == 1 { TermOut::Postponed } else { TermOut::Unsupported };
                 dec(r);
                 let first = rt.host.sync.versions[0].obj;
                 state::sync(rt, first).map_err(tr)?;
-                return Ok(TermOut::Postponed);
+                return Ok(out);
             }
-            let t = ctor_get(o, 0);
-            let (term, rest) = (ctor_get(t, 0), ctor_get(t, 1));
-            let (m, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-            let (scope, msgs) = (ctor_get(rest, 0), ctor_get(rest, 1));
+            let (term, m, scope, msgs) = (ctor_get(o, 0), ctor_get(o, 1), ctor_get(o, 2), ctor_get(o, 3));
             if !str_ref(msgs).is_empty() {
                 eprintln!("[meta] traces:\n{}", str_ref(msgs));
             }

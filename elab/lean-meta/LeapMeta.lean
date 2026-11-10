@@ -56,26 +56,33 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
+/-- What `runTerm` gives: the term with the metavariable context, the next macro scope and the trace messages, or
+that the elaborator postpones or rejects the syntax. -/
+inductive TermResult where
+  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String)
+  | postponed
+  | unsupported
+
 /-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
-pending synthetic metavariables synthesized: the term, the metavariable context, the next macro scope and the trace
-messages, `none` when the elaborator postpones, or the error message. As `runTactic` otherwise. -/
+pending synthetic metavariables synthesized: what `TermResult` says, or the error message. As `runTactic` otherwise. -/
 def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
     (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
-    IO (Except String (Option (Expr × MetavarContext × Nat × String))) := do
+    IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let coreCtx : Core.Context := {
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  let x : TermElabM (Except Exception (Option Expr)) := do
+  let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) := do
     try
       let e ← elabFn stx expectedType?
       Term.synthesizeSyntheticMVarsNoPostponing
-      return .ok (some (← instantiateMVars e))
+      return .ok (.inl (some (← instantiateMVars e)))
     catch ex =>
       if let .internal id _ := ex then
-        if id == postponeExceptionId then return .ok none
+        if id == postponeExceptionId then return .ok (.inl none)
+        if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
         throw ex
       return .error ex
   let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
@@ -83,7 +90,8 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   | .ok ((e?, ms), s) =>
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
-      | .ok e? => pure e?
+      | .ok (.inl e?) => pure e?
+      | .ok (.inr ()) => return .ok .unsupported
       | .error ex =>
         let msg ← ex.toMessageData.toString
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
@@ -91,7 +99,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
       return .error (String.intercalate "\n" msgs)
-    return .ok (e?.map fun e => (e, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs))
+    return .ok <| match e? with
+      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs)
+      | none => .postponed
   | .error e => return .error (toString e)
 
 /-- The exception `throwError msg` raises. -/
@@ -158,11 +168,11 @@ def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
 /-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls` and `opts`, public as
-the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, or the
+the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, `none` when it rejects the syntax (`unsupportedSyntax`), or the
 error messages. Fresh names start with `namePrefix`. -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
-    IO (Except String (Environment × Nat)) := do
+    IO (Except String (Option (Environment × Nat))) := do
   let ctx : Command.Context := {
     fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
@@ -176,8 +186,11 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
       return .error (String.intercalate "\n" msgs)
-    return .ok (s.env, s.nextMacroScope)
-  | .error e => return .error (← e.toMessageData.toString)
+    return .ok (some (s.env, s.nextMacroScope))
+  | .error e =>
+    if let .internal id _ := e then
+      if id == unsupportedSyntaxExceptionId then return .ok none
+    return .error (← e.toMessageData.toString)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
