@@ -1281,10 +1281,14 @@ import Proof.Spec.ExecutionAgreement
 import Proof.Spec.ExecutionBeta
 import Proof.Spec.ExecutionClosures
 import Proof.Spec.ExecutionCodes
+import Proof.Spec.ExecutionContracts
+import Proof.Spec.ExecutionDispatch
 import Proof.Spec.ExecutionFrames
 import Proof.Spec.ExecutionKeyEnvironment
 import Proof.Spec.ExecutionLeaves
+import Proof.Spec.ExecutionLet
 import Proof.Spec.ExecutionMemo
+import Proof.Spec.ExecutionMemoBody
 import Proof.Spec.ExecutionMemoHit
 import Proof.Spec.ExecutionNeutral
 import Proof.Spec.ExecutionSupport

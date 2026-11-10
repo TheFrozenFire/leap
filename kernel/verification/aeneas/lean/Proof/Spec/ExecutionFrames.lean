@@ -55,4 +55,28 @@ theorem ScopedDerives.locals_mono {W frame form}
     | exact extension.allows ‹_›
     | (intro checked; apply_hyp_to checked extension support)
 
+/-- A judgment independent of the current universe scope replays with its
+original intermediate checks and codes. Full checks under an explicit
+rescoping retain that scope; the replay frame supplies its own support. -/
+theorem ScopedDerives.unscoped {W frame form}
+    (derivation : ScopedDerives W R allowed frame form) :
+    form.Unscoped → ∀ {later}, LocalsExtend frame later → Supported R allowed (.frame later) →
+      ScopedDerives W R allowed later form := by
+  induction derivation
+  all_goals
+    intro unscoped later extension support
+    apply_case_rule ScopedDerives
+  all_goals
+    first
+    | assumption
+    | apply_hyp_to unscoped extension support
+    | apply_hyp_to trivial extension support
+    | apply_hyp_to rfl extension support
+    | (exfalso; simp [Form.Unscoped] at unscoped; done)
+    | exact ScopedDerives.locals_mono ‹ScopedDerives W R allowed (Ctx.rescope _ _ _) _›
+        (extension.rescope _ _) (support.frame_rescope _ _)
+    | exact extension _ _ ‹_›
+    | (intro checked; apply_hyp_to checked trivial extension support)
+    | (intro checked; simp only [Form.Unscoped] at unscoped; simp [checked] at unscoped)
+
 end Kernel.Proof.ModelConstruction

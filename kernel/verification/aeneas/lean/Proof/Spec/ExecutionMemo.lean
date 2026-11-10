@@ -23,6 +23,25 @@ def DependencyEvalEvidence (history : Spec.DeclHistory) (W : World)
     Supported source (fun n => Spec.Installed history n ∧ Spec.DependsOn history root n) (.term term) →
     DependencyDerives history root W source frame (.eval capture term value)
 
+/-- Scoped provenance at a call's checking scope replays at every scope.
+Evaluation is unscoped; explicit full checks in its derivation retain their
+recorded scope, and the replacement frame supplies its own support. -/
+theorem DependencyEvalEvidence.of_atOrigin {history W ghost origin frame capture term value}
+    (checked : AtOrigin ghost origin frame (fun replay => ∀ root,
+      Supported source (fun n => Spec.Installed history n ∧ Spec.DependsOn history root n)
+        (.frame replay) →
+      Supported source (fun n => Spec.Installed history n ∧ Spec.DependsOn history root n)
+        (.capture capture) →
+      Supported source (fun n => Spec.Installed history n ∧ Spec.DependsOn history root n)
+        (.term term) →
+      DependencyDerives history root W source replay (.eval capture term value))) :
+    DependencyEvalEvidence history W source ghost.locals origin capture term value := by
+  intro root replay current permitted support captures terms
+  have original := checked (replay.rescope frame.params frame.scope) current
+    (by cases origin <;> exact permitted) rfl rfl root
+    (support.frame_rescope _ _) captures terms
+  exact original.unscoped trivial (fun _ _ found => found) support
+
 /-- Restricting a memo to fewer origin-compatible frames preserves provenance. -/
 theorem DependencyEvalEvidence.restrict {history W locals origin later capture term value}
     (evidence : DependencyEvalEvidence history W source locals origin capture term value)

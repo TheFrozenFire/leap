@@ -1,4 +1,5 @@
 import Proof.Spec.ExecutionSupport
+import Proof.Spec.ExecutionContracts
 import Proof.Nbe.Evaluation
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint ConLeche
@@ -85,5 +86,61 @@ theorem eval_compound_closure_support {W names fs G Δ self env σ e out E}
     intro child member
     simp only [subjectChildren, List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl | rfl <;> assumption
+
+/-- The generated lambda and Pi allocation branches preserve memo provenance
+and retain root-independent replay for the exact allocated closure. Source
+readability is representation evidence, separate from support. -/
+theorem eval_compound_closure_dependency_body {history W names fs ghost frame self env capture term out expression}
+    (ordinary : CoreSpec W names fs) (matching : ReadingMatches W R)
+    (invariant : Inv W ghost frame names self)
+    (cache : EvalSupportCache history W R ghost (Rd.ofEngine names self))
+    (represented : EnvRep (Rd.ofEngine names self) env capture)
+    (below : capture.Below frame.depth) (usable : ghost.UsableEnv frame env)
+    (termScope : TermScoped W frame.termLocals.length term)
+    (reading : Spec.ExprReads R.t R.env R.locals term expression)
+    (closure : (∃ domain body, W.node term = some (.Lam domain body)) ∨
+      (∃ domain body, W.node term = some (.Pi domain body)))
+    (called : Proof.Core.eval_compound (Proof.Core.body fs) self env term = ok out) :
+    DependencyEnginePost history W R names ghost frame self out
+      (fun _ => DependencyEvalOut history W R capture term (ghost.termOrigin W frame env term)) := by
+  obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, post⟩ :=
+    eval_compound_semantics W names fs ordinary self env term out called ghost frame capture
+      invariant represented below usable termScope
+  have expanded := called
+  dsimp only [Proof.Core.eval_compound, Proof.Core.body] at expanded
+  obtain ⟨view, viewed, expanded⟩ := bind_eq_ok expanded
+  obtain ⟨node, indexed, expanded⟩ := bind_eq_ok expanded
+  have actual := invariant.world.terms view term node viewed indexed
+  rcases closure with ⟨domain, body, lambda⟩ | ⟨domain, body, pi⟩
+  · rw [lambda] at actual
+    cases actual
+    obtain ⟨⟨handle, engine⟩, pushed, expanded⟩ := bind_eq_ok expanded
+    cases Result.ok_injective expanded
+    have sameTable : engine.s.eval = self.s.eval := by
+      obtain ⟨_, _, _, rfl⟩ := push_structure pushed
+      rfl
+    refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
+      cache.mono storage.toStoreExtends ghosts sameTable, fun returned success => ?_⟩
+    cases success
+    obtain ⟨result, resultRead, resultBound, resultOrigin, resultOrdinary⟩ := post handle rfl
+    cases Reads.functional resultRead (Reads.lam (pushed_slot pushed) (represented.mono storage))
+    exact ⟨_, resultRead, resultBound, resultOrigin, resultOrdinary.evidence trivial,
+      dependencyEvalEvidence_lambda matching reading lambda
+        ⟨rfl, fun _ _ cell => cell⟩ (Agree.refl _ _ _)⟩
+  · rw [pi] at actual
+    cases actual
+    obtain ⟨⟨handle, engine⟩, pushed, expanded⟩ := bind_eq_ok expanded
+    cases Result.ok_injective expanded
+    have sameTable : engine.s.eval = self.s.eval := by
+      obtain ⟨_, _, _, rfl⟩ := push_structure pushed
+      rfl
+    refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
+      cache.mono storage.toStoreExtends ghosts sameTable, fun returned success => ?_⟩
+    cases success
+    obtain ⟨result, resultRead, resultBound, resultOrigin, resultOrdinary⟩ := post handle rfl
+    cases Reads.functional resultRead (Reads.pi (pushed_slot pushed) (represented.mono storage))
+    exact ⟨_, resultRead, resultBound, resultOrigin, resultOrdinary.evidence trivial,
+      dependencyEvalEvidence_pi matching reading pi
+        ⟨rfl, fun _ _ cell => cell⟩ (Agree.refl _ _ _)⟩
 
 end Kernel.Proof.ModelConstruction
