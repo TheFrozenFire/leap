@@ -13,7 +13,7 @@ def CheckedTypeConversion (W : World) (Δ : Ctx) (σ : CEnv) (t : term.Terms)
     InferD W Δ .full σ actual code ∧
     WhnfD W Δ code (.sort (fun φ => level.eval φ)) ∧
     LevelReads environment.name_keys t.u.levels index level ∧
-    EvalD W Δ σ actual value ∧ EvalD W Δ σ expected expectedValue ∧ ConvD W Δ value expectedValue
+    EvalD W Δ σ actual value ∧ EvalD W Δ σ expected expectedValue ∧ (ConvD W Δ value expectedValue ∨ ConvD W Δ expectedValue value)
 
 /-- Full sort inference followed by successful comparison establishes a checked signature conversion and preserves the evaluator and term-store invariants. -/
 theorem checker_checked_type_conversion {W names}
@@ -73,6 +73,7 @@ theorem CheckedTypeConversion.transport {W W' Δ Δ' σ t t' environment environ
     reading.mono growth.names growth.levels,
     world.derives closed (evaluation.locals_mono frame.extends_),
     world.derives closed (expectedEvaluation.locals_mono frame.extends_),
-    world.derives closed (conversion.locals_mono frame.extends_)⟩
+    conversion.imp (fun h => world.derives closed (h.locals_mono frame.extends_))
+      (fun h => world.derives closed (h.locals_mono frame.extends_))⟩
 
 end Kernel.Proof.Inductive

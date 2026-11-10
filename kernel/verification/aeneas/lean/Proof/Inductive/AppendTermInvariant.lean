@@ -61,7 +61,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
     simp only [worldWithTerms, NeedsBE.sourceLevels, dite_eq_left hex]
     rw [hr'.functional hex.choose_spec]
   have extension : WorldExtends W (worldWithTerms W en t') :=
-    ⟨nodeRead, levelRead, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+    ⟨nodeRead, levelRead, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩
   refine ⟨⟨extension, rfl, rfl, ?_, ?_⟩, ?_⟩
   · intro id node hn
     by_cases old : id.val < (arenaData en.t.scope.nodes).length

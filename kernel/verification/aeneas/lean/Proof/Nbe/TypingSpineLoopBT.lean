@@ -157,7 +157,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
             exact ⟨rfl, G3, Δ3, hg03, hf03, hi3, hs03, fun _ he => by
               cases he
               intro Δ'' hc ho hp hs _
-              exact ⟨D, TA, hdom Δ'' hc ho hp hs, hactual Δ'' hc ho hp hs, .inl (hconv Δ'' hc ho hp hs)⟩⟩
+              exact ⟨D, TA, hdom Δ'' hc ho hp hs, hactual Δ'' hc ho hp hs, hconv Δ'' hc ho hp hs⟩⟩
 
 /-- One generated elimination step, before optional prefix interning. -/
 noncomputable def spineElimStepBT (fs : Proof.Core.Functions) (self : nbe.Engine)

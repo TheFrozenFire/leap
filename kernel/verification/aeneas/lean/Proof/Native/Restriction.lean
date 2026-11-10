@@ -1,5 +1,8 @@
-import Proof.Spec.Public
-import Proof.Native.ParameterLocality
+module
+
+public import Proof.Spec.Model
+
+@[expose] public section
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -72,6 +75,37 @@ theorem LookupExtension.denotes_iff {actual extended : Env} (he : LookupExtensio
   | proj_table _ _ ih => cases hr with | proj ht he => exact .proj_table ht (ih he)
   | natLit _ ih => cases hr with | natLit h => exact .natLit (ih h)
   | strLit _ ih => cases hr with | strLit h => exact .strLit (ih h)
+
+/-- Two valuations agree at every installed actual declaration, at every
+universe assignment. Their auxiliary names may have unrelated values. -/
+def ActualValuationAgreement (actual : Env)
+    (auxiliary original : Name → (Name → Nat) → V) : Prop :=
+  ∀ n ci, actual.find? n = some ci → ∀ φ, auxiliary n φ = original n φ
+
+/-- Agreement on installed leaves preserves every actual denotation,
+including literal expansions and locally bound universe assignments. -/
+theorem ActualValuationAgreement.denotes {actual : Env}
+    {auxiliary original : Name → (Name → Nat) → V}
+    (agreement : ActualValuationAgreement actual auxiliary original) {φ ρ e x}
+    (h : Denotes auxiliary actual φ ρ e x) : Denotes original actual φ ρ e x := by
+  induction h with
+  | bvar => exact .bvar
+  | sort => exact .sort
+  | const found length => rw [agreement _ _ found]; exact .const found length
+  | app _ _ ihf iha => exact .app ihf iha
+  | lam _ _ ihA ihB => exact .lam ihA ihB
+  | pi _ _ ihA ihB => exact .pi ihA ihB
+  | letE _ _ ihv ihb => exact .letE ihv ihb
+  | proj_table ht _ ih => exact .proj_table ht ih
+  | natLit _ ih => exact .natLit ih
+  | strLit _ ih => exact .strLit ih
+
+/-- The same installed-leaf agreement works in either direction. -/
+theorem ActualValuationAgreement.symm {actual : Env}
+    {auxiliary original : Name → (Name → Nat) → V}
+    (agreement : ActualValuationAgreement actual auxiliary original) :
+    ActualValuationAgreement actual original auxiliary :=
+  fun n ci found φ => (agreement n ci found φ).symm
 
 /-- Conditions supplied by the model-construction package for restricting an
 auxiliary model. Actual declarations are retained as data, their resolved
@@ -172,6 +206,28 @@ def RelevantValuation (image : Env) (clean : Name → Prop)
     Denotes cval image φ ρ (.const eqName [u]) E →
     A ∈ˢ univ (Level.eval φ u) → a ∈ˢ A → b ∈ˢ A →
     app (app (app E A) a) b = eqv a b)
+
+/-- Changing only auxiliary values preserves the actual relevant model. -/
+theorem RelevantValuation.congr {actual : Env} {clean : Name → Prop}
+    {auxiliary original : Name → (Name → Nat) → V}
+    (model : RelevantValuation actual clean auxiliary)
+    (agreement : ActualValuationAgreement actual auxiliary original) :
+    RelevantValuation actual clean original := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro ci member hc φ ρ
+    obtain ⟨T, reading, typed⟩ := model.1 ci member hc φ ρ
+    have present : ∃ stored, actual.find? ci.name = some stored := by
+      cases found : actual.find? ci.name with
+      | some stored => exact ⟨stored, rfl⟩
+      | none =>
+        have absent := List.find?_eq_none.mp found ci member
+        simp at absent
+    obtain ⟨stored, found⟩ := present
+    exact ⟨T, agreement.denotes reading, by rw [← agreement _ _ found]; exact typed⟩
+  · intro φ ρ F reading
+    exact model.2.1 φ ρ F (agreement.symm.denotes reading)
+  · intro u φ ρ E A a b reading hA ha hb
+    exact model.2.2 u φ ρ E A a b (agreement.symm.denotes reading) hA ha hb
 
 /-- An auxiliary model restricts at its specified valuation. Every clean
 actual type has exactly the same denotations and its constant remains a

@@ -75,9 +75,10 @@ theorem definition_value_calls_certificate {W names}
   have checked : DefinitionValueCheck W3 parameters value declaredType := by
     refine ⟨Δ3, x, y, ((hf3.extends_.params.trans hf2.extends_.params).trans hf1.extends_.params).trans params,
       wx3.toWorldExtends.derives closed2 (inferredType2.locals_mono hf3.extends_),
-      wx3.toWorldExtends.derives closed2 (evaluationType.locals_mono hf3.extends_), .inl ?_⟩
-    exact wx3.toWorldExtends.derives closed2
-      ((converted rfl).here inv3.current (hf3.usable (LocalOrigin.join_allows usableValue2 usableDeclared)))
+      wx3.toWorldExtends.derives closed2 (evaluationType.locals_mono hf3.extends_), ?_⟩
+    exact ((converted rfl).here inv3.current
+      (hf3.usable (LocalOrigin.join_allows usableValue2 usableDeclared))).imp
+        (wx3.toWorldExtends.derives closed2) (wx3.toWorldExtends.derives closed2)
   intro result positive
   cases positive
   exact ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,

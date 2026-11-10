@@ -140,7 +140,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
             have hpi := (hatP.growPredBT (hg2.trans ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) hs2).locals
               (fun _ _ hf h => by obtain ⟨T, hm, hw⟩ := h; exact ⟨T, hm.locals_mono hf, hw.locals_mono hf⟩)).frameBT (((hf2.trans hf3).trans hf4).trans hf5)
             have hchecks := ((hq2 () rfl).growPredBT ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)).locals
-              (fun _ _ hf h hc => by obtain ⟨D, ta, hd, ht, hv⟩ := h hc; exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hv.locals_mono hf⟩)).frameBT ((hf3.trans hf4).trans hf5)
+              (fun _ _ hf h hc => by obtain ⟨D, ta, hd, ht, hv⟩ := h hc; exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hv.imp (·.locals_mono hf) (·.locals_mono hf)⟩)).frameBT ((hf3.trans hf4).trans hf5)
             have harg := (hatA.growPredBT (hg4.trans hg5 hs4).locals (fun _ _ hf h => by
               cases uses with
               | false => exact h
@@ -163,7 +163,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
             | true =>
               obtain ⟨D, ta, hd, ht, hv⟩ := hchecks rfl
               cases uses with
-              | false => subst A; exact .avoids hm hw hP.isPiBT (hno rfl) (fun _ => ⟨hd, ht, .inl hv⟩) hinst hrest
-              | true => exact .uses hm hw hP.isPiBT (hyes rfl) (fun _ => ⟨hd, ht, .inl hv⟩) harg hinst hrest
+              | false => subst A; exact .avoids hm hw hP.isPiBT (hno rfl) (fun _ => ⟨hd, ht, hv⟩) hinst hrest
+              | true => exact .uses hm hw hP.isPiBT (hyes rfl) (fun _ => ⟨hd, ht, hv⟩) harg hinst hrest
 
 end Kernel.Proof.Nbe

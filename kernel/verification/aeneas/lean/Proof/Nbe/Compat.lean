@@ -75,9 +75,10 @@ theorem Derives.piReach {W : World} {Δ f} (h : Derives W Δ f) : f.PiReach W Δ
       rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · exact absurd hy (by simp [IsPi])
       · exact ⟨_, .whnfRefl, trivial, Or.inr (Or.inl hs)⟩
-  | congPi hdx hdy hc =>
-    exact ⟨fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, Or.inl (.convCong hc)⟩)⟩,
-      fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, Or.inl (.convCong hc)⟩)⟩⟩
+  | congPi hdx hdy hc hc' =>
+    have hc := (Derives.cong_of_oriented hc hc').imp Derives.convCong Derives.convCong
+    exact ⟨fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, hc⟩)⟩,
+      fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, hc⟩)⟩⟩
   | @convStepL _ x x' y hs _ _ ih =>
     refine ⟨fun hx => absurd hs.step_neutral (by cases x <;> simp_all [IsPi, CVal.IsNeutral]), fun hy => ?_⟩
     obtain ⟨x'', hw, hp, hl⟩ := ih.2 hy

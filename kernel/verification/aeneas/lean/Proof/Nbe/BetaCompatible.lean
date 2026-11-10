@@ -90,7 +90,8 @@ theorem Derives.piCompare {W : World} {Δ f} (h : Derives W Δ f) : f.PiCompare 
   | convCong _ ih => exact ih
   | congConv _ ih => exact ih
   | congClosure hs => exact fun _ _ => Or.inr (Or.inl hs)
-  | congPi hx hy hc => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy, Or.inl (.convCong hc)⟩)
+  | congPi hx hy hc hc' => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy,
+      (Derives.cong_of_oriented hc hc').imp Derives.convCong Derives.convCong⟩)
   | @convStepL _ x _ _ hs =>
     intro hx; have := hs.step_neutral; cases x <;> simp_all [IsPi, CVal.IsNeutral]
   | @convStepR _ _ y _ hs =>

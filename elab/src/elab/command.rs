@@ -107,6 +107,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
         }
+        if c.kind() == self.k.initialize {
+            return self.elab_initialize(&c);
+        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
@@ -137,7 +140,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
-    fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
         let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
         let mods = c.arg(0);
         let d = c.arg(1);
@@ -145,7 +148,7 @@ impl<C: Core> Elab<C> {
         if k == self.k.inductive || k == self.k.structure {
             return self.file_inductive(c);
         }
-        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance {
+        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
         if mods.has_atom("unsafe") || mods.has_atom("partial") {
@@ -217,6 +220,7 @@ impl<C: Core> Elab<C> {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
         }
+        self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
@@ -236,8 +240,8 @@ impl<C: Core> Elab<C> {
         let private = c.arg(0).arg(2).has_atom("private");
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        // The identifier with its macro scopes, as Lean's `mkDeclName` keeps them.
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-        let id = self.m.st().names.erase_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let name = match self.m.st().names.strip_prefix(root, id) {
             Some(n) => n,
@@ -511,6 +515,7 @@ impl<C: Core> Elab<C> {
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
+            "init" | "builtin_init" => return self.apply_init_attr(decl, inst),
             "reducible" => (crate::info::Red::Reducible, "reducible"),
             "irreducible" => (crate::info::Red::Irreducible, "irreducible"),
             "semireducible" => (crate::info::Red::Semireducible, "semireducible"),
@@ -518,7 +523,9 @@ impl<C: Core> Elab<C> {
             "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
             "instance" => return self.instance_attr(decl, inst),
             "default_instance" => return self.default_instance_attr(decl, inst),
-            _ => return err(format!("attribute not supported: {name}")),
+            "simp" => return self.simp_attr(decl, inst),
+            "defeq" => return self.defeq_attr(decl),
+            _ => return Err(self.unsupported_attribute(&name)),
         };
         if local {
             self.scope.local_red.push((decl, red));

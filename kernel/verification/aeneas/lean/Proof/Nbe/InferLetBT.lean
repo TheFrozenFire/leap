@@ -20,7 +20,7 @@ theorem inferLetGuard_specBT {W names fs} (ih : CoreSpec W names fs)
     | .inl (en, v, b) => v = value ∧ b = body ∧ EnginePost W names G Δ self (.Ok (), en)
         (fun Δ' G' _ _ => AtOrigin G' o Δ' fun Δ'' => check = true →
           ∃ tt u vt tv, InferD W Δ'' .full σ ty tt ∧ WhnfD W Δ'' tt (.sort u) ∧
-            InferD W Δ'' .full σ value vt ∧ EvalD W Δ'' σ ty tv ∧ ConvD W Δ'' tv vt)
+            InferD W Δ'' .full σ value vt ∧ EvalD W Δ'' σ ty tv ∧ (ConvD W Δ'' tv vt ∨ ConvD W Δ'' vt tv))
     | .inr out => EnginePost W names G Δ self out (fun _ _ _ _ => False) := by
   unfold inferLetGuardBT at h
   cases check with
@@ -159,11 +159,11 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
       have hval := ((hatA.grow hg3.locals).grow hg4.locals).frameBT hf4
       have hguard := ((((hq1 () rfl).growPredBT hg2.locals (fun _ _ hf h htrue => by
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hc⟩ := h htrue
-        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.locals_mono hf⟩)).growPredBT hg3.locals (fun _ _ hf h htrue => by
+        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.imp (fun h => h.locals_mono hf) (fun h => h.locals_mono hf)⟩)).growPredBT hg3.locals (fun _ _ hf h htrue => by
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hc⟩ := h htrue
-        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.locals_mono hf⟩)).growPredBT hg4.locals (fun _ _ hf h htrue => by
+        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.imp (fun h => h.locals_mono hf) (fun h => h.locals_mono hf)⟩)).growPredBT hg4.locals (fun _ _ hf h htrue => by
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hc⟩ := h htrue
-        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.locals_mono hf⟩)).frameBT (hf2.trans hf4)
+        exact ⟨tt, u, vt, tv, ht.locals_mono hf, hw.locals_mono hf, hv.locals_mono hf, he.locals_mono hf, hc.imp (fun h => h.locals_mono hf) (fun h => h.locals_mono hf)⟩)).frameBT (hf2.trans hf4)
       refine ⟨G4, Δ4, (hg02.trans hg3 hs02).trans hg4 (hs02.trans hs3), hf02.trans hf4, hi4,
         (hs02.trans hs3).trans hs4, fun t ht => ?_⟩
       obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq4 t ht
@@ -172,7 +172,7 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
       | false => exact .letIO hn (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
       | true =>
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hconv⟩ := hguard Δ'' hc ho hp hs rfl
-        obtain ⟨_, hconv₁, hconv₂⟩ := ConvD.oriented (.inl hconv)
+        obtain ⟨_, hconv₁, hconv₂⟩ := ConvD.oriented hconv
         exact .letFull hn ht hw hv he hconv₁ hconv₂ (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
 
 end Kernel.Proof.Nbe

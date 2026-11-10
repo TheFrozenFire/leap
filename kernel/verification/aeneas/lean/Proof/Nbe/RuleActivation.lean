@@ -57,7 +57,7 @@ structure WorldActivates (before after : World) : Prop where
   decl : ∀ n d, before.decl n = some d →
     ∃ activated, after.decl n = some activated ∧ DeclarationActivation d activated
   known : after.known = before.known
-  natOp : after.natOp = before.natOp
+  natOp : ∀ n, before.ClassIs n .Definition → after.natOp n = before.natOp n
   authorized : ∀ n, before.authorized n → after.authorized n
 
 namespace WorldActivates
@@ -241,8 +241,8 @@ theorem natPred_eq (hx : WorldActivates W W') : natPred W' = natPred W := by
 theorem natZero (hx : WorldActivates W W') {v} (h : NatZero W v) : NatZero W' v := by
   unfold NatZero at *; rw [hx.known]; exact h
 
-theorem natOp' (hx : WorldActivates W W') {n op} (h : W.natOp n = some op) : W'.natOp n = some op := by
-  rw [hx.natOp]; exact h
+theorem natOp' (hx : WorldActivates W W') {n op} (defined : W.ClassIs n .Definition) (h : W.natOp n = some op) : W'.natOp n = some op := by
+  rw [hx.natOp n defined]; exact h
 
 theorem nat_succ (hx : WorldActivates W W') {n} (h : W.known.nat_succ = some n) :
     W'.known.nat_succ = some n := by rw [hx.known]; exact h
@@ -308,7 +308,7 @@ theorem derives (activation : WorldActivates W W') (closed : W.Closed) {frame fo
     | exact activation.named ‹_›
     | exact activation.natCtor ‹_›
     | exact activation.nativeResult ‹_›
-    | exact activation.natOp' ‹_›
+    | exact activation.natOp' ‹_› ‹_›
     | exact activation.authorized _ ‹_›
     | exact activation.agree_node closed ‹_› ‹_›
     | exact activation.sameClosure closed ‹_›

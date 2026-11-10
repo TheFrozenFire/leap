@@ -10,22 +10,13 @@ open Nbe
 universe v
 variable {V : Type v} [SetTheory V]
 
-/-- Constant meanings depend only on the declaration's universe parameters.
-This fact belongs to the model construction that supplies `RelevantModel`'s
-`Reading.cval`, and that package establishes it for its own interpretation,
-as con-leche's `EnvModel.acval_params` does. It is a named semantic bridge
-hypothesis, not a property of an arbitrary constant valuation or of the
-engine and installer invariants. -/
-def CvalParameterLocality (R : Reading V) : Prop :=
-  ∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
-    (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ
-
 /-- The source environment's parameter dependence law supplies the semantic
-locality bridge under explicit agreement of the interpreted constant leaves. -/
+model-construction locality field under explicit agreement of the interpreted constant leaves. -/
 theorem cvalParameterLocality_of_conLeche {R : Reading V}
     (m : ConLeche.Model.EnvModel V R.image) (ρ : Nat → V)
     (hcval : ∀ n φ, R.cval n φ = Semantics.interp V ρ (m.acval n φ)) :
-    CvalParameterLocality R := by
+    (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ) := by
   intro n ci hf φ ψ hp
   rw [hcval, hcval, m.acval_params n ci hf φ ψ hp]
 
@@ -73,7 +64,8 @@ private theorem instantiate_strCtor (ps : List Name) (us : List Level) (s : Stri
 /-- Exact denotation crosses universe instantiation at the positional
 assignment. Constant leaves use their declaration's parameter-locality law;
 literals use their fixed constructor forms. -/
-theorem denotes_instantiateLevelParams {R : Reading V} (hl : CvalParameterLocality R)
+theorem denotes_instantiateLevelParams {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     (φ : Assign) (ps : List Name) (us : List Level) {ρ : Nat → V} {e : Expr} {x : V}
     (h : Denotes R.cval R.image (Level.substFn φ ps us) ρ e x) :
     Denotes R.cval R.image φ ρ (e.instantiateLevelParams ps us) x := by
@@ -99,8 +91,9 @@ theorem denotes_instantiateLevelParams {R : Reading V} (hl : CvalParameterLocali
   | strLit _ ih => exact .strLit (by simpa only [instantiate_strCtor] using ih)
 
 /-- Exact denotation also crosses positional universe instantiation in the
-reverse direction under the model construction's parameter-locality bridge. -/
-theorem denotes_of_instantiateLevelParams {R : Reading V} (hl : CvalParameterLocality R)
+reverse direction under the model construction's parameter-locality field. -/
+theorem denotes_of_instantiateLevelParams {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     (φ : Assign) (ps : List Name) (us : List Level) {ρ : Nat → V} {e : Expr} {x : V}
     (h : Denotes R.cval R.image φ ρ (e.instantiateLevelParams ps us) x) :
     Denotes R.cval R.image (Level.substFn φ ps us) ρ e x := by
@@ -144,7 +137,8 @@ theorem denotes_of_instantiateLevelParams {R : Reading V} (hl : CvalParameterLoc
 
 /-- Universe instantiation preserves and reflects exact denotation at the
 positional assignment supplied by the declaration's parameter list. -/
-theorem denotes_instantiateLevelParams_iff {R : Reading V} (hl : CvalParameterLocality R)
+theorem denotes_instantiateLevelParams_iff {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     (φ : Assign) (ps : List Name) (us : List Level) (ρ : Nat → V) (e : Expr) (x : V) :
     Denotes R.cval R.image φ ρ (e.instantiateLevelParams ps us) x ↔
       Denotes R.cval R.image (Level.substFn φ ps us) ρ e x :=
@@ -152,7 +146,8 @@ theorem denotes_instantiateLevelParams_iff {R : Reading V} (hl : CvalParameterLo
 
 /-- Bound reading equality transports type denotation, including its
 existence, with each declaration's own positional assignment. -/
-theorem BoundReadingEq.denotes_type_iff {R : Reading V} (hl : CvalParameterLocality R)
+theorem BoundReadingEq.denotes_type_iff {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     {a b : ConstantInfo} (h : BoundReadingEq a b) (us : List Level)
     (hu : us.length = a.toConstantVal.levelParams.length) (φ : Assign) (ρ : Nat → V) (x : V) :
     Denotes R.cval R.image (Level.substFn φ a.toConstantVal.levelParams us)
@@ -164,7 +159,8 @@ theorem BoundReadingEq.denotes_type_iff {R : Reading V} (hl : CvalParameterLocal
 
 /-- Bound reading equality transports definition-body denotation, including
 its existence, independently of reducibility hints and bound parameter names. -/
-theorem BoundReadingEq.denotes_definition_iff {R : Reading V} (hl : CvalParameterLocality R)
+theorem BoundReadingEq.denotes_definition_iff {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     {a b : ConstantVal} {body body' : Expr} {ha hb : ReducibilityHint}
     (h : BoundReadingEq (.defnInfo a body ha) (.defnInfo b body' hb)) (us : List Level)
     (hu : us.length = a.levelParams.length) (φ : Assign) (ρ : Nat → V) (x : V) :
@@ -176,7 +172,8 @@ theorem BoundReadingEq.denotes_definition_iff {R : Reading V} (hl : CvalParamete
 /-- Bound-equivalent types have equal exact denotations at their respective
 positional assignments. Universe parameter names and reducibility hints do
 not enter the equality. -/
-theorem boundReadingEq_type_denotations {R : Reading V} (hl : CvalParameterLocality R)
+theorem boundReadingEq_type_denotations {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     {a b : ConstantInfo} (h : BoundReadingEq a b) (us : List Level)
     (hu : us.length = a.toConstantVal.levelParams.length) (φ : Assign) (ρ : Nat → V) {X Y : V}
     (hX : Denotes R.cval R.image (Level.substFn φ a.toConstantVal.levelParams us)
@@ -190,7 +187,8 @@ theorem boundReadingEq_type_denotations {R : Reading V} (hl : CvalParameterLocal
 
 /-- Bound-equivalent definition bodies have equal exact denotations at the
 assignments their own parameter lists induce by position. -/
-theorem boundReadingEq_definition_denotations {R : Reading V} (hl : CvalParameterLocality R)
+theorem boundReadingEq_definition_denotations {R : Reading V} (hl : (∀ n ci, R.image.find? n = some ci → ∀ φ ψ : Name → Nat,
+      (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → R.cval n φ = R.cval n ψ))
     {a b : ConstantVal} {body body' : Expr} {ha hb : ReducibilityHint}
     (h : BoundReadingEq (.defnInfo a body ha) (.defnInfo b body' hb)) (us : List Level)
     (hu : us.length = a.levelParams.length) (φ : Assign) (ρ : Nat → V) {X Y : V}
