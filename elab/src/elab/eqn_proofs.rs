@@ -29,7 +29,10 @@ impl<C: Core> Elab<C> {
                 Kind::Def { value, hints } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };
+            // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
+            let idx = self.aux_name_idx;
             self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, unsafe_: false }, None, None);
+            self.aux_name_idx = idx;
             return Ok(());
         }
         if self.m.adopt_const(&c, Exported::AsIs) {
