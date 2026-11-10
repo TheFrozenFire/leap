@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
             let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
             return err(format!("Missing cases:\n{}", shown.join("\n")));
         }
-        if !res.unused_alts.is_empty() {
+        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
             return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
         }
         let saved = self.m.lctx();
