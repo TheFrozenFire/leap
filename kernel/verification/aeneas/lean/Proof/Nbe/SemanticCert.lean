@@ -114,12 +114,12 @@ def Origin.type : Origin → CVal
   | .compared _ D => D
 
 /-- **An origin's semantic satisfaction** at value `x` of cell `c`: a binder's
-value lies in a designated meaning of its domain; a produced value is a member
+value lies in a designated meaning of its domain, which is a type; a produced value is a member
 of every selected view of its producer's descriptor, which has one, and is
 the denotation of the producer's term under denotations of the cells the term
 mentions. -/
 def OriginSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Origin → CVal → V → Prop
-  | .binder k D, c, x => c = .rigidVar k D ∧ TypeMem W R Δ θ D x
+  | .binder k D, c, x => c = .rigidVar k D ∧ ∃ X, ValDenotes W R Δ θ D X ∧ IsTy X ∧ x ∈ˢ X
   | .produced σ₀ t ta κ _, _, x => (∃ T, ViewDen W R Δ κ θ ta T) ∧
       (∀ T, ViewDen W R Δ κ θ ta T → IOMem T x) ∧
       ∃ ρ₀ : Nat → V, (∀ j c, Mentions W t j → σ₀.cell j = some c → ValDenotes W R Δ θ c (ρ₀ j)) ∧
