@@ -174,6 +174,19 @@ theorem FragTerm.lam_dom {W : World} {e d b} (h : FragTerm W e) (hn : W.node e =
   | under h => exact h.lam_dom hn
   | app h' => rw [hn] at h'; cases h'
 
+/-- **An application occurrence's function cells are fragment values.** An
+application of a variable of Π type has neutral results typed by
+instantiating the variable's type across the two valuations; that is the
+Π-variable problem the full theorem handles (see the README's item on applying
+a variable of Π type). The fragment's domains are never Π-like, so its
+function cells are fragment values, closures or variables of non-Π types. -/
+def AppFunFrag (W : World) (e : Std.U32) (σ : CEnv) : Prop :=
+  ∀ f a i c, W.node e = some (.App f a) → W.node f = some (.Bound i) → σ.cell i.val = some c → FragVal W c
+
+theorem FragDom.appFunFrag {e : Std.U32} (h : FragDom W e) (σ : CEnv) : AppFunFrag W e σ := by
+  intro f a i c hn
+  cases h <;> simp_all
+
 /-- **Provenance links recorded in a ghost trace**, with their roots. -/
 inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (M : Nat) : CVal → CVal → Finset Nat → Prop
@@ -185,7 +198,7 @@ inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Opti
   | binder {k A k' A'} : arg k A = some (.rigidVar k' A') → ValComplete W A → ValComplete W A' →
       ProvT W tr Δ arg M (.rigidVar k A) (.rigidVar k' A') ∅
   | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : FragOcc W e →
-      σ.subst = σ'.subst →
+      AppFunFrag W e σ → σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
         ProvT W tr Δ arg M c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
@@ -226,10 +239,10 @@ theorem CellsLinkedT.variantR {Δ arg K m} {σ σ' σ'' : CEnv} {S : Finset Nat}
     obtain ⟨S₀, hS, hp⟩ := h.2.2 i c₀ c' hm h₀ h'
     exact ⟨S₀, hS, .variant hp hc⟩
 
-/-- **A recorded same-occurrence link from linked environments**: the two
-evaluations' nodes and the cells' roots. -/
+/-- **A recorded same-occurrence link of a λ domain from linked environments**:
+the two evaluations' nodes and the cells' roots. -/
 theorem ProvT.sameOcc_of_links {Δ arg K} {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S}
-    (hfo : FragOcc W e) (hl : CellsLinkedT W tr Δ arg K (Mentions W e) σ σ' S)
+    (hfd : FragDom W e) (hl : CellsLinkedT W tr Δ arg K (Mentions W e) σ σ' S)
     (he : DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n)
     (he' : DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n') :
     ProvT W tr Δ arg K c c' (insert n (insert n' S)) := by
@@ -248,7 +261,7 @@ theorem ProvT.sameOcc_of_links {Δ arg K} {σ σ' : CEnv} {e c c' ps sc ps' sc' 
       · obtain ⟨S₀, hS, hp⟩ := hl.2.2 i c₀ c₀' hm hc hc'
         exact ⟨S₀, hS, fun a a' _ ha ha' => by
           rw [hc] at ha; rw [hc'] at ha'; cases ha; cases ha'; exact hp⟩
-  exact .sameOcc (Sf := Sf) hfo hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
+  exact .sameOcc (Sf := Sf) (Or.inr hfd) (hfd.appFunFrag σ) hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
     (fun i hm => (hP i (hex i hm)).1) he he'
 
 /-- **Designations below a level**: designated variables, their types and
@@ -271,7 +284,7 @@ theorem ProvT.extend {Δ arg M K k₀ D₀ a₀} (harg : ArgBelow arg K) (hMK : 
   | binder ha hA hA' =>
     have hne := (harg _ _ _ ha).1
     exact .binder (by rw [desigSet_other (by omega)]; exact ha) hA hA'
-  | sameOcc hfo hs hcells _ hSf he he' ih => exact .sameOcc hfo hs hcells ih hSf he he'
+  | sameOcc hfo hfun hs hcells _ hSf he he' ih => exact .sameOcc hfo hfun hs hcells ih hSf he he'
 
 /-- Linked environments stay linked under a designation from the designation
 bound on. -/

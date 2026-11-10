@@ -218,7 +218,8 @@ def InstDenotesT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valua
     (∃ X, Interp W R Δ κP θ P X) → (∃ X, ValDenotes W R Δ θ x X) → ∃ Y, Interp W R Δ κ θ τ Y
 
 /-- **Typing coherence of a closure body at instance `o`**: a recorded
-generic inference of the body, of either grade, under complete fragment
+generic inference of the body, of either grade and in any universe-parameter
+scope, under complete fragment
 values denoting at the source valuation, its recorded actual evaluation under
 linked complete captures denoting at the actual valuation, and a recorded
 infer-only value type of the result give equal meanings through certificates
@@ -236,13 +237,13 @@ compares instantiations across Π conversions, belongs to the full theorem. -/
 def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → BinderTypes W R Δ arg θs θ → ArgBelow arg K → M ≤ K →
-  ∀ σg σa b g bt r τ S ng ne nv κbt κτ Sbt Sτ X Y, FragTerm W b →
+  ∀ σg σa b g ps sc bt r τ S ng ne nv κbt κτ Sbt Sτ X Y, FragTerm W b →
     (∀ i, Mentions W b i → (σg.cell i).isSome) →
     (∀ i c, Mentions W b i → σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W b i → σg.cell i = some c → FragVal W c) →
     (∀ i c, Mentions W b i → σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
     CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S →
-    DerivesT W tr Δ (.infer g σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
+    DerivesT W tr (Δ.rescope ps sc) (.infer g σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
     DerivesT W tr Δ (.vtype .io r τ) nv → ViewCertT.OK W tr Δ κbt bt Sbt → ViewCertT.OK W tr Δ κτ τ Sτ →
     κbt.NoInst → κτ.NoInst → κbt.BindersComplete W → κτ.BindersComplete W → CertWellLeveled W κbt bt →
     CertWellLeveled W κτ τ →
