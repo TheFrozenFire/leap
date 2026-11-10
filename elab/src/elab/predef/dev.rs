@@ -1289,7 +1289,7 @@ fn level_str(st: &crate::env::Store, l: crate::level::Level) -> String {
 }
 
 /// `alpha_eq` with universe levels compared after normalization.
-fn alpha_eq_levels<C: Core>(e: &mut Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+pub(crate) fn alpha_eq_levels<C: Core>(e: &mut Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
     if a == b || !seen.insert((a, b)) {
         return true;
     }

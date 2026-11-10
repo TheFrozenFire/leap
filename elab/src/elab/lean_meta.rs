@@ -959,7 +959,8 @@ impl<C: Core> Elab<C> {
                 Err(msg) => return err(msg),
             }
         }
-        err(format!("elaboration function for '{kind}' has not been implemented"))
+        // Lean's `elabCommand`: elaborators that all decline, or none at all.
+        if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
     /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
@@ -1083,7 +1084,8 @@ impl<C: Core> Elab<C> {
                 *cell_val(s) = st;
             }
         }
-        out.unwrap_or_else(|| err(format!("unsupported syntax {kind}")))
+        // Lean's `elabUsingElabFns`: elaborators that all decline.
+        out.unwrap_or_else(|| err(format!("unexpected syntax {kind}")))
     }
 
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
