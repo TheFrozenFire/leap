@@ -87,22 +87,30 @@ impl<C: Core> Elab<C> {
     pub fn with_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let saved = std::mem::replace(&mut self.aux_name_base, base);
         let saved_idx = self.aux_name_idx;
+        let saved_parents = self.aux_name_parents.clone();
         if saved != base {
             self.aux_name_idx = 1;
+            self.aux_name_parents.clear();
         }
         let r = f(self);
         self.aux_name_base = saved;
         self.aux_name_idx = saved_idx;
+        self.aux_name_parents = saved_parents;
         r
     }
 
-    /// Lean's `mkAuxDeclName (kind)`: `D.kind_i` from the declaration name generator, whose index is shared by every
-    /// kind and moves past existing names; private (`_private.M.0.D.kind_i`) in a `module` file outside an exporting
-    /// context.
+    /// Lean's `mkAuxDeclName (kind)`: `D.kind_p…_i` from the declaration name generator (its branches' indices `p…`,
+    /// outermost first, then its own), whose index is shared by every kind and moves past existing names; private
+    /// (`_private.M.0.D.kind_i`) in a `module` file outside an exporting context.
     pub fn mk_aux_decl_name(&mut self, kind: &str) -> Name {
         loop {
             let base = self.aux_name_base;
-            let n = self.m.st().names.str(base, &format!("{kind}_{}", self.aux_name_idx));
+            let mut s = kind.to_string();
+            for p in &self.aux_name_parents {
+                s.push_str(&format!("_{p}"));
+            }
+            s.push_str(&format!("_{}", self.aux_name_idx));
+            let n = self.m.st().names.str(base, &s);
             let n = if self.module_file && !self.exporting && !self.is_private_name(n) { self.mk_private_name(n) } else { n };
             if !self.aux_name_conflict(n) {
                 return n;
@@ -606,12 +614,26 @@ impl<C: Core> Elab<C> {
                 None
             }
         };
+        // Lean's `elabAsync`: a file build (`Elab.async`) elaborates a theorem's proof on a branch, the declaration
+        // name generator forked (`mkChild`) when the header has no metavariables.
+        let header_now = self.m.instantiate_mvars(header);
+        let fork = self.in_file && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
+        let parent = fork.then(|| {
+            let p = (self.aux_name_idx, self.aux_name_parents.clone());
+            self.aux_name_parents.push(self.aux_name_idx);
+            self.aux_name_idx = 1;
+            p
+        });
         let body = (|| {
             let ty = self.m.instantiate_mvars(ty);
             let v = self.elab_ensuring(body_stx, Some(ty))?;
             self.synthesize(Postpone::No)?;
             Ok(self.m.instantiate_mvars(v))
         })();
+        if let Some((idx, parents)) = parent {
+            self.aux_name_idx = idx + 1;
+            self.aux_name_parents = parents;
+        }
         self.m.set_lctx(saved);
         let body = body?;
         let header = self.m.instantiate_mvars(header);
@@ -697,7 +719,7 @@ impl<C: Core> Elab<C> {
     /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
     /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
     /// locals bound, oldest first.
-    fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
+    pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
@@ -728,7 +750,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `addAutoBoundImplicits` and `mkForallFVars'`: `autos ++ xs`, each auto-bound local
     /// preceded by the unassigned metavariables of its type (`collectUnassignedMVars`), which
     /// become implicit locals.
-    fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
+    pub(super) fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         let mut r = Vec::new();
         for a in autos {
@@ -812,7 +834,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `removeUnused`: variables used by `es`, with dependencies.
-    fn used_vars(&mut self, var_ids: &[u32], es: &[Expr]) -> Vec<u32> {
+    pub(super) fn used_vars(&mut self, var_ids: &[u32], es: &[Expr]) -> Vec<u32> {
         let mut used = Vec::new();
         for &e in es {
             for f in self.fvars_of(e) {
@@ -885,7 +907,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
-    fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
+    pub(super) fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
         let mut used: Vec<Name> = Vec::new();
         for &e in es {
             self.collect_lparams(e, &mut used, &mut rustc_hash::FxHashSet::default());

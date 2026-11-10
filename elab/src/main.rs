@@ -1,7 +1,6 @@
 mod build;
 mod elab;
 mod env;
-mod export;
 mod expr;
 mod instr;
 mod info;
@@ -19,6 +18,7 @@ mod pp;
 mod pretty;
 mod qlog;
 mod probe;
+mod gate;
 mod run;
 mod stack;
 mod syntax;
@@ -90,8 +90,9 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--module-env] [-Dname=value] [-v]:
-            // with --module-env, each declaration sees its module's environment (its import closure and itself),
+            // run ENV CORPUS EXPORT OUT [--only RANGES] [--qlog DIR] [--module-env] [-Dname=value] [-v]: elaborate
+            // the corpus and gate each declaration against stock's export EXPORT (run.rs, gate.rs); with
+            // --module-env, each declaration sees its module's environment (its import closure and itself),
             // otherwise the whole snapshot's.
             run(elab::Elab::new(load(&args[2])), &args);
         }
@@ -162,6 +163,12 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::predef::dev::eqns_check(&mut e);
         }
+        Some("constructions-check") => {
+            // constructions-check ENV: casesOn and recOn made for every inductive type against the stock ones.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::constructions::constructions_check(&mut e);
+        }
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
@@ -197,7 +204,7 @@ fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
         let m = &mut e.m;
         m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
     }
-    let mut i = 5;
+    let mut i = 6;
     while i < args.len() {
         match args[i].as_str() {
             "--only" => {
@@ -219,7 +226,7 @@ fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
         }
         i += 1;
     }
-    run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose, module_env });
+    run::run(&mut e, &args[3], &args[4], &args[5], &run::Options { only, verbose, module_env });
     let x = &e.m.xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
     let x = &e.m.xcands;
