@@ -390,7 +390,7 @@ test('a function that calls Math.random, directly or through a callee, takes the
   }
 });
 
-test('a class holding an array of pairs has models and contracts without links; a loop measure may call a @spec method; calls in loops without invariants have no call obligations', () => {
+test('a class holding an array of pairs has links, and a function constructing it models and contracts without links; a loop measure may call a @spec method; calls in loops without invariants have no call obligations', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     const file = join(dir, 'pairs.ts');
@@ -435,7 +435,8 @@ export function drain(n: number): number {
     assert.match(output, /structure «Pairs» where\n  «items» : Array \(\(JS\.Number × JS\.Number\)\)/);
     assert.match(output, /def «Pairs\.take» \(«this» : «Pairs»\) : Option \(\(JS\.Number × JS\.Number\) × «Pairs»\)/);
     assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(\(«Pairs\.size» s\.«q»\)\)\.getD default\)\)\.toNat\)/);
-    assert.doesNotMatch(output, /theorem «[^»]*_link»/);
+    for (const u of ['constructor', 'size', 'add', 'take']) assert.match(output, new RegExp(`theorem «Pairs\\.${u}_link»`));
+    assert.doesNotMatch(output, /theorem «drain_link»/);
     assert.match(output, /ts_obligation «drain»\.«Pairs\.add_1»\.requires /);
     assert.doesNotMatch(output, /ts_obligation «drain»\.«Pairs\.take_1»\.requires /);
   } finally {
