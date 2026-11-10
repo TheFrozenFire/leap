@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.ReductionSpines
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -40,13 +41,13 @@ def UnderBoolSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
       G.UsableVal Δ P → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun d g _ r => r = true →
         AtOrigin g (G.pairOrigin P dom) d fun d' =>
-          ∃ k, a.Fresh k ∧ D.Fresh k ∧ rel d' a (.rigidVar k D))
+          ∃ k, a.Below k ∧ D.Below k ∧ rel d' a (.rigidVar k D))
 
-/-- Universe-substitution roots preserve the engine invariant and are independent empty environments. -/
+/-- Universe-substitution roots at matching declaration arity preserve the engine invariant and are independent empty environments. -/
 def SubstRootSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n levels out, nbe.Engine.subst_root self n levels = ok out →
     ∀ G Δ us d, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
-      W.decl n = some d →
+      W.decl n = some d → d.params.length = us.length →
       EnginePost W names G Δ self out (fun _ g R root =>
         EnvRep R root (CEnv.root d.params us) ∧ g.handles.env root = .independent)
 
@@ -91,5 +92,12 @@ def NonrecStructureSpec (W : World) (names : verified_arena.Arena env.NameKey) :
 def ConstructorFieldsBound (W : World) : Prop :=
   ∀ n d parent params fields, W.decl n = some d → d.kind = .Constructor parent params fields →
     fields.val ≤ U32.max
+
+/-- Structurally matching worlds retain the installer's representable constructor-field counts. -/
+theorem constructorFieldsBound_of_matching {W names engine}
+    (matching : StructuralWorldMatches W names engine) : ConstructorFieldsBound W := by
+  intro handle declaration parent params fields found kind
+  obtain ⟨raw, present, reading⟩ := matching.declLookup found
+  exact matching.constructorFields handle raw present parent params fields (reading.kind.symm.trans kind)
 
 end Kernel.Proof.Nbe.NeedsBR

@@ -1,4 +1,5 @@
 import Proof.Levels.Arena
+import Proof.Terms.Base
 import Kernel.Model.StdSpec
 import Kernel.Model.Library
 
@@ -43,42 +44,34 @@ theorem arena_freeze {α : Type} {a b : verified_arena.Arena α} {answer}
       | some value =>
         obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
         cases Option.some.inj hv
-        dsimp! only at h
-        split at h
-        · next hempty =>
-          cases Result.ok_injective h
-          have hbase : a.base.val = [] := by simpa using hempty
-          simp [arenaData, hb, core.mem.swap, alloc.sync.Arc.deref, hbase]
-        · obtain ⟨⟨base, tail⟩, ha, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          unfold alloc.vec.Vec.append at ha
-          split at ha
-          · cases Result.ok_injective ha
-            simp [arenaData, hb, alloc.vec.Vec.new, alloc.sync.Arc.deref]
-          · simp_all
+        obtain ⟨⟨base, tail⟩, ha, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        have hd := base_append_data ha
+        simpa only [arenaData, hb, alloc.sync.Arc.deref] using hd
 
 /-- Successful truncation preserves exactly the retained prefix; failure leaves logical contents unchanged. -/
 theorem arena_truncate {α : Type} {a b : verified_arena.Arena α} {n answer}
-    (h : verified_arena.Arena.truncate a n = ok (answer, b)) :
+    (h : verified_arena.Arena.truncate a n = ok (answer, b))
+    (hw : BaseWF (alloc.sync.Arc.deref a.base)) :
     arenaData b = if answer then (arenaData a).take n.val else arenaData a := by
   unfold verified_arena.Arena.truncate at h
-  simp only [lift, bind_ok] at h
+  simp only [lift, bind_ok, storage.Base.impl.len] at h
   split at h
   · next hge =>
     obtain ⟨k, hk, h⟩ := bind_eq_ok h
     obtain ⟨tail, ht, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have hs := UScalar.sub_equiv n (alloc.vec.Vec.len (alloc.sync.Arc.deref a.base))
+    have hs := UScalar.sub_equiv n (alloc.sync.Arc.deref a.base).len
     rw [hk] at hs
     simp only [Result.match.ok] at hs
     simp only [alloc.vec.Vec.truncate, Result.ok.injEq] at ht
     subst tail
     simp only [↓reduceIte, arenaData, List.take_append]
-    have hle : (alloc.sync.Arc.deref a.base).val.length ≤ n.val := by scalar_tac
+    have hle : (baseData (alloc.sync.Arc.deref a.base)).length ≤ n.val := by
+      rw [← hw.length]; scalar_tac
     rw [List.take_of_length_le hle]
-    have hkval : k.val = n.val - (alloc.sync.Arc.deref a.base).val.length := by
-      simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at hs
-      omega
+    have hkval : k.val = n.val - (baseData (alloc.sync.Arc.deref a.base)).length := by
+      rw [← hw.length]; omega
     simp [hkval]
   · split at h
     · cases Result.ok_injective h; rfl
@@ -94,42 +87,50 @@ theorem arena_truncate {α : Type} {a b : verified_arena.Arena α} {n answer}
         | some value =>
           obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
           cases Option.some.inj hv
-          obtain ⟨base, ht, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          simp only [alloc.vec.Vec.truncate, Result.ok.injEq] at ht
-          subst base
-          have htail : a.tail.val = [] := by simpa using hempty
-          simp [arenaData, hb, htail, alloc.sync.Arc.deref]
+          obtain ⟨can, hc, h⟩ := bind_eq_ok h
+          cases can with
+          | false =>
+            cases Result.ok_injective h
+            simp [arenaData, hb]
+          | true =>
+            obtain ⟨base, ht, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            have hd := (base_truncate_data hw ht).1
+            have htail : a.tail.val = [] := by simpa using hempty
+            simpa only [arenaData, hb, htail, alloc.sync.Arc.deref, List.append_nil, ↓reduceIte] using hd
       · cases Result.ok_injective h; rfl
 
 theorem arena_truncate_preserves {α : Type} {a b : verified_arena.Arena α} {n answer i}
-    (h : verified_arena.Arena.truncate a n = ok (answer, b)) (hi : i < n.val) :
+    (h : verified_arena.Arena.truncate a n = ok (answer, b))
+    (hw : BaseWF (alloc.sync.Arc.deref a.base)) (hi : i < n.val) :
     (arenaData b)[i]? = (arenaData a)[i]? := by
-  rw [arena_truncate h]
+  rw [arena_truncate h hw]
   cases answer <;> simp [hi]
 
-/-- Draining a suffix returns the retained prefix and, on success, the removed suffix. -/
+/-- Draining a suffix retains the logical prefix on success and all contents
+when private sharing or packed pages prevent the rewind. -/
 theorem arena_drain_from {α : Type} {a b : verified_arena.Arena α} {n removed}
-    (h : verified_arena.Arena.drain_from a n = ok (removed, b)) :
+    (h : verified_arena.Arena.drain_from a n = ok (removed, b))
+    (hw : BaseWF (alloc.sync.Arc.deref a.base)) :
     arenaData b = if removed.isSome then (arenaData a).take n.val else arenaData a := by
   unfold verified_arena.Arena.drain_from at h
-  simp only [lift, bind_ok] at h
+  simp only [lift, bind_ok, storage.Base.impl.len] at h
   split at h
   · obtain ⟨k, hk, h⟩ := bind_eq_ok h
     obtain ⟨⟨suffix, tail⟩, ht, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have hs := UScalar.sub_equiv n (alloc.vec.Vec.len (alloc.sync.Arc.deref a.base))
+    have hs := UScalar.sub_equiv n (alloc.sync.Arc.deref a.base).len
     rw [hk] at hs
     simp only [Result.match.ok] at hs
     unfold alloc.vec.Vec.split_off at ht
     split at ht
     · cases Result.ok_injective ht
       simp only [Option.isSome_some, ↓reduceIte, arenaData, List.take_append]
-      have hle : (alloc.sync.Arc.deref a.base).val.length ≤ n.val := by scalar_tac
+      have hle : (baseData (alloc.sync.Arc.deref a.base)).length ≤ n.val := by
+        rw [← hw.length]; scalar_tac
       rw [List.take_of_length_le hle]
-      have hkval : k.val = n.val - (alloc.sync.Arc.deref a.base).val.length := by
-        simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at hs
-        omega
+      have hkval : k.val = n.val - (baseData (alloc.sync.Arc.deref a.base)).length := by
+        rw [← hw.length]; omega
       simp [hkval]
     · simp_all
   · split at h
@@ -146,19 +147,22 @@ theorem arena_drain_from {α : Type} {a b : verified_arena.Arena α} {n removed}
         | some value =>
           obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
           cases Option.some.inj hv
-          obtain ⟨⟨suffix, base⟩, ht, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          unfold alloc.vec.Vec.split_off at ht
-          split at ht
-          · cases Result.ok_injective ht
+          obtain ⟨can, hc, h⟩ := bind_eq_ok h
+          cases can with
+          | false =>
+            cases Result.ok_injective h
+            simp [arenaData, hb]
+          | true =>
+            obtain ⟨⟨suffix, base⟩, ht, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            have hd := (base_split_off_data hw ht).1
             have htail : a.tail.val = [] := by simpa using hempty
-            simp [arenaData, hb, htail, alloc.sync.Arc.deref]
-          · simp_all
+            simpa only [arenaData, hb, htail, alloc.sync.Arc.deref, List.append_nil, Option.isSome_some, ↓reduceIte] using hd
       · cases Result.ok_injective h; rfl
 
-/-- Reserving capacity preserves every logical arena slot. -/
-theorem arena_reserve {α : Type} {a b : verified_arena.Arena α} {n}
-    (h : verified_arena.Arena.reserve a n = ok b) : arenaData b = arenaData a := by
+/-- Capacity reservation preserves the complete arena representation. -/
+theorem arena_reserve_eq {α : Type} {a b : verified_arena.Arena α} {n}
+    (h : verified_arena.Arena.reserve a n = ok b) : b = a := by
   unfold verified_arena.Arena.reserve at h
   split at h
   · cases Result.ok_injective h; rfl
@@ -171,16 +175,134 @@ theorem arena_reserve {α : Type} {a b : verified_arena.Arena α} {n}
       cases out with
       | none =>
         cases Result.ok_injective h
-        simp only [arenaData, hn]
+        simp only [hn]
       | some value =>
         obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
         cases Option.some.inj hv
         obtain ⟨base, hr, h⟩ := bind_eq_ok h
-        unfold alloc.vec.Vec.reserve at hr
-        split at hr
-        · cases Result.ok_injective hr
-          cases Result.ok_injective h
-          simp only [arenaData, hb]
-        · simp_all
+        cases Result.ok_injective h
+        have hd := base_reserve_eq hr
+        subst base
+        simp only [hb, alloc.sync.Arc.deref]
+
+/-- Reserving capacity preserves every logical arena slot. -/
+theorem arena_reserve {α : Type} {a b : verified_arena.Arena α} {n}
+    (h : verified_arena.Arena.reserve a n = ok b) : arenaData b = arenaData a :=
+  congrArg arenaData (arena_reserve_eq h)
+
+/-- Forking preserves physical arena validity as well as its logical contents. -/
+theorem arena_fork_wf {α : Type} {a b : verified_arena.Arena α}
+    (hw : ArenaWF a) (h : verified_arena.Arena.fork a = ok b) : ArenaWF b := by
+  have hd := arena_fork h
+  refine ⟨?_, by rw [hd]; exact hw.bounded⟩
+  unfold verified_arena.Arena.fork at h
+  simp only [alloc.vec.Vec.is_empty, lift, bind_ok, alloc.sync.Arc.clone] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact hw.base
+
+/-- Freezing a private suffix preserves the representation invariant. -/
+theorem arena_freeze_wf {α : Type} {a b : verified_arena.Arena α} {answer}
+    (hw : ArenaWF a) (h : verified_arena.Arena.freeze a = ok (answer, b)) : ArenaWF b := by
+  have hd := arena_freeze h
+  refine ⟨?_, by rw [hd]; exact hw.bounded⟩
+  unfold verified_arena.Arena.freeze at h
+  simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+  split at h
+  · cases Result.ok_injective h; exact hw.base
+  · split at h
+    · cases Result.ok_injective h; exact hw.base
+    · obtain ⟨⟨out, back⟩, hm, h⟩ := bind_eq_ok h
+      obtain ⟨hn, hs⟩ := arc_mut hm
+      cases out with
+      | none =>
+        cases Result.ok_injective h
+        simpa only [hn] using hw.base
+      | some value =>
+        obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
+        cases Option.some.inj hv
+        obtain ⟨⟨base, tail⟩, ha, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        simpa only [hb, alloc.sync.Arc.deref] using base_append_wf hw.base ha
+
+/-- Truncation preserves physical validity on success and on refused rewinds. -/
+theorem arena_truncate_wf {α : Type} {a b : verified_arena.Arena α} {n answer}
+    (hw : ArenaWF a) (h : verified_arena.Arena.truncate a n = ok (answer, b)) : ArenaWF b := by
+  have hd := arena_truncate h hw.base
+  refine ⟨?_, ?_⟩
+  · unfold verified_arena.Arena.truncate at h
+    simp only [lift, bind_ok, storage.Base.impl.len] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact hw.base
+    · split at h
+      · cases Result.ok_injective h; exact hw.base
+      · simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+        split at h
+        · obtain ⟨⟨out, back⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨hn, hs⟩ := arc_mut hm
+          cases out with
+          | none =>
+            cases Result.ok_injective h
+            simpa only [hn] using hw.base
+          | some value =>
+            obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
+            cases Option.some.inj hv
+            obtain ⟨can, _, h⟩ := bind_eq_ok h
+            cases can with
+            | false =>
+              cases Result.ok_injective h
+              simpa only [hb] using hw.base
+            | true =>
+              obtain ⟨base, ht, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              simpa only [hb, alloc.sync.Arc.deref] using (base_truncate_data hw.base ht).2
+        · cases Result.ok_injective h; exact hw.base
+  · rw [hd]
+    cases answer <;> simp only [Bool.false_eq_true, ↓reduceIte, List.length_take]
+    · exact hw.bounded
+    · exact (Nat.min_le_right _ _).trans hw.bounded
+
+/-- Draining preserves physical validity, including the immutable packed prefix. -/
+theorem arena_drain_from_wf {α : Type} {a b : verified_arena.Arena α} {n removed}
+    (hw : ArenaWF a) (h : verified_arena.Arena.drain_from a n = ok (removed, b)) : ArenaWF b := by
+  have hd := arena_drain_from h hw.base
+  refine ⟨?_, ?_⟩
+  · unfold verified_arena.Arena.drain_from at h
+    simp only [lift, bind_ok, storage.Base.impl.len] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact hw.base
+    · split at h
+      · cases Result.ok_injective h; exact hw.base
+      · simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+        split at h
+        · obtain ⟨⟨out, back⟩, hm, h⟩ := bind_eq_ok h
+          obtain ⟨hn, hs⟩ := arc_mut hm
+          cases out with
+          | none =>
+            cases Result.ok_injective h
+            simpa only [hn] using hw.base
+          | some value =>
+            obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
+            cases Option.some.inj hv
+            obtain ⟨can, _, h⟩ := bind_eq_ok h
+            cases can with
+            | false =>
+              cases Result.ok_injective h
+              simpa only [hb] using hw.base
+            | true =>
+              obtain ⟨⟨_, base⟩, ht, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              simpa only [hb, alloc.sync.Arc.deref] using (base_split_off_data hw.base ht).2.2
+        · cases Result.ok_injective h; exact hw.base
+  · rw [hd]
+    cases removed <;> simp only [Option.isSome_none, Option.isSome_some, Bool.false_eq_true, ↓reduceIte, List.length_take]
+    · exact hw.bounded
+    · exact (Nat.min_le_right _ _).trans hw.bounded
 
 end Kernel.Proof.Terms

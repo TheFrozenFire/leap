@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Terms.IndexBound
+import Proof.Nbe.ReductionSpines
 
 open Aeneas Aeneas.Std Result
 
@@ -7,7 +8,7 @@ namespace Kernel.Proof.Nbe.NeedsBE
 
 /-- World coverage gives an exact reading for every occupied source universe handle. -/
 theorem world_level_of_occupied {W names en j node}
-    (hm : WorldMatches W names en)
+    (hm : StructuralWorldMatches W names en)
     (hn : (Spec.arenaData en.t.u.levels)[j.val]? = some node) :
     ∃ u, Spec.LevelReads names en.t.u.levels j u ∧
       W.level j = some (fun φ => ConLeche.Level.eval φ u) := by
@@ -151,7 +152,7 @@ theorem termIndexBelowMax_of_reachable {W : World} {env locals t}
 /-- A frozen view of reachable storage supplies the leaf-cache handle bound. -/
 theorem termIndexBelowMax_of_frozen {W : World} {env locals t frozen}
     (hr : Terms.StoreReachable env locals t) (hf : term.Terms.frozen t = ok frozen)
-    (hn : W.node = fun e => (alloc.sync.Arc.deref frozen.nodes).val[e.val]?) :
+    (hn : W.node = fun e => (Spec.baseData (alloc.sync.Arc.deref frozen.nodes))[e.val]?) :
     TermIndexBelowMax W := by
   simpa only [TermIndexBelowMax, hn] using hr.frozen_termIndexBelowMax hf
 
@@ -212,5 +213,27 @@ def LiteralSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
     StoreOpPost W names G Δ self v self' (fun _ G' R v =>
       ∃ a, ReadsVal R v a ∧ Closed a ∧ G'.handles.val v = .independent ∧
         ∀ σ, Evidence W G'.locals .independent (.eval σ e a))
+
+/-- The invariant supplies the generated spine readers and their argument origins. -/
+theorem spineView_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    SpineViewSpec W names := by
+  constructor
+  · intro G Δ self view sp es b hi hv hr hb
+    cases Result.ok_injective hv
+    exact has_projections_spec hi.store.spines hr hb
+  · intro G Δ self view sp es len hi hv hr hl
+    cases Result.ok_injective hv
+    exact spine_len_spec hi.store.spines hr hl
+  · intro G Δ self view sp es args hi hv hr ha
+    cases Result.ok_injective hv
+    obtain ⟨xs, he, hs⟩ := args_spec hr ha
+    exact ⟨xs, he, hs, args_origins hi.handles hr (.refl _) ha⟩
+
+/-- The invariant's occupied-node bound reserves the largest source-term index. -/
+theorem termIndexBelowMax_of_inv {W G Δ names en} (hi : Inv W G Δ names en) :
+    TermIndexBelowMax W := by
+  intro e node hn
+  obtain ⟨locals, wf, _, _, source, bound⟩ := hi.termStore
+  exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp (source e node hn)).1 bound
 
 end Kernel.Proof.Nbe.NeedsBE

@@ -1,3 +1,4 @@
+import Proof.Nbe.UniverseSupportReplay
 import Proof.Inductive.WorldClosure
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.CheckerDefeq
@@ -25,8 +26,11 @@ theorem environmentReads_terms_mono {t t' e image} (h : EnvironmentReads t e ima
 
 /-- The installer invariant survives appended terms. -/
 theorem installer_terms_mono {t t' e image} (h : InstallerInvariant t e image)
-    (growth : ReadingExtends t t' e e) : InstallerInvariant t' e image :=
-  ⟨environmentReads_terms_mono h.reading growth, ⟨h.lookup.keys, h.lookup.names, h.lookup.unique⟩,
+    (growth : ReadingExtends t t' e e)
+    (nodes : ArenaWF t'.scope.nodes) (levels : ArenaWF t'.u.levels) : InstallerInvariant t' e image :=
+  ⟨environmentReads_terms_mono h.reading growth,
+    ⟨h.lookup.keys, h.lookup.names, h.lookup.unique, h.lookup.nameStorage,
+      nodes, levels, h.lookup.declarations, h.lookup.displayStorage⟩,
     h.constructors, h.recursors, h.rules, h.projections⟩
 
 /-- An arena extension keeps the old occupied prefix. -/
@@ -90,14 +94,15 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       · cases hj
   · refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree,
       h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_,
-      ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, h.store.spines,
-        h.store.universes, h.store.strings, h.store.bounds⟩,
-      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_, h.termRoots.congr rfl rfl rfl rfl⟩
+      ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines,
+        h.store.universes, h.store.strings, h.store.bounds, h.store.frameStorage⟩,
+      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, h.memoPrefixes.congr rfl, h.localFresh⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extends_.derives closed he⟩
     · refine ⟨h.world.nameKeys, ?_, ?_, h.world.decls, ?_, h.world.known, h.world.natOp, ?_, ?_,
-        h.world.natConstructors, rfl, h.world.environment⟩
+        h.world.natConstructors, rfl, h.world.environment, h.world.constructorFields,
+        h.declarationUniverses_replay extends_ rfl⟩
       · intro view e n hv hn
         cases Result.ok_injective hv
         apply h.world.terms _ e n rfl
@@ -110,17 +115,18 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
           exact ⟨hex.choose, by simpa only [h.world.nameKeys] using hex.choose_spec, rfl⟩
         · cases hj
       · obtain ⟨image, installer⟩ := h.world.installer
-        exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
+        exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩ hw.nodes hw.levels.storage⟩
       · intro n hn
         exact h.world.authorized n (gate en.t t' en.env n
           ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          h.termStore.choose_spec.1.nodes hw.nodes h.termStore.choose_spec.1.levels.storage hw.levels.storage
           (by rw [scope]) levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · exact HandlesOK.congr (W := W) (W' := worldWithLevels W en t') rfl h.handles
     · exact FrameTermScopes.congr (W := W) (W' := worldWithLevels W en t') rfl h.termScopes
     · exact StorePrefixInv.congr (W := W) (W' := worldWithLevels W en t') rfl h.prefixes
-    · obtain ⟨_, _, nodes, metas, sub⟩ := h.termStore
-      refine ⟨locals, hw, by simpa only [scope] using nodes, by simpa only [scope] using metas, ?_⟩
+    · obtain ⟨_, _, nodes, metas, sub, bound⟩ := h.termStore
+      refine ⟨locals, hw, by simpa only [scope] using nodes, by simpa only [scope] using metas, ?_, by simpa only [scope] using bound⟩
       intro e n hn
       rw [scope]
       exact sub e n hn
@@ -133,14 +139,18 @@ theorem checker_export_level {W names} (gate : Needs.NativeTermsFrame)
     (reading : LevelReads before.env.name_keys before.s.u.levels level value) :
     CheckerPost W names G Δ before (.Ok result, after) locals
       (fun _ _ _ _ index => LevelReads after.env.name_keys after.t.u.levels index value) := by
-  obtain ⟨frame, wf, growth, levelRead⟩ := export_level_terms_spec locals _ _ _ _ _ hw reading h
-  have scope := export_level_scope locals _ _ _ _ _ hw reading h
+  obtain ⟨frame, wf, growth, levelRead⟩ := export_level_terms_spec locals _ _ _ _ _ hw inv.store.universes.storage reading h
+  have scope := export_level_scope locals _ _ _ _ _ hw inv.store.universes.storage reading h
   have levels := prefix_of_arenaExtends growth.levels
   obtain ⟨extends_, invariant⟩ := inv_withLevels gate inv scope levels wf
   intro index positive
   cases positive
-  rw [frame] at invariant ⊢
-  refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, wf,
-    G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, invariant, StoreExtends.refl _, levelRead⟩
+  have carry : Needs.StoreInvariantPreserved before after := by
+    intro assignment _ source
+    obtain ⟨state, preserved, _, _⟩ := export_level_spec assignment _ _ _ _ _ source inv.store.universes.storage reading h
+    simpa only [congrArg nbe.Engine.env state] using preserved
+  rw [frame] at invariant carry ⊢
+  refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, carry, wf,
+    G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, invariant, EngineExtends.refl _, levelRead⟩
 
 end Kernel.Proof.Inductive

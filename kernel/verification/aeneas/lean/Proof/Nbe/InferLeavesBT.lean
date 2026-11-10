@@ -30,8 +30,8 @@ theorem inferBound_specBT {W names fs} (ih : CoreSpec W names fs)
     have hpost : EnginePost W names G Δ self out (fun Δ' G' =>
         ValOut A.Below (G.handles.val a) (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) A T) Δ' G') := by
       cases check with
-      | false => exact ih.value_type self a out h G Δ A hi hA hba hua
-      | true => exact ih.checked_type self a out h G Δ A hi hA hba hua
+      | false => exact (ih.value_type.exact) self a out h G Δ A hi hA hba hua
+      | true => exact (ih.checked_type.exact) self a out h G Δ A hi hA hba hua
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
     have ho : (G.handles.val a).Refines (G.termOrigin W Δ env e) := hoA.trans (LocalOrigin.Refines.join_left _ _)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
@@ -60,7 +60,7 @@ theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs)
     have hop : (LocalOrigin.dependent Δ.context).Refines (G.termOrigin W Δ env e) := by
       unfold Ghost.termOrigin; rw [hdep]; exact LocalOrigin.Refines.join_right hu rfl
     have hu1 : (LocalOrigin.dependent Δ.context).Allows Δ1 := by simpa [LocalOrigin.Allows, hf1.context]
-    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.value_type en1 v _ h G1 Δ1 (l.code i.val) hi1 hl (hsc _) (ho _ hu1)
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := (ih.value_type.exact) en1 v _ h G1 Δ1 (l.code i.val) hi1 hl (hsc _) (ho _ hu1)
     have hloc := (hatl.growPredBT hg2.locals (fun _ _ hf hl => hf.locals _ _ hl)).frameBT hf2
     refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun t ht => ?_⟩
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq2 t ht
@@ -71,7 +71,6 @@ theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Sort inference imports and substitutes its level, checks parameter support
 at full grade, and returns the successor sort. -/
 theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst : SubstLevelBT W names)
-    (hallowed : LevelAllowedBT W names) (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
     {self check env e j out G Δ σ}
     (h : inferSortBranchBT fs self check env e j = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Sort j)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -92,10 +91,10 @@ theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst 
         ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
     intro check out h ha
     obtain ⟨⟨l3, univ⟩, hc3, h⟩ := bind_eq_ok h
-    obtain ⟨hi3, hs3, hl3⟩ := huniv.1 en2 l2 l3 univ G Δ (u.under σ) hc3 hi2 hl2
+    obtain ⟨hi3, hs3, hl3⟩ := (universeConstructors_of_invBT W names).1 en2 l2 l3 univ G Δ (u.under σ) hc3 hi2 hl2
     obtain ⟨⟨v, en3⟩, hc4, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hsort _ l3 v en3 G Δ (u.under σ).succ hc4 hi3 hl3
+    obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := sortValue_of_invBT W names _ l3 v en3 G Δ (u.under σ).succ hc4 hi3 hl3
     have hs03 := (hs1.trans hs2).trans hs3
     refine ⟨G4, Δ4, (GhostExtends.refl G (Rd.ofEngine names self)).trans hg4 hs03, hf4, hi4, hs03.trans hs4, fun t ht => ?_⟩
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq4 t ht
@@ -116,7 +115,7 @@ theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst 
       obtain ⟨err, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       exact ⟨G, Δ, .refl _ _, .refl _, hi2, hs1.trans hs2, fun _ h => by cases h⟩
-    | true => exact finish true out h (fun _ => hallowed en2 l2 G Δ (u.under σ) hi2 hl2 hc3)
+    | true => exact finish true out h (fun _ => levelAllowed_of_invBT W names en2 l2 G Δ (u.under σ) hi2 hl2 hc3)
 
 /-- Natural literals obtain the known Nat type without additional checking. -/
 theorem inferNat_specBT {W names fs} (hnamed : NamedEmptyBT W names)

@@ -1,3 +1,4 @@
+import Proof.Terms.NodePrefix
 import Proof.Terms.UniversePublic
 import Proof.Terms.Rewind
 
@@ -70,7 +71,7 @@ theorem InstanceCacheWF.freeze {t t' env locals} (hw : InstanceCacheWF t env loc
 theorem node_instance_cache_wf {t t' env locals node x result}
     (hw : InstanceCacheWF t env locals) (hr : NodeReads t env locals node x)
     (h : term.Terms.node t node = ok (result, t')) : InstanceCacheWF t' env locals :=
-  hw.mono (node_spec hr h).1 (node_frame h)
+  hw.mono (node_reading_extends h) (node_frame h)
 
 /-- Substituting a universe keeps the persistent term-instance memo sound as its arena grows. -/
 theorem subst_level_instance_cache_wf {t t' env locals index u ps args ks vs result}

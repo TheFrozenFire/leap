@@ -76,7 +76,7 @@ theorem copy_on_write_map {K V S A : Type} {ck : core.clone.Clone K} {cv : core.
     (hk : ∀ k, ck.clone k = ok k) (hv : ∀ v, cv.clone v = ok v)
     {before value : std.collections.hash.map.HashMap K V S A} {back}
     (h : env.copy_on_write
-      (std.collections.hash.map.HashMap.Insts.CoreCloneClone ck cv cs ca) before = ok (value, back)) :
+      { clone := std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone ck cv cs ca } before = ok (value, back)) :
     value.contents = before.contents ∧ ∀ replacement, back replacement = replacement := by
   obtain ⟨he | hc, hb⟩ := copy_on_write_spec h
   · exact ⟨congrArg (·.contents) he, hb⟩

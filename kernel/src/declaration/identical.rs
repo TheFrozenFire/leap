@@ -228,65 +228,88 @@ impl Input {
         }
         let mut eq = Equal::default();
         for i in &block.types {
-            let old = &self.env.decls[&i.signature.name];
-            if !eq.signature(self, &i.signature, old) || old.partial {
-                return Err("conflicting duplicate inductive signature".into());
-            }
-            let Some(Identity::Inductive {
-                params,
-                indices,
-                ctors,
-                all,
-                unsafe_,
-                ..
-            }) = old.identity.as_deref()
-            else {
-                return Err("conflicting duplicate inductive kind".into());
-            };
-            // Identical signatures and block structure determine the computed metadata.
-            if *params != block.params as usize
-                || *indices != i.indices as usize
-                || *all != names
-                || *unsafe_ != i.unsafe_
-                || ctors.len() != i.constructors.len()
-            {
-                return Err("conflicting duplicate inductive metadata".into());
-            }
-            let mut index = 0;
-            for c in &i.constructors {
-                if ctors[index] != c.signature.name {
-                    return Err("conflicting duplicate constructor order".into());
-                }
-                let old = &self.env.decls[&c.signature.name];
-                if !eq.signature(self, &c.signature, old) || old.partial {
-                    return Err("conflicting duplicate constructor signature".into());
-                }
-                let (induct, params, fields, unsafe_) = match old.identity.as_deref() {
-                    Some(Identity::Constructor {
-                        induct,
-                        params,
-                        fields,
-                        unsafe_,
-                    }) => (*induct, *params, *fields, *unsafe_),
-                    _ => match old.kind {
-                        Kind::Constructor {
-                            induct,
-                            params,
-                            fields,
-                        } => (induct, params, fields, old.unsafe_),
-                        _ => return Err("conflicting duplicate constructor kind".into()),
-                    },
-                };
-                if induct != i.signature.name
-                    || params != block.params as usize
-                    || fields != c.fields as usize
-                    || unsafe_ != c.unsafe_
-                {
-                    return Err("conflicting duplicate constructor metadata".into());
-                }
-                index += 1;
-            }
+            self.identical_type(&mut eq, i, block.params, &names)?;
         }
         Ok(true)
+    }
+    #[inline]
+    fn identical_type(
+        &self,
+        eq: &mut Equal,
+        i: &Inductive,
+        block_params: u32,
+        names: &Vec<Name>,
+    ) -> Result<()> {
+        let old = &self.env.decls[&i.signature.name];
+        if !eq.signature(self, &i.signature, old) || old.partial {
+            return Err("conflicting duplicate inductive signature".into());
+        }
+        let Some(Identity::Inductive {
+            params,
+            indices,
+            ctors,
+            all,
+            unsafe_,
+            ..
+        }) = old.identity.as_deref()
+        else {
+            return Err("conflicting duplicate inductive kind".into());
+        };
+        // Identical signatures and block structure determine the computed metadata.
+        if *params != block_params as usize
+            || *indices != i.indices as usize
+            || all != names
+            || *unsafe_ != i.unsafe_
+            || ctors.len() != i.constructors.len()
+        {
+            return Err("conflicting duplicate inductive metadata".into());
+        }
+        let mut index = 0;
+        while index < i.constructors.len() {
+            let c = &i.constructors[index];
+            if ctors[index] != c.signature.name {
+                return Err("conflicting duplicate constructor order".into());
+            }
+            self.identical_constructor(eq, c, i.signature.name, block_params)?;
+            index += 1;
+        }
+        Ok(())
+    }
+    #[inline]
+    fn identical_constructor(
+        &self,
+        eq: &mut Equal,
+        c: &Constructor,
+        parent: Name,
+        block_params: u32,
+    ) -> Result<()> {
+        let old = &self.env.decls[&c.signature.name];
+        if !eq.signature(self, &c.signature, old) || old.partial {
+            return Err("conflicting duplicate constructor signature".into());
+        }
+        let (induct, params, fields, unsafe_) = match old.identity.as_deref() {
+            Some(Identity::Constructor {
+                induct,
+                params,
+                fields,
+                unsafe_,
+            }) => (*induct, *params, *fields, *unsafe_),
+            _ => match old.kind {
+                Kind::Constructor {
+                    induct,
+                    params,
+                    fields,
+                } => (induct, params, fields, old.unsafe_),
+                _ => return Err("conflicting duplicate constructor kind".into()),
+            },
+        };
+        if induct != parent
+            || params != block_params as usize
+            || fields != c.fields as usize
+            || unsafe_ != c.unsafe_
+        {
+            return Err("conflicting duplicate constructor metadata".into());
+        }
+        Ok(())
     }
 }

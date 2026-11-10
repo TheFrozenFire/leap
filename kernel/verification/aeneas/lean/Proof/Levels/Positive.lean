@@ -6,7 +6,7 @@ namespace Kernel.Proof.Levels
 
 /-- The generated positivity test is sound for the natural valuation, including `imax u 0 = 0`. -/
 theorem definitely_positive_sound {names source i u}
-    (hr : LevelReads names source i u)
+    (hw : ArenaWF source) (hr : LevelReads names source i u)
     (h : verified_universe.definitely_positive source i = ok true) :
     ∀ φ, 0 < ConLeche.Level.eval φ u := by
   induction hr with
@@ -14,7 +14,7 @@ theorem definitely_positive_sound {names source i u}
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho
+    have hn := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [← hn] at h
     simp at h
@@ -22,7 +22,7 @@ theorem definitely_positive_sound {names source i u}
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho
+    have hn := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [← hn] at h
     simp at h
@@ -31,7 +31,7 @@ theorem definitely_positive_sound {names source i u}
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho
+    have hn := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [← hn] at h
     dsimp only at h
@@ -55,7 +55,7 @@ theorem definitely_positive_sound {names source i u}
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho
+    have hn := arena_try_get ho hw
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [← hn] at h
     dsimp only at h
@@ -70,9 +70,9 @@ theorem definitely_positive_sound {names source i u}
     split <;> omega
 
 theorem positive_sound {names self i u}
-    (hr : LevelReads names self.levels i u)
+    (hw : UniversesWF names self) (hr : LevelReads names self.levels i u)
     (h : term.Universes.positive self i = ok true) :
     ∀ φ, 0 < ConLeche.Level.eval φ u :=
-  definitely_positive_sound hr h
+  definitely_positive_sound hw.storage hr h
 
 end Kernel.Proof.Levels

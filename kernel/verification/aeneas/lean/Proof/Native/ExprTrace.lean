@@ -18,8 +18,10 @@ def ExprInsert (m : native.Match) (a b : U32) (fresh : Bool) (hs : std.collectio
 
 /-- The stored expression nodes compared at a trace node. -/
 def ExprNodes (m : native.Match) (a b : U32) (u v : expr_ast.Node) : Prop :=
-  (Spec.arenaData m.actual.scope.nodes)[a.val]? = some u ∧
-    (Spec.arenaData m.reference.input.t.scope.nodes)[b.val]? = some v
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index m.actual.scope.nodes
+    (UScalar.cast .Usize a) = ok u ∧
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index m.reference.input.t.scope.nodes
+    (UScalar.cast .Usize b) = ok v
 
 /-- An append to the matcher's reference dependency worklist. -/
 def DependencyPush (m : native.Match) (n : U32) (deps : alloc.vec.Vec U32) : Prop :=
@@ -68,11 +70,16 @@ private theorem exprNodes_of_indices {m : native.Match} {a b u v}
     (ha : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index m.actual.scope.nodes
       (UScalar.cast .Usize a) = ok u)
     (hb : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index m.reference.input.t.scope.nodes
-      (UScalar.cast .Usize b) = ok v) : ExprNodes m a b u v := by
+      (UScalar.cast .Usize b) = ok v) : ExprNodes m a b u v := ⟨ha, hb⟩
+
+/-- Operational node reads agree with logical slots under the input invariant. -/
+theorem ExprNodes.reads {m a b u v} (h : ExprNodes m a b u v) (storage : MatchStorage m) :
+    (Spec.arenaData m.actual.scope.nodes)[a.val]? = some u ∧
+    (Spec.arenaData m.reference.input.t.scope.nodes)[b.val]? = some v := by
   have hca : (UScalar.cast .Usize a).val = a.val := by scalar_tac
   have hcb : (UScalar.cast .Usize b).val = b.val := by scalar_tac
-  exact ⟨by simpa only [hca] using Levels.arena_get ha,
-    by simpa only [hcb] using Levels.arena_get hb⟩
+  exact ⟨by simpa only [hca] using Levels.arena_get h.1 storage.actualNodes,
+    by simpa only [hcb] using Levels.arena_get h.2 storage.referenceNodes⟩
 
 private theorem changed_name_true {m : native.Match} {deps hs n k yes}
     (h : native.Match.name {m with expressions := hs, dependencies := deps} n k = ok yes)

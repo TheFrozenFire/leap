@@ -21,7 +21,7 @@ theorem restore_binders_opening {locals nested recmap before handle out after ex
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
   have hn : (arenaData before.t.scope.nodes)[handle.val]? = some node := by
-    simpa using Terms.node_index hn
+    simpa using Terms.node_index hn hw.terms.nodes
   obtain ⟨stored, hs, read⟩ := Terms.exprReads_node hr
   have equal := Option.some.inj (hn.symm.trans hs)
   subst node

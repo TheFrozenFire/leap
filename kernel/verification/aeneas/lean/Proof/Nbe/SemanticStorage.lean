@@ -22,11 +22,14 @@ theorem vec_val {T : Type} (l : List T) (h) : (vec l h).val = l := by
 def emptyMap {K W S A : Type} : std.collections.hash.map.HashMap K W S A :=
   ⟨⟨[], List.nodup_nil⟩, 0#usize, by simp⟩
 
+def emptyStorageMap {K W : Type} : storage.Map K W :=
+  ⟨none, emptyMap, ⟨emptyMap⟩, 0#usize, none⟩
+
 def arena {T : Type} (l : List T) (h : l.length ≤ 4294967295) : verified_arena.Arena T :=
-  ⟨vec l h, vec [] (by simp), false⟩
+  ⟨⟨vec l h, alloc.vec.Vec.len (vec l h), none⟩, vec [] (by simp), false⟩
 
 theorem arena_data {T : Type} (l : List T) (h) : Spec.arenaData (arena l h) = l := by
-  simp only [Spec.arenaData, arena, alloc.sync.Arc.deref]
+  simp only [Spec.arenaData, Spec.baseData, arena, alloc.sync.Arc.deref]
   rw [vec_val, vec_val]
   simp
 
@@ -35,9 +38,9 @@ def emptyCache : verified_cache.Cache := ⟨emptyMap⟩
 /-- Term storage of the given nodes and levels. -/
 def terms (nodes : List expr_ast.Node) (levels : List level_ast.Univ)
     (hn : nodes.length ≤ 4294967295) (hl : levels.length ≤ 4294967295) : term.Terms where
-  scope := ⟨arena nodes hn, arena [] (by simp), ⟨emptyMap, emptyMap, false⟩, emptyCache, emptyCache,
+  scope := ⟨arena nodes hn, arena [] (by simp), ⟨emptyStorageMap, emptyMap, false⟩, emptyCache, emptyCache,
     emptyCache, emptyCache, vec [] (by simp), 0#usize⟩
-  u := ⟨arena levels hl, ⟨emptyMap, emptyMap, false⟩⟩
+  u := ⟨arena levels hl, ⟨emptyStorageMap, emptyMap, false⟩⟩
   instantiated := emptyMap
   instance_params := vec [] (by simp)
   instance_levels := vec [] (by simp)
@@ -50,6 +53,6 @@ theorem terms_levels (nodes levels hn hl) :
 
 /-- The environment without declarations or names. -/
 def environment : env.Environment :=
-  ⟨emptyMap, arena [] (by simp), emptyMap, arena [] (by simp), emptyMap⟩
+  ⟨emptyStorageMap, arena [] (by simp), emptyStorageMap, arena [] (by simp), emptyStorageMap⟩
 
 end Kernel.Proof.Nbe.Storage

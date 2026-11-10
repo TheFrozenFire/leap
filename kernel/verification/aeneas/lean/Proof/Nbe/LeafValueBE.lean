@@ -52,7 +52,7 @@ theorem leaf_value_insert {W names G Δ self σ e v self' subst} {key : U64} {tb
   obtain ⟨⟨G', Δ', hg, hf, hinv, hx, hq⟩, hfoot⟩ := h
   obtain ⟨a, ha, hc, hi, hev⟩ := hq v rfl
   have hx' := StoreExtends.constTable (Rd.ofEngine names self') tbl
-  exact ⟨⟨G', Δ', hg, hf, hinv.setConst hw hk (hx.subst hs) ha hc hi hev, hx.trans hx',
+  exact ⟨⟨G', Δ', hg, hf, hinv.setConst hw hk (hx.subst hs) ha hc hi hev, hx.trans hx'.issued,
     fun w hw => by cases hw; exact ⟨a, ha.mono hx', hc, hi, hev⟩⟩,
     hfoot.trans (.of_eq rfl)⟩
 

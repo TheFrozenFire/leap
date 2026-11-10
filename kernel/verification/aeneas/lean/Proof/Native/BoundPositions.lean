@@ -92,6 +92,7 @@ syntax. The two declarations bind their universe names independently; their
 common universe arguments are substituted at the corresponding positions. -/
 theorem parameterAlignment_subst {m : native.Match} {a b : U32} {A B : Name}
     {ps qs : List Name}
+    (hw : Spec.ArenaWF m.env.name_keys) (hw' : Spec.ArenaWF m.reference.input.env.name_keys)
     (hia : ∀ a b nm, Spec.CNameReads m.env a nm → Spec.CNameReads m.env b nm → a = b)
     (hib : ∀ a b nm, Spec.CNameReads m.reference.input.env a nm →
       Spec.CNameReads m.reference.input.env b nm → a = b)
@@ -107,7 +108,7 @@ theorem parameterAlignment_subst {m : native.Match} {a b : U32} {A B : Name}
     cases hpb : qs.findIdx? (fun p => decide (p = B)) with
     | none =>
       simp only [hpa, hpb] at hm
-      obtain rfl := match_name_reads ha hb hm
+      obtain rfl := match_name_reads hw hw' ha hb hm
       rw [subst_param_none ps us A hpa, subst_param_none qs us A hpb]
     | some j => simp only [hpa, hpb] at hm
   | some i =>

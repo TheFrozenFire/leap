@@ -7,14 +7,14 @@ namespace Kernel.Proof.Inductive
 /-- Reciprocal constructor-list, parent, index-count and rule-field facts, parameterized by declaration membership. This permits certification of a mutual package before it is installed. -/
 def MetadataLinks (declared : U32 → env.Decl → Prop) (id : U32) (d : env.Decl) : Prop :=
   match d.kind with
-  | .Inductive np _ ctors _ _ => ∀ ctor ∈ ctors.val,
+  | .Inductive np _ ctors _ _ _ _ => ∀ ctor ∈ ctors.val,
       ∃ cd nf, declared ctor cd ∧ cd.kind = .Constructor id np nf
   | .Constructor parent np _ =>
-      ∃ p ni ctors recursive all, declared parent p ∧
-        p.kind = .Inductive np ni ctors recursive all ∧ id ∈ ctors.val
+      ∃ p ni ctors recursive reflexive nested all, declared parent p ∧
+        p.kind = .Inductive np ni ctors recursive reflexive nested all ∧ id ∈ ctors.val
   | .Recursor np ni _ _ rules _ parent =>
-      (∃ p ctors recursive all, declared parent p ∧
-        p.kind = .Inductive np ni ctors recursive all) ∧
+      (∃ p ctors recursive reflexive nested all, declared parent p ∧
+        p.kind = .Inductive np ni ctors recursive reflexive nested all) ∧
       ∀ rule ∈ rules.val, ∃ ctor ctorParams,
         declared rule.ctor ctor ∧ ctor.kind = .Constructor parent ctorParams rule.nfields
   | _ => True
@@ -33,16 +33,16 @@ theorem MetadataLinks.mono {before after : U32 → env.Decl → Prop} {id d}
     (h : MetadataLinks before id d) : MetadataLinks after id d := by
   unfold MetadataLinks at *
   cases hk : d.kind <;> simp only [hk] at h ⊢
-  case Inductive np ni ctors recursive all =>
+  case Inductive np ni ctors recursive reflexive nested all =>
     intro ctor hc
     obtain ⟨cd, nf, hd, hk⟩ := h ctor hc
     exact ⟨cd, nf, growth _ _ hd, hk⟩
   case Constructor parent np nf =>
-    obtain ⟨p, ni, ctors, recursive, all, hp, hk, hc⟩ := h
-    exact ⟨p, ni, ctors, recursive, all, growth _ _ hp, hk, hc⟩
+    obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, hp, hk, hc⟩ := h
+    exact ⟨p, ni, ctors, recursive, reflexive, nested, all, growth _ _ hp, hk, hc⟩
   case Recursor np ni nm minors rules k parent =>
-    obtain ⟨⟨p, ctors, recursive, all, hp, hk⟩, hr⟩ := h
-    refine ⟨⟨p, ctors, recursive, all, growth _ _ hp, hk⟩, ?_⟩
+    obtain ⟨⟨p, ctors, recursive, reflexive, nested, all, hp, hk⟩, hr⟩ := h
+    refine ⟨⟨p, ctors, recursive, reflexive, nested, all, growth _ _ hp, hk⟩, ?_⟩
     intro rule hm
     obtain ⟨ctor, params, hc, hk⟩ := hr rule hm
     exact ⟨ctor, params, growth _ _ hc, hk⟩
@@ -110,9 +110,9 @@ theorem insertions_metadata {before after ds}
 /-- Projection tables derived from declaration readings have the stored constructor's actual parent and arities when package metadata is reciprocal. -/
 theorem metadata_projections {t e image} (metadata : MetadataInvariant e)
     (reading : EnvironmentReads t e image) (coherent : LookupCoherent t e image) :
-    ∀ table ∈ image.tables, ∃ id d np ni ctors recursive all ctor cd nf,
+    ∀ table ∈ image.tables, ∃ id d np ni ctors recursive reflexive nested all ctor cd nf,
       CNameReads e id table.structName ∧ lookupDecl e id = ok (some d) ∧
-      d.kind = .Inductive np ni ctors recursive all ∧ ctors.val = [ctor] ∧
+      d.kind = .Inductive np ni ctors recursive reflexive nested all ∧ ctors.val = [ctor] ∧
       lookupDecl e ctor = ok (some cd) ∧ cd.kind = .Constructor id np nf ∧
       table.numParams = np.val ∧ table.numFields = nf.val := by
   intro table ht
@@ -124,7 +124,7 @@ theorem metadata_projections {t e image} (metadata : MetadataInvariant e)
   | decl hv hk =>
     generalize hkind : d.kind = kind at hk
     cases hk <;> simp only [projectionTable] at ht <;> try contradiction
-    case inductiveK np ni ctors recursive all ns cs hn hc =>
+    case inductiveK np ni ctors recursive reflexive nested all ns cs hn hc =>
       cases cs with
       | nil => simp at ht
       | cons cn tail =>
@@ -155,7 +155,7 @@ theorem metadata_projections {t e image} (metadata : MetadataInvariant e)
               cases hctor
               simp only [hfound] at ht
               cases Option.some.inj ht
-              exact ⟨id, d, np, ni, ctors, recursive, all, ctor, cd, nf,
+              exact ⟨id, d, np, ni, ctors, recursive, reflexive, nested, all, ctor, cd, nf,
                 by simpa [coherent.keys id d hd] using hv.nm,
                 hd, hkind, hctors, hcd, hcdkind, rfl, rfl⟩
 

@@ -58,7 +58,7 @@ theorem spineMask_spec {W names fs self rh sp ch G Δ en mask}
   | rigid _ | loc =>
     simp only [spineMask, Result.ok.injEq, Prod.mk.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr i _ hb => by cases hr; simp at hb⟩
 
 /-- The collected tail compares all retained pairs and rebuilds its full spines. -/
@@ -182,7 +182,7 @@ theorem conv_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective hc
     have hxy := Reads.functional hspx hspy
     subst ey
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr _ => by cases hr; exact fun _ _ _ _ _ => .convSpines hhead (spines_refl W _ ch ex)⟩
   · obtain ⟨lx, hlx, hc⟩ := bind_eq_ok hc
     obtain ⟨ly, hly, hc⟩ := bind_eq_ok hc
@@ -190,7 +190,7 @@ theorem conv_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
     have hly' := spine_len_spec hi.store.spines hspy hly
     split at hc
     · cases Result.ok_injective hc
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
         fun _ hr ht => by cases hr; cases ht⟩
     · rename_i hlen
       have hlen' : ex.length = ey.length := by

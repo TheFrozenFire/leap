@@ -1,3 +1,5 @@
+import Proof.Nbe.PrefixContracts
+import Proof.Nbe.GuardBE
 import Proof.Nbe.ReductionMemo
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -15,7 +17,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   current := h.current
   scope := h.scope
   world := ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
   store := h.store
   cache := h.cache
   handles := h.handles
@@ -23,6 +25,9 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   prefixes := h.prefixes
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
+  clearable := { h.clearable with }
+  memoPrefixes := by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl
+  localFresh := h.localFresh
 
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
 theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)
@@ -39,7 +44,7 @@ theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-      hinv.control self.probe self.aborted depth', StoreExtends.refl _, fun _ hv => by cases hv⟩
+      hinv.control self.probe self.aborted depth', EngineExtends.refl _, fun _ hv => by cases hv⟩
   · obtain ⟨⟨r, en⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨depth', _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -59,7 +64,9 @@ theorem stuck_val {stuck : Std.U32} (h : nbe.STUCK = ok stuck) : stuck.val = U32
 
 /-- The generated step body preserves probe accounting and records replayable reducts. -/
 theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (closurePrefix : StepClosurePrefixContract W names
+      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs)) :
     Contract.step W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   obtain ⟨x, hx⟩ : ∃ x, (Rd.ofEngine names self).slotVal v = some x := by
@@ -72,7 +79,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases hval : slot.val <;> simp only [hval, bind_ok] at h
   all_goals try
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop _ hr => by cases hop; cases hr⟩
   simp only [lift, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, bind_ok,
     alloc.vec.Vec.getElem?_Nat_eq, hcast, hs] at h
@@ -95,7 +102,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨_, -, hchoice⟩ := bind_eq_ok hchoice
           cases Result.ok_injective hchoice
           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-            hinv.control (some left) true self.depth, StoreExtends.refl _, fun _ hv => by cases hv⟩
+            hinv.control (some left) true self.depth, EngineExtends.refl _, fun _ hv => by cases hv⟩
         · obtain ⟨left', _, hchoice⟩ := bind_eq_ok hchoice
           cases Result.ok_injective hchoice
     cases choice with
@@ -112,6 +119,14 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs }
           ih.step_closure_call_once _ _ v { self with probe := probe } _ hguard G Δ a
           (hinv.control probe self.aborted self.depth) hv ha hb hu
+      have bounded := guarded_read_property
+        { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs }
+        (fun n => a.LocalPrefix W n)
+        (fun n R opt => ∀ r, opt = some r → PrefixValReads W n R r) hguard (by
+          intro depth result callback n within opt hr r eq
+          exact (closurePrefix _ _ v _ result callback G Δ a
+            ((hinv.control probe self.aborted self.depth).recursionDepth depth) hv ha hb hu
+            hinv.memoPrefixes n hinv.prefixes within).2.2.2 r (hr.trans (congrArg core.result.Result.Ok eq)))
       cases r with
       | Err err =>
         dsimp! at h
@@ -156,13 +171,26 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
             exact ⟨a, b, ha.mono hx1, hrb, hsc, by rw [hgo]; exact hus,
               by rw [hgo]; exact hat.evidence trivial⟩
         refine ⟨G1, Δ1, hg1, hfg1,
-          hinv1.setRed hcast (by rw [hcast]; exact hs1) hmem, hx1.trans hm,
+          hinv1.setRed hcast (by rw [hcast]; exact hs1) hmem (by
+            intro r memo notStuck
+            cases opt with
+            | none =>
+              have eq : stuck = r := (show stuck ≠ nbe.NONE ∧ stuck = r by simpa [Memo] using memo).2
+              exact (notStuck (eq ▸ hstuckval)).elim
+            | some next =>
+              have eq : next = r := (show next ≠ nbe.NONE ∧ next = r by simpa [Memo] using memo).2
+              subst r
+              obtain ⟨b, read, _, _, _⟩ := hq1 (some next) rfl next rfl
+              refine ⟨a, b, ha.mono hx1, read, fun n within => ?_⟩
+              obtain ⟨b', read', pref⟩ := bounded n within (some next) rfl next rfl
+              exact Reads.functional read' read ▸ pref), hx1.trans (hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+            (funext fun w => slotVal_setRed _ _ _ (by rw [hcast]; exact hs1) _ w) rfl rfl)),
           fun val hv r hr => ?_⟩
         cases hv
         obtain ⟨b, hrb, hsc, hus, hat⟩ := hq1 opt rfl r hr
         exact ⟨b, hrb.mono hm, hsc, hus, hat⟩
   · cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop _ hr => by cases hop; cases hr⟩
   · rename_i red hnone hstuck
     cases Result.ok_injective h
@@ -183,7 +211,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           change slot.red.val = 4294967294
           simpa [U32.max_eq] using he)
     rw [Reads.functional ha ha'] at *
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop r hr => ?_⟩
     cases hop
     cases hr

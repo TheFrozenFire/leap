@@ -10,7 +10,7 @@ theorem QuotePost.prepend {W names G Δ self en G1 Δ1 α out}
     {Q : World → Ctx → Ghost → Rd → α → Prop}
     (inv : Inv W G Δ names self) (inv1 : Inv W G1 Δ1 names en)
     (ghost : GhostExtends G G1 (Rd.ofEngine names self)) (frame : FrameGrows Δ Δ1)
-    (store : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (store : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en))
     (post : QuotePost W names G1 Δ1 en out Q) : QuotePost W names G Δ self out Q := by
   obtain ⟨terms, environment, locals⟩ := Inductive.inv_same_storage inv inv1 frame
   obtain ⟨W', growth, storage, wf, invariant, G2, Δ2, hg, hf, hi, hs, hq⟩ := post
@@ -58,7 +58,7 @@ theorem QuotePost.trans {W W1 names G G1 Δ Δ1 self en α out}
     (invariant : ∀ locals, CoversLocals self locals → Terms.StoreInvariant self.t self.env locals →
       Terms.StoreInvariant en.t en.env locals)
     (ghost : GhostExtends G G1 (Rd.ofEngine names self)) (frame : FrameGrows Δ Δ1)
-    (store : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (store : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en))
     (post : QuotePost W1 names G1 Δ1 en out Q) : QuotePost W names G Δ self out Q := by
   obtain ⟨W2, world2, storage2, wf2, invariant2, G2, Δ2, hg2, hf2, hi2, hs2, result⟩ := post
   have reading : Spec.ReadingExtends en.t out.2.t self.env self.env :=

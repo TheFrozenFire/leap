@@ -64,4 +64,38 @@ theorem slice_any_spec {T P : Type} (predicate : core.ops.function.FnMut P T Boo
     have bound : iter.slice.val.length ≤ iter.i := by scalar_tac
     simp only [List.drop_eq_nil_of_le bound, List.any_nil]
 
+/-- A false existential slice test executes the predicate on every remaining element. The predicate may fail, but every successful call retains its captured state. -/
+theorem slice_any_false_calls {T P : Type} (predicate : core.ops.function.FnMut P T Bool)
+    (stable : ∀ state item verdict after, predicate.call_mut state item = ok (verdict, after) → after = state) :
+    ∀ iter state after,
+      StdModel.any (core.iter.traits.iterator.IteratorSliceIter T) predicate iter state = ok (false, after) →
+      ∀ item ∈ iter.slice.val.drop iter.i,
+        predicate.call_mut state item = ok (false, state) := by
+  partial_induct StdModel.any
+  intro rec ih iter state after run
+  dsimp only at run
+  unfold core.slice.iter.IteratorSliceIter.next at run
+  split at run
+  · next bound =>
+    simp only [bind_ok] at run
+    dsimp! only at run
+    obtain ⟨⟨verdict, middle⟩, call, run⟩ := bind_eq_ok run
+    have same := stable _ _ _ _ call
+    subst middle
+    dsimp! only at run
+    cases verdict with
+    | true => simp at run
+    | false =>
+      have rest := ih _ _ _ run
+      rw [List.drop_eq_getElem_cons bound]
+      intro item member
+      rcases List.mem_cons.mp member with rfl | member
+      · exact call
+      · exact rest item member
+  · simp only [bind_ok] at run
+    dsimp! only at run
+    cases Result.ok_injective run
+    have bound : iter.slice.val.length ≤ iter.i := by scalar_tac
+    simp only [List.drop_eq_nil_of_le bound, List.not_mem_nil, IsEmpty.forall_iff, implies_true]
+
 end Kernel.Proof.Inductive

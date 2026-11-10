@@ -11,7 +11,7 @@ set_option maxHeartbeats 2000000
 /-- String constructor expansion preserves its input's reachable-local prefix. -/
 theorem string_constructor_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NeedsBE.NamedSpec W names) (hnamedfp : NeedsBE.NamedFootprintSpec) :
+    (hnamed : NeedsBE.NamedSpec W names) :
     Contract.string_constructor_footprint W names (Proof.Core.body fs) := by
   intro self s out h G Δ a hinv ha hba hu bound hp hap
   dsimp only [Proof.Core.string_constructor, Proof.Core.body] at h
@@ -36,7 +36,7 @@ theorem string_constructor_footprint_body (W : World) (names : verified_arena.Ar
       have hempty : empty.val = [] := by cases Result.ok_injective he; rfl
       obtain ⟨⟨olval, self3⟩, hnamed3, h⟩ := bind_eq_ok h
       have hlevels : List.Forall₂ (Rd.ofEngine names self1).LvlReads empty.val [] := by rw [hempty]; exact .nil
-      obtain ⟨hfp3, hp3, hpr3⟩ := named_footprint (bound := bound) hnamed hnamedfp hinv1 (hinv1.world.declaredName hol.2) hlevels hnamed3
+      obtain ⟨hfp3, hp3, hpr3⟩ := named_footprint (bound := bound) hnamed hinv1 (hinv1.world.declaredName hol.2) hlevels hnamed3
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
         named_closed (o := G.handles.val s) hnamed hinv1 (hinv1.world.declaredName hol.2) hlevels hnamed3
       obtain ⟨ol3, hnol⟩ := hq3 olval rfl

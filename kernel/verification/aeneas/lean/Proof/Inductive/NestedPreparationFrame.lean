@@ -129,11 +129,11 @@ theorem add_auxiliary_declarations {nested before j us params result next after}
 
 /-- Expanding all members of a nested container's mutual group allocates auxiliary records without changing installed declarations. -/
 theorem replace_uncached_loop_declarations :
-    ∀ nested before e f args n n1 us d params index v flag all declName ps type unsafe_ partial_ np nestedTerm result iter verdict next after,
-      inductive.Nested.replace_uncached_loop nested before e f args n n1 us d params index v flag all declName ps type unsafe_ partial_ np nestedTerm result iter = ok (verdict, next, after) →
+    ∀ nested before e f args n n1 us d params index v flag reflexive nestedCount all declName ps type unsafe_ partial_ identity np nestedTerm result iter verdict next after,
+      inductive.Nested.replace_uncached_loop nested before e f args n n1 us d params index v flag reflexive nestedCount all declName ps type unsafe_ partial_ identity np nestedTerm result iter = ok (verdict, next, after) →
       after.env.decls = before.env.decls := by
   partial_induct inductive.Nested.replace_uncached_loop
-  intro rec ih nested before e f args n n1 us d params index v flag all declName ps type unsafe_ partial_ np nestedTerm result iter verdict next after h
+  intro rec ih nested before e f args n n1 us d params index v flag reflexive nestedCount all declName ps type unsafe_ partial_ identity np nestedTerm result iter verdict next after h
   dsimp only at h
   repeat' (first
     | (guard_cursor_call h inductive.Nested.add_auxiliary
@@ -141,7 +141,7 @@ theorem replace_uncached_loop_declarations :
        have frame := add_auxiliary_declarations call)
     | dependency_step h)
   all_goals first
-  | (have tail := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; simp_all only)
+  | (have tail := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; simp_all only)
   | (cases Result.ok_injective h; simp_all only)
 
 /-- The mutually recursive nested-expression replacement and its memo preserve every installed declaration on all return paths. -/
@@ -169,7 +169,7 @@ theorem nested_replace_declarations :
     repeat' (first
       | (guard_cursor_call h inductive.Nested.replace_uncached_loop
          obtain ⟨⟨_, _, middle⟩, call, h⟩ := bind_eq_ok h
-         have frame := replace_uncached_loop_declarations _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call)
+         have frame := replace_uncached_loop_declarations _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call)
       | (guard_cursor_bind h
          obtain ⟨⟨_, _, middle⟩, call, h⟩ := bind_eq_ok h
          have frame := ih _ _ _ _ _ _ call)

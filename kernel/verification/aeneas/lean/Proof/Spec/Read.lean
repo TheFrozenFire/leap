@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Shell
+public import Proof.Spec.Storage
 public import ConLeche.Denotes
 
 @[expose] public section
@@ -10,10 +10,6 @@ open Aeneas Aeneas.Std Result
 namespace Kernel.Proof.Spec
 
 noncomputable section
-
-/-- The logical contents of an arena, independent of freezing and private suffixes. -/
-def arenaData (a : verified_arena.Arena α) : List α :=
-  (alloc.sync.Arc.deref a.base).val ++ a.tail.val
 
 /-- Append-only growth: every occupied index retains its value. -/
 def ArenaExtends (a b : verified_arena.Arena α) : Prop :=
@@ -228,9 +224,15 @@ structure ScratchPreserves (foot : ReadFootprint) (t t' : term.Terms)
 
 /-- The declaration-map lookup used by the generated environment API, before error formatting. -/
 def lookupDecl (e : env.Environment) (n : Std.U32) : Result (Option env.Decl) :=
-  std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-    (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32 e.decls n
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+    U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+    core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket Std.U32) e.decls n
+
+/-- The declaration table of a trusted input has a defined lookup at every handle.
+This is an input-boundary invariant, independent of the opaque loader. -/
+def DeclarationLookupValid (e : env.Environment) : Prop :=
+  ∀ handle, ∃ declaration, lookupDecl e handle = ok declaration
 
 /-- Reading a name directly into con-leche's structural name type. -/
 def CNameReads (e : env.Environment) (i : Std.U32) (n : ConLeche.Name) : Prop :=
@@ -292,9 +294,9 @@ inductive KindReads (t : term.Terms) (e : env.Environment) (cv : ConLeche.Consta
   | opaqueK : KindReads t e cv .Opaque (.thmInfo cv)
   | definition {v h value} : ExprReads t e noLocals v value →
       KindReads t e cv (.Definition v h) (.defnInfo cv value (hintsRead h))
-  | inductiveK {np ni ctors recursive all ns cs} :
+  | inductiveK {np ni ctors recursive reflexive nested all ns cs} :
       List.Forall₂ (CNameReads e) all.val ns → List.Forall₂ (CNameReads e) ctors.val cs →
-      KindReads t e cv (.Inductive np ni ctors recursive all)
+      KindReads t e cv (.Inductive np ni ctors recursive reflexive nested all)
         (.indInfo cv { all := ns, nparams := np.val, ctors := cs })
   | constructorK {parent np nf} :
       KindReads t e cv (.Constructor parent np nf) (.ctorInfo cv np.val nf.val)
@@ -487,6 +489,11 @@ structure LookupCoherent (t : term.Terms) (e : env.Environment) (image : ConLech
   keys : ∀ id d, lookupDecl e id = ok (some d) → d.name = id
   names : ∀ id jd n, CNameReads e id n → CNameReads e jd n → id = jd
   unique : ∀ c ∈ image.consts, ∀ d ∈ image.consts, c.name = d.name → c = d
+  nameStorage : ArenaWF e.name_keys
+  nodeStorage : ArenaWF t.scope.nodes
+  levelStorage : ArenaWF t.u.levels
+  declarations : DeclarationLookupValid e
+  displayStorage : ArenaWF e.names
 
 /-- Every declaration reading retains its structural name. -/
 theorem DeclReads.name {t e d ci} (h : DeclReads t e d ci) : CNameReads e d.name ci.name := by
@@ -572,19 +579,19 @@ structure InstallerInvariant (t : term.Terms) (e : env.Environment) (image : Con
   lookup : LookupCoherent t e image
   constructors : ∀ id d parent np nf,
     lookupDecl e id = ok (some d) → d.kind = .Constructor parent np nf →
-    ∃ p ni ctors recursive all, lookupDecl e parent = ok (some p) ∧
-      p.kind = .Inductive np ni ctors recursive all ∧ id ∈ ctors.val
+    ∃ p ni ctors recursive reflexive nested all, lookupDecl e parent = ok (some p) ∧
+      p.kind = .Inductive np ni ctors recursive reflexive nested all ∧ id ∈ ctors.val
   recursors : ∀ id d np ni nm minors rules k parent,
     lookupDecl e id = ok (some d) → d.kind = .Recursor np ni nm minors rules k parent →
-    ∃ p ctors recursive all, lookupDecl e parent = ok (some p) ∧
-      p.kind = .Inductive np ni ctors recursive all
+    ∃ p ctors recursive reflexive nested all, lookupDecl e parent = ok (some p) ∧
+      p.kind = .Inductive np ni ctors recursive reflexive nested all
   rules : ∀ id d np ni nm minors rules k parent,
     lookupDecl e id = ok (some d) → d.kind = .Recursor np ni nm minors rules k parent →
     ∀ rule ∈ rules.val, ∃ ctor ctorParams,
       lookupDecl e rule.ctor = ok (some ctor) ∧ ctor.kind = .Constructor parent ctorParams rule.nfields
-  projections : ∀ table ∈ image.tables, ∃ id d np ni ctors recursive all ctor cd nf,
+  projections : ∀ table ∈ image.tables, ∃ id d np ni ctors recursive reflexive nested all ctor cd nf,
     CNameReads e id table.structName ∧ lookupDecl e id = ok (some d) ∧
-    d.kind = .Inductive np ni ctors recursive all ∧ ctors.val = [ctor] ∧
+    d.kind = .Inductive np ni ctors recursive reflexive nested all ∧ ctors.val = [ctor] ∧
     lookupDecl e ctor = ok (some cd) ∧ cd.kind = .Constructor id np nf ∧
     table.numParams = np.val ∧ table.numFields = nf.val
 

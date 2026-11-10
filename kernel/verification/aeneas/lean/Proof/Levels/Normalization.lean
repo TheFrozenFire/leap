@@ -41,7 +41,8 @@ private theorem merge_choices {cs lhs rhs out}
   · exact hr p (by simpa using hp)
 
 /-- The generated normalizer is sound under every zero/positive branch assignment. -/
-theorem normalize_spec (source : verified_arena.Arena level_ast.Univ) (cs : Slice (U32 × Bool)) :
+theorem normalize_spec (source : verified_arena.Arena level_ast.Univ) (cs : Slice (U32 × Bool))
+    (hw : ArenaWF source) :
     ∀ id out, verified_universe.normalize source id cs = ok out →
       NormalizePost source id cs.val out := by
   partial_induct verified_universe.normalize
@@ -49,7 +50,7 @@ theorem normalize_spec (source : verified_arena.Arena level_ast.Univ) (cs : Slic
   dsimp only at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
-  have hn' := arena_try_get hn
+  have hn' := arena_try_get hn hw
   simp only [U32.cast_Usize_val_eq] at hn'
   cases node with
   | none => cases Result.ok_injective h; trivial

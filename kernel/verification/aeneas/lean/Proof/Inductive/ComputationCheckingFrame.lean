@@ -1,4 +1,5 @@
 import Proof.Inductive.CheckerCreation
+import Proof.Inductive.OmittedRecursors
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
@@ -53,5 +54,49 @@ theorem check_computation_rules_frame {before after declarations result}
   unfold inductive.check_computation_rules at h
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at h
   exact check_computation_rules_loop_frame _ _ _ _ h
+
+/-- Successful subject-reduction checking accepts only recursor declarations. -/
+theorem check_recursor_rules_kind {before after declaration}
+    (call : inductive.check_recursor_rules before declaration = ok (.Ok (), after)) :
+    ∃ np ni nm minors rules k parent, declaration.kind = .Recursor np ni nm minors rules k parent := by
+  unfold inductive.check_recursor_rules at call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨result, checker⟩, checked, call⟩ := bind_eq_ok call
+  unfold inductive.recursor_rules_preserve_types at checked
+  cases kind : declaration.kind <;> simp only [kind] at checked <;> try {simp at checked}
+  exact ⟨_, _, _, _, _, _, _, rfl⟩
+
+/-- Every declaration traversed by the successful computation-rule checker is a recursor. -/
+theorem check_computation_rules_loop_kinds : ∀ iter before after,
+    inductive.check_computation_rules_loop iter before = ok (.Ok (), after) →
+    RecursorDeclarations (iter.slice.val.drop iter.i) := by
+  partial_induct inductive.check_computation_rules_loop
+  intro rec ih iter before after call
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  have remaining := slice_next_remaining env.Decl _ _ _ step
+  cases item with
+  | none => simpa only [remaining] using (show RecursorDeclarations [] from by intro d h; cases h)
+  | some declaration =>
+    try dsimp only at call
+    obtain ⟨⟨result, middle⟩, checked, call⟩ := bind_eq_ok call
+    cases result with
+    | Err error => simp at call
+    | Ok unit =>
+      have tail := ih _ _ _ call
+      dsimp only at remaining
+      rw [remaining]
+      intro d member
+      rcases List.mem_cons.mp member with rfl | member
+      · exact check_recursor_rules_kind checked
+      · exact tail d member
+
+/-- Computation-rule checking certifies the kinds of all proposed declarations before activation. -/
+theorem check_computation_rules_kinds {before after declarations}
+    (call : inductive.check_computation_rules before declarations = ok (.Ok (), after)) :
+    RecursorDeclarations declarations.val := by
+  unfold inductive.check_computation_rules at call
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at call
+  simpa only [List.drop_zero] using check_computation_rules_loop_kinds _ _ _ call
 
 end Kernel.Proof.Inductive

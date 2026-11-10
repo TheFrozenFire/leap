@@ -422,6 +422,217 @@ theorem bool_group_members : ∀ nm ∈ [boolTrueName, boolFalseName], nm ∈ g3
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl <;> decide +kernel
 
+/-- Every fixed inductive retains its constructors in the complete loader group map. -/
+theorem constructorGroups (reference : native.Reference)
+    (injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b)
+    (hg : GroupMapReads reference.input.env reference.group.contents groups) :
+    ReferenceGroups reference image := by
+  intro nm cv caps found id named
+  have member := Env.find?_mem found
+  change ConstantInfo.indInfo cv caps ∈ constants at member
+  simp only [constants, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, d16, d17, d18, d19, d20, d21, d22, d23, d24, d25, d26, d27, d28, d29, d30, d31, d32, d33, d34, d35, d36, d37, d38, d39, d40, d41, d42, d43, d44, d45, d46, d47, d48, d49, d50, d51, d52, d53, d54, d55, d56, d57, d58, d59, d60, d61, d62, d63, d64, d65, d66, d67, d68, d69, d70, d71, d72, d73, d74, d75, d76, d77, d78, d79, d80, d81, d82, d83, d84, d85, d86, d87, d88, d89, d90, d91, d92, d93, d94, d95, d96, d97, d98, d99, d100, d101, d102, d103, d104, d105, d106, d107, d108, d109, d110, d111, d112, d113, d114, d115, d116, d117, d118, d119, d120, d121, d122, d123, d124, d125, d126, d127, d128, d129, d130, d131, d132, d133, d134, d135, d136, d137, d138, d139, d140, d141, d142, d143, d144, d145, d146, d147, d148, d149, d150, d151, d152, d153, d154, d155, d156, d157, d158, d159, d160, d161, d162, d163, d164, d165, d166, d167, d168, d169, d170, d171, d172, d173, d174, d175, d176, d177, d178, d179, d180, d181, d182, d183, d184, d185, d186, d187, d188, d189, d190, d191, d192, d193, d194, d195, d196, d197, d198, d199, d200, d201, d202, d203, d204, d205, d206, d207, d208, d209, d210, d211, d212, d213, d214, d215, d216, d217, d218, d219, d220, d221, d222, d223, d224, d225, d226, d227, d228, d229, d230, d231, d232, d233, d234, d235, d236, d237, d238, d239, d240, d241, d242, d243, d244, d245, d246, d247, d248, d249, d250, d251, d252, d253, d254, d255, d256, d257, d258, d259, d260, d261, d262, d263, d264, d265, d266, d267, d268, d269, d270, d271, d272, d273, d274, d275, d276, d277, d278, d279, d280, d281, d282, d283, d284, d285, d286, d287, d288, d289, d290, d291, d292, d293, d294, d295, d296, d297, d298, d299, d300, d301, d302, d303, d304, d305, d306, d307, d308, d309, d310, d311, d312, d313, d314, d315, d316, d317, d318, d319, d320, d321, d322, d323, d324, d325, d326, d327, d328, d329, d330, d331, d332, d333, d334, d335, d336, d337, d338, d339, d340, d341, d342, d343, d344, d345, d346, d347, d348, d349, d350, d351, d352, d353, d354, d355, d356, d357, d358, d359, d360, d361, d362, d363, d364, d365, d366, d367, d368, d369, d370, d371, d372, d373, d374, d375, d376, d377, d378, d379, d380, d381, d382, d383, d384, d385, d386, d387, d388, d389, d390, d391, d392, List.mem_cons, List.not_mem_nil,
+    or_false, false_or, reduceCtorEq, ConstantInfo.indInfo.injEq] at member
+  have namedFamily := Env.find?_name found
+  rcases member with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · have familyName : nm = n5069 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n5069) =
+      some (n5069, g311) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n3140 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n3140) =
+      some (n3140, g247) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n2111 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n2111) =
+      some (n2111, g185) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n2011 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n2011) =
+      some (n2011, g179) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n2007 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n2007) =
+      some (n2007, g178) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n2002 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n2002) =
+      some (n2002, g177) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n1801 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n1801) =
+      some (n1801, g175) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n1623 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n1623) =
+      some (n1623, g169) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n1618 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n1618) =
+      some (n1618, g167) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n1512 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n1512) =
+      some (n1512, g163) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n1507 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n1507) =
+      some (n1507, g161) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n985 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n985) =
+      some (n985, g99) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n980 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n980) =
+      some (n980, g97) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n908 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n908) =
+      some (n908, g88) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n903 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n903) =
+      some (n903, g86) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n816 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n816) =
+      some (n816, g71) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n811 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n811) =
+      some (n811, g69) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n703 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n703) =
+      some (n703, g62) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n582 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n582) =
+      some (n582, g51) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n579 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n579) =
+      some (n579, g50) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n498 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n498) =
+      some (n498, g36) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n491 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n491) =
+      some (n491, g32) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n476 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n476) =
+      some (n476, g29) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n473 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n473) =
+      some (n473, g27) from rfl)
+      (by simp)
+  · have familyName : nm = n278 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n278) =
+      some (n278, g26) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n262 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n262) =
+      some (n262, g25) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n255 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n255) =
+      some (n255, g24) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n148 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n148) =
+      some (n148, g13) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n137 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n137) =
+      some (n137, g8) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n84 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n84) =
+      some (n84, g4) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n79 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n79) =
+      some (n79, g2) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+  · have familyName : nm = n71 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n71) =
+      some (n71, g1) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl | rfl <;> decide +kernel)
+  · have familyName : nm = n32 := namedFamily.symm
+    subst nm
+    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n32) =
+      some (n32, g0) from rfl)
+      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;
+          rcases member with rfl <;> decide +kernel)
+
 
 /-- Each dispatched operation's fixed type contains Nat explicitly. -/
 theorem natDependency (op : nbe.NatOp) (ci : ConstantInfo)
@@ -476,6 +687,7 @@ theorem packageLayout (reference : native.Reference)
       Spec.CNameReads reference.input.env b nm → a = b)
     (hg : GroupMapReads reference.input.env reference.group.contents groups) :
     NativePackageLayout reference image where
+  constructorGroups := constructorGroups reference injective hg
   natDependency := natDependency
   boolDependency op ci hb hc := by
     rcases hb with rfl | rfl

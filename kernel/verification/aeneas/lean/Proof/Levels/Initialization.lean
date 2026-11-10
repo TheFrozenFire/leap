@@ -8,12 +8,12 @@ namespace Kernel.Proof.Levels
 theorem arena_default_empty {α : Type} {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = ok a) : arenaData a = [] := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
-  simp only [lift, bind_ok] at h
+  simp only [storage.Base.new, lift, bind_ok] at h
   cases Result.ok_injective h
-  simp [arenaData, alloc.sync.Arc.deref, alloc.sync.Arc.new]
+  simp [arenaData, baseData, alloc.sync.Arc.deref, alloc.sync.Arc.new, alloc.vec.Vec.new]
 
 /-- Constructing zero in an empty universe arena creates its canonical singleton store. -/
-theorem level_zero_empty {names : verified_arena.Arena env.NameKey} {self i self'} (hempty : arenaData self.levels = [])
+theorem level_zero_empty {names : verified_arena.Arena env.NameKey} {self i self'} (hw : ArenaWF self.levels) (hempty : arenaData self.levels = [])
     (h : term.Universes.level self .Zero = ok (i, self')) :
     arenaData self'.levels = [.Zero] := by
   unfold term.Universes.level at h
@@ -25,7 +25,7 @@ theorem level_zero_empty {names : verified_arena.Arena env.NameKey} {self i self
                ok (x, { levels := source', map := hints' })) = ok (i, self') at h
     simp only [Result.ofOption, bind_ok] at h
     cases Result.ok_injective h
-    have hp := intern_spec (names := names) .zero hs
+    have hp := intern_spec (names := names) hw .zero hs
     rcases hp.2.2 with hsame | ⟨hnew, _⟩
     · have hread := hp.2.1 i rfl
       obtain ⟨node, hn, _⟩ := levelReads_node hread
@@ -40,8 +40,15 @@ theorem universes_default_wf {names self}
   obtain ⟨hints, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨i, self'⟩, hl, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  have he := level_zero_empty (names := names) (arena_default_empty ha) hl
-  refine ⟨by simp [he], ?_, ?_⟩
+  have hwa := arena_default_wf ha
+  have he := level_zero_empty (names := names) hwa (arena_default_empty ha) hl
+  have hws : ArenaWF self.levels := by
+    unfold term.Universes.level at hl
+    obtain ⟨⟨out, levels, hints⟩, hi, hl⟩ := bind_eq_ok hl
+    obtain ⟨_, _, hl⟩ := bind_eq_ok hl
+    cases Result.ok_injective hl
+    exact intern_arena_wf hwa hi
+  refine ⟨by simp [he], ?_, ?_, hws⟩
   · intro i node hi
     rw [he] at hi
     have hidx := (List.getElem_of_getElem? hi).choose

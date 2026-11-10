@@ -1,13 +1,19 @@
+import Proof.Nbe.Issuance
 import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
+import Proof.Nbe.UniverseSupport
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.PrefixCodeBE
+import Proof.Nbe.DomainPrefixInv
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.Use
+import Proof.Nbe.VariantEvidence
+import Proof.Nbe.TagVariantSupport
 import Proof.Nbe.TermStore
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.RootEnv
+import Proof.Nbe.TableClearable
 import Proof.Nbe.Readback
 import Proof.Terms.StoreInvariant
 
@@ -55,7 +61,7 @@ installer invariant, the known constants, which include every declared
 constructor named `Nat.zero` or `Nat.succ`, the native operations constant names
 identify, and the native gate. A call keeping its world keeps the engine's term
 storage and environment. -/
-structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
+structure StructuralWorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   nameKeys : names = en.env.name_keys
   terms : TermsMatch W en
@@ -72,9 +78,15 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
   natConstructors : NatConstructorCompleteness W en.env
   storage : en.t = W.terms
   environment : en.env = W.environment
+  /-- Installed constructor field counts fit the runtime projection representation. -/
+  constructorFields : ∀ handle declaration,
+    Spec.lookupDecl en.env handle = ok (some declaration) →
+    ∀ parent params fields, declaration.kind = .Constructor parent params fields → fields.val ≤ U32.max
+  /-- Installed declaration syntax has local closure and support in its own universe parameters. -/
+  declarationUniverses : DeclarationUniverseSupport W
 
 /-- A declared constant's handle has the structural name read by its declaration. -/
-theorem WorldMatches.declName {W names en n di} (world : WorldMatches W names en)
+theorem StructuralWorldMatches.declName {W names en n di} (world : StructuralWorldMatches W names en)
     (declared : W.decl n = some di) : ∃ nm, Spec.CNameReads en.env n nm := by
   rcases world.decls n with ⟨d, info, lookup, _, _⟩ | ⟨lookup, absent⟩
   · obtain ⟨image, installer⟩ := world.installer
@@ -136,6 +148,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
   emptySpine : (R.s.spines.val[0]?).isSome
   rootEnv : EnvRep R nbe.ROOT (.mk id [])
+  /-- The initialized level-list zero is empty. -/
+  emptyLevels : R.LvlsReads 0#u32 []
   spines : SpineMetadata R.s.spines
   /-- Canonical zero and readable, topologically ordered universe storage.
   Preservation is supplied by the constructor and substitution specifications in `Proof/Levels`. -/
@@ -143,6 +157,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   /-- A string value retains a frozen string-literal term. -/
   strings : ∀ v e, R.slotVal v = some (.Str e) → ∃ s, W.node e = some (.Str s)
   bounds : StoreBounds R.s
+  /-- Framed environments have occupied frame records and selected captured slots. -/
+  frameStorage : FrameStorage R
 
 /-- The identity root environment, in Reduction's representation vocabulary. -/
 theorem StoreInv.root {W R} (h : StoreInv W R) : RootEnv R := h.rootEnv
@@ -156,7 +172,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   frame : FrameMatches W names Δ en
   current : Δ.Current G.locals
   scope : G.scopes Δ.scope = some Δ.params ∧ 0 < Δ.scope ∧ Δ.scope < anyScope
-  world : WorldMatches W names en
+  world : StructuralWorldMatches W names en
   store : StoreInv W (Rd.ofEngine names en)
   cache : CacheOK W G (Rd.ofEngine names en)
   handles : HandlesOK W G.handles (Rd.ofEngine names en)
@@ -165,11 +181,28 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termStore : TermViewWF W en
   /-- Every stored closure, local definition and frame declaration references occupied source syntax. -/
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
+  /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
+  clearable : StoreClearable en.s
+  /-- Replayed memos preserve every local declaration prefix containing their immutable keys. -/
+  memoPrefixes : MemoPrefixes W (Rd.ofEngine names en)
+  /-- Every recorded local context has rigid-free local types. -/
+  localFresh : ∀ c i l, G.locals c i = some l → l.ty.Below 0
+
+/-- The domain projection of the invariant's memo-prefix certificates. -/
+theorem Inv.domainPrefixes {W G Δ names en} (h : Inv W G Δ names en) :
+    DomainPrefixes W (Rd.ofEngine names en) := h.memoPrefixes.domains
+
+/-- Every current frame of the ghost table has rigid-free local types. -/
+theorem Inv.rigidFree_of_current {W G Δ names en} (hi : Inv W G Δ names en)
+    {δ : Ctx} (hc : δ.Current G.locals) : ∀ i l, δ.locals i = some l → l.ty.Below 0 := by
+  intro i l hl
+  rw [hc] at hl
+  exact hi.localFresh _ _ _ hl
 
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
     (node : W.node e = some (.Const n us)) : ∃ nm, Spec.CNameReads en.env n nm := by
-  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  obtain ⟨assignment, valid, _, _, source, _⟩ := inv.termStore
   have stored := source e _ node
   obtain ⟨expr, read⟩ := valid.reads e _ stored
   obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read
@@ -181,7 +214,7 @@ theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
 /-- A projection node's structural name is present in the engine's environment. -/
 theorem Inv.projName {W G Δ names en e n i a} (inv : Inv W G Δ names en)
     (node : W.node e = some (.Proj n i a)) : ∃ nm, Spec.CNameReads en.env n nm := by
-  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  obtain ⟨assignment, valid, _, _, source, _⟩ := inv.termStore
   have stored := source e _ node
   obtain ⟨expr, read⟩ := valid.reads e _ stored
   obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read
@@ -218,7 +251,7 @@ def EnginePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost
     (self : nbe.Engine) {α : Type} (out : core.result.Result α nbe.Failure × nbe.Engine)
     (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
   ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names self) ∧ FrameGrows Δ Δ' ∧
-    Inv W G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+    Inv W G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
     ∀ v, out.1 = .Ok v → Q Δ' G' (Rd.ofEngine names out.2) v
 
 /-- A returned value reads as a code scoped by the inputs, usable wherever the
@@ -342,6 +375,15 @@ def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut a.Below (G.handles.val v) (fun Δ'' b => rel Δ'' a b) Δ' G')
 
+/-- Unary evaluation with an origin-independent result and evidence. -/
+def IndependentValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self out
+      (fun Δ' G' => ValOut a.Below .independent (fun Δ'' b => rel Δ'' a b) Δ' G')
+
 /-- The contract of an operation on two usable values. -/
 def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → CVal → Prop)
@@ -454,7 +496,7 @@ def UnderCongruentContract (W : World) (names : verified_arena.Arena env.NameKey
 /-- A comparison-cache entry with conversion evidence at its pair's origin. -/
 def ConversionKey (W : World) (G : Ghost) (R : Rd) (key : U64) : Prop :=
   ∃ x y a b, (key.val = x.val * 2 ^ 32 + y.val ∨ key.val = y.val * 2 ^ 32 + x.val) ∧
-    ReadsVal R x a ∧ ReadsVal R y b ∧ Evidence W G.locals (G.pairOrigin x y) (.conv a b)
+    ReadsVal R x a ∧ ReadsVal R y b ∧ ConversionEvidence W G.locals (G.pairOrigin x y) a b
 
 /-- Every visited cache key is justified by its own pair's conversion. -/
 def ConversionBatch (W : World) (G : Ghost) (R : Rd) (keys : List U64) : Prop :=
@@ -761,14 +803,14 @@ def ProofOnlyContract (W : World) (names : verified_arena.Arena env.NameKey)
 def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
       Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 →
-      Std.Usize → Std.Usize → Bool → alloc.vec.Vec Std.U32 → Bool → Bool → nbe.V →
+      Std.Usize → Std.Usize → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → nbe.V →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
       Result (Sum (core.result.Result Bool nbe.Failure × nbe.Engine)
         (core.result.Result Bool nbe.Failure × nbe.Engine))) : Prop :=
-  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
-    f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
+  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 out,
+    f iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
     ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
       ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
@@ -805,9 +847,12 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
       Std.Usize →
       Std.Usize →
       Bool →
+      Bool →
+      Std.Usize →
       alloc.vec.Vec Std.U32 →
       Bool →
       Bool →
+      Option (alloc.sync.Arc env.Identity) →
       Std.U32 →
       Std.Usize →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
@@ -834,8 +879,8 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
   (induct : Std.U32) (major : nbe.V) (ty : nbe.V) (ty1 : nbe.V) (i : Std.U32)
   (ls : nbe.List) (sp : Std.U32) (params : Std.Usize)
   (ctors : alloc.vec.Vec Std.U32) (i1 : Std.U32) (v : alloc.vec.Vec Std.U32)
-  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool)
-  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (ctor : Std.U32)
+  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool) (reflexive : Bool) (nested : Std.Usize)
+  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (identity : Option (alloc.sync.Arc env.Identity)) (ctor : Std.U32)
   (fields : Std.Usize)
   (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (c : nbe.V)
   (r : nbe.V) (e : env.Environment) (s : Slice expr_ast.Node)
@@ -846,7 +891,7 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
   (s6 : Slice expr_ast.Node) (s7 : Slice scope_backend.Meta)
   (e4 : env.Environment) (s8 : Slice expr_ast.Node)
   (s9 : Slice scope_backend.Meta) (e5 : env.Environment) out,
-    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2 ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
+    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b reflexive nested v1 b1 b2 identity ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
     ∀ G Δ m acc key o, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) major m → ReadsVal (Rd.ofEngine names self) r acc →
       ScopedBy key m → ScopedBy key acc → UsableBy o (G.handles.val major) →
@@ -899,7 +944,7 @@ def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (
     (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v →
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut (CVal.neutral ch es).Below (G.handles.val v)
-        (fun Δ'' τ => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
+        (fun Δ'' τ => VariantVTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
 
 /-- Applying a suspended Π returns its body under the extended environment. -/
 def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
@@ -985,7 +1030,7 @@ inductive InstResultBT (W : World) (Δ : Ctx) : CVal → CVal → TyCodeBT → P
 
 /-- The checked arguments of one spine application. -/
 def SpineArgBT (W : World) (Δ : Ctx) (g : Grade) (P a : CVal) : Prop :=
-  g = .full → ∃ D ta, Derives W Δ (.dom P D) ∧ VTypeD W Δ .full a ta ∧ ConvD W Δ D ta
+  g = .full → ∃ D ta, Derives W Δ (.dom P D) ∧ VTypeD W Δ .full a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)
 
 /-- A typed neutral prefix retains all checks performed before its suspended
 or materialized final type. -/
@@ -1024,8 +1069,8 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
         (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out,
     f iter self h sp check t cur ty s s1 e e1 s2 s3 e2 = ok out →
-    ∀ G Δ v ch es done rest tc, Inv W G Δ names self →
-      ReadsVal (Rd.ofEngine names self) v (.neutral ch es) →
+    ∀ G Δ v ch es done rest tc {source}, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) v source →
       (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v → es = done ++ rest →
       List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
         iter.remaining rest →
@@ -1035,6 +1080,65 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self (loopResultBT out) (fun Δ' G' =>
         ValOut (CVal.neutral ch es).Below (G.handles.val v)
           (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) T) Δ' G')
+
+
+/-- Exact checks of represented values retain a fitting tag-variant witness. -/
+theorem ValContract.variant {W names grade f}
+    (checked : ValContract W names (fun frame subject type => VTypeD W frame grade subject type) f) :
+    ValContract W names (fun frame subject type => VariantVTypeD W frame grade subject type) f := by
+  intro self value out call G frame subject inv reading below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self value out call G frame subject inv reading below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h =>
+    h.variant (reading.tagsFit inv.store.classes)⟩
+
+/-- Value-typing consumers recover their exact subject by the judgment's variant rule. -/
+theorem ValContract.exact {W names grade f}
+    (checked : ValContract W names (fun frame subject type => VariantVTypeD W frame grade subject type) f) :
+    ValContract W names (fun frame subject type => VTypeD W frame grade subject type) f := by
+  intro self value out call G frame subject inv reading below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self value out call G frame subject inv reading below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h => h.exact⟩
+
+/-- Spine-entry contracts retain the actual checked variant of their represented subject. -/
+theorem SpineTypeContractBT.variant {W names check f}
+    (checked : ∀ self h sp out, f self h sp = ok out → ∀ G frame value head spine,
+      Inv W G frame names self → (Rd.ofEngine names self).slotVal value = some (.Neutral h sp) →
+      Reads (Rd.ofEngine names self) .head h head → Reads (Rd.ofEngine names self) .spine sp spine →
+      (CVal.neutral head spine).Below frame.depth → G.UsableVal frame value →
+      EnginePost W names G frame self out (fun frame' G' =>
+        ValOut (CVal.neutral head spine).Below (G.handles.val value)
+          (fun current type => VTypeD W current (if check then .full else .io) (.neutral head spine) type) frame' G')) :
+    SpineTypeContractBT W names check f := by
+  intro self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h =>
+    h.variant (ReadsVal.tagsFit inv.store.classes (.neutral stored readHead readSpine))⟩
+
+/-- Exact spine-entry consumers use the retained witness through `vtypeVariant`. -/
+theorem SpineTypeContractBT.exact {W names check f} (checked : SpineTypeContractBT W names check f) :
+    ∀ self h sp out, f self h sp = ok out → ∀ G frame value head spine,
+      Inv W G frame names self → (Rd.ofEngine names self).slotVal value = some (.Neutral h sp) →
+      Reads (Rd.ofEngine names self) .head h head → Reads (Rd.ofEngine names self) .spine sp spine →
+      (CVal.neutral head spine).Below frame.depth → G.UsableVal frame value →
+      EnginePost W names G frame self out (fun frame' G' =>
+        ValOut (CVal.neutral head spine).Below (G.handles.val value)
+          (fun current type => VTypeD W current (if check then .full else .io) (.neutral head spine) type) frame' G') := by
+  intro self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h => h.exact⟩
+
 
 /-- Materializing a constructor's remaining field telescope supplies the traversed
 fields, its final Π view, the projected domain, and the Prop restriction. -/
@@ -1077,9 +1181,12 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (params1 : Std.Usize) →
       (indices1 : Std.Usize) →
       (b : Bool) →
+      (reflexive : Bool) →
+      (nested : Std.Usize) →
       (v1 : alloc.vec.Vec Std.U32) →
       (b1 : Bool) →
       (b2 : Bool) →
+      (identity : Option (alloc.sync.Arc env.Identity)) →
       (prop : Bool) →
       (ty : nbe.Ty) →
       (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
@@ -1100,8 +1207,8 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (e4 : env.Environment) →
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
-  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
-    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
     ∀ G Δ S key o tc, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
       key Δ.depth → o.Allows Δ →
@@ -1133,9 +1240,12 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (params1 : Std.Usize) →
       (indices1 : Std.Usize) →
       (b : Bool) →
+      (reflexive : Bool) →
+      (nested : Std.Usize) →
       (v1 : alloc.vec.Vec Std.U32) →
       (b1 : Bool) →
       (b2 : Bool) →
+      (identity : Option (alloc.sync.Arc env.Identity)) →
       (prop : Bool) →
       (ty : nbe.Ty) →
       (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
@@ -1154,8 +1264,8 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (e3 : env.Environment) →
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
-  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
-    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b reflexive nested v1 b1 b2 identity prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
     ∀ G Δ S key o tc As, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
       key Δ.depth → o.Allows Δ →
@@ -1172,12 +1282,12 @@ inductive InferAppsBT (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) :
   | done {tc T} : MaterializesBT W Δ tc T → InferAppsBT W Δ g σ tc [] T
   | uses {tc a args T P D ta A result R} : MaterializesBT W Δ tc T →
       WhnfD W Δ T P → IsPi P → PiUses W P →
-      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)) →
       EvalD W Δ σ a A → InstResultBT W Δ P A result →
       InferAppsBT W Δ g σ result args R → InferAppsBT W Δ g σ tc (a :: args) R
   | avoids {tc a args T P D ta result R} : MaterializesBT W Δ tc T →
       WhnfD W Δ T P → IsPi P → PiAvoids W P →
-      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)) →
       InstResultBT W Δ P .unused result → InferAppsBT W Δ g σ result args R →
       InferAppsBT W Δ g σ tc (a :: args) R
 
@@ -1308,6 +1418,47 @@ Each function of the 116-function block has its own contract, `True` where it
 promises nothing yet. `CoreSpec` is their conjunction, so that body cases are
 proved separately under it for the recursive calls. -/
 
+
+/-- Constant typing creates no term-level locals and returns a type inside every local prefix. -/
+def ConstTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → U32 → nbe.List →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self constant levels out, f self constant levels = ok out → ∀ G Δ us,
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → PrefixPost W names n self out
+
+/-- Head typing preserves the prefix of the represented head, including its stored local type. -/
+def HeadTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self head out, f self head = ok out → ∀ G Δ code v,
+    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head head code →
+    (CVal.neutral code []).Below Δ.depth → HeadOrigins G.handles (Rd.ofEngine names self) v head →
+    G.UsableVal Δ v → ∀ n, StorePrefixInv W (Rd.ofEngine names self) →
+    code.LocalPrefix W n → PrefixPost W names n self out
+
+/-- Materializing a type preserves its value or suspended source's local prefix. -/
+def TyValueFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Ty →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ValFootprintContract W names (fun self v => f self (.Value v)) ∧
+  EvalFootprintContract W names (fun self env e => f self (.Term env e))
+
+/-- A syntactic or materialized binder domain stays within its source's prefix. -/
+def PiDomainFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Pi →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  (∀ b, EvalFootprintContract W names (fun self env d => f self (.Term env d b))) ∧
+  (∀ env b, ValFootprintContract W names (fun self p => f self (.Closure p env b))) ∧
+  ValFootprintContract W names (fun self p => f self (.Value p))
+
+/-- A helper's state stays inside its input prefix on success and Rust error. -/
+def ScalarFootprintContract {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result α nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+    a.Below Δ.depth → G.UsableVal Δ v → ∀ n,
+    StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n →
+    LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2)
 
 namespace Contract
 
@@ -1481,7 +1632,7 @@ def eval_memo_closure_call_once (W : World)
       fs (env, e) self)
 def string_list (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
+  ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
 def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
@@ -1511,10 +1662,10 @@ def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
           AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))
 def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-   ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (Proof.Core.checked_type fs)
+   ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b) (Proof.Core.checked_type fs)
 def checked_type_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  ValContract W names (fun Δ a b => VTypeD W Δ .full a b)
+  ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b)
     (fun self v => Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)
 
 def string_type (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1556,7 +1707,7 @@ def conv_unit (W : World) (names : verified_arena.Arena env.NameKey)
   ConvContract W names (Proof.Core.conv_unit fs)
 def value_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-   ValContract W names (fun Δ a b => VTypeD W Δ .io a b) (Proof.Core.value_type fs)
+   ValContract W names (fun Δ a b => VariantVTypeD W Δ .io a b) (Proof.Core.value_type fs)
 def type_level (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (Proof.Core.type_level fs)
@@ -1578,9 +1729,14 @@ def type_level_closure_closure_call_once (W : World)
 def lam_domain (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    DomainContract W names (Proof.Core.lam_domain fs)
-def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
+def sort_level_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) (Proof.Core.sort_level fs)
+
+def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  sort_level_semantics W names fs ∧ ScalarFootprintContract W names (Proof.Core.sort_level fs)
+
 def value_type_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   SpineTypeContractBT W names false (fun self h sp =>
@@ -1592,26 +1748,51 @@ def spine_type (W : World) (names : verified_arena.Arena env.NameKey)
 def spine_type_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop := SpineLoopContractBT W names (Proof.Core.spine_type_loop fs)
 
-def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
+def pi_domain_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   (∀ b, EvalContract W names (fun self env d => Proof.Core.pi_domain fs self (.Term env d b))) ∧
   (∀ env b, DomainContract W names
     (fun self p => Proof.Core.pi_domain fs self (.Closure p env b))) ∧
   DomainContract W names (fun self p => Proof.Core.pi_domain fs self (.Value p))
-def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
+
+def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  pi_domain_semantics W names fs ∧ PiDomainFootprintContract W names (Proof.Core.pi_domain fs)
+
+def ty_value_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ValContract W names (fun _ a b => b = a)
     (fun self v => Proof.Core.ty_value fs self (.Value v)) ∧
   EvalContract W names (fun self env e => Proof.Core.ty_value fs self (.Term env e))
-def head_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ty_value_semantics W names fs ∧ TyValueFootprintContract W names (Proof.Core.ty_value fs)
+
+def head_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   HeadTypeContractBT W names .io (Proof.Core.head_type fs)
-def const_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  head_type_semantics W names fs ∧ HeadTypeFootprintContract W names (Proof.Core.head_type fs)
+
+def const_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ConstTypeContract W names (Proof.Core.const_type fs)
-def checked_head_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def const_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  const_type_semantics W names fs ∧ ConstTypeFootprintContract W names (Proof.Core.const_type fs)
+
+def checked_head_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   HeadTypeContractBT W names .full (Proof.Core.checked_head_type fs)
+
+def checked_head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  checked_head_type_semantics W names fs ∧ HeadTypeFootprintContract W names (Proof.Core.checked_head_type fs)
+
 def conv_structure_eta (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self x y out, Proof.Core.conv_structure_eta fs self x y = ok out →
@@ -2104,6 +2285,10 @@ def string_list_footprint (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ check, ValFootprintContract W names (fun self s => Proof.Core.string_list fs self s check)
 
+def lam_domain_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ValFootprintContract W names (Proof.Core.lam_domain fs)
+
 end Contract
 
 /-- The simultaneous specification of the shared fixed point: every function's contract. -/
@@ -2181,7 +2366,8 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.apply_footprint W names fs ∧
     Contract.project_footprint W names fs ∧
     Contract.string_constructor_footprint W names fs ∧
-    Contract.string_list_footprint W names fs
+    Contract.string_list_footprint W names fs ∧
+    Contract.lam_domain_footprint W names fs
 
 /-- The store-view suffix of string iteration has the pointwise computation order. -/
 noncomputable local instance stringListLoopTailOrder : CCPO (env.Environment →
@@ -2435,11 +2621,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list.admissible
-      (fun fn => ∀ check, ValContract W names (StringListRel W check) (fun self s => fn self s check))
+      (fun fn => ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => fn self s check))
       (by
         apply admissible_pi
         intro check
-        unfold ValContract
+        unfold IndependentValContract
         admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list_loop.admissible
@@ -2471,11 +2657,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))) (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.admissible
-      (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
+      (ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.admissible
-      (fun f => ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (fun self v => f v self))
+      (fun f => ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b) (fun self v => f v self))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_type.admissible (StringTypeContract W names)
@@ -2517,7 +2703,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (by unfold ConvContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.value_type.admissible
-      (ValContract W names (fun Δ a b => VTypeD W Δ .io a b))
+      (ValContract W names (fun Δ a b => VariantVTypeD W Δ .io a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.type_level.admissible
@@ -2541,9 +2727,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.lam_domain.admissible (DomainContract W names)
       (by unfold DomainContract ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.sort_level.admissible
-      (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
-      (by unfold LevelContract; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.sort_level.admissible
+        (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
+        (by unfold LevelContract; admissible_ok_imp)
+    · exact Proof.Core.sort_level.admissible (ScalarFootprintContract W names)
+        (by unfold ScalarFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible
       (fun f => SpineTypeContractBT W names false (fun self h sp => f (h, sp) self))
@@ -2556,41 +2745,71 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.spine_type_loop.admissible (SpineLoopContractBT W names)
       (by unfold SpineLoopContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.pi_domain.admissible
-      (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
-        (∀ env b, DomainContract W names (fun self p => f self (.Closure p env b))) ∧
-        DomainContract W names (fun self p => f self (.Value p)))
-      (by
-        apply admissible_and
-        · apply admissible_pi; intro b
-          unfold EvalContract
+  · apply admissible_and
+    · exact Proof.Core.pi_domain.admissible
+        (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
+          (∀ env b, DomainContract W names (fun self p => f self (.Closure p env b))) ∧
+          DomainContract W names (fun self p => f self (.Value p)))
+        (by
           apply admissible_and
-          · unfold EvalSemantics; admissible_ok_imp
-          · unfold EvalFootprintContract; admissible_ok_imp
-        · apply admissible_and
+          · apply admissible_pi; intro b
+            unfold EvalContract
+            apply admissible_and
+            · unfold EvalSemantics; admissible_ok_imp
+            · unfold EvalFootprintContract; admissible_ok_imp
+          · apply admissible_and
+            · apply admissible_pi; intro env; apply admissible_pi; intro b
+              unfold DomainContract ValContract; admissible_ok_imp
+            · unfold DomainContract ValContract; admissible_ok_imp)
+    · exact Proof.Core.pi_domain.admissible
+        (fun fn => (∀ b, EvalFootprintContract W names (fun self env d => fn self (.Term env d b))) ∧
+          (∀ env b, ValFootprintContract W names (fun self p => fn self (.Closure p env b))) ∧
+          ValFootprintContract W names (fun self p => fn self (.Value p)))
+        (by
+          apply admissible_and
+          · apply admissible_pi; intro b
+            unfold EvalFootprintContract; admissible_ok_imp
+          apply admissible_and
           · apply admissible_pi; intro env; apply admissible_pi; intro b
-            unfold DomainContract ValContract; admissible_ok_imp
-          · unfold DomainContract ValContract; admissible_ok_imp)
+            unfold ValFootprintContract; admissible_ok_imp
+          · unfold ValFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.ty_value.admissible
-      (fun f => ValContract W names (fun _ a b => b = a) (fun self v => f self (.Value v)) ∧
-        EvalContract W names (fun self env e => f self (.Term env e)))
-      (by
-        apply admissible_and
-        · unfold ValContract; admissible_ok_imp
-        · unfold EvalContract
+  · apply admissible_and
+    · exact Proof.Core.ty_value.admissible
+        (fun f => ValContract W names (fun _ a b => b = a) (fun self v => f self (.Value v)) ∧
+          EvalContract W names (fun self env e => f self (.Term env e)))
+        (by
           apply admissible_and
-          · unfold EvalSemantics; admissible_ok_imp
+          · unfold ValContract; admissible_ok_imp
+          · unfold EvalContract
+            apply admissible_and
+            · unfold EvalSemantics; admissible_ok_imp
+            · unfold EvalFootprintContract; admissible_ok_imp)
+    · exact Proof.Core.ty_value.admissible
+        (fun fn => ValFootprintContract W names (fun self v => fn self (.Value v)) ∧
+          EvalFootprintContract W names (fun self env e => fn self (.Term env e)))
+        (by
+          apply admissible_and
+          · unfold ValFootprintContract; admissible_ok_imp
           · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.head_type.admissible (HeadTypeContractBT W names .io)
-      (by unfold HeadTypeContractBT; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.head_type.admissible (HeadTypeContractBT W names .io)
+        (by unfold HeadTypeContractBT; admissible_ok_imp)
+    · exact Proof.Core.head_type.admissible (HeadTypeFootprintContract W names)
+        (by unfold HeadTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
-      (by unfold ConstTypeContract; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
+        (by unfold ConstTypeContract; admissible_ok_imp)
+    · exact Proof.Core.const_type.admissible (ConstTypeFootprintContract W names)
+        (by unfold ConstTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_head_type.admissible (HeadTypeContractBT W names .full)
-      (by unfold HeadTypeContractBT; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.checked_head_type.admissible (HeadTypeContractBT W names .full)
+        (by unfold HeadTypeContractBT; admissible_ok_imp)
+    · exact Proof.Core.checked_head_type.admissible (HeadTypeFootprintContract W names)
+        (by unfold HeadTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_structure_eta.admissible
       (fun f =>
@@ -3095,9 +3314,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.string_constructor.admissible
       (fun fn => ValFootprintContract W names fn)
       (by unfold ValFootprintContract; admissible_ok_imp)
-  exact Proof.Core.string_list.admissible
+  apply admissible_and
+  · exact Proof.Core.string_list.admissible
       (fun fn => ∀ check, ValFootprintContract W names (fun self s => fn self s check))
       (by unfold ValFootprintContract; intro chain hchain; apply admissible_pi; intro check; admissible_ok_imp)
+  exact Proof.Core.lam_domain.admissible (ValFootprintContract W names)
+      (by unfold ValFootprintContract; admissible_ok_imp)
 
 
 /-! ## The contracts of `CoreSpec` -/
@@ -3278,9 +3500,20 @@ theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
 theorem eval_memo_closure_call_once_footprint (h : CoreSpec W names fs) :
     EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_call_once_contract.2
-theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
+theorem string_list_independent (h : CoreSpec W names fs) : Contract.string_list W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+/-- Origin-independent string construction supplies evidence at every usable input origin. -/
+theorem string_list (h : CoreSpec W names fs) :
+    ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check) := by
+  intro check self v out call G Δ a hi read bound usable
+  obtain ⟨G', Δ', hg, hf, hinv, hx, hq⟩ :=
+    h.string_list_independent check self v out call G Δ a hi read bound usable
+  refine ⟨G', Δ', hg, hf, hinv, hx, fun v hv => ?_⟩
+  obtain ⟨b, hb, hsc, hu, hd⟩ := hq v hv
+  exact ⟨b, hb, hsc, hu.trans (LocalOrigin.Refines.independent _),
+    hd.restrict (LocalOrigin.Refines.independent _)⟩
+
 theorem string_list_loop (h : CoreSpec W names fs) : Contract.string_list_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
@@ -3333,9 +3566,14 @@ theorem type_level_closure_closure_call_once (h : CoreSpec W names fs) :
 theorem lam_domain (h : CoreSpec W names fs) : Contract.lam_domain W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem sort_level (h : CoreSpec W names fs) : Contract.sort_level W names fs := by
+theorem sort_level_contract (h : CoreSpec W names fs) : Contract.sort_level W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem sort_level (h : CoreSpec W names fs) : Contract.sort_level_semantics W names fs :=
+  h.sort_level_contract.1
+theorem sort_level_footprint (h : CoreSpec W names fs) :
+    ScalarFootprintContract W names (Proof.Core.sort_level fs) := h.sort_level_contract.2
+
 theorem value_type_closure_call_once (h : CoreSpec W names fs) :
     Contract.value_type_closure_call_once W names fs := by
   unfold CoreSpec at h
@@ -3346,21 +3584,46 @@ theorem spine_type (h : CoreSpec W names fs) : Contract.spine_type W names fs :=
 theorem spine_type_loop (h : CoreSpec W names fs) : Contract.spine_type_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem pi_domain (h : CoreSpec W names fs) : Contract.pi_domain W names fs := by
+theorem pi_domain_contract (h : CoreSpec W names fs) : Contract.pi_domain W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem ty_value (h : CoreSpec W names fs) : Contract.ty_value W names fs := by
+theorem pi_domain (h : CoreSpec W names fs) : Contract.pi_domain_semantics W names fs :=
+  h.pi_domain_contract.1
+theorem pi_domain_footprint (h : CoreSpec W names fs) :
+    PiDomainFootprintContract W names (Proof.Core.pi_domain fs) := h.pi_domain_contract.2
+
+theorem ty_value_contract (h : CoreSpec W names fs) : Contract.ty_value W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem head_type (h : CoreSpec W names fs) : Contract.head_type W names fs := by
+theorem ty_value (h : CoreSpec W names fs) : Contract.ty_value_semantics W names fs :=
+  h.ty_value_contract.1
+theorem ty_value_footprint (h : CoreSpec W names fs) :
+    TyValueFootprintContract W names (Proof.Core.ty_value fs) := h.ty_value_contract.2
+
+theorem head_type_contract (h : CoreSpec W names fs) : Contract.head_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem const_type (h : CoreSpec W names fs) : Contract.const_type W names fs := by
+theorem head_type (h : CoreSpec W names fs) : Contract.head_type_semantics W names fs :=
+  h.head_type_contract.1
+theorem head_type_footprint (h : CoreSpec W names fs) :
+    HeadTypeFootprintContract W names (Proof.Core.head_type fs) := h.head_type_contract.2
+
+theorem const_type_contract (h : CoreSpec W names fs) : Contract.const_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem checked_head_type (h : CoreSpec W names fs) : Contract.checked_head_type W names fs := by
+theorem const_type (h : CoreSpec W names fs) : Contract.const_type_semantics W names fs :=
+  h.const_type_contract.1
+theorem const_type_footprint (h : CoreSpec W names fs) :
+    ConstTypeFootprintContract W names (Proof.Core.const_type fs) := h.const_type_contract.2
+
+theorem checked_head_type_contract (h : CoreSpec W names fs) : Contract.checked_head_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_head_type (h : CoreSpec W names fs) : Contract.checked_head_type_semantics W names fs :=
+  h.checked_head_type_contract.1
+theorem checked_head_type_footprint (h : CoreSpec W names fs) :
+    HeadTypeFootprintContract W names (Proof.Core.checked_head_type fs) := h.checked_head_type_contract.2
+
 theorem conv_structure_eta (h : CoreSpec W names fs) : Contract.conv_structure_eta W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
@@ -3609,6 +3872,11 @@ theorem string_constructor_footprint (h : CoreSpec W names fs) :
 
 theorem string_list_footprint (h : CoreSpec W names fs) :
     Contract.string_list_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem lam_domain_footprint (h : CoreSpec W names fs) :
+    Contract.lam_domain_footprint W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 

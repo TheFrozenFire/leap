@@ -22,7 +22,7 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 
 ## Explicit axiom inventory
 
-### Remaining function boundaries (16)
+### Remaining function boundaries (18)
 
 - `core.io.error.Error.Insts.CoreFmtDisplay.fmt` — reader-thread diagnostic sink, outside sequential semantic roots.
 - `core.mem.size_of` — Rust layout identity is erased by translation to Lean Type; deterministic extraction obligation.
@@ -37,9 +37,11 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc` — allocator ABI and allocation failure are external; not called from sequential semantic roots.
 - `parse.Input.finish` — process-level completion contract, interpreted by Shell.finish_spec.
 - `ingest.lines` — process-level input contract, interpreted by Shell.lines_spec.
-- `ingest.linesT0readclosure` — reader-closure shell contract, interpreted by Shell.read_lines_spec.
+- `ingest.linesT0read_innerclosure` — reader-closure shell contract, interpreted by Shell.read_lines_spec.
 - `main` — whole-process entry point; environment, I/O and threads are external.
 - `parse.Input.submit` — process-level scheduling contract, interpreted by Shell.submit_spec.
+- `ingest.linesT0read_trusted_innerclosure` — trusted dependency input and I/O; outside the checking reader contract.
+- `Kernel.storage.producer.Map.iter` — trusted snapshot producer enumeration; its output is not used as evidence by declaration-checking proofs and needs a separate storage refinement.
 
 ### Process types (3)
 
@@ -89,11 +91,12 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `Kernel.Model.setOrder` — Rust hash-set traversal order is unspecified.
 - `Kernel.Model.setOrder_perm` — every set traversal yields each stored member exactly once.
 
-### Allocation/reference-count/key-schedule choices (3)
+### Allocation/reference-count/key-schedule choices (4)
 
 - `Kernel.Model.arcGetMut` — erased strong/weak counts select the borrow outcome; the subtype constrains every valid outcome and backward update.
 - `Kernel.Model.vectorCapacity` — erased allocation state determines capacity; the subtype asserts the universal element-count lower bound.
 - `LibraryModel.effectfulSort` — Rust leaves key-call scheduling unspecified outside the pure lawful SortWitness domain.
+- `Kernel.Model.arcStrongCount` — erased allocation identity and concurrent ownership activity determine the observed count; the subtype asserts positivity for every live Arc observation.
 
 ### Process contracts (4)
 
@@ -102,8 +105,8 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `Kernel.Shell.finish_spec` — universal process completion/join contract against the sequential shell.
 - `Kernel.Shell.submit_spec` — universal process submit/scheduling contract against the sequential shell.
 
-Total: 56 explicit axioms in this inventory (52 external/model declarations and four existing Shell contracts).
+Total: 59 explicit axioms in this inventory (55 external/model declarations and four Shell contracts).
 
 ## Proof axiom gate
 
-The default build includes `Proof/Audit/Axioms.lean`. It imports `Proof/Audit/Modules.lean`, the list of every module under `Proof/`, which the lakefile's `auditModules` target keeps complete (a build that finds the list stale rewrites it and fails), and its audit checks the transitive axiom dependencies of every imported theorem and axiom whose defining module is under `Proof`, including private helpers. The explicit allowlist contains the three standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`) and exactly the 56 Kernel boundaries in this inventory. Any other axiom, including native evaluation certificates and proof holes, fails the build.
+The default build includes `Proof/Audit/Axioms.lean`. It imports `Proof/Audit/Modules.lean`, the list of every module under `Proof/`, which the lakefile's `auditModules` target keeps complete (a build that finds the list stale rewrites it and fails), and its audit checks the transitive axiom dependencies of every imported theorem and axiom whose defining module is under `Proof`, including private helpers. The explicit allowlist contains the three standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`) and the checking-path Kernel boundaries in this inventory. Trusted dependency input and snapshot enumeration stay outside the proof allowlist. Any other axiom, including native evaluation certificates and proof holes, fails the build.

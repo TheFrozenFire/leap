@@ -931,3 +931,26 @@ def alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIter
   · rename_i h
     have empty : iter.val = [] := List.eq_nil_of_length_eq_zero (by omega)
     simp [empty, WP.spec_ok]
+
+namespace Kernel.Model
+
+/-- Allocation identity, aliases and concurrent clone/drop activity are erased
+by `Arc T = T`. A live Arc's observed strong count can be any positive `usize`;
+no ownership, stability or relation to `get_mut` follows from this observation.
+The opaque choice admits every such Rust observation. -/
+axiom arcStrongCount {T : Type} (A : Type) (value : T) :
+  { count : Usize // 0 < count.val }
+
+end Kernel.Model
+
+/-- The observed count is unspecified in the erased ownership model. Its only
+exported guarantee is positivity for the live Arc passed to the call. -/
+@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::strong_count"]
+noncomputable def alloc.sync.Arc.strong_count {T : Type} (A : Type) (value : alloc.sync.Arc T) :
+    Result Usize :=
+  ok (Kernel.Model.arcStrongCount A value).val
+
+@[step] theorem alloc.sync.Arc.strong_count_spec {T : Type} (A : Type) (value : alloc.sync.Arc T) :
+    alloc.sync.Arc.strong_count A value ⦃ count => 0 < count.val ⦄ := by
+  simpa [alloc.sync.Arc.strong_count, Aeneas.Std.WP.spec_ok] using
+    (Kernel.Model.arcStrongCount A value).property

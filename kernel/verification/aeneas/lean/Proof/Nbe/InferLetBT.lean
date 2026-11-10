@@ -26,7 +26,7 @@ theorem inferLetGuard_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ he => by cases he⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
@@ -149,8 +149,9 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
         extend_spec names en2 env av inner en3 σ A hi2.store.extended hc3 (he.mono hs02) hA
       have hoe2 : (G2.handles.env env).Refines o := by rw [hg02.envBT he]; exact hoe
       have hu2 := LocalOrigin.allows_frameBT huO hf02
-      obtain ⟨G3, hi3, hg3, -, -, _, huse3, href3⟩ :=
-        hi2.extend hs3 hok3 hold hnew hext hret (EnvRep.isSome (he.mono hs02)) (Reads.isSome hA) (hoe2 _ hu2) (hoA _ hu2)
+      obtain ⟨G3, hi3, hg3, scopes3, locals3, vals3, huse3, href3⟩ :=
+        hi2.extend hs3 hok3 ((extend_clearable hi2.clearable hc3).extended) hold hnew hext hret (EnvRep.isSome (he.mono hs02)) (Reads.isSome hA) (hoe2 _ hu2) (hoA _ hu2)
+      have hs3 := hs3.issued (EvaluatorIssuance.of_eq rfl rfl scopes3 locals3 rfl vals3 rfl)
       have hoe3 : (G3.handles.env inner).Refines o := href3.trans (LocalOrigin.Refines.join hoe2 hoA)
       obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := infer_stateBT (key := σ.Below) ih h hi3 he3
         (fun k hk => hk.push (hscA k hk)) hoe3 (by rw [termOrigin_frameBT hf02]; exact child _ (by simp))
@@ -171,6 +172,7 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
       | false => exact .letIO hn (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
       | true =>
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hconv⟩ := hguard Δ'' hc ho hp hs rfl
-        exact .letFull hn ht hw hv he hconv (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
+        obtain ⟨_, hconv₁, hconv₂⟩ := ConvD.oriented (.inl hconv)
+        exact .letFull hn ht hw hv he hconv₁ hconv₂ (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
 
 end Kernel.Proof.Nbe

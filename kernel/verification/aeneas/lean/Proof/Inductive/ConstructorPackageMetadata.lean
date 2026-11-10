@@ -32,7 +32,7 @@ theorem constructor_package_metadata (before : env.Environment)
   · obtain ⟨c, cMember, rfl⟩ := List.mem_map.mp ctor
     obtain ⟨i, inInds, parentEq⟩ := parents c cMember
     simp only [MetadataLinks, constructorDeclaration]
-    refine ⟨formerDeclaration np names recursive i, i.indices, i.ctors, recursive, names,
+    refine ⟨formerDeclaration np names recursive i, i.indices, i.ctors, recursive, i.reflexive, i.nested, names,
       .inr ⟨?_, ?_⟩, rfl, ?_⟩
     · exact List.mem_append_left _ (List.mem_map.mpr ⟨i, inInds, rfl⟩)
     · exact parentEq

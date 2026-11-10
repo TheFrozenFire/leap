@@ -1,3 +1,4 @@
+import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.CongruentBinder
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.LevelPrimitives
@@ -123,8 +124,8 @@ theorem binder_test_of_runtime {names} {view : nbe.View} {v useApply d σ b runt
 theorem cong_binder {W Δ useApply d σ b d' σ' b' D E k B C}
     (hd : Derives W Δ (.dom (congruentBinder useApply d σ b) D))
     (he : Derives W Δ (.dom (congruentBinder useApply d' σ' b') E))
-    (hde : Derives W Δ (.cong D E)) (hf : σ.Fresh k) (hf' : σ'.Fresh k)
-    (hD : D.Fresh k) (hE : E.Fresh k)
+    (hde : Derives W Δ (.cong D E)) (hf : σ.Below k) (hf' : σ'.Below k)
+    (hD : D.Below k) (hE : E.Below k)
     (hB : Derives W Δ (if useApply then .apply (congruentBinder useApply d σ b) (.rigidVar k D) B
       else .inst (congruentBinder useApply d σ b) (.rigidVar k D) B))
     (hC : Derives W Δ (if useApply then .apply (congruentBinder useApply d' σ' b') (.rigidVar k D) C
@@ -241,7 +242,7 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           cases Result.ok_injective hv3
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           obtain ⟨runtime, hruntime, h⟩ := bind_eq_ok h
-          have htest := binder_test_of_runtime (hx.mono hs03) hruntime
+          have htest := binder_test_of_runtime (hx.mono hs03.toStoreExtends) hruntime
           have hcall : (do
               let (r, en, c) ← Proof.Core.under01Boolcongruent_stepclosure fs en3 dx (useApply, x, y, budget1)
               let (_, _, _, budget2) := c
@@ -251,7 +252,7 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           obtain ⟨⟨r4, en4, capture⟩, hc4, h⟩ := bind_eq_ok hcall
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ :=
             ih.under01Boolcongruent_stepclosure en3 dx useApply x y budget1 _ hc4 G3 Δ3 a b D hi3
-              (hx.mono hs03) (hy.mono hs03) (hd.mono (hs2.trans hs3))
+              (hx.mono hs03.toStoreExtends) (hy.mono hs03) (hd.mono (hs2.trans hs3))
               (by rw [hf03.depth]; exact hba) (by rw [hf03.depth]; exact hbb)
               (by rw [hf03.depth]; exact hscD Δ.depth hba)
               (hg03.usableVal hf03 hx hux) (hg03.usableVal hf03 hy huy)
@@ -282,10 +283,9 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           obtain ⟨B, C, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
           have hσ : σ.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hba
           have hσ' : σ'.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hbb
-          exact cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
-            (hσ.fresh (by rw [hf03.depth])) (hσ'.fresh (by rw [hf03.depth]))
-            ((hscD _ hba).fresh (by rw [hf03.depth])) ((hscE _ hbb).fresh (by rw [hf03.depth]))
-            hiB hiC hcBC
+          refine cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
+            (hσ.mono ?_) (hσ'.mono ?_) ((hscD _ hba).mono ?_) ((hscE _ hbb).mono ?_) hiB hiC hcBC
+          all_goals rw [hf03.depth]
 
 /-- A neutral's spine origin refines the origin of its value handle. -/
 theorem neutral_spine_origins {W G Δ names self v rh sp ch es}
@@ -308,8 +308,7 @@ theorem neutral_spine_origins {W G Δ names self v rh sp ch es}
 /-- Structural congruence compares neutral spines, binder domains and bodies,
  universe levels, and natural-number payloads. -/
 theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hSameHead : NeedsBC.SameHeadSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.congruent_step W names (Proof.Core.body fs) := by
   intro self x y budget out h G Δ a b hi hx hy hba hbb hux huy
   dsimp only [Proof.Core.congruent_step, Proof.Core.body] at h
@@ -318,7 +317,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b)) := by
     intro out heq
     cases Result.ok_injective heq
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
@@ -337,7 +336,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
       obtain ⟨⟨same, en1⟩, hsame, h⟩ := bind_eq_ok h
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-        hSameHead self x y same en1 hsame G Δ ch xs ch1 ys hi hx hy hux huy
+        NeedsBC.sameHead_spec W names self x y same en1 hsame G Δ ch xs ch1 ys hi hx hy hux huy
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
       split at h
       · rename_i hhead
@@ -348,8 +347,8 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
         obtain ⟨lenX, hlenX, h⟩ := bind_eq_ok h
         repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
         obtain ⟨lenY, hlenY, h⟩ := bind_eq_ok h
-        have hlenX' := spine_len_spec hi1.store.spines (hspX.mono hs1) hlenX
-        have hlenY' := spine_len_spec hi1.store.spines (hspY.mono hs1) hlenY
+        have hlenX' := spine_len_spec hi1.store.spines (hspX.mono hs1.toStoreExtends) hlenX
+        have hlenY' := spine_len_spec hi1.store.spines (hspY.mono hs1.toStoreExtends) hlenY
         repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
         split at h
         · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -369,7 +368,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
           obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
             ih.congruent_step_loop en1 x y budget rh sx rh1 sy sx sy sx sy self.env
               en1.nodes en1.meta en1.env loopOut hloop G1 Δ1 xs ys o hi1
-              (hspX.mono hs1) (hspY.mono hs1) hlen (by rw [hf1.depth]; exact hba.2)
+              (hspX.mono hs1.toStoreExtends) (hspY.mono hs1.toStoreExtends) hlen (by rw [hf1.depth]; exact hba.2)
               (by rw [hf1.depth]; exact hbb.2)
               (by rw [hg1.spines _ _ hnodeX]; exact huSpX.trans (LocalOrigin.Refines.join_left _ _))
               (by rw [hg1.spines _ _ hnodeY]; exact huSpY.trans (LocalOrigin.Refines.join_right hux huy))
@@ -436,7 +435,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
       obtain ⟨same, heq, h⟩ := bind_eq_ok h
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
       cases Result.ok_injective h
-      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, fun _ hr ht => ?_⟩
+      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, fun _ hr ht => ?_⟩
       cases hr
       have hixVal : ix'.val = ix.val := by
         simp only [lift, Result.ok.injEq] at hix

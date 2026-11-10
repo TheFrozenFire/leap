@@ -39,7 +39,7 @@ theorem param_levels_loop_spec (names : verified_arena.Arena env.NameKey) :
         f { iter with i := iter.i + 1 } self' levels') = ok out at h
       obtain ⟨⟨i, self'⟩, hl, h⟩ := bind_eq_ok h
       obtain ⟨levels', hv, h⟩ := bind_eq_ok h
-      have hl' := level_spec (.param hn) hl
+      have hl' := level_spec hw.storage (.param hn) hl
       have hw' := level_wf hw (.param hn) hl
       have hu' : List.Forall₂ (LevelReads names self'.levels) levels'.val
           (us ++ [.param (ConLeche.Name.ofLeanName ln)]) := by

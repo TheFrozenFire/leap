@@ -15,19 +15,23 @@ structure TermsWF (t : term.Terms) (env : env.Environment)
   earlier : ∀ i node, (arenaData t.scope.nodes)[i]? = some node → Earlier node i
   reads : ∀ i node, (arenaData t.scope.nodes)[i.val]? = some node → ∃ x, ExprReads t env locals i x
   metadata : MetadataWF t env locals
+  nodes : ArenaWF t.scope.nodes
+  metas : ArenaWF t.scope.meta
 
 /-- A change of physical storage layout preserves the invariant when all logical contents agree. -/
-theorem TermsWF.transport {t t' env locals} (hw : TermsWF t env locals)
+theorem TermsWF.transport_data {t t' env locals} (hw : TermsWF t env locals)
     (hn : arenaData t'.scope.nodes = arenaData t.scope.nodes)
     (hm : arenaData t'.scope.meta = arenaData t.scope.meta)
-    (hu : arenaData t'.u.levels = arenaData t.u.levels) : TermsWF t' env locals := by
+    (hu : arenaData t'.u.levels = arenaData t.u.levels)
+    (hnw : ArenaWF t'.scope.nodes) (hmw : ArenaWF t'.scope.meta)
+    (huw : ArenaWF t'.u.levels) : TermsWF t' env locals := by
   have he : ReadingExtends t t' env env :=
     ⟨fun _ _ hi => by simpa [hn] using hi,
       fun _ _ hi => by simpa [hu] using hi, .refl _⟩
   refine ⟨?_, by simpa [hn, hm] using hw.lengths,
-    fun i node hi => hw.earlier i node (by simpa [hn] using hi), ?_, ?_⟩
+    fun i node hi => hw.earlier i node (by simpa [hn] using hi), ?_, ?_, hnw, hmw⟩
   · refine ⟨by simpa [hu] using hw.levels.zero,
-      fun i node hi => hw.levels.earlier i node (by simpa [hu] using hi), ?_⟩
+      fun i node hi => hw.levels.earlier i node (by simpa [hu] using hi), ?_, huw⟩
     intro i node hi
     obtain ⟨u, hr⟩ := hw.levels.reads i node (by simpa [hu] using hi)
     exact ⟨u, hr.mono (.refl _) he.levels⟩
@@ -40,16 +44,26 @@ theorem TermsWF.transport {t t' env locals} (hw : TermsWF t env locals)
     rw [hr.functional (hy.mono he)]
     exact hw.metadata i y m hy (by simpa [hm] using hmeta)
 
+/-- Changing caches and bookkeeping preserves the invariant when the three physical arenas agree. -/
+theorem TermsWF.transport {t t' env locals} (hw : TermsWF t env locals)
+    (hn : t'.scope.nodes = t.scope.nodes) (hm : t'.scope.meta = t.scope.meta)
+    (hu : t'.u.levels = t.u.levels) : TermsWF t' env locals := by
+  exact hw.transport_data (congrArg arenaData hn) (congrArg arenaData hm)
+    (congrArg arenaData hu) (by simpa only [hn] using hw.nodes) (by simpa only [hm] using hw.metas)
+    (by simpa only [hu] using hw.levels.storage)
+
 /-- Fork and commit preserve the logical term-store invariant. -/
 theorem TermsWF.fork {t t' env locals} (hw : TermsWF t env locals)
     (h : term.Terms.fork t = ok t') : TermsWF t' env locals := by
   obtain ⟨hn, hm, hu⟩ := terms_fork_spec h
-  exact hw.transport hn hm hu
+  obtain ⟨hnw, hmw, huw⟩ := terms_fork_wf hw.nodes hw.metas hw.levels.storage h
+  exact hw.transport_data hn hm hu hnw hmw huw
 
 theorem TermsWF.freeze {t t' env locals} (hw : TermsWF t env locals)
     (h : term.Terms.freeze t = ok t') : TermsWF t' env locals := by
   obtain ⟨hn, hm, hu⟩ := terms_freeze_spec h
-  exact hw.transport hn hm hu
+  obtain ⟨hnw, hmw, huw⟩ := terms_freeze_wf hw.nodes hw.metas hw.levels.storage h
+  exact hw.transport_data hn hm hu hnw hmw huw
 
 /-- Appending a well-formed node and its correct metadata preserves the term-store invariant. -/
 theorem TermsWF.append_data {t env locals node x metadata s'} {i : U32}
@@ -57,14 +71,15 @@ theorem TermsWF.append_data {t env locals node x metadata s'} {i : U32}
     (he : Earlier node (arenaData t.scope.nodes).length) (hm : MetaReads metadata x)
     (hi : i.val = (arenaData t.scope.nodes).length)
     (hn : arenaData s'.nodes = arenaData t.scope.nodes ++ [node])
-    (hmeta : arenaData s'.meta = arenaData t.scope.meta ++ [metadata]) :
+    (hmeta : arenaData s'.meta = arenaData t.scope.meta ++ [metadata])
+    (hnw : ArenaWF s'.nodes) (hmw : ArenaWF s'.meta) :
     TermsWF {t with scope := s'} env locals := by
   have hlength := hw.lengths
   have hg : ReadingExtends t {t with scope := s'} env env :=
     ⟨arenaExtends_of_prefix (by rw [hn]; exact List.prefix_append _ _), .refl _, .refl _⟩
   have hread : ExprReads {t with scope := s'} env locals i x :=
     (hr.mono hg).at (by simp [hn, hi])
-  refine ⟨hw.levels, by simp [hn, hmeta, hw.lengths], ?_, ?_, ?_⟩
+  refine ⟨hw.levels, by simp [hn, hmeta, hw.lengths], ?_, ?_, ?_, hnw, hmw⟩
   · intro j stored hj
     rw [hn] at hj
     by_cases hlt : j < (arenaData t.scope.nodes).length
@@ -115,8 +130,10 @@ theorem TermsWF.append {t env locals node x metadata i s'}
     (he : Earlier node (arenaData t.scope.nodes).length) (hm : MetaReads metadata x)
     (h : scope_backend.Storage.append t.scope node metadata = ok (i, s')) :
     TermsWF {t with scope := s'} env locals := by
-  obtain ⟨hi, hn, hmeta⟩ := append_spec h
+  obtain ⟨hi, hn, hmeta⟩ := append_spec hw.nodes.base h
   exact hw.append_data hr he hm hi hn hmeta
+    (append_arena_wf hw.nodes hw.metas hw.lengths h).1
+    (append_arena_wf hw.nodes hw.metas hw.lengths h).2
 
 /-- The default term store has empty expression and metadata arenas and a canonical universe zero. -/
 theorem terms_default_wf {t env locals}
@@ -136,7 +153,8 @@ theorem terms_default_wf {t env locals}
   cases Result.ok_injective hs
   have hnodes := Kernel.Proof.Levels.arena_default_empty hn
   have hmetas := Kernel.Proof.Levels.arena_default_empty hm
-  refine ⟨hlevels, by simp [hnodes, hmetas], ?_, ?_, ?_⟩
+  refine ⟨hlevels, by simp [hnodes, hmetas], ?_, ?_, ?_,
+    Levels.arena_default_wf hn, Levels.arena_default_wf hm⟩
   · intro i node hi
     simp [hnodes] at hi
   · intro i node hi

@@ -1,4 +1,5 @@
 import Proof.Terms.AbstractMemo
+import Proof.Terms.Representation
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -119,7 +120,7 @@ theorem free_variable_records {s var result s'}
         exact packed_memo_insert_get hcache
 
 /-- A free-local request with a validated existing cache entry returns that exact handle. -/
-theorem free_variable_reuses {s var cached result s'}
+theorem free_variable_reuses {s var cached result s'} (hw : ArenaWF s.nodes)
     (hcache : verified_cache.Cache.get s.free_names (var, 0#u32, 0#u32) = ok (some cached))
     (hnode : (arenaData s.nodes)[cached.val]? = some (.Free var))
     (h : scope_backend.Storage.free_variable s var = ok (some result, s')) :
@@ -131,7 +132,7 @@ theorem free_variable_reuses {s var cached result s'}
   simp only [lift, bind_ok] at hc
   obtain ⟨old, ho, hc⟩ := bind_eq_ok hc
   have hi : (arenaData s.nodes)[cached.val]? = old := by
-    simpa using Kernel.Proof.Levels.arena_try_get ho
+    simpa using Kernel.Proof.Levels.arena_try_get ho hw
   have hold : old = some (.Free var) := hi.symm.trans hnode
   rw [hold] at hc
   simp only [bind_ok, ↓reduceIte] at hc
@@ -153,12 +154,12 @@ theorem free_read_node {t env locals index ty} {var : U32}
 /-- Repeated successful requests for one free local return one handle and retain storage. -/
 theorem free_variable_repeated {t : term.Terms} {env : env.Environment}
     {locals : U32 → Option ConLeche.Expr} {var ty first next second final}
-    (hl : locals var = some ty)
+    (hw : TermsWF t env locals) (hl : locals var = some ty)
     (hfirst : scope_backend.Storage.free_variable t.scope var = ok (some first, next))
     (hsecond : scope_backend.Storage.free_variable next var = ok (some second, final)) :
     second = first ∧ final = next := by
-  have hr := (free_variable_spec (t := t) (env := env) hl hfirst).2 first rfl
-  exact free_variable_reuses (free_variable_records hfirst) (free_read_node hr) hsecond
+  have hr := (free_variable_spec (t := t) (env := env) hw.nodes hl hfirst).2 first rfl
+  exact free_variable_reuses (free_variable_arena_wf hw.nodes hfirst) (free_variable_records hfirst) (free_read_node hr) hsecond
 
 /-- Constructing the abstraction target retains the scope-operation caches. -/
 theorem free_node_scope_frame {t var result t'}
