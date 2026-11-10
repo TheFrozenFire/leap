@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
         if mods.has_atom("unsafe") || mods.has_atom("partial") {
             return err("unsafe and partial declarations not supported yet");
         }
-        let private = mods.arg(2).has_atom("private");
+        let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
@@ -252,8 +252,21 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when the name is taken.
+    /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
+    /// file neither `public` nor in a `public section`.
+    pub(super) fn decl_private(&self, mods: &Syntax) -> bool {
+        let vis = mods.arg(2);
+        if vis.has_atom("private") {
+            return true;
+        }
+        if vis.has_atom("public") {
+            return false;
+        }
+        self.module_file && !self.scope.public
+    }
+
     pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
-        let private = c.arg(0).arg(2).has_atom("private");
+        let private = self.decl_private(&c.arg(0));
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         // The identifier with its macro scopes, as Lean's `mkDeclName` keeps them.
@@ -277,7 +290,7 @@ impl<C: Core> Elab<C> {
         if mods.has_atom("unsafe") || mods.has_atom("partial") || mods.arg(1).nargs() > 0 {
             return err("inductive modifiers not supported yet");
         }
-        let private = mods.arg(2).has_atom("private");
+        let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
@@ -677,6 +690,10 @@ impl<C: Core> Elab<C> {
                 // `@[expose] section`.
                 if c.arg(0).arg(0).has_atom("expose") {
                     self.scope.expose = true;
+                }
+                // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
+                if c.arg(1).has_atom("public") {
+                    self.scope.public = true;
                 }
             }
         } else if k == self.k.end {
