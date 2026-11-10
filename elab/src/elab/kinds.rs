@@ -79,6 +79,8 @@ kinds! {
     struct_inst = "Lean.Parser.Term.structInst",
     where_struct_inst = "Lean.Parser.Command.whereStructInst",
     deriving_cmd = "Lean.Parser.Command.deriving",
+    example = "Lean.Parser.Command.example",
+    axiom = "Lean.Parser.Command.axiom",
     opt_ellipsis = "Lean.Parser.Term.optEllipsis",
     struct_inst_field = "Lean.Parser.Term.structInstField",
     struct_inst_field_def = "Lean.Parser.Term.structInstFieldDef",

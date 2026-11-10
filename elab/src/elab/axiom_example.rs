@@ -1,0 +1,118 @@
+//! Lean's `axiom` (`elabAxiom`) and `example` declarations in a file build.
+use super::{Elab, Postpone};
+use crate::core::Core;
+use crate::expr::Expr;
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// `elabAxiom`: the type over its binders and the section variables it uses, its universe level metavariables
+    /// made parameters, added as an axiom, then the declaration's attributes (hook in `file_declaration`).
+    pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
+        let mods = c.arg(0);
+        let d = c.arg(1);
+        let private = mods.arg(2).has_atom("private");
+        let name = self.file_decl_name(c)?;
+        self.reset();
+        self.m.set_hidden(&[name]);
+        self.decl_name = name;
+        self.aux_name_base = name;
+        self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
+        self.exporting = !private;
+        let decl_id = d.arg(1);
+        let mut user_univs = self.scope.univs.clone();
+        if decl_id.arg(1).nargs() > 0 {
+            user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
+        }
+        let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
+        let scope = self.scope.clone();
+        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        let lctx = self.m.lctx();
+        let r = self.axiom_type(&d.arg(2), &user_univs);
+        self.m.set_lctx(lctx);
+        self.level_names = saved_univs;
+        self.scope = scope;
+        let (lparams, ty) = r?;
+        let unsafe_ = mods.has_atom("unsafe");
+        let export = if self.module_file && private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
+        self.m.add_const(crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ }, export);
+        self.register_name_prefixes(name)?;
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
+        self.m.set_hidden(&[]);
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
+            self.apply_attr(name, a)?;
+        }
+        Ok(())
+    }
+
+    /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
+    fn axiom_type(&mut self, sig: &Syntax, user_univs: &[Name]) -> R<(Vec<Name>, Expr)> {
+        let vars = self.scope.vars.clone();
+        let (var_fvars, var_autos) = self.with_auto_bound(|me| {
+            let mut xs = Vec::new();
+            for v in &vars {
+                let t = me.elab_type(&v.ty)?;
+                me.synthesize(Postpone::Yes)?;
+                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+            }
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+        let ty_stx = sig.arg(1).arg(1);
+        let ((xs, ty), autos) = self.with_auto_bound(|me| {
+            let xs = me.elab_binders(&binders)?;
+            let ty = me.elab_type(&ty_stx)?;
+            me.synthesize(Postpone::No)?;
+            Ok((xs, ty))
+        })?;
+        let xs = self.add_auto_bound(autos, xs)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let ty = self.m.mk_forall(&xs, ty)?;
+        let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let ty = self.m.mk_binding(false, &var_ids, ty, true)?;
+        let ty = self.level_mvar_to_param(ty, false);
+        let ty = self.m.instantiate_mvars(ty);
+        if self.m.st().ex.has_any_mvar(ty) {
+            return err(format!("don't know how to synthesize placeholder in the axiom's type: {}", self.show(ty)));
+        }
+        let lparams = self.sort_level_params(user_univs, &[ty]);
+        Ok((lparams, ty))
+    }
+
+    /// An `example`: elaborated as the definition `_example` Lean's `mkDefViewOfExample` makes of it, and nothing
+    /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
+    pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
+        let d = c.arg(1);
+        let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
+        let ex = self.m.n("_example");
+        let id = Syntax::node(decl_id, vec![Syntax::ident(ex), Syntax::node(null, Vec::new())]);
+        let as_def = Syntax::node(def, vec![Syntax::atom("def"), id, d.arg(1), d.arg(2), Syntax::node(null, Vec::new())]);
+        let mut args = c.args().to_vec();
+        args[1] = as_def;
+        let c = Syntax::node(c.kind(), args);
+        let name = self.m.st().names.append(self.scope.ns, ex);
+        self.reset();
+        self.m.set_hidden(&[]);
+        self.decl_name = name;
+        self.aux_name_base = name;
+        self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
+        self.exporting = false;
+        let (entries, consts) = (self.new_entries.len(), self.effects.consts.len());
+        let vars = self.scope.vars.clone();
+        let scope = self.scope.clone();
+        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        let r = self.elab_declaration(&c, &vars);
+        self.scope = scope;
+        self.new_entries.truncate(entries);
+        self.effects.consts.truncate(consts);
+        self.aux_decls.clear();
+        r.map(|_| ())
+    }
+}

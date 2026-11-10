@@ -156,6 +156,12 @@ impl<C: Core> Elab<C> {
         if k == self.k.inductive || k == self.k.structure {
             return self.file_inductive(c);
         }
+        if k == self.k.example {
+            return self.file_example(c);
+        }
+        if k == self.k.axiom {
+            return self.file_axiom(c);
+        }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
@@ -246,7 +252,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when the name is taken.
-    fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+    pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
         let private = c.arg(0).arg(2).has_atom("private");
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
