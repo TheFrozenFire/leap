@@ -103,6 +103,8 @@ pub enum UnfoldPre {
     Delta(Name),
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
+    /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
+    Match { matcher: Name, eqn: Name },
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -324,11 +326,20 @@ impl<C: Core> Elab<C> {
 
     // The main loop.
 
+    /// Simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`): reducible transparency, `zetaDelta` as
+    /// configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
-        self.simp_loop(ctx, e)
+        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
+        let r = self.simp_loop(ctx, e);
+        self.m.set_transparency(t);
+        self.m.exit_zeta_delta(saved);
+        r
     }
 
     fn simp_loop(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
@@ -399,6 +410,25 @@ impl<C: Core> Elab<C> {
                     let d = self.m.fdecl(x);
                     let v = if d.nondep { e } else { d.val.unwrap_or(e) };
                     return Ok(Step::Done(SRes::same(self.replace_fvar(e, x, v))));
+                }
+                UnfoldPre::Match { matcher, eqn } => {
+                    let f = self.m.st_ref().app_fn(e);
+                    if self.m.st_ref().const_name(f) != Some(matcher) {
+                        return Ok(Step::Continue(None));
+                    }
+                    // `reduceRecMatcher?`, then the equation at reducible transparency.
+                    if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
+                        return Ok(Step::Done(SRes::same(r)));
+                    }
+                    let old = self.m.transparency();
+                    self.m.set_transparency(T::Reducible);
+                    let rfl = self.m.info().defeq.contains(&eqn);
+                    let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+                    self.m.set_transparency(old);
+                    return Ok(match r? {
+                        Some(r) => Step::Done(r),
+                        None => Step::Continue(None),
+                    });
                 }
                 UnfoldPre::EqDef { .. } => {}
             }
@@ -569,7 +599,7 @@ impl<C: Core> Elab<C> {
                     let sunfold = self.m.st().names.str(c, "_sunfold");
                     let partial_ok = ctx.cfg.unfold_partial_app || self.m.find(sunfold).is_some();
                     if (partial_ok || arity <= args.len()) && self.m.info().red(c) != crate::info::Red::Irreducible {
-                        if let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e)) {
+                        if let Some(r) = self.m.unfold_definition_any(e) {
                             return Ok(r);
                         }
                     }
@@ -698,6 +728,9 @@ impl<C: Core> Elab<C> {
                 {
                     return Ok(r);
                 }
+                // `congrDefault`'s `mkCongrSimp?`.
+                let f = self.m.st_ref().app_args(e).0;
+                self.realize_congr_simp(f)?;
                 self.simp_app(ctx, e)
             }
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
@@ -889,7 +922,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
-    fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
+    pub(super) fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
@@ -951,7 +984,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getCongrSimpKinds` with `fixKindsForDependencies`.
-    fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
+    pub(super) fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
         let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
         for p in infos {
             let k = if p.res_dep {
@@ -2314,7 +2347,14 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.dsimp {
             return Ok(e);
         }
-        self.dsimp_go(ctx, e, 0, &mut FxHashMap::default())
+        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
+        let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        self.m.set_transparency(t);
+        self.m.exit_zeta_delta(saved);
+        r
     }
     /// Cached by term within one `dsimp` (`Meta.transform`'s cache): the binders it enters add
     /// fresh variables, so a term means the same throughout.
@@ -2563,7 +2603,11 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let hn = self.m.n("h");
         let h = self.m.push_local(hn, e, None, BI::Default, false);
+        // `withDefault <| mkEqFalse' (… mkNoConfusion …)`.
+        let old = self.m.transparency();
+        self.m.set_transparency(T::Default);
         let lam = self.mk_no_confusion(fls, h).and_then(|val| self.m.mk_lambda(&[h], val));
+        self.m.set_transparency(old);
         self.m.set_lctx(saved);
         let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
         Ok(Some(SRes { expr: fls, proof: Some(proof) }))
@@ -2959,7 +3003,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false));
         self.m.exit_depth();
         self.m.restore(s);
         r
@@ -3083,7 +3127,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of the term `h` over the universe parameters `ps`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
-            let Some((keys, perm)) = self.thm_keys(p)? else { continue };
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
             // its left side's head are wildcards.
             use crate::meta::discr::Key;
@@ -3098,8 +3142,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The discrimination tree path of the left side of a theorem's equation.
-    pub(super) fn thm_keys(&mut self, val: Expr) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    /// The discrimination tree path of the left side of a theorem's equation, under the index configuration's
+    /// `zetaDelta` (Lean's `simpGlobalConfig`, or a simp call's `indexConfig` for its local hypotheses).
+    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
@@ -3111,7 +3156,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let keys = self.with_simp_index(|me| me.m.dt_path(lhs))?;
+            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, Default::default(), |m| m.dt_path(lhs)))?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }
@@ -3624,19 +3669,19 @@ enum HypResult {
 
 #[derive(Clone, Default, Debug)]
 pub struct ParamDeps {
-    inst: bool,
+    pub(super) inst: bool,
     explicit: bool,
-    fwd: bool,
+    pub(super) fwd: bool,
     res_dep: bool,
     is_prop: bool,
     is_dec: bool,
     /// The earlier parameters this one's type mentions.
-    back: Vec<usize>,
+    pub(super) back: Vec<usize>,
 }
 
 /// Lean's `CongrArgKind`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Fixed,
     Eq,
     Cast,

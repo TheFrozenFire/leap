@@ -383,6 +383,9 @@ impl<C: Core> Elab<C> {
         if k == kk.by_tactic || k == kk.by_tactic_ {
             return self.elab_by(stx, expected);
         }
+        if k == kk.letrec {
+            return self.elab_letrec(stx, expected);
+        }
         if k == kk.match_ {
             return self.elab_match(stx, expected);
         }

@@ -37,8 +37,8 @@ pub trait Host {
     fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)>;
     /// `resolveNamespaceCore (allowEmpty := true)`: the namespaces a name may refer to.
     fn resolve_namespace(&mut self, id: Name) -> Vec<Name>;
-    /// Whether `id` is a section variable (in the term elaborator's `sectionVars`).
-    fn is_section_var(&self, id: Name) -> bool;
+    /// The unique name of the section variable `id` (the term elaborator's `sectionVars`).
+    fn section_var_uid(&self, id: Name) -> Option<Name>;
     /// The file's text, for identifiers' source text.
     fn source(&self) -> &str;
     /// A fresh hygienic name for a variable an expansion binds.

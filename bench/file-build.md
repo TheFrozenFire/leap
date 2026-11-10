@@ -27,66 +27,66 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or equation lemma under another name); its importers are blocked. The board on main:
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The board on main:
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built | 8 | 24 | 8 |
+| built | 8 | 45 | 13 |
 | built and equal to stock exactly | 5 | 2 | 1 |
-| failed | 15 | 25 | 9 |
-| measured on stand-ins (not ours) | 247 | 412 | 187 |
-| built and equal to stock up to hygienic names | 1 | 4 | 0 |
-| blocked by an import stock's export could not stand in for | 0 | 5 | 3 |
+| failed | 15 | 17 | 9 |
+| measured on stand-ins (not ours) | 247 | 404 | 182 |
+| built and equal to stock up to hygienic names | 1 | 11 | 0 |
+| blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
 | **first blockers** | | | |
-| command elaboration | 15 | 25 | 9 |
+| command elaboration | 15 | 17 | 9 |
 | **failures by stage** | | | |
-| elaborate | 15 | 25 | 9 |
+| elaborate | 15 | 17 | 9 |
 | **on stand-ins** | | | |
-| built | 24 | 45 | 26 |
-| blocked | 174 | 285 | 126 |
-| failed | 49 | 82 | 35 |
+| built | 25 | 175 | 38 |
+| blocked | 171 | 82 | 95 |
+| failed | 51 | 147 | 49 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
-| structure field defaults not supported yet | 10 | 4 | 1 |
-| rfl: the two sides are not definitionally equal | 0 | 8 | 2 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
-| invalid field on a function | 0 | 3 | 3 |
+| meta layer: building the entries of a module's records failed: an E-matching theorem kind  (in _priv | 0 | 7 | 0 |
+| simp: failed to synthesize a dependent instance | 0 | 6 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
-| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 6 |
-| class parents' instances not supported yet | 0 | 3 | 2 |
-| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
+| failed to prove index is valid | 1 | 4 | 0 |
+| rfl: the two sides are not definitionally equal | 0 | 3 | 2 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| unsupported syntax Lean.Parser.Term.letrec | 3 | 0 | 0 |
+| omega could not prove the goal | 0 | 2 | 2 |
+| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 4 | 0 |
+| match: array literal patterns are not supported | 3 | 0 | 0 |
+| tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
+| `let` without a name in `do` blocks not supported yet | 3 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 3 | 0 | 0 |
 | `grind` failed | 0 | 3 | 0 |
+| aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
 | unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
-| unsupported pattern | 2 | 0 | 0 |
-| unknown identifier 'go' | 1 | 1 | 0 |
+| meta layer: building the entries of a module's records failed: a record's proof _private.CompPoly.Un | 0 | 3 | 0 |
+| invalid field on a function | 0 | 2 | 1 |
+| deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
+| inductive families not supported yet | 2 | 0 | 0 |
 | unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
 | attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
-| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
-| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
-| attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
-| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
-| the elab's elab_rules: not ported yet | 2 | 0 | 0 |
-| fields missing: modulus32_toNat, modulus64_toNat, two_lt_modulus, modulus_lt_two_pow_31, rModModulus | 0 | 2 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.98 | 0.50 | 0.07 |
-| parse | 1.43 | 0.13 | 0.04 |
-| elaborate | 0.03 | 0.09 | 0.01 |
-| check | 0.02 | 0.02 | 0.00 |
-| write | 0.00 | 0.00 | 0.00 |
-| stock | 8.63 | 12.12 | 4.37 |
+| load | 3.98 | 0.84 | 0.08 |
+| parse | 1.43 | 0.32 | 0.04 |
+| elaborate | 0.03 | 0.42 | 0.01 |
+| check | 0.02 | 0.06 | 0.00 |
+| write | 0.00 | 0.01 | 0.00 |
+| stock | 8.63 | 24.86 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.5x | 17.5x | 35.2x |
+| geomean of stock over ours | 10.5x | 15.5x | 33.3x |
 | **interpreted core tactics** | | | |
-| modules | 2 | 16 | 1 |
-| runs | 2 | 25 | 13 |
-| instructions (G) | 0.07 | 2.50 | 0.00 |
-| share of elaboration (%) | 5.7 | 2.3 | 0.0 |
+| modules | 14 | 81 | 21 |
+| runs | 27 | 148 | 105 |
+| instructions (G) | 0.39 | 11.07 | 1.39 |
+| share of elaboration (%) | 16.5 | 3.1 | 2.8 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 

@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
 
     /// `forallBoundedTelescope` with `cleanupAnnotations`: the locals' types without `optParam`, `autoParam` and
     /// `outParam`.
-    pub(super) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
         self.forall_bounded_core(t, n, true)
     }
 

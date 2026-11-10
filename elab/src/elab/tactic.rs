@@ -182,10 +182,9 @@ impl<C: Core> Elab<C> {
             if erw {
                 self.rw_transparency = T::Default;
             }
-            self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
-            let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
+            let r = self.rw_config(&stx.arg(1)).and_then(|_| self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals));
             self.rw_transparency = T::Reducible;
-            self.rw_occs = None;
+            self.rw_occs = Occs::All;
             r?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
@@ -231,9 +230,9 @@ impl<C: Core> Elab<C> {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
-            self.rw_occs = Some(occs);
+            self.rw_occs = Occs::Pos(occs);
             let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
-            self.rw_occs = None;
+            self.rw_occs = Occs::All;
             r?;
             let s = self.save_elab();
             let mut gs = goals.clone();
@@ -381,6 +380,11 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_intros {
             return self.tac_intros(stx, goals);
+        }
+        if k == kk.tactic_expose_names {
+            let g = self.main_goal_pub(goals)?;
+            goals[0] = self.expose_names(g)?;
+            return Ok(());
         }
         if k == kk.tactic_rename_i {
             return self.tac_rename_i(stx, goals);
@@ -948,12 +952,76 @@ impl<C: Core> Elab<C> {
     }
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
-    fn tac_intro(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
-        let ns: Vec<Option<Name>> = if names.nargs() == 0 { vec![None] } else { names.args().iter().map(|n| n.ident_name()).collect() };
-        for n in ns {
+    /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
+    fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
+        if args.nargs() == 0 {
             let g = self.main_goal(goals)?;
-            let ng = self.intro1(g, n)?;
-            goals[0] = ng;
+            goals[0] = self.intro1(g, None)?;
+            return Ok(());
+        }
+        for t in args.args() {
+            self.intro_arg(t, goals)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `evalIntro.evalArg`/`introStep`: an identifier or `_`, optionally type-ascribed as
+    /// `(h : T)`, the type definitionally equal to the binder's, which the hypothesis then takes;
+    /// `rfl` substitutes the introduced equation; any other term a pattern.
+    fn intro_arg(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+        let (h, ty) = if t.kind() == self.k.type_ascription { (t.arg(1), t.arg(3).args().first().cloned()) } else { (t.clone(), None) };
+        let underscore = self.m.n("_");
+        let name = match h.ident_name() {
+            Some(n) => n,
+            None if h.kind() == self.k.hole => underscore,
+            None => return self.intro_pattern(t, goals),
+        };
+        let rfl = self.m.n("rfl");
+        let subst = name == rfl;
+        let g = self.main_goal(goals)?;
+        let (xs, mut ng) = self.intro_n(g, 1, &[if subst { underscore } else { name }], false, false)?;
+        let x = xs[0];
+        if let Some(ty) = ty {
+            let saved = self.m.num_mvars();
+            self.enter_goal(g);
+            let t = self.with_synthesize(|el| el.elab_type(&ty))?;
+            self.enter_goal(ng);
+            let xt = self.m.fdecl(x).ty;
+            if !self.m.is_def_eq(t, xt)? {
+                return err("intro: type mismatch with the provided type annotation");
+            }
+            let t = self.m.instantiate_mvars(t);
+            if self.m.collect_mvars(t).iter().any(|&m| m as usize >= saved) {
+                return err("intro: the type annotation has unassigned metavariables");
+            }
+            ng = self.replace_local_defeq(ng, x, t)?;
+        }
+        if subst {
+            self.enter_goal(ng);
+            let (_, sg) = self.subst_eq(ng, x, Default::default())?;
+            ng = sg;
+        }
+        goals[0] = ng;
+        Ok(())
+    }
+
+    /// `evalArg`'s pattern case: `intro h; match @h with | t => ?_; try clear h`, `h` a fresh hygienic name, the
+    /// tactic `match` as `refine no_implicit_lambda% (match …)` (`evalMatch`).
+    fn intro_pattern(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+        let h = self.m.fresh_name("h._@._hyg");
+        let g = self.main_goal(goals)?;
+        goals[0] = self.intro1(g, Some(h))?;
+        let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), Syntax::ident(h)]);
+        let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::node(self.k.hole, vec![Syntax::atom("_")])]);
+        let m = self.mk_match_one(d, t.clone(), hole);
+        let m = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), m]);
+        self.tac_refine(&m, goals)?;
+        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![Syntax::ident(h)])]);
+        let s = self.save_elab();
+        let mut gs = goals.clone();
+        match self.eval_tactic(&clear, &mut gs) {
+            Ok(()) => *goals = gs,
+            Err(_) => self.restore_elab(&s),
         }
         Ok(())
     }
@@ -1133,39 +1201,126 @@ impl<C: Core> Elab<C> {
         err("use_discharger: failed")
     }
 
-    /// The occurrences of `rw`'s configuration (`(occs := [n, …])`, a list being `.pos`); other
-    /// configuration items are not supported.
-    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Option<Vec<u32>>> {
-        let mut occs = None;
+    /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
+    /// `(config := c)`, then each `(field := v)`, `+field` or `-field`; the fields read off the values' constructors.
+    /// The transparency and occurrences are set; `offsetCnstrs` and `newGoals` other than their defaults are
+    /// reported as not supported.
+    fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
-            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
-                return err("rw: unsupported configuration");
-            }
-            let mut v = it.arg(3);
-            let mut ns = Vec::new();
-            loop {
-                let head = if v.kind() == self.k.app { v.arg(0).ident_name() } else { v.ident_name() };
-                let head = head.map(|n| self.m.st().names.erase_macro_scopes(n)).map(|n| self.m.st_ref().names.display(n).to_string());
-                match head.as_deref() {
-                    Some("List.nil") if v.kind() != self.k.app => break,
-                    Some("List.cons") if v.kind() == self.k.app && v.arg(1).nargs() == 2 => {
-                        let Some(n) = v.arg(1).arg(0).arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("rw: occurrence expected") };
-                        ns.push(n);
-                        v = v.arg(1).arg(1);
-                    }
-                    _ => return err("rw: unsupported occurrences"),
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+            if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
+                let on = it.kind() == self.k.pos_config_item;
+                match key.as_str() {
+                    "offsetCnstrs" if on => {}
+                    _ => return err(format!("rw: configuration `{}{key}` not supported", if on { "+" } else { "-" })),
                 }
+                continue;
             }
-            occs = Some(ns);
+            match key.as_str() {
+                "config" => {
+                    let ty = self.cnst_named("Lean.Meta.Rewrite.Config", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    let v = self.m.whnf(v);
+                    let (f, args) = self.m.st_ref().app_args(v);
+                    let args = args.to_vec();
+                    if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()).as_deref() != Some("Lean.Meta.Rewrite.Config.mk") || args.len() != 4 {
+                        return err("rw: a configuration expected");
+                    }
+                    self.rw_transparency = self.transparency_value(args[0])?;
+                    if !self.bool_value(args[1])? {
+                        return err("rw: configuration `offsetCnstrs := false` not supported");
+                    }
+                    self.rw_occs = self.occs_value(args[2])?;
+                    self.new_goals_default(args[3])?;
+                }
+                "occs" => {
+                    let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_occs = self.occs_value(v)?;
+                }
+                "transparency" => {
+                    let ty = self.cnst_named("Lean.Meta.TransparencyMode", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_transparency = self.transparency_value(v)?;
+                }
+                _ => return err(format!("rw: configuration `{key}` not supported")),
+            }
         }
-        Ok(occs)
+        Ok(())
     }
 
-    /// Lean's `kabstract` with `occs := .pos occs`: the instances of `p` in `e`, counted from 1 in its
-    /// traversal order, abstracted where their position is in `occs`.
-    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &[u32], off: u32, i: &mut u32) -> R<Expr> {
+    /// The constructor name of the value `v` (up to `whnf`), and its arguments.
+    fn value_ctor(&mut self, v: Expr) -> (Option<String>, Vec<Expr>) {
+        let v = self.m.whnf(v);
+        let (f, args) = self.m.st_ref().app_args(v);
+        let args = args.to_vec();
+        (self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()), args)
+    }
+
+    fn occs_value(&mut self, v: Expr) -> R<Occs> {
+        Ok(match self.value_ctor(v) {
+            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occs::All,
+            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occs::Pos(self.nat_list(args[0])?),
+            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occs::Neg(self.nat_list(args[0])?),
+            _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
+        })
+    }
+
+    fn transparency_value(&mut self, v: Expr) -> R<T> {
+        Ok(match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.TransparencyMode.all") => T::All,
+            Some("Lean.Meta.TransparencyMode.default") => T::Default,
+            Some("Lean.Meta.TransparencyMode.reducible") => T::Reducible,
+            Some("Lean.Meta.TransparencyMode.instances") => T::Instances,
+            Some("Lean.Meta.TransparencyMode.implicit") => T::Implicit,
+            _ => return err(format!("rw: a transparency expected, not {}", self.show(v))),
+        })
+    }
+
+    fn bool_value(&mut self, v: Expr) -> R<bool> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Bool.true") => Ok(true),
+            Some("Bool.false") => Ok(false),
+            _ => err("rw: a Boolean expected"),
+        }
+    }
+
+    /// `newGoals := .nonDependentFirst`, the default.
+    fn new_goals_default(&mut self, v: Expr) -> R<()> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.ApplyNewGoals.nonDependentFirst") => Ok(()),
+            _ => err("rw: configuration `newGoals` other than the default not supported"),
+        }
+    }
+
+    /// The natural numbers of a `List Nat` value, up to `whnf`.
+    fn nat_list(&mut self, mut e: Expr) -> R<Vec<u32>> {
+        let mut out = Vec::new();
+        loop {
+            let w = self.m.whnf(e);
+            let (f, args) = self.m.st_ref().app_args(w);
+            let args = args.to_vec();
+            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
+            match (c.as_deref(), args.len()) {
+                (Some("List.nil"), 1) => return Ok(out),
+                (Some("List.cons"), 3) => {
+                    let n = self.m.whnf(args[1]);
+                    let E::Nat(n) = self.m.st_ref().get(n) else { return err("rw: occurrence expected") };
+                    out.push(n as u32);
+                    e = args[2];
+                }
+                _ => return err("rw: a list of occurrences expected"),
+            }
+        }
+    }
+
+    /// Lean's `kabstract` with `occs`: the instances of `p` in `e`, counted from 1 in its traversal order,
+    /// abstracted where `occs` contains their position.
+    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &Occs, off: u32, i: &mut u32) -> R<Expr> {
         let head = |me: &Self, e: Expr| {
             let (f, args) = me.m.st_ref().app_args(e);
             let k = match me.m.st_ref().get(f) {
@@ -1182,7 +1337,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(e, p)? {
                 let n = *i;
                 *i += 1;
-                if occs.contains(&n) {
+                if occs.contains(n) {
                     return Ok(self.m.st().bvar(off));
                 }
                 self.m.restore(s);
@@ -1614,15 +1769,22 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        let ht_w = self.m.whnf_r(ht);
-        let (f, args) = self.m.st_ref().app_args(ht_w);
+        // `matchEq?`: the type itself, else its `whnf`.
         let eqn = self.m.n("Eq");
+        let is_eq = |me: &Self, t: Expr| {
+            let (f, args) = me.m.st_ref().app_args(t);
+            me.m.st_ref().is_const_of(f, eqn) && args.len() == 3
+        };
+        let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
+        let (f, args) = self.m.st_ref().app_args(ht_w);
         if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
             return err(format!("rewrite: equality or iff proof expected: {}", self.show(ht)));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         if symm {
-            heq = self.mk_eq_symm(heq)?;
+            // `mkEqSymm` on the equation as matched (its type may be one whose `whnf` is the equation).
+            let u = self.m.get_level(alpha)?;
+            heq = self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, heq]);
             std::mem::swap(&mut lhs, &mut rhs);
         }
         let lf = self.m.st_ref().app_fn(lhs);
@@ -1632,8 +1794,8 @@ impl<C: Core> Elab<C> {
         let e = self.m.instantiate_mvars(e);
         let rt = self.rw_transparency;
         let abst = match self.rw_occs.clone() {
-            None => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
-            Some(occs) => {
+            Occs::All => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
+            occs => {
                 let old = self.m.transparency();
                 self.m.set_transparency(rt);
                 let mut i = 1;
@@ -1808,4 +1970,22 @@ impl<C: Core> Elab<C> {
 pub(super) enum Rule<'a> {
     Stx(&'a Syntax),
     Term(Expr),
+}
+
+/// Lean's `Occurrences`: which instances of a pattern, counted from 1, a rewrite abstracts.
+#[derive(Clone, Debug)]
+pub(super) enum Occs {
+    All,
+    Pos(Vec<u32>),
+    Neg(Vec<u32>),
+}
+
+impl Occs {
+    fn contains(&self, i: u32) -> bool {
+        match self {
+            Occs::All => true,
+            Occs::Pos(v) => v.contains(&i),
+            Occs::Neg(v) => !v.contains(&i),
+        }
+    }
 }

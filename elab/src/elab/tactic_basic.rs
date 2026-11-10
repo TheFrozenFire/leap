@@ -75,6 +75,58 @@ impl<C: Core> Elab<C> {
         if !names.is_empty() {
             return err("rename_i: too many variable names provided");
         }
+        self.rename_hyps(g, &fvars, &renames)
+    }
+
+    /// Lean's `MVarId.exposeNames` (`getLCtxWithExposedNames`): every hypothesis with macro scopes, and every one a
+    /// later one shadows, renamed to its name without them (`h` for a proof named `x` or `a`), the first index from
+    /// which the name is free appended, in context order.
+    pub(super) fn expose_names(&mut self, g: u32) -> R<u32> {
+        self.goal_type(g);
+        let fvars = self.m.ctx_fvars(self.m.lctx());
+        let mut taken: Vec<(Name, u32)> = Vec::new();
+        let mut to_rename: Vec<u32> = Vec::new();
+        for &x in &fvars {
+            let n = self.m.fdecl(x).name;
+            if self.m.st_ref().names.has_macro_scopes(n) {
+                to_rename.push(x);
+            } else {
+                if let Some(&(_, y)) = taken.iter().find(|(m, _)| *m == n) {
+                    to_rename.push(y);
+                }
+                taken.retain(|(m, _)| *m != n);
+                taken.push((n, x));
+            }
+        }
+        to_rename.sort_by_key(|x| fvars.iter().position(|y| y == x));
+        let (x_name, a_name, h_name) = (self.m.n("x"), self.m.n("a"), self.m.n("h"));
+        let mut next: Vec<(Name, u64)> = Vec::new();
+        let mut renames = Vec::new();
+        for x in to_rename {
+            let d = self.m.fdecl(x).clone();
+            let mut base = d.name;
+            if self.m.st_ref().names.has_macro_scopes(base) {
+                base = self.m.st().names.erase_macro_scopes(base);
+                if (base == x_name || base == a_name) && self.m.is_prop(d.ty) {
+                    base = h_name;
+                }
+            }
+            let mut i = next.iter().find(|(b, _)| *b == base).map_or(0, |&(_, i)| i);
+            let mut user = base;
+            while taken.iter().any(|(m, _)| *m == user) {
+                i += 1;
+                user = self.m.st().names.append_after(base, &format!("_{i}"));
+            }
+            next.retain(|(b, _)| *b != base);
+            next.push((base, i));
+            taken.push((user, x));
+            renames.push((x, user));
+        }
+        self.rename_hyps(g, &fvars, &renames)
+    }
+
+    /// The goal `g` with the hypotheses `renames` renamed, by reverting from the first of them and introducing again.
+    fn rename_hyps(&mut self, g: u32, fvars: &[u32], renames: &[(u32, Name)]) -> R<u32> {
         let Some(first) = fvars.iter().position(|x| renames.iter().any(|(y, _)| y == x)) else {
             return Ok(g);
         };

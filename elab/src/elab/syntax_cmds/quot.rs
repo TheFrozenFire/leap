@@ -353,13 +353,31 @@ impl<H: Host> Q<'_, H> {
                     let fs = self.q_list(fs);
                     pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
                 }
-                // `resolveSectionVariable`: a section variable, or one followed by fields.
-                let mut id = *val;
-                while self.h.st_ref().names.last_str(id).is_some() {
-                    if self.h.is_section_var(id) {
-                        let d = self.h.st_ref().names.display(id);
-                        return Err(format!("section variable `{d}` in a quotation: its unique name (stock's varUIds) is not reproduced"));
+                // `resolveSectionVariable`: a section variable, or one followed by fields, as its unique name (the
+                // macro scopes belonging to the variable, not the fields).
+                let (mut id, scopes) = {
+                    let names = &mut self.h.st().names;
+                    if names.has_macro_scopes(*val) {
+                        let b = names.erase_macro_scopes(*val);
+                        (b, names.strip_prefix(b, *val))
+                    } else {
+                        (*val, None)
                     }
+                };
+                let mut projs: Vec<String> = Vec::new();
+                while let Some(s) = self.h.st_ref().names.last_str(id).map(|s| s.to_string()) {
+                    let full = match scopes {
+                        Some(sc) => self.h.st().names.append(id, sc),
+                        None => id,
+                    };
+                    if let Some(uid) = self.h.section_var_uid(full) {
+                        let n = self.q_name(uid);
+                        let fs: Vec<Syntax> = projs.iter().map(|f| self.str_lit(f)).collect();
+                        let fs = self.q_list(fs);
+                        pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
+                        break;
+                    }
+                    projs.insert(0, s);
                     id = self.h.st_ref().names.prefix(id);
                 }
                 for ns in self.h.resolve_namespace(*val) {

@@ -347,7 +347,11 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
         _ => (a.ty, b.ty),
     };
     let lps = |c: &Const| c.lparams.iter().map(|&l| st.names.display(l)).collect::<Vec<_>>().join(", ");
-    let head = format!("stock {{{}}} : {}\nours  {{{}}} : {}\n", lps(a), show_expr(&st, a.ty, depth), lps(b), show_expr(&st, b.ty, depth));
+    let hints = |c: &Const| match &c.kind {
+        Kind::Def { hints, .. } => format!(" [{hints:?}]"),
+        _ => String::new(),
+    };
+    let head = format!("stock {{{}}}{} : {}\nours  {{{}}}{} : {}\n", lps(a), hints(a), show_expr(&st, a.ty, depth), lps(b), hints(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
         Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
         None => match value(a) {

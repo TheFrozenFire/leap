@@ -25,7 +25,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn hole(&self) -> Syntax {
+    pub(super) fn hole(&self) -> Syntax {
         Syntax::node(self.k.hole, vec![Syntax::atom("_")])
     }
 

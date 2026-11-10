@@ -45,6 +45,7 @@ pub struct ElabSaved<C: Core> {
     aux_decls: usize,
     aux_lemmas: usize,
     aux_restore: usize,
+    let_recs: usize,
 }
 
 struct AppState {
@@ -75,6 +76,7 @@ impl<C: Core> Elab<C> {
             aux_decls: self.aux_decls.len(),
             aux_lemmas: self.module_aux_lemmas.len(),
             aux_restore: self.aux_restore.len(),
+            let_recs: self.let_recs_to_lift.len(),
         }
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
@@ -85,6 +87,7 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = s.next_param_idx;
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
+        self.let_recs_to_lift.truncate(s.let_recs);
         while self.aux_restore.len() > s.aux_restore {
             let r = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);

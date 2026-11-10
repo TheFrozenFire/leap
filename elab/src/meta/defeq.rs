@@ -183,10 +183,12 @@ impl Meta {
         r
     }
 
+    /// Lean's `withExactInstancesConfig` (`t` instances) and, through `with_at_least`, `withImplicitConfig` and
+    /// `withInferTypeConfig`: transparency `t` with `zetaDelta` on.
     fn with_trans<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let old = self.transparency;
         self.transparency = t;
-        let r = f(self);
+        let r = if self.zeta_delta { f(self) } else { self.with_zeta_delta(true, Default::default(), f) };
         self.transparency = old;
         r
     }
@@ -2082,11 +2084,10 @@ impl Meta {
         if !self.defeq(at, bt)? {
             return Ok(false);
         }
-        let _ = us;
         self.checkpoint_defeq(true, |me| {
             for i in nparams as usize..bargs.len() {
                 let j = (i - nparams as usize) as u32;
-                let proj = me.st.mk(E::Proj(induct, j, a));
+                let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
                 if me.is_proof(proj) && !me.is_abstracted_unassigned_mvar(bargs[i]) {
                     continue;
                 }

@@ -12,7 +12,8 @@ use crate::syntax::Syntax;
 /// The first splittable application in `e`.
 enum Split {
     If(Expr),
-    Match,
+    /// A matcher application.
+    Match(Expr),
 }
 
 impl<C: Core> Elab<C> {
@@ -200,7 +201,24 @@ impl<C: Core> Elab<C> {
         };
         let cond = match self.find_split(e) {
             Some(Split::If(c)) => c,
-            Some(Split::Match) => return err("split: splitting a match is not supported"),
+            Some(Split::Match(m)) => {
+                // `splitMatch` on the target, or (`splitLocalDecl?`) with the hypothesis reverted and introduced again.
+                let gs = match hyp {
+                    None => self.split_match(g, m)?,
+                    Some(n) => {
+                        let (x, _) = self.resolve_local(n).unwrap();
+                        let x = self.m.fvar_id(x);
+                        let (xs, g2) = self.revert(g, &[x], true)?;
+                        let mut out = Vec::new();
+                        for sg in self.split_match(g2, m)? {
+                            out.push(self.intro_n(sg, xs.len(), &[], false, true)?.1);
+                        }
+                        out
+                    }
+                };
+                goals.splice(0..1, gs);
+                return Ok(());
+            }
             None => return err("split: no `if` or `match` to split"),
         };
         let h = self.m.n("h");
@@ -249,7 +267,7 @@ impl<C: Core> Elab<C> {
                 let np = mi.num_params as usize + 1;
                 let nd = mi.num_discrs as usize;
                 if args.len() >= np + nd + mi.alt_num_params.len() && args[np..np + nd].iter().all(|&d| self.m.st_ref().ex.lbr(d) == 0) {
-                    *found = Some(Split::Match);
+                    *found = Some(Split::Match(e));
                     return;
                 }
             }
@@ -295,7 +313,10 @@ impl<C: Core> Elab<C> {
                     self.m.instantiate_mvars(t)
                 }
             };
-            let Some(app) = self.find_if_on(e, cond, &mut rustc_hash::FxHashSet::default()) else { return Ok(()) };
+            let Some(app) = self.find_if_on(e, cond, &mut rustc_hash::FxHashSet::default()) else {
+                // `simpIfTarget` is a simp pass: the congruence theorems its visit realizes.
+                return self.realize_simp_congrs(e);
+            };
             let (f, args) = self.m.st_ref().app_args(app);
             let us = match self.m.st_ref().get(f) {
                 E::Const(_, us) => self.m.st_ref().lv.list_get(us).to_vec(),

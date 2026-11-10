@@ -95,6 +95,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Split.simpMatch` on the target: matcher applications that reduce replaced by the alternative they
     /// select, outermost first.
     fn simp_match_goal(&mut self, g: &Goal) -> R<Option<Goal>> {
+        self.realize_simp_congrs(g.target)?;
         let mut memo = rustc_hash::FxHashMap::default();
         let t = self.simp_match_visit_only(g.target, None, &mut memo);
         Ok((t != g.target).then(|| Goal { ctx: g.ctx.clone(), target: t }))
@@ -285,7 +286,7 @@ impl<C: Core> Elab<C> {
                 g2.ctx.extend(ys.iter().copied());
             }
             if let Some(g3) = self.unify_discr_eqs(g2, ma.discrs.to_vec(), pats.to_vec())? {
-                let target = self.simp_matcher_target(g3.target, ma.matcher_name, eqns.eqn_names[i], &g3.ctx);
+                let target = self.simp_matcher_target(g3.target, ma.matcher_name, eqns.eqn_names[i], &g3.ctx)?;
                 out.push(Goal { ctx: g3.ctx, target });
             }
         }
@@ -347,9 +348,11 @@ impl<C: Core> Elab<C> {
 
     /// `simpMatchTargetCore` for the matcher `m`: its applications in `e`, outermost first, reduced to the
     /// alternative they select (`reduceRecMatcher?`).
-    fn simp_matcher_target(&mut self, e: Expr, m: Name, eqn: Name, ctx: &[Expr]) -> Expr {
+    fn simp_matcher_target(&mut self, e: Expr, m: Name, eqn: Name, ctx: &[Expr]) -> R<Expr> {
+        // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
+        self.realize_simp_congrs(e)?;
         let mut memo = rustc_hash::FxHashMap::default();
-        self.simp_match_visit_only(e, Some((m, eqn, ctx)), &mut memo)
+        Ok(self.simp_match_visit_only(e, Some((m, eqn, ctx)), &mut memo))
     }
 
     /// `simpMatchCore`'s rewrite by the match equation `eqn`: its left side unified with `e` at reducible

@@ -22,7 +22,7 @@ use crate::expr::{Expr, BI, E};
 use crate::info::Info;
 use crate::level::{LNode, Level};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
@@ -73,6 +73,14 @@ pub struct FVarDecl {
     pub home: Ctx,
     /// Whether its type is a class (a local instance).
     pub inst: bool,
+}
+
+/// The configuration and caches `exit_zeta_delta` restores.
+pub struct ZetaSaved {
+    on: bool,
+    set: FxHashSet<u32>,
+    keep: bool,
+    held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -223,6 +231,14 @@ pub struct Meta {
     /// Lean's `Meta.Config.etaStruct` as `.all` (on) or `.none` (off): structure eta in `whnf_core`'s recursor
     /// reduction and in `is_def_eq`.
     pub eta_struct: bool,
+    /// Lean's `Meta.Config.zetaDelta`: whether `whnf` unfolds let-bound free variables; off, only those of
+    /// `zeta_delta_set` (Lean's `zetaDeltaSet`) unfold.
+    pub zeta_delta: bool,
+    pub zeta_delta_set: FxHashSet<u32>,
+    /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
+    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
+    zeta_tracked: Option<FxHashSet<u32>>,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     pub cfg: defeq::Cfg,
@@ -361,6 +377,10 @@ impl Meta {
             allow_level_assign: false,
             transparency: Transparency::Default,
             eta_struct: true,
+            zeta_delta: true,
+            zeta_delta_set: FxHashSet::default(),
+            zeta_stash: [None, None],
+            zeta_tracked: None,
             at_matcher: false,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
@@ -440,6 +460,10 @@ impl Meta {
         self.dq.transient.clear();
         self.dq.fun_info.clear();
         self.caches.clear();
+        self.zeta_delta = true;
+        self.zeta_delta_set.clear();
+        self.zeta_stash = [None, None];
+        self.zeta_tracked = None;
         self.synth = synth::State::default();
         self.found = Default::default();
         self.fvbound.clear();
@@ -946,6 +970,74 @@ impl Meta {
         self.caches = caches;
         self.whnf_memo = memo;
         r
+    }
+    /// Run `f` with Lean's `zetaDelta` as `on` and `zetaDeltaSet` as `set`.
+    pub fn with_zeta_delta<T>(&mut self, on: bool, set: FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.zeta_delta == on && self.zeta_delta_set == set {
+            return f(self);
+        }
+        let saved = self.enter_zeta_delta(on, set);
+        let r = f(self);
+        self.exit_zeta_delta(saved);
+        r
+    }
+    /// Switch to Lean's `zetaDelta` as `on` and `zetaDeltaSet` as `set` until `exit_zeta_delta`. Lean keys its caches
+    /// by the configuration and starts fresh ones for a nonempty `zetaDeltaSet`: the caches of each setting with an
+    /// empty set are kept across switches (under structure eta), those of a nonempty set dropped on exit.
+    pub fn enter_zeta_delta(&mut self, on: bool, set: FxHashSet<u32>) -> ZetaSaved {
+        let keep = self.eta_struct;
+        let fresh = || (inst::Caches::default(), vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let target = match keep && set.is_empty() {
+            true => self.zeta_stash[on as usize].take().unwrap_or_else(fresh),
+            false => fresh(),
+        };
+        let fuel = self.caches.fuel;
+        let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
+        self.caches.fuel = fuel;
+        let on = std::mem::replace(&mut self.zeta_delta, on);
+        let set = std::mem::replace(&mut self.zeta_delta_set, set);
+        let held = if keep && set.is_empty() {
+            self.zeta_stash[on as usize] = Some(cur);
+            None
+        } else {
+            Some(cur)
+        };
+        ZetaSaved { on, set, keep, held }
+    }
+    pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
+        let back = match saved.held {
+            Some(c) => c,
+            None => self.zeta_stash[saved.on as usize].take().expect("the stashed caches of the outer setting"),
+        };
+        let fuel = self.caches.fuel;
+        let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
+        self.caches.fuel = fuel;
+        if saved.keep && self.zeta_delta_set.is_empty() {
+            self.zeta_stash[self.zeta_delta as usize] = Some(mine);
+        }
+        self.zeta_delta = saved.on;
+        self.zeta_delta_set = saved.set;
+    }
+    /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables `whnf` unfolded in it, on fresh caches so
+    /// that no cached result hides an unfolding.
+    pub fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, FxHashSet<u32>) {
+        let fuel = self.caches.fuel;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.fuel = fuel;
+        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let outer = self.zeta_tracked.replace(FxHashSet::default());
+        let r = f(self);
+        let set = std::mem::replace(&mut self.zeta_tracked, outer).unwrap_or_default();
+        if let Some(o) = &mut self.zeta_tracked {
+            o.extend(set.iter().copied());
+        }
+        let fuel = self.caches.fuel;
+        self.caches = caches;
+        self.caches.fuel = fuel;
+        self.whnf_memo = memo;
+        self.infer_memo = infer_memo;
+        (r, set)
     }
     /// Run `f` with the current local context restored afterwards.
     pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

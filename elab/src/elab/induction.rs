@@ -282,7 +282,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `generalizeTargetsEq`: `∀ ys, targets = ys → goal`, applied to the targets and
     /// reflexivity proofs.
-    fn generalize_targets_eq(&mut self, g: u32, motive_ty: Expr, targets: &[Expr]) -> R<u32> {
+    pub(super) fn generalize_targets_eq(&mut self, g: u32, motive_ty: Expr, targets: &[Expr]) -> R<u32> {
         let goal = self.goal_type(g);
         let saved = self.m.lctx();
         let r = (|| {

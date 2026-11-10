@@ -217,8 +217,24 @@ impl<C: Core> Elab<C> {
         if el.aux_before >= aux.len() {
             consts.push(main);
         }
-        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now.
-        self.aux_restore.clear();
+        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now, as
+        // their records (`Match.Extension`'s entries, `setReducibilityStatus`).
+        for r in std::mem::take(&mut self.aux_restore) {
+            let rec = match r {
+                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
+                    Some(mi) => self.matcher_record(n, &mi),
+                    None => continue,
+                },
+                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
+                    Some(r) => match red_status(r) {
+                        Some(status) => serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, n), "status": status, "scope": null }),
+                        None => continue,
+                    },
+                    None => continue,
+                },
+            };
+            self.new_entries.push(rec);
+        }
         for (c, e) in consts {
             let name = c.name;
             self.m.add_const(c, e);
@@ -489,11 +505,8 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // Lean's `mkFlatCtor`, here for a structure without parents.
-        if subobjects.is_empty() {
-            let c = self.mk_flat_ctor(s)?;
-            self.add_derived(c, exported, &[])?;
-        }
+        let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
+        self.add_derived(c, exported, &[])?;
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
@@ -519,9 +532,7 @@ impl<C: Core> Elab<C> {
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.new_entries.push(rec);
         if class {
-            if !subobjects.is_empty() {
-                return err("class parents' instances not supported yet");
-            }
+            self.add_parent_instances(s, &subobjects)?;
             let out_params = self.out_params(s);
             if !out_params.is_empty() {
                 return err("classes with out-parameters not supported yet");
@@ -530,6 +541,48 @@ impl<C: Core> Elab<C> {
             self.new_entries.push(rec);
         }
         Ok(())
+    }
+
+    /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to
+    /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
+    /// instances of default priority.
+    fn add_parent_instances(&mut self, s: Name, subobjects: &[(Name, Name)]) -> R<()> {
+        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
+        let mut inst_parents = Vec::new();
+        for &(field, p) in subobjects {
+            if !self.m.info().classes.contains_key(&p) {
+                continue;
+            }
+            let proj = self.m.st().names.append(s, field);
+            let rec = serde_json::json!({ "reducibility": names(self, proj), "status": "instanceReducible", "scope": null });
+            self.new_entries.push(rec);
+            inst_parents.push((proj, p));
+        }
+        let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
+        for &(proj, p) in &inst_parents {
+            if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {
+                continue;
+            }
+            let rec = self.instance_record(proj, 1000)?;
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// The record of the matcher `n` (`Match.Extension`'s entry).
+    fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
+        let names = &self.m.st_ref().names;
+        let nj = |x: Name| crate::run::name_json(names, x);
+        serde_json::json!({
+            "matcher": nj(n),
+            "numParams": mi.num_params,
+            "numDiscrs": mi.num_discrs,
+            "altNumParams": mi.alt_num_params,
+            "altInfos": mi.alt_infos.iter().map(|a| serde_json::json!({ "numFields": a.num_fields, "numOverlaps": a.num_overlaps, "hasUnitThunk": a.has_unit_thunk })).collect::<Vec<_>>(),
+            "uElimPos": mi.uelim_pos,
+            "discrInfos": mi.discr_hnames.iter().map(|h| serde_json::json!({ "hName": h.map(nj) })).collect::<Vec<_>>(),
+            "overlaps": mi.overlaps.iter().map(|(i, js)| serde_json::json!([i, js])).collect::<Vec<_>>(),
+        })
     }
 
     /// The positions of the binders of `c`'s type that are out-parameters (`outParam T`).
@@ -580,6 +633,12 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
+            // Lean's `elabAsElim` tag attribute.
+            "elab_as_elim" => {
+                let rec = serde_json::json!({ "elabAsElim": crate::run::name_json(&self.m.st_ref().names, decl) });
+                self.new_entries.push(rec);
+                return Ok(());
+            }
             "ext" => return self.ext_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
@@ -828,5 +887,16 @@ impl<C: Core> Elab<C> {
         }
         self.effects = CommandEffects::default();
         Ok(self.scope.vars.clone())
+    }
+}
+
+/// A reducibility status's name in the records; semireducible, the default, has none.
+fn red_status(r: crate::info::Red) -> Option<&'static str> {
+    match r {
+        crate::info::Red::Reducible => Some("reducible"),
+        crate::info::Red::Semireducible => None,
+        crate::info::Red::Irreducible => Some("irreducible"),
+        crate::info::Red::ImplicitReducible => Some("implicitReducible"),
+        crate::info::Red::InstanceReducible => Some("instanceReducible"),
     }
 }

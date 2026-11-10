@@ -122,7 +122,8 @@ impl Meta {
                 if old < super::Transparency::Default {
                     self.transparency = super::Transparency::Default;
                 }
-                let r = self.infer_core(e);
+                // Lean's `withInferTypeConfig`: `zetaDelta` on.
+                let r = if self.zeta_delta { self.infer_core(e) } else { self.with_zeta_delta(true, Default::default(), |m| m.infer_core(e)) };
                 self.transparency = old;
                 let t = r?;
                 if cache && !self.st.has_mvar(t) {

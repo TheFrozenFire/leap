@@ -8,6 +8,7 @@ pub mod command;
 pub mod constructions;
 mod inductive;
 pub mod congr;
+pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
@@ -33,6 +34,7 @@ pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
+pub mod let_rec;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -45,6 +47,7 @@ pub mod simp_attr;
 pub mod simp_lit;
 pub mod size_of;
 pub mod split;
+pub mod split_match;
 pub mod structinst;
 pub mod syntax_cmds;
 pub mod tactic;
@@ -145,6 +148,8 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
+    /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
+    pub aux_rec_decls: Vec<(u32, Name)>,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -153,6 +158,14 @@ pub struct Elab<C: Core> {
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The hygienic names the syntax commands' expansions have made.
     pub syntax_fresh: u64,
+    /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
+    pub section_fvars: Vec<(Name, Expr)>,
+    /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
+    pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
+    /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
+    pub height_overrides: rustc_hash::FxHashMap<Name, u32>,
+    /// The height of the declaration being elaborated once its definition is made, before the command adds it.
+    pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -179,7 +192,7 @@ pub struct Elab<C: Core> {
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
     /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
-    pub rw_occs: Option<Vec<u32>>,
+    pub rw_occs: tactic::Occs,
     /// omega's rendered head constant names, for this declaration.
     pub omega_heads: rustc_hash::FxHashMap<Name, std::rc::Rc<str>>,
     pub trace_omega: bool,
@@ -251,9 +264,14 @@ impl<C: Core> Elab<C> {
             struct_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
+            aux_rec_decls: Vec::new(),
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
+            section_fvars: Vec::new(),
+            let_recs_to_lift: Vec::new(),
+            height_overrides: rustc_hash::FxHashMap::default(),
+            target_height: None,
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),
@@ -263,7 +281,7 @@ impl<C: Core> Elab<C> {
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
-            rw_occs: None,
+            rw_occs: tactic::Occs::All,
             omega_heads: Default::default(),
             trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,
