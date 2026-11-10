@@ -379,10 +379,57 @@ impl<C: Core> Elab<C> {
         if k == kk.with_decl_name {
             return self.elab_with_decl_name(stx, expected);
         }
+        if k == kk.default_or_of_nonempty {
+            return self.elab_default_or_of_nonempty(expected);
+        }
+        if k == kk.term_do {
+            if let Some(e) = self.single_do_expr(stx) {
+                return self.elab_term(&e, expected, true, true);
+            }
+        }
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
         err(format!("unsupported syntax {}", self.m.st().names.display(k)))
+    }
+
+    /// The term of a `do` block that is one expression (`do e`, Lean's do-notation giving `e` itself).
+    fn single_do_expr(&self, stx: &Syntax) -> Option<Syntax> {
+        let seq = stx.arg(1);
+        let items = if seq.kind() == self.k.do_seq_indent {
+            seq.arg(0)
+        } else if seq.kind() == self.k.do_seq_bracketed {
+            seq.arg(1)
+        } else {
+            return None;
+        };
+        if items.nargs() != 1 {
+            return None;
+        }
+        let elem = items.arg(0).arg(0);
+        (elem.kind() == self.k.do_expr).then(|| elem.arg(0))
+    }
+
+    /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
+    /// (`Nonempty`).
+    fn elab_default_or_of_nonempty(&mut self, expected: Option<Expr>) -> R<Expr> {
+        let Some(t) = expected else { return err("invalid 'default_or_ofNonempty%', expected type is not known") };
+        let t = self.m.instantiate_mvars(t);
+        if matches!(self.m.st_ref().get(t), E::MVar(_)) {
+            return Err(Ex::Postpone);
+        }
+        let u = self.m.get_level(t)?;
+        for (class, f) in [("Inhabited", "Inhabited.default"), ("Nonempty", "Classical.ofNonempty")] {
+            let c = self.m.n(class);
+            let c = self.m.st().cnst(c, &[u]);
+            let goal = self.m.st().app(c, t);
+            if let Some(inst) = self.m.synth_instance(goal)? {
+                let f = self.m.n(f);
+                let f = self.m.st().cnst(f, &[u]);
+                return Ok(self.m.st().apps(f, &[t, inst]));
+            }
+        }
+        err(format!("failed to synthesize Inhabited {}", self.show(t)))
     }
 
     /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
