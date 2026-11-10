@@ -273,6 +273,14 @@ impl<C: Core> Elab<C> {
             if a.kind() != self.k.attr_instance {
                 continue;
             }
+            if self.in_file {
+                for &t in &targets {
+                    for (n, _) in self.resolve_global(t) {
+                        self.apply_attr(n, a)?;
+                    }
+                }
+                continue;
+            }
             let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
             let attr = a.arg(1);
             let name = attr.head_token(&self.m.st().names);

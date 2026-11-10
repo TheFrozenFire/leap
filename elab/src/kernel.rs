@@ -232,7 +232,7 @@ impl ToKernel {
                     let mut types = Vec::new();
                     for x in all {
                         let t = by_name[x];
-                        let Kind::Induct { nparams, nindices, ctors, is_rec, reflexive, nnested, .. } = &t.kind else { unreachable!() };
+                        let Kind::Induct { nparams, nindices, ctors, .. } = &t.kind else { unreachable!() };
                         params = *nparams;
                         let constructors = (ctors.iter())
                             .map(|x| {
@@ -247,9 +247,6 @@ impl ToKernel {
                             signature: self.signature(st, k, t),
                             indices: *nindices,
                             constructors,
-                            nested: *nnested,
-                            recursive: *is_rec,
-                            reflexive: *reflexive,
                             unsafe_: t.unsafe_,
                         });
                     }
