@@ -367,6 +367,7 @@ theorem overlay_remove_get {K V : Type} (hash : core.hash.Hash K)
           simp only [core.option.Option.is_some, Option.isSome, ↓reduceIte, hk, bind_ok,
             std.collections.hash.set.HashSet.insert, Aeneas.Std.bind_assoc] at markerCall
           obtain ⟨⟨old, map⟩, insertion, commitCall⟩ := bind_eq_ok markerCall
+          dsimp! (config := {zeta := true, iota := true, proj := true}) only at commitCall
           simp only [bind_ok] at commitCall
           cases Result.ok_injective commitCall
           have contents := map_insert_contents heq insertion

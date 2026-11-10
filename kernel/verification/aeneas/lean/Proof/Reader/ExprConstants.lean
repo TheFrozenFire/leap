@@ -23,7 +23,7 @@ def SourceLevelReads (before : parse.Input) (id : U32) (source : ConLeche.Level)
 
 /-- The constant-argument loop resolves every decoded index in order and preserves the reader state. -/
 theorem expr_record_loop_reads (before : parse.Input) (tables : RecordTables)
-    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) :
+    (ht : RecordTablesRead before tables) :
     ∀ iter levels after result sources accum,
       List.Forall₂ (LevelIndexReads tables) (iter.slice.val.drop iter.i) sources →
       List.Forall₂ (SourceLevelReads before) levels.val accum →

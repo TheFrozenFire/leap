@@ -146,7 +146,7 @@ theorem matches_package_reading {t e r handle image pinned}
     ∃ text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
-      r.input.env.name_map.contents.lookup text = some root ∧ root ∈ ids ∧
+      Reader.displayLookup r.input.env text = ok (some root) ∧ root ∈ ids ∧
       CheckedPackage t e r ids ∧ PackageReading image pinned (packageNames r pinned ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames r pinned ids, Spec.CNameReads r.input.env n nm) := by
   obtain ⟨text, root, ids, htext, hroot, hm, hc⟩ := matches_checked_package h
@@ -166,7 +166,7 @@ theorem authorized_package_reading {t e handle image}
     ∃ version text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
-      (pins version).reference.input.env.name_map.contents.lookup text = some root ∧ root ∈ ids ∧
+      Reader.displayLookup (pins version).reference.input.env text = ok (some root) ∧ root ∈ ids ∧
       CheckedPackage t e (pins version).reference ids ∧
       PackageReading image (pins version).image (packageNames (pins version).reference (pins version).image ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames (pins version).reference (pins version).image ids,

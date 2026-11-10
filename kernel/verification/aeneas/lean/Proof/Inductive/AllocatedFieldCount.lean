@@ -22,7 +22,7 @@ theorem ctor_field_callback {initialTerms environment locals}
   obtain ⟨annotation, assigned⟩ := total index
   have nodeRead : Terms.NodeReads before.en.t environment locals (.Free index) (.fvar index.val annotation) :=
     .free assigned
-  obtain ⟨growth, outputRead⟩ := Terms.node_spec nodeRead interned
+  obtain ⟨growth, outputRead⟩ := Terms.node_spec invariant.terms.nodes nodeRead interned
   have preserved := invariant.node names nodeRead interned
   refine ⟨?_, preserved, growth, some (.fvar index.val annotation), outputRead, rfl, trivial⟩
   rw [frame]

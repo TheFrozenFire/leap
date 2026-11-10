@@ -186,7 +186,7 @@ theorem NamesRendered.lookup_escapeFree {e : env.Environment}
     {id : U32} {text : alloc.sync.Arc Str} {display : String}
     (slot : (arenaData e.names)[id.val]? = some text)
     (reads : StrReads (alloc.sync.Arc.deref text) display)
-    (safe : '«' ∉ display.toList) : e.name_map.contents.lookup text = some id := by
+    (safe : '«' ∉ display.toList) : displayLookup e text = ok (some id) := by
   obtain ⟨owner, found⟩ := coherent.displayComplete id text slot
   obtain ⟨nm, shown, hn, hs, he⟩ := rendered id text slot
   obtain ⟨other, shown', ho, hs', he'⟩ := rendered owner text (coherent.displaySound text owner found)
@@ -205,7 +205,7 @@ theorem NamesRendered.lookup_name {e : env.Environment}
     (reading : NameReads e.name_keys id nm)
     (literal : StrReads (alloc.sync.Arc.deref text) display)
     (equation : display.toList = renderName nm) (safe : '«' ∉ display.toList) :
-    e.name_map.contents.lookup text = some id := by
+    displayLookup e text = ok (some id) := by
   have bound : id.val < (arenaData e.name_keys).length := by
     cases reading with
     | root slot => exact (List.getElem?_eq_some_iff.mp slot).1
@@ -271,13 +271,13 @@ private theorem root_handle_iff {e : env.Environment} (coherent : NamesCoherent 
     exact coherent.namesInjective _ _ _ _ reading (.root coherent.root) rfl
 
 private theorem parent_display_rendered {e : env.Environment}
-    (rendered : NamesRendered e) {id : U32} {nm : Lean.Name} {text : alloc.sync.Arc Str}
+    (coherent : NamesCoherent e) (rendered : NamesRendered e) {id : U32} {nm : Lean.Name} {text : alloc.sync.Arc Str}
     (reading : NameReads e.name_keys id nm)
     (indexed : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
       (UScalar.cast .Usize id) = ok text) :
     ∃ display, StrReads (alloc.sync.Arc.deref text) display ∧ display.toList = renderName nm := by
   change verified_arena.Arena.get e.names (UScalar.cast .Usize id) = ok text at indexed
-  have slot := Levels.arena_get indexed
+  have slot := Levels.arena_get indexed coherent.displayStorage
   rw [U32.cast_Usize_val_eq] at slot
   obtain ⟨other, display, hn, hs, he⟩ := rendered id text slot
   have same := hn.functional reading
@@ -286,9 +286,7 @@ private theorem parent_display_rendered {e : env.Environment}
 
 private theorem name_commit_rendered {before after : env.Environment} {key : env.NameKey}
     {nm : Lean.Name} {id fresh : U32} {text : alloc.sync.Arc Str} {display : String}
-    {vacant : std.collections.hash.map.VacantEntry env.NameKey U32 alloc.alloc.Global}
-    {back : std.collections.hash.map.Entry env.NameKey U32 alloc.alloc.Global →
-      std.collections.hash.map.HashMap env.NameKey U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {intern : storage.Map env.NameKey U32}
     (coherent : NamesCoherent before) (rendered : NamesRendered before)
     (reading : NameKeyReads before.name_keys key nm)
     (freshIndex : fresh.val = (arenaData before.name_keys).length)
@@ -298,19 +296,17 @@ private theorem name_commit_rendered {before after : env.Environment} {key : env
       let keys ← verified_arena.Arena.push before.name_keys key
       let names ← verified_arena.Arena.push before.names text
       let (borrowed, commit) ← env.copy_on_write
-        (std.collections.hash.map.HashMap.Insts.CoreCloneClone
-          (core.clone.CloneArc Str) core.clone.CloneU32
-          rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal) before.name_map
-      let (_, displayMap) ← std.collections.hash.map.HashMap.insert
-        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        (storage.Map.Insts.CoreCloneClone (core.clone.CloneArc Str) core.clone.CloneU32) before.name_map
+      let display ← storage.Map.insert
         (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher borrowed text fresh
-      ok (fresh, {before with name_keys := keys, names := names, name_map := commit displayMap, name_intern := back (.Vacant {vacant with value := some fresh})})) = ok (id, after)) :
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) borrowed text fresh
+      ok (fresh, {before with name_keys := keys, names := names, name_map := commit display, name_intern := intern})) = ok (id, after)) :
     NamesRendered after := by
   obtain ⟨keys, hk, run⟩ := Proof.Fixpoint.bind_eq_ok run
   obtain ⟨texts, ht, run⟩ := Proof.Fixpoint.bind_eq_ok run
   obtain ⟨⟨borrowed, commit⟩, hc, run⟩ := Proof.Fixpoint.bind_eq_ok run
-  obtain ⟨⟨_, displayMap⟩, hd, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨displayMap, hd, run⟩ := Proof.Fixpoint.bind_eq_ok run
   cases Result.ok_injective run
   have grows := Levels.arena_push_extends hk
   have read := (reading.mono grows).at_handle (id := id)
@@ -321,9 +317,9 @@ private theorem name_commit_rendered {before after : env.Environment} {key : env
 private theorem name_commit_part_rendered {before after : env.Environment} {key : env.NameKey}
     {nm parent : Lean.Name} {pre id fresh : U32} {part : alloc.sync.Arc Str} {shown : String}
     {component : String ⊕ Nat}
-    {vacant : std.collections.hash.map.VacantEntry env.NameKey U32 alloc.alloc.Global}
-    {back : std.collections.hash.map.Entry env.NameKey U32 alloc.alloc.Global →
-      std.collections.hash.map.HashMap env.NameKey U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {vacant : storage.VacantEntry env.NameKey U32}
+    {keyBack : storage.VacantEntry env.NameKey U32 → storage.VacantEntry env.NameKey U32}
+    {back : storage.Entry env.NameKey U32 → storage.Map env.NameKey U32}
     (coherent : NamesCoherent before) (rendered : NamesRendered before)
     (reading : NameKeyReads before.name_keys key nm)
     (parentReading : NameReads before.name_keys pre parent)
@@ -334,26 +330,22 @@ private theorem name_commit_part_rendered {before after : env.Environment} {key 
     (run : (do
     if pre = 0#u32
     then
-      let (i1, insert_back) ←
-        std.collections.hash.map.VacantEntry.insert vacant fresh
+      let inserted ← storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash
+        env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash
+        env.NameKey.Insts.CoreCloneClone vacant fresh
       let a ← verified_arena.Arena.push before.name_keys key
       let a2 ← verified_arena.Arena.push before.names (alloc.sync.Arc.clone part)
       let (hm, copy_on_write_back) ←
         env.copy_on_write
-          (std.collections.hash.map.HashMap.Insts.CoreCloneClone
-          (core.clone.CloneArc Str) core.clone.CloneU32
-          rustc_hash.FxBuildHasher.Insts.CoreCloneClone
-          core.clone.CloneGlobal) before.name_map
-      let (_, hm1) ←
-        std.collections.hash.map.HashMap.insert
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
-          Str.Insts.CoreCmpEq) (alloc.sync.Arc.Insts.CoreHashHash
-          alloc.alloc.Global Str.Insts.CoreHashHash)
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm part
+          (storage.Map.Insts.CoreCloneClone (core.clone.CloneArc Str) core.clone.CloneU32) before.name_map
+      let hm1 ← storage.Map.insert
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) hm part
           fresh
       let a3 := copy_on_write_back hm1
-      let entry1 := insert_back i1
-      let hm2 := back (std.collections.hash.map.Entry.Vacant entry1)
+      let entry1 := keyBack inserted
+      let hm2 := back (storage.Entry.Vacant entry1)
       ok (fresh,
         {
           before
@@ -375,26 +367,22 @@ private theorem name_commit_part_rendered {before after : env.Environment} {key 
       let display ←
         core.convert.IntoFrom.into
           alloc.sync.ArcStr.Insts.CoreConvertFromString text3
-      let (i6, insert_back) ←
-        std.collections.hash.map.VacantEntry.insert vacant fresh
+      let inserted ← storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash
+        env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash
+        env.NameKey.Insts.CoreCloneClone vacant fresh
       let a ← verified_arena.Arena.push before.name_keys key
       let a2 ← verified_arena.Arena.push before.names (alloc.sync.Arc.clone display)
       let (hm, copy_on_write_back) ←
         env.copy_on_write
-          (std.collections.hash.map.HashMap.Insts.CoreCloneClone
-          (core.clone.CloneArc Str) core.clone.CloneU32
-          rustc_hash.FxBuildHasher.Insts.CoreCloneClone
-          core.clone.CloneGlobal) before.name_map
-      let (_, hm1) ←
-        std.collections.hash.map.HashMap.insert
-          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
-          Str.Insts.CoreCmpEq) (alloc.sync.Arc.Insts.CoreHashHash
-          alloc.alloc.Global Str.Insts.CoreHashHash)
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm
+          (storage.Map.Insts.CoreCloneClone (core.clone.CloneArc Str) core.clone.CloneU32) before.name_map
+      let hm1 ← storage.Map.insert
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) hm
           display fresh
       let a3 := copy_on_write_back hm1
-      let entry1 := insert_back i6
-      let hm2 := back (std.collections.hash.map.Entry.Vacant entry1)
+      let entry1 := keyBack inserted
+      let hm2 := back (storage.Entry.Vacant entry1)
       ok (fresh,
         {
           before
@@ -409,15 +397,15 @@ private theorem name_commit_part_rendered {before after : env.Environment} {key 
   split at run
   · next root =>
     have parentRoot := (root_handle_iff coherent parentReading).mp root
-    simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-      alloc.sync.Arc.clone] at run
+    obtain ⟨inserted, insertion, run⟩ := bind_eq_ok run
+    simp only [bind_ok, lift, alloc.sync.Arc.clone] at run
     try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
     apply name_commit_rendered coherent rendered reading freshIndex partReading _ run
     simpa only [child, parentRoot, ↓reduceIte] using partEquation
   · next nonroot =>
     simp only [lift, bind_ok] at run
     obtain ⟨prefixText, indexed, run⟩ := bind_eq_ok run
-    obtain ⟨prefixDisplay, prefixReading, prefixEquation⟩ := parent_display_rendered rendered parentReading indexed
+    obtain ⟨prefixDisplay, prefixReading, prefixEquation⟩ := parent_display_rendered coherent rendered parentReading indexed
     try simp only [lift, bind_ok] at run
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨_, _, run⟩ := bind_eq_ok run
@@ -453,8 +441,8 @@ private theorem name_commit_part_rendered {before after : env.Environment} {key 
       have parentNonroot : parent ≠ .anonymous := fun h => nonroot ((root_handle_iff coherent parentReading).mpr h)
       rw [child, ite_eq_right parentNonroot, String.toList_append, String.toList_push,
         prefixEquation, partEquation]
-    simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-      alloc.sync.Arc.clone] at run
+    obtain ⟨inserted, insertion, run⟩ := bind_eq_ok run
+    simp only [bind_ok, lift, alloc.sync.Arc.clone] at run
     try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
     exact name_commit_rendered coherent rendered reading freshIndex displayReading displayEquation run
 
@@ -485,19 +473,22 @@ theorem intern_name_rendered {before after : env.Environment} {key : env.NameKey
   obtain ⟨cast, hc, run⟩ := bind_eq_ok run
   obtain ⟨fresh, hf, run⟩ := bind_eq_ok run
   have freshIndex : fresh.val = (arenaData before.name_keys).length :=
-    (name_render_length_cast hc hf).trans ((Levels.arena_len hlen).trans coherent.aligned)
+    (name_render_length_cast hc hf).trans ((Levels.arena_len hlen coherent.displayStorage.base).trans coherent.aligned)
   obtain ⟨⟨entry, back⟩, entered, run⟩ := bind_eq_ok run
-  have effect := map_entry_effect name_key_eq_spec entered
+  have effect := Terms.overlay_entry_effect _ _ _ _ _ name_key_eq_spec
+    name_key_clone (fun _ => rfl) entered
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
   cases entry with
   | Occupied occupied =>
-    simp only [std.collections.hash.map.OccupiedEntry.get, bind_ok] at run
     cases Result.ok_injective run
     exact rendered.congr rfl rfl
   | Vacant vacant =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
-    obtain ⟨keyEq, absent, update⟩ := effect
-    simp only [std.collections.hash.map.VacantEntry.key, bind_ok, keyEq, name_key_clone] at run
+    obtain ⟨absent, vacancy⟩ := effect
+    change nameLookup before key = ok none at absent
+    obtain ⟨⟨⟨copied, prepared⟩, keyBack⟩, withKey, run⟩ := bind_eq_ok run
+    obtain ⟨keyEq, update⟩ := vacancy _ _ _ withKey
+    subst copied
     cases key with
     | Root =>
       have present := (coherent.intern .Root 0#u32).mpr coherent.root
@@ -506,19 +497,21 @@ theorem intern_name_rendered {before after : env.Environment} {key : env.NameKey
       have keyReading := reading
       cases reading with
       | str parentReading textReading =>
+        dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
         simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at run
         obtain ⟨escaped, escapeRun, run⟩ := bind_eq_ok run
         obtain ⟨part, partRun, run⟩ := bind_eq_ok run
         obtain ⟨display, partReading, partEquation⟩ :=
           string_component_rendering textReading (needs_escape_result textReading escapeRun) partRun
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
-        exact name_commit_part_rendered (part := part) (vacant := vacant) (back := back) (id := id) coherent rendered keyReading parentReading freshIndex
+        exact name_commit_part_rendered (part := part) (vacant := prepared) (keyBack := keyBack) (back := back) (id := id) coherent rendered keyReading parentReading freshIndex
           partReading partEquation rfl run
     | Num pre number =>
       have keyReading := reading
       cases reading with
       | num parentReading numberReading =>
         cases numberReading
+        dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
         simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at run
         obtain ⟨initial, initialized, run⟩ := bind_eq_ok run
         have hashText : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "#") = ok "#" := by cbv
@@ -533,7 +526,7 @@ theorem intern_name_rendered {before after : env.Environment} {key : env.NameKey
           rw [numberEquation]
           simp [renderComponent, String.toList_append]
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
-        exact name_commit_part_rendered (part := part) (vacant := vacant) (back := back) (id := id) coherent rendered keyReading parentReading freshIndex
+        exact name_commit_part_rendered (part := part) (vacant := prepared) (keyBack := keyBack) (back := back) (id := id) coherent rendered keyReading parentReading freshIndex
           partReading partEquation rfl run
 
 /-- Interning any further name retains the handle selected by every escape-free structural display. Escaped shadowing therefore leaves these lookups unchanged. -/
@@ -545,7 +538,7 @@ theorem intern_name_lookup_escapeFree {before after : env.Environment} {key : en
     (literal : StrReads (alloc.sync.Arc.deref text) display)
     (equation : display.toList = renderName oldName) (safe : '«' ∉ display.toList)
     (run : env.Environment.intern_name before key = ok (id, after)) :
-    after.name_map.contents.lookup text = some oldId := by
+    displayLookup after text = ok (some oldId) := by
   obtain ⟨coherentAfter, growth, _⟩ := intern_name_spec coherent reading run
   exact NamesRendered.lookup_name coherentAfter (intern_name_rendered coherent rendered reading run)
     (oldReading.mono growth) literal equation safe

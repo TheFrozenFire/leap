@@ -213,8 +213,8 @@ theorem ReaderReachable.names_injective {input} (h : ReaderReachable input) :
 theorem NamesCoherent.slot_agreement {e : env.Environment} (hw : NamesCoherent e) {id : U32} {key}
     (hk : (arenaData e.name_keys)[id.val]? = some key) :
     ∃ text n owner, (arenaData e.names)[id.val]? = some text ∧
-      e.name_intern.contents.lookup key = some id ∧ NameReads e.name_keys id n ∧
-      e.name_map.contents.lookup text = some owner := by
+      nameLookup e key = ok (some id) ∧ NameReads e.name_keys id n ∧
+      displayLookup e text = ok (some owner) := by
   have hb := (List.getElem?_eq_some_iff.mp hk).1
   rw [← hw.aligned] at hb
   have ht : (arenaData e.names)[id.val]? = some (arenaData e.names)[id.val] :=

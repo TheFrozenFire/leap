@@ -218,14 +218,14 @@ theorem ExprTrace.graph {m out : native.Match} {a b} (ht : ExprTrace m a b out) 
     obtain ⟨he₁, hl₁⟩ := ih₁ (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
     obtain ⟨he₂, hl₂⟩ := ih₂ (storage.frame ((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame))) _ he₁ hl₁
     obtain ⟨he₃, hl₃⟩ := ih₃ (storage.frame (((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame).trans second.growth.1.frame))) _ he₂ hl₂
-    exact ⟨he₃.close (hn.local
+    exact ⟨he₃.close (hn.local storage
       (((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame).trans second.growth.1.frame).trans third.growth.1.frame)
       (.letE (third.growth.1.expressions _ (second.growth.1.expressions _ first.growth.2))
         (third.growth.1.expressions _ second.growth.2) third.growth.2)), hl₃⟩
   | proj hi hn hd hname child ih =>
     intro storage holes hg hl
     obtain ⟨he, hl'⟩ := ih (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
-    refine ⟨he.close (hn.local
+    refine ⟨he.close (hn.local storage
       (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ child.growth.1.frame)
       (.proj ?_ child.growth.2)), hl'⟩
     simpa only [native.Match.name, child.growth.1.frame.2.1, child.growth.1.frame.2.2.1] using hname

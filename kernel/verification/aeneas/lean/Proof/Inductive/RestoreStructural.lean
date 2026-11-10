@@ -127,7 +127,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
           simpa only [env1, env2] using read1.mono growth2
         have read2' : ExprReads last.t last.env locals restoredSecond second' := by
           simpa only [env1, env2] using read2
-        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals)
+        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals) inv2.terms.nodes
           (.app read1' read2') construction
         refine ⟨?_, ?_, ?_, ConLeche.Expr.app first' second', ?_, .app ordinary restored1 restored2⟩
         · rw [frame2, frame1]
@@ -166,7 +166,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
           simpa only [env1, env2] using read1.mono growth2
         have read2' : ExprReads last.t last.env locals restoredSecond second' := by
           simpa only [env1, env2] using read2
-        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals)
+        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals) inv2.terms.nodes
           (.lam read1' read2') construction
         refine ⟨?_, ?_, ?_, ConLeche.Expr.lam first' second', ?_, .lam restored1 restored2⟩
         · rw [frame2, frame1]
@@ -205,7 +205,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
           simpa only [env1, env2] using read1.mono growth2
         have read2' : ExprReads last.t last.env locals restoredSecond second' := by
           simpa only [env1, env2] using read2
-        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals)
+        obtain ⟨growth3, output⟩ := Terms.node_spec (env := last.env) (locals := locals) inv2.terms.nodes
           (.pi read1' read2') construction
         refine ⟨?_, ?_, ?_, ConLeche.Expr.forallE first' second', ?_, .pi restored1 restored2⟩
         · rw [frame2, frame1]
@@ -257,7 +257,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
             rw [env3]
             exact .letE (read1.mono (Terms.readingExtends_trans growth2 growth3)) (read2.mono growth3) read3
           have inv3' : Terms.StoreInvariant three.t three.env locals := by simpa only [env3] using inv3
-          obtain ⟨growth4, output⟩ := Terms.node_spec outputNode construction
+          obtain ⟨growth4, output⟩ := Terms.node_spec inv3'.terms.nodes outputNode construction
           refine ⟨?_, ?_, ?_, _, ?_, .letE restored1 restored2 restored3⟩
           · rw [frame3, frame2, frame1]
           · simpa only [env3] using inv3'.node (by simpa only [env3] using model.names) outputNode construction
@@ -281,7 +281,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
         rw [environment]
         exact .proj (hn.mono growth.names) read
       have invariant' : Terms.StoreInvariant middle.t middle.env locals := by simpa only [environment] using invariant
-      obtain ⟨growth', output⟩ := Terms.node_spec outputNode construction
+      obtain ⟨growth', output⟩ := Terms.node_spec invariant'.terms.nodes outputNode construction
       refine ⟨?_, ?_, ?_, _, ?_, .proj restored⟩
       · rw [frame]
       · simpa only [environment] using invariant'.node
@@ -296,7 +296,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
     obtain ⟨_, nodeEntry, nodeShape⟩ := nodeReading
     have nodeEqual := Option.some.inj (nodeEntry.symm.trans entry)
     cases nodeEqual
-    have output := Terms.node_spec nodeShape construction
+    have output := Terms.node_spec hw.terms.nodes nodeShape construction
     refine ⟨rfl, hw.node model.names nodeShape construction, output.1, _, output.2, ?_⟩
     first | exact .bvar | exact .fvar | exact .sort | exact .const ordinary | exact .lit
 

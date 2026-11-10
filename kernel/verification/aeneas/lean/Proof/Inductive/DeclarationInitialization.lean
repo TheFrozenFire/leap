@@ -12,29 +12,25 @@ theorem environment_new_declarations {environment : env.Environment}
     ∀ handle, lookupDecl environment handle = ok none := by
   unfold env.Environment.new at created
   obtain ⟨initial, initialCall, created⟩ := bind_eq_ok created
-  have empty : initial.decls.contents.entries = [] := by
+  have empty : ∀ handle, lookupDecl initial handle = ok none := by
     unfold env.Environment.Insts.CoreDefaultDefault.default at initialCall
+    simp only [alloc.sync.Arc.default] at initialCall
     obtain ⟨decls, defaultDecls, initialCall⟩ := bind_eq_ok initialCall
     obtain ⟨_, _, initialCall⟩ := bind_eq_ok initialCall
     obtain ⟨_, _, initialCall⟩ := bind_eq_ok initialCall
     obtain ⟨_, _, initialCall⟩ := bind_eq_ok initialCall
     obtain ⟨_, _, initialCall⟩ := bind_eq_ok initialCall
     cases Result.ok_injective initialCall
-    simp only [alloc.sync.Arc.default,
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default, bind_ok] at defaultDecls
-    cases Result.ok_injective defaultDecls
-    rfl
+    intro handle
+    exact Terms.overlay_default_get _ _ _ Terms.u32_eq_spec defaultDecls handle
+  obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨⟨_, _⟩, _, created⟩ := bind_eq_ok created
-  obtain ⟨⟨_, _⟩, _, created⟩ := bind_eq_ok created
-  obtain ⟨⟨_, _⟩, _, created⟩ := bind_eq_ok created
+  obtain ⟨_, _, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
-  intro handle
-  rw [lookupDecl_eq]
-  simp [Model.FiniteMap.lookup, empty]
+  exact empty
 
 /-- The declaration history of a freshly created environment is empty and complete. -/
 theorem ArenaHistorySnapshot.environment_new {environment : env.Environment} (terms : term.Terms)

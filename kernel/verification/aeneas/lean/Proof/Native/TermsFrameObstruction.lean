@@ -16,7 +16,8 @@ def UnrestrictedNativeTermsFrame : Prop :=
 /-- A successful expression comparison starting from an empty memo reads its actual root node. -/
 theorem ExprTrace.root_node {m out : native.Match} {a b}
     (h : ExprTrace m a b out) (empty : cacheKeys m.expressions = []) :
-    ∃ node, (Spec.arenaData m.actual.scope.nodes)[a.val]? = some node := by
+    ∃ node, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index m.actual.scope.nodes
+      (UScalar.cast .Usize a) = ok node := by
   cases h with
   | hit hi =>
     have fresh := (cache_insert_keys Terms.u32_pair_eq_spec hi).1.mpr
@@ -28,6 +29,7 @@ theorem ExprTrace.root_node {m out : native.Match} {a b}
 
 /-- Authorization checks the type of a declaration, so its actual expression arena is nonempty. -/
 theorem authorized_nodes_nonempty {t : term.Terms} {e : env.Environment} {n : U32}
+    (storage : Spec.ArenaWF t.scope.nodes)
     (h : native.authorized t e n = ok true) : Spec.arenaData t.scope.nodes ≠ [] := by
   obtain ⟨_, _, reference, _, _, matched⟩ := authorized_embedded h
   obtain ⟨_, root, members, _, _, member, checked⟩ := matches_checked_package matched
@@ -35,9 +37,9 @@ theorem authorized_nodes_nonempty {t : term.Terms} {e : env.Environment} {n : U3
   obtain ⟨_, actual, expected, memo, typed, _, _, _, _, _, empty, _, _, _, _, compared, _⟩ :=
     declaration
   obtain ⟨node, read⟩ := (match_expr_trace _ _ _ _ compared).root_node empty
+  have slot := Levels.arena_get read storage
   intro hn
-  change (Spec.arenaData t.scope.nodes)[actual.ty.val]? = some node at read
-  simp [hn] at read
+  simp [hn] at slot
 
 /-- Backward authorization preservation over arbitrary arena prefixes would forbid every successful authorization: the same declaration environment can be paired with an empty source expression arena. -/
 theorem nativeTermsFrame_iff_no_authorization :
@@ -47,11 +49,15 @@ theorem nativeTermsFrame_iff_no_authorization :
   · intro frame t e n authorized
     let empty : term.Terms :=
       {t with scope := {t.scope with nodes :=
-        ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, false⟩}}
+        {base := {values := alloc.vec.Vec.new _, len := 0#usize, flat := none},
+          tail := alloc.vec.Vec.new _, private := false}}}
     have nodes : Spec.arenaData empty.scope.nodes = [] := rfl
     have before := frame empty t e n (by rw [nodes]; exact List.nil_prefix)
       List.prefix_rfl authorized
-    exact authorized_nodes_nonempty before nodes
+    have valid : Spec.ArenaWF empty.scope.nodes := by
+      refine ⟨⟨rfl, True.intro⟩, ?_⟩
+      simp [nodes]
+    exact authorized_nodes_nonempty valid before nodes
   · intro never t t' e n _ _ authorized
     exact False.elim (never t' e n authorized)
 

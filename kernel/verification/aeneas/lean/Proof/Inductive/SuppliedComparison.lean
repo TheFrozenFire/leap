@@ -36,14 +36,14 @@ def SuppliedBodyComparison (before after : parse.Input) (params : alloc.vec.Vec 
 
 /-- The supplied-recursor comparison loop establishes the complete body-comparison protocol after its rule metadata guards. The structural fast paths are justified by the shared comparison memo, including every positive rule flag. -/
 theorem verify_rec_loop0_comparison :
-    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out,
-      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1
-        i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok out →
+    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out,
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1
+        i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 = ok out →
       out.elim Prod.fst Prod.fst = .Ok () →
       SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) v i1 ar
-        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3⟩ er := by
+        ⟨i3, v2, i4, .Recursor ep ei em en er ek i5, b2, b3, expectedIdentity⟩ er := by
   partial_induct inductive.verify_rec_loop0
-  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out h success
+  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 actualIdentity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 expectedIdentity s s1 out h success
   dsimp only at h
   obtain ⟨⟨item, next⟩, _, h⟩ := bind_eq_ok h
   cases item with
@@ -61,7 +61,7 @@ theorem verify_rec_loop0_comparison :
         cases Result.ok_injective h
         cases success
       · simp only [bind_ok] at h
-        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
+        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
   | none =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨levels, levelTerms⟩, hl, h⟩ := bind_eq_ok h
@@ -74,9 +74,7 @@ theorem verify_rec_loop0_comparison :
     obtain ⟨⟨sameType, seen'⟩, typeComparison, h⟩ := bind_eq_ok h
     obtain ⟨flags, flagComparison, h⟩ := bind_eq_ok h
     have comparison : ArenaWF prepared.t.scope.nodes →
-        (sameType = true → SameTerms prepared.t prepared.env noLocals actualType
-          ({name := i3, params := v2, ty := i4, kind := .Recursor ep ei em en er ek i5,
-            unsafe_ := b2, partial := b3, identity := none} : env.Decl).ty) ∧
+        (sameType = true → SameTerms prepared.t prepared.env noLocals actualType i4) ∧
         flags.val.length = rhss.val.length ∧
         RuleFlagsSound prepared.t prepared.env noLocals rhss.val er.val flags.val := by
       intro storage
@@ -203,7 +201,7 @@ theorem verify_rec_comparison {input after actual generated names}
                     obtain ⟨out, loop, h⟩ := bind_eq_ok h
                     have success : out.elim Prod.fst Prod.fst = .Ok () := by
                       cases out <;> cases Result.ok_injective h <;> rfl
-                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
                     obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
                     have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
                     subst matched

@@ -29,7 +29,7 @@ theorem DeclarationCheck.dispatched_root {V : Type v} {W : World} {R : Reading V
     (hp : ReferenceReads r pinned)
     (ht : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index R.env.names
       (UScalar.cast .Usize handle) = ok text)
-    (hr : r.input.env.name_map.contents.lookup text = some root)
+    (hr : Reader.displayLookup r.input.env text = ok (some root))
     (ho : W.natOp handle = some op) :
     Spec.CNameReads r.input.env root (operationName op) := by
   obtain ⟨actualId, actual, expected, memo, typed, display, hdisplay,

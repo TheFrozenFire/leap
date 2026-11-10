@@ -110,7 +110,7 @@ theorem omitted_names_sources {generated : Slice env.Decl} {recs : Slice inducti
     exact (sources handle member).resolve_left (by simp)
   · simp at collection
 
-private abbrev declarationLookup (map : storage.Map U32 (alloc.sync.Arc env.Decl)) (key : U32) :=
+private noncomputable abbrev declarationLookup (map : storage.Map U32 (alloc.sync.Arc env.Decl)) (key : U32) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     (core.borrow.Borrow.Blanket U32) map key
@@ -119,8 +119,9 @@ private theorem remove_declaration {before after : storage.Map U32 (alloc.sync.A
     {old : Bool} {handle : U32}
     (call : storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before handle = ok (old, after)) (key : U32) :
-    declarationLookup after key = if key = handle then ok none else declarationLookup before key :=
-  Terms.overlay_remove_get _ _ _ _ Terms.u32_eq_spec (fun _ => rfl) call key
+    declarationLookup after key = if key = handle then ok none else declarationLookup before key := by
+  have effect := Terms.overlay_remove_get _ _ _ _ Terms.u32_eq_spec (fun _ => rfl) call key
+  by_cases same : key = handle <;> simpa only [declarationLookup, same, ↓reduceIte] using effect
 
 /-- The omission loop removes exactly the remaining iterator names. -/
 theorem verify_recs_removal_spec : ∀ iter before after,
