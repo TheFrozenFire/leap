@@ -131,15 +131,15 @@ theorem Trace.supp_of_reach {T : Trace} {n m : Nat} (h : T.Reach n m) : T.supp {
 /-- **The inference coherence of a bound variable**, from type coherence
 strictly below. -/
 theorem InferCohT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o')
-    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg bnd θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {σ₁ σ₂ : CEnv} {e : Std.U32} {i : Std.U32} {g₁ g₂ : Grade} {t₁ t₂ : CVal} {ps₁ ps₂ sc₁ sc₂}
     {S : Finset Nat} {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
     (hn : W.node e = some (.Bound i))
     (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c)
     (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c)
-    (hl : CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S)
+    (hl : CellsLinkedT W tr Δ arg des M (Mentions W e) σ₁ σ₂ S)
     (h₁ : DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁)
     (h₂ : DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ t₁ S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ t₂ S₂) (hn₁ : κ₁.NoInst)
@@ -166,7 +166,7 @@ theorem InferCohT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
         · exact Or.inl ⟨j, by simp [hS₀ hj], .refl⟩
         · exact Or.inl ⟨j, by simp [hj], .refl⟩
       · exact Or.inl ⟨j, by simp [hj], .refl⟩
-  exact (IH _ hlt arg bnd M K θs θ).typeCoh hb hbt hK hMK a₁ a₁ a₂ a₂ S₀ g₁' g₂' t₁ t₂ ps₁' sc₁' ps₂' sc₂' m₁ m₂
+  exact (IH _ hlt arg des M K θs θ).typeCoh hb hbt hK hMK a₁ a₁ a₂ a₂ S₀ g₁' g₂' t₁ t₂ ps₁' sc₁' ps₂' sc₂' m₁ m₂
     κ₁ κ₂ S₁ S₂ X Y (hc₁ _ _ (Mentions.bound hn) ha₁) (hc₂ _ _ (Mentions.bound hn) ha₂) hp (Or.inl rfl) hv₁
     (Or.inl rfl) hv₂ hκ₁ hκ₂
     hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ (d₁.mono (Trace.supp_of_reach hr₁) hsub) (d₂.mono (Trace.supp_of_reach hr₂) hsub)
@@ -178,18 +178,18 @@ below: both inferences give λ types of the body, with domains evaluated from
 one occurrence under linked captures, the linked captures restricted to the
 body. -/
 theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o')
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
     (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg bnd θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {σ₁ σ₂ : CEnv} {e d b : Std.U32} {g₁ g₂ : Grade} {t₁ t₂ : CVal} {ps₁ ps₂ sc₁ sc₂}
     {S : Finset Nat} {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
     (hn : W.node e = some (.Lam d b)) (hfrag : FragUnder W e)
     (hs₁ : ∀ i, Mentions W e i → (σ₁.cell i).isSome)
     (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c)
     (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c)
-    (hl : CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S)
+    (hl : CellsLinkedT W tr Δ arg des M (Mentions W e) σ₁ σ₂ S)
     (h₁ : DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁)
     (h₂ : DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ t₁ S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ t₂ S₂) (hn₁ : κ₁.NoInst)
@@ -206,9 +206,9 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     ⟨fun i hi => hs₁ i (Mentions.lamD hn hi), fun i a hi ha => hc₁ i a (Mentions.lamD hn hi) ha⟩
   have hD₂C : ValComplete W D₂ := hD₂.derives.sized.choose_spec.complete hW hΔc
     ⟨fun i hi => hs₂ i (Mentions.lamD hn hi), fun i a hi ha => hc₂ i a (Mentions.lamD hn hi) ha⟩
-  have hD : ProvT W tr Δ arg bnd M D₁ D₂ (insert m₁ (insert m₂ S)) :=
+  have hD : ProvT W tr Δ arg des M D₁ D₂ (insert m₁ (insert m₂ S)) :=
     ProvT.sameOcc_of_links (Or.inr (hfrag.lam_dom hn)) (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
-  have hσ : CellsLinkedT W tr Δ arg bnd M (fun i => Mentions W b (i + 1)) σ₁' σ₂' S :=
+  have hσ : CellsLinkedT W tr Δ arg des M (fun i => Mentions W b (i + 1)) σ₁' σ₂' S :=
     (hl.agree ⟨hag₁.1, fun i hi => hag₁.2 i hi⟩ ⟨hag₂.1, fun i hi => hag₂.2 i hi⟩).restrict
       fun i hi => Mentions.lamB hn hi
   have hm₁s := Trace.supp_of_reach hr₁
@@ -248,11 +248,11 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
 /-- **Inference coherence's step**: at a fragment occurrence under a λ, from
 the fragment's claims strictly below. -/
 theorem InferCohT.step {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o')
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
     (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) :
-    InferCohT W R Δ tr arg bnd M K θs θ o := by
+    InferCohT W R Δ tr arg des M K θs θ o := by
   intro hb hbt hK hMK σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y hfrag hs₁ hc₁ hc₂ hl h₁ h₂
     hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' ho hX hY
   cases hfrag with

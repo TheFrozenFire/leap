@@ -14,7 +14,7 @@ strictly below every instance with a larger support at the same rank
 - **a tag variant** of either endpoint: the same typings, of variants of the
   linked endpoints, at the same instance;
 - **a binder designation**: both typings give the binders' types, which mean
-  alike by the valuations (`BinderTypes`);
+  alike by the valuations (`DesigTypes`);
 - **a reflexive link** of a fragment value: a sort's and a rigid variable's
   types are complete atoms free of designated variables below the scope,
   denoting alike (`Binds.atom_coherent`); a closure's are λ types of its body
@@ -25,8 +25,11 @@ strictly below every instance with a larger support at the same rank
 Two closures' λ types are compared by `lamType_coherent`, their domains by a
 same-occurrence link of the domain's evaluations, which lie below the typing
 nodes, so every call drops the later typing node (`pair_decreases`).
-A rigid argument and an application occurrence are the induction's premises
-(`TypeCohT.of_link`). -/
+- **a rigid argument**: the designated variable's type means the generic
+  argument's checked type, by the recorded conversion, which means the
+  actual argument's type across the link from the generic argument; the
+  checked type means something by the valuations (`DesigTypes`).
+An application occurrence is the induction's premise (`TypeCohT.of_link`). -/
 
 universe v
 
@@ -158,10 +161,10 @@ section Links
 variable {W : World} {tr : Trace}
 
 /-- Links extend across tag variants of either environment, cell by cell. -/
-theorem CellsLinkedT.varOf {Δ arg bnd M m} {σ₁ σ₂ σ₁' σ₂' : CEnv} {S : Finset Nat}
-    (h : CellsLinkedT W tr Δ arg bnd M m σ₁ σ₂ S) (h₁ : σ₁' = σ₁ ∨ CEnv.TagVariant W.ClassFits σ₁ σ₁')
-    (h₂ : σ₂' = σ₂ ∨ CEnv.TagVariant W.ClassFits σ₂ σ₂') : CellsLinkedT W tr Δ arg bnd M m σ₁' σ₂' S := by
-  have hR : CellsLinkedT W tr Δ arg bnd M m σ₁ σ₂' S := by
+theorem CellsLinkedT.varOf {Δ arg des M m} {σ₁ σ₂ σ₁' σ₂' : CEnv} {S : Finset Nat}
+    (h : CellsLinkedT W tr Δ arg des M m σ₁ σ₂ S) (h₁ : σ₁' = σ₁ ∨ CEnv.TagVariant W.ClassFits σ₁ σ₁')
+    (h₂ : σ₂' = σ₂ ∨ CEnv.TagVariant W.ClassFits σ₂ σ₂') : CellsLinkedT W tr Δ arg des M m σ₁' σ₂' S := by
+  have hR : CellsLinkedT W tr Δ arg des M m σ₁ σ₂' S := by
     rcases h₂ with rfl | h₂
     · exact h
     · exact h.variantR h₂
@@ -218,16 +221,16 @@ types**: λ types of the body with domains evaluated from one occurrence under
 the linked captures (`lamType_coherent`). The domains' evaluations lie below
 the typing nodes; every call drops the later of them. -/
 theorem TypeCohT.closure_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop}
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop}
     {θs θ : Valuation V} (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg bnd θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {d b : Std.U32} {σ₁ σ₂ : CEnv} {L Sσ : Finset Nat} {x' y' t₁ t₂ : CVal} {g₁ g₂ : Grade} {ps₁ sc₁ ps₂ sc₂}
     {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
     (IH : ∀ o', (supportOrder tr).rel o' ⟨rankTypeCoh, insert n₁ (insert n₂ (L ∪ S₁ ∪ S₂))⟩ →
-      ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o')
+      ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
     (hd : FragDom W d) (hbody : FragUnder W b)
-    (hσ : CellsLinkedT W tr Δ arg bnd M (ClosureMentions W d b) σ₁ σ₂ Sσ) (hSσ : Sσ ⊆ L)
+    (hσ : CellsLinkedT W tr Δ arg des M (ClosureMentions W d b) σ₁ σ₂ Sσ) (hSσ : Sσ ⊆ L)
     (hs₁ : ∀ i, ClosureMentions W d b i → (σ₁.cell i).isSome)
     (hc₁ : ∀ i c, ClosureMentions W d b i → σ₁.cell i = some c → ValComplete W c)
     (hc₂ : ∀ i c, ClosureMentions W d b i → σ₂.cell i = some c → ValComplete W c)
@@ -255,7 +258,7 @@ theorem TypeCohT.closure_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace
     ⟨fun i hi => hs₁' i (Or.inl hi), fun i a hi ha => hc₁' i a (Or.inl hi) ha⟩
   have hD₂C : ValComplete W D₂ := he₂.derives.sized.choose_spec.complete hW hΔc
     ⟨fun i hi => hs₂' i (Or.inl hi), fun i a hi ha => hc₂' i a (Or.inl hi) ha⟩
-  have hD : ProvT W tr Δ arg bnd M D₁ D₂ (insert m₁ (insert m₂ Sσ)) :=
+  have hD : ProvT W tr Δ arg des M D₁ D₂ (insert m₁ (insert m₂ Sσ)) :=
     ProvT.sameOcc_of_links (Or.inr hd) (hl.restrict fun i hi => Or.inl hi) he₁ he₂
   have hn₁L : n₁ ∉ tr.supp (L ∪ S₁ ∪ S₂) := Trace.not_mem_of_disjoint d₁
   have hn₂L : n₂ ∉ tr.supp (L ∪ S₁ ∪ S₂) := Trace.not_mem_of_disjoint d₂
@@ -293,7 +296,7 @@ def TypeCohLink (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (cert : CVal
     (x y : CVal) (S : Finset Nat) : Prop :=
   ∀ x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y,
     (∀ o', (supportOrder tr).rel o' ⟨rankTypeCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
-      ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o') →
+      ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o') →
     ValComplete W x → ValComplete W y → (x' = x ∨ TagVariant W.ClassFits x x') →
     DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x' t₁) n₁ → (y' = y ∨ TagVariant W.ClassFits y y') →
     DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ y' t₂) n₂ →
@@ -303,24 +306,22 @@ def TypeCohLink (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (cert : CVal
     Disjoint (tr.supp S₁) (tr.supp (S ∪ S₂)) → Disjoint (tr.supp S₂) (tr.supp S) →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
-/-- **Type coherence by induction on the link**, given its rigid-argument and
-application-occurrence cases. -/
+/-- **Type coherence by induction on the link**, given its application-occurrence
+case. -/
 theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop}
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop}
     {θs θ : Valuation V} (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg bnd θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
-    (hrig : ∀ k D a S, arg k D = some a → ArgCheckedT W tr Δ D a S →
-      TypeCohLink W R Δ tr cert θs θ (.rigidVar k D) a S)
+    (hb : Binds W R Δ arg M θs θ) (hbt : DesigTypes W R Δ arg des θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     (happ : ∀ (σ σ' : CEnv) (e f a : Std.U32) c c' ps sc ps' sc' n n' S (Sf : Nat → Finset Nat),
       W.node e = some (.App f a) → FragTerm W e → σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
-        ProvT W tr Δ arg bnd M c₀ c₀' (Sf i) ∧ TypeCohLink W R Δ tr cert θs θ c₀ c₀' (Sf i)) →
+        ProvT W tr Δ arg des M c₀ c₀' (Sf i) ∧ TypeCohLink W R Δ tr cert θs θ c₀ c₀' (Sf i)) →
       (∀ i, Mentions W e i → Sf i ⊆ S) →
       DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
       TypeCohLink W R Δ tr cert θs θ c c' (insert n (insert n' S))) :
-    ∀ {x y S}, ProvT W tr Δ arg bnd M x y S → TypeCohLink W R Δ tr cert θs θ x y S := by
+    ∀ {x y S}, ProvT W tr Δ arg des M x y S → TypeCohLink W R Δ tr cert θs θ x y S := by
   intro x y S p
   induction p with
   | refl hc hf hv =>
@@ -354,7 +355,46 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁
     exact ih x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH (hx.of_variant hv) hy
       (TagRel.varOf_trans (Or.inr hv) hxv) h₁
-  | rigidArg ha hchk => exact hrig _ _ _ _ ha hchk
+  | @rigidArg k D a c₀ ta g ps sc nt nc S _ hd _ hc₀ ht hD hta hwt hc hdj ih =>
+    intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH _ hy hxv h₁ hyv h₂ hκ₁ hκ₂ _ hn₂ _ hbc₂ _
+      hw₂ d₁ d₂ _ dc' hX hY
+    obtain rfl := varOf_rigidVar hxv
+    have ht₁ : t₁ = D := h₁.vtype_rigidVar_inv
+    rw [ht₁] at hκ₁ hX
+    have hXD : ValDenotes W R Δ θs D X := (hκ₁.interp_atom hD.2).mp hX
+    obtain ⟨-, -, Xt, hXt⟩ := hbt.2 _ _ _ hd
+    have hn₁L := Trace.not_mem_of_disjoint d₁
+    have hn₂L := Trace.not_mem_of_disjoint d₂
+    -- The designated variable's type means the generic checked type, by the
+    -- recorded conversion, strictly below.
+    have hconv : X = Xt :=
+      (IH _ (pair_decreases (C := insert nc (∅ ∪ ∅)) (fun i hi => Or.inl ⟨nc, by simp, by
+        simp at hi
+        subst hi; exact .refl⟩) hn₁L hn₂L) arg des M K θs θ).convSource D ta .atom .atom nc ∅ ∅ X Xt
+        (hcert _ hD) (hcert _ hta) hc (.atom hD.2) (.atom hta.2) rfl (Interp.atom_iff.mpr hXD)
+        (Interp.atom_iff.mpr hXt)
+    subst hconv
+    -- The generic argument's checked type against the target's typing, across
+    -- the link from the generic argument.
+    have hS : S ⊆ insert nt (insert nc S) := (Finset.subset_insert _ _).trans (Finset.subset_insert _ _)
+    have hSs := Trace.supp_subset_of_subset (T := tr) hS
+    have hnt : tr.supp {nt} ⊆ tr.supp (insert nt (insert nc S)) :=
+      Trace.supp_subset_of_subset (Finset.singleton_subset_iff.mpr (Finset.mem_insert_self _ _))
+    have hsub : S ∪ ∅ ∪ S₂ ⊆ insert nt (insert nc S) ∪ S₁ ∪ S₂ :=
+      Finset.union_subset_union (Finset.union_subset_union hS (Finset.empty_subset _)) le_rfl
+    refine ih c₀ y' g g₂ ta t₂ ps sc ps₂ sc₂ nt n₂ .atom κ₂ ∅ S₂ X Y
+      (fun o' ho' => IH o' (supportOrder_below_mono (fun j hj => ⟨j, ?_, .refl⟩) ho')) hc₀ hy (Or.inl rfl) ht hyv
+      h₂ (.atom hta.2) hκ₂ trivial hn₂ trivial hbc₂ (fun l ty h => hwt l ty h) hw₂ ?_
+      (d₂.mono_right (Trace.supp_subset_of_subset hsub)) (by simp [Trace.supp]) (dc'.mono_right hSs)
+      (Interp.atom_iff.mpr hXt) hY
+    · simp only [Finset.mem_insert, Finset.mem_union, Finset.notMem_empty, or_false] at hj ⊢
+      rcases hj with rfl | rfl | hj | hj
+      · exact Or.inr (Or.inr (Or.inl (Or.inl (Or.inl rfl))))
+      · exact Or.inr (Or.inl rfl)
+      · exact Or.inr (Or.inr (Or.inl (Or.inl (Or.inr (Or.inr hj)))))
+      · exact Or.inr (Or.inr (Or.inr hj))
+    · simp only [Trace.supp_union', Finset.disjoint_union_right]
+      refine ⟨⟨hdj, by simp [Trace.supp]⟩, (dc'.mono_right hnt).symm⟩
   | binder hB ha hA hA' =>
     intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y _ _ _ hxv h₁ hyv h₂ hκ₁ hκ₂ _ _ _ _ _ _ _ _ _ _
       hX hY
@@ -362,7 +402,7 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     obtain rfl := varOf_rigidVar hyv
     obtain rfl := h₁.vtype_rigidVar_inv
     obtain rfl := h₂.vtype_rigidVar_inv
-    exact hbt _ _ _ _ hB ha X Y ((hκ₁.interp_atom hA.2).mp hX) ((hκ₂.interp_atom hA'.2).mp hY)
+    exact hbt.1 _ _ _ _ hB ha X Y ((hκ₁.interp_atom hA.2).mp hX) ((hκ₂.interp_atom hA'.2).mp hY)
   | @sameOcc σ σ' e c c' ps sc ps' sc' n n' S Sf hfo hs hcells hlinks hSf he he' ih =>
     have hS : S ⊆ insert n (insert n' S) := (Finset.subset_insert _ _).trans (Finset.subset_insert _ _)
     -- A bound variable: the linked cells, a link the occurrence's link records.
@@ -397,7 +437,7 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
             hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
           obtain ⟨σ₀, hag, rfl⟩ := he.evalLam_inv hn
           obtain ⟨σ₀', hag', rfl⟩ := he'.evalLam_inv hn
-          have hl : CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ σ' S :=
+          have hl : CellsLinkedT W tr Δ arg des M (Mentions W e) σ σ' S :=
             ⟨hs, hcells, fun i c₀ c₀' hm h h' => ⟨Sf i, hSf i hm, hlinks i c₀ c₀' hm h h'⟩⟩
           obtain ⟨hs₀, hc₀⟩ := hx.1.lam_cells
           obtain ⟨-, hc₀'⟩ := hy.1.lam_cells
@@ -429,12 +469,12 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
 /-- **Type coherence from its link claims**: at an instance, under valuations
 binding the designations, every link's claim at its own instance. -/
 theorem TypeCohT.of_linkClaims {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {bnd : Nat → CVal → Prop} {M K : Nat} {cert : CVal → Prop}
+    {arg : Nat → CVal → Option CVal} {des : Nat → CVal → Option Desig} {M K : Nat} {cert : CVal → Prop}
     {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o')
-    (h : Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
-      ∀ x y S, ProvT W tr Δ arg bnd M x y S → TypeCohLink W R Δ tr cert θs θ x y S) :
-    TypeCohT W R Δ tr arg bnd M K θs θ o := by
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg des M K θs θ, FragAll W R Δ tr arg des M K cert θs θ o')
+    (h : Binds W R Δ arg M θs θ → DesigTypes W R Δ arg des θs θ → ArgBelow arg K → M ≤ K →
+      ∀ x y S, ProvT W tr Δ arg des M x y S → TypeCohLink W R Δ tr cert θs θ x y S) :
+    TypeCohT W R Δ tr arg des M K θs θ o := by
   intro hb hbt hK hMK x x' y y' S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y hx hy p hxv h₁ hyv h₂ hκ₁ hκ₂
     hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' ho hX hY
   subst ho
