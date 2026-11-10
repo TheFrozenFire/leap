@@ -225,7 +225,10 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             };
-            if self.in_file && rfl {
+            // A module that does not import the one that realized `n` realizes it again (Lean's realized constants
+            // are merged on import); the environment holds one constant of a name, so that module's realization
+            // stays the declaration's.
+            if self.in_file && rfl && self.m.env().get(n).is_none() {
                 self.add_rfl_eqn(n, lparams.clone(), ty)?;
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
