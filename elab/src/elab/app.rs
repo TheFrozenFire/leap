@@ -508,6 +508,11 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(d);
         self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2
     }
+    /// Lean's `getAutoParamTactic?` when the tactic is a constant: the constant of `autoParam T c`.
+    pub(super) fn auto_param_tactic(&self, d: Expr) -> Option<Name> {
+        let (f, args) = self.m.st_ref().app_args(d);
+        if self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2 { self.m.st_ref().const_name(args[1]) } else { None }
+    }
 
     fn resolve_lval(&mut self, e: Expr, lval: &LVal, has_args: bool) -> R<(Expr, LRes)> {
         let et = self.m.infer(e)?;

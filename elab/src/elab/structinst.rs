@@ -112,8 +112,8 @@ impl<C: Core> Elab<C> {
         let mut ct = self.m.infer(e)?;
         for &fname in &si.field_names {
             ct = self.m.whnf(ct);
-            let E::Pi(_, _, d, b) = self.m.st().get(ct) else { return err("structure constructor type") };
-            let d = self.m.consume_type_annotations(d);
+            let E::Pi(_, _, raw, b) = self.m.st().get(ct) else { return err("structure constructor type") };
+            let d = self.m.consume_type_annotations(raw);
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
                 let v = self.elab(&f.val, Some(d))?;
@@ -139,6 +139,11 @@ impl<C: Core> Elab<C> {
                 self.ensure_has_type(Some(d), v)?
             } else if fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
                 self.mk_inst_mvar(d)?
+            } else if let Some(tac) = self.auto_param_tactic(raw) {
+                // Lean's `processNoField`: an absent auto-param field is its tactic's block.
+                let code = self.eval_syntax_constant(tac)?;
+                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
+                self.elab_by(&by, Some(d))?
             } else {
                 let mv = self.m.new_mvar(d, MKind::Natural);
                 holes.push((sname, fname, mv));
