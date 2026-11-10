@@ -19,7 +19,8 @@ theorem check_ctor_type_certificate {names}
       check.Checker.infer_sort before ctor.d.ty true = ok (.Ok level, checked) ∧
       TermsWorldExtends W world before.en.t checked.en.t before.en.env ∧
       Nonempty (CheckedConstructorType world parameters ctor.d.ty) := by
-  obtain ⟨first, checked, level, opened, recursiveClosure, reflexiveClosure, values, tail, head, checking, opening, count⟩ :=
+  obtain ⟨first, checked, level, opened, openedClosure, recursiveClosure, reflexiveClosure, shapesClosure, values, tail,
+    head, checking, opening, count⟩ :=
     check_ctor_opened_fields accepted
   obtain ⟨assignment, wellformed, _⟩ := invariant.termStore
   have scopeInput : Needs.TermScoping W Δ ctor.d.ty :=

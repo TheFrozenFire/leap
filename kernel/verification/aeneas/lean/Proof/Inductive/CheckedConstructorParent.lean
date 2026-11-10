@@ -1,5 +1,6 @@
 import Proof.Inductive.IteratorRemaining
 import Proof.Inductive.MetadataComparison
+import Proof.Levels.Polynomial
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -79,5 +80,44 @@ theorem check_ctors_parents {before after ctors inds params levels result names 
   unfold inductive.check_ctors at h
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at h
   simpa using check_ctors_loop_parents inds params levels names result _ _ _ _ _ _ h
+
+/-- Constructor checking records one field-shape list per remaining constructor. -/
+theorem check_ctors_loop_shapes_length (inds : Slice inductive.Ind) (params levels names : Slice U32) (result : U32) :
+    ∀ iter before seen shapes outcome after,
+      inductive.check_ctors_loop inds params levels names iter before result seen shapes = ok (.Ok outcome, after) →
+      outcome.2.val.length = shapes.val.length + (iter.slice.val.drop iter.i).length := by
+  partial_induct inductive.check_ctors_loop
+  intro rec ih iter before seen shapes outcome after h
+  dsimp only at h
+  obtain ⟨⟨item, next⟩, step, h⟩ := bind_eq_ok h
+  have remaining := slice_next_remaining inductive.Ctor _ _ _ step
+  cases item with
+  | none =>
+    cases Result.ok_injective h
+    simp [remaining]
+  | some ctor =>
+    obtain ⟨⟨checked, checker⟩, call, h⟩ := bind_eq_ok h
+    cases checked with
+    | Err error => simp at h
+    | Ok flag =>
+      rcases flag with ⟨flag, fieldShapes⟩
+      cases flag <;> dsimp! only at h
+      all_goals
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨pushed, push, h⟩ := bind_eq_ok h
+        have tail := ih _ _ _ _ _ _ h
+        dsimp only at remaining
+        have pushedVal := Levels.vec_push_val push
+        rw [remaining, tail]
+        simp only [pushedVal, List.length_append, List.length_cons, List.length_nil]
+        omega
+
+/-- Public constructor checking records one field-shape list per constructor. -/
+theorem check_ctors_shapes_length {before after ctors inds params levels result names outcome}
+    (h : inductive.check_ctors before ctors inds params levels result names = ok (.Ok outcome, after)) :
+    outcome.2.val.length = ctors.val.length := by
+  unfold inductive.check_ctors at h
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at h
+  simpa [alloc.vec.Vec.new] using check_ctors_loop_shapes_length inds params levels names result _ _ _ _ _ _ h
 
 end Kernel.Proof.Inductive

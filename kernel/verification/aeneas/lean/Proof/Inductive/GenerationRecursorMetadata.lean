@@ -88,11 +88,12 @@ theorem generate_recursor_arguments {before after inds ctors recnames decls recu
       iterate 3
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-      obtain ⟨⟨ctorResult, checker'⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨ctorResult, checker'⟩, ctorCall, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases ctorResult with
       | Err error => simp at h
-      | Ok _ =>
+      | Ok checkedCtors =>
+        have shapesLength := check_ctors_shapes_length ctorCall
         obtain ⟨⟨declarationResult, withConstructors⟩, _, h⟩ := bind_eq_ok h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
         cases declarationResult with
@@ -116,7 +117,7 @@ theorem generate_recursor_arguments {before after inds ctors recnames decls recu
             cases generated with
             | Err error => simp at h
             | Ok generated =>
-              have certificate := recursor_generation_metadata call
+              have certificate := recursor_generation_metadata (by simpa [alloc.vec.Vec.deref, Slice.from_val] using shapesLength) call
               obtain ⟨stripped, stripping, h⟩ := bind_eq_ok h
               obtain ⟨⟨installedResult, installed⟩, _, h⟩ := bind_eq_ok h
               try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
