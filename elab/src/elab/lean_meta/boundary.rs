@@ -743,12 +743,32 @@ fn mk_forall_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     binding(rt, a, false, defaults, a[2] != 0, 6)
 }
 
-/// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)`: the proof itself. Stock Lean adds an auxiliary
-/// lemma and refers to it; the term is the lemma's value applied to what it closed over, so the declaration's
-/// type, which is what the gate compares for a theorem, is the same.
-fn mk_aux_theorem<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    inc(a[1] as O);
-    ok(a[1] as O)
+/// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
+/// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
+/// as the native tactics' are, applied to what it closes over.
+fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[5] as O, a[6] as O)?;
+    let ty = to_expr(&mut rt.host, a[0] as O)?;
+    let value = to_expr(&mut rt.host, a[1] as O)?;
+    let kind = match a[3] as O {
+        k if is_scalar(k) => "_proof".to_string(),
+        k => {
+            let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
+            rt.host.elab().m.st_ref().names.display(n).to_string()
+        }
+    };
+    let e = rt.host.elab();
+    let base = e.aux_name_base;
+    let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[6] as O, old, &[])?;
+            return e;
+        }
+    };
+    leave(rt, a[6] as O, old, &[r])?;
+    ok(expr(&mut rt.host, r))
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
