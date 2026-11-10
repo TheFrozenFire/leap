@@ -1,6 +1,7 @@
 module
 
 public import Proof.Spec.Read
+public import Proof.Reader.NameLookup
 
 @[expose] public section
 

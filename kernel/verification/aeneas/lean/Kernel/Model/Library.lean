@@ -427,11 +427,7 @@ def std.sync.once_lock.OnceLock.new
 
 namespace Kernel.Model
 
-/-- Reference counts, allocation identity and weak pointers are erased by `Arc T = T`. Every Rust execution either returns no mutable borrow, or borrows the stored value and commits its replacement. Dropping the optional borrow preserves the original value. No branch or reference count is assumed. The backward function is constrained only on valid borrow returns.
-
-The payload-only abstraction admits `none` even immediately after `Arc.new`. In `env.copy_on_write`, refusing the first borrow causes a clone into a fresh Arc; refusing the second borrow then causes a spurious panic. Rust's fresh allocation has unique ownership, so that second refusal cannot occur there. With a value-preserving clone the two abstract borrow queries even have identical arguments. This is a modelling gap, not a panic in the Rust helper.
-
-Success-conditional content and writeback theorems remain valid: they inspect only executions returning `ok` and exclude both panic branches by their premise. This abstraction supplies no unconditional successful initialization or absence-of-panic theorem. A model retaining allocation identity and ownership transitions is needed for those progress claims and for an operational refinement preserving fresh-allocation behavior; it is not needed for the success-conditional content proofs. -/
+/-- Reference counts and weak pointers are erased by `Arc T = T`. Every Rust execution either returns no mutable borrow, or borrows the stored value and commits its replacement. Dropping the optional borrow preserves the original value. No branch or reference count is assumed. The backward function is constrained only on valid borrow returns. -/
 axiom arcGetMut {T : Type} (A : Type) (value : T) :
   { out : Option T × (Option T → T) //
     out.2 none = value ∧

@@ -9,7 +9,8 @@ set_option maxRecDepth 10000
 
 /-- A positive structural comparison preserves the exact mathematical syntax,
 including constants, universe arguments and literal contents. -/
-theorem structural_same_reads {t : term.Terms} {environment locals} :
+theorem structural_same_reads {t : term.Terms} {environment locals}
+    (storage : ArenaWF t.scope.nodes) :
     ∀ a b x, ExprReads t environment locals b x →
       verified_structural.same t.scope.nodes a b = ok true →
       ExprReads t environment locals a x := by
@@ -22,9 +23,9 @@ theorem structural_same_reads {t : term.Terms} {environment locals} :
     obtain ⟨left, hl, h⟩ := bind_eq_ok h
     obtain ⟨right, hr, h⟩ := bind_eq_ok h
     have hl : (arenaData t.scope.nodes)[a.val]? = some left := by
-      simpa using node_index hl
+      simpa using node_index hl storage
     have hr : (arenaData t.scope.nodes)[b.val]? = some right := by
-      simpa using node_index hr
+      simpa using node_index hr storage
     obtain ⟨stored, hs, source⟩ := exprReads_node reading
     have eq := Option.some.inj (hr.symm.trans hs)
     subst right
@@ -67,11 +68,12 @@ theorem structural_same_reads {t : term.Terms} {environment locals} :
 
 /-- The public syntactic signature check transports exact expression readings. -/
 theorem same_structure_reads {t : term.Terms} {environment locals a b x}
+    (storage : ArenaWF t.scope.nodes)
     (reading : ExprReads t environment locals b x)
     (compared : term.Terms.same_structure t a b = ok true) :
     ExprReads t environment locals a x := by
   simp only [term.Terms.same_structure, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
     bind_ok] at compared
-  exact structural_same_reads a b x reading compared
+  exact structural_same_reads storage a b x reading compared
 
 end Kernel.Proof.Terms

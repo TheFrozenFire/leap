@@ -1208,6 +1208,7 @@ import Proof.Reader.NameFrames
 import Proof.Reader.NameLifecycle
 import Proof.Reader.NameLines
 import Proof.Reader.NameListSource
+import Proof.Reader.NameLookup
 import Proof.Reader.NamePackageGeneration
 import Proof.Reader.NamePackages
 import Proof.Reader.NameParent

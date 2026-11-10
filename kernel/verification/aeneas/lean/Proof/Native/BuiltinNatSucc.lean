@@ -27,6 +27,7 @@ theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat res
     (named : CNameReads before.en.env nat (.str .anonymous "Nat"))
     (run : builtins.expected_type before (toStr "Nat.succ") 0#u32 = ok (.Ok result, after)) :
     ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
+    ArenaWF after.en.t.scope.nodes ∧
     ExprReads after.en.t before.en.env (fun _ => some (.const (.str .anonymous "Nat") []))
       result (.forallE (.const (.str .anonymous "Nat") []) (.const (.str .anonymous "Nat") [])) := by
   let natExpr : Expr := .const (.str .anonymous "Nat") []
@@ -75,7 +76,7 @@ theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat res
           subst binder; rfl) bound
     refine ⟨Terms.readingExtends_trans g0 (Terms.readingExtends_trans g1
       (Terms.readingExtends_trans g2 (Terms.readingExtends_trans g3
-        (Terms.readingExtends_trans g4 (Terms.readingExtends_trans g5 g6))))), ?_⟩
+        (Terms.readingExtends_trans g4 (Terms.readingExtends_trans g5 g6))))), by simpa only [frame3] using hw6.terms.nodes, ?_⟩
     simpa only [Inductive.bindPi, List.foldr_cons, List.foldr_nil,
       Inductive.closeLocal, Bool.false_eq_true, ↓reduceIte, natExpr, assigned,
       Expr.abstract1] using read
@@ -93,7 +94,7 @@ theorem builtin_checked_nat_succ {before after : check.Checker} {locals nat ty}
       ty (.forallE (.const (.str .anonymous "Nat") []) (.const (.str .anonymous "Nat") [])) :=
 by
   obtain ⟨expected, generated, compared⟩ := builtin_signature_compared accepted
-  obtain ⟨growth, reading⟩ := builtin_expected_nat_succ invariant names lookup named generated
-  exact ⟨growth, Terms.same_structure_reads reading compared⟩
+  obtain ⟨growth, storage, reading⟩ := builtin_expected_nat_succ invariant names lookup named generated
+  exact ⟨growth, Terms.same_structure_reads storage reading compared⟩
 
 end Kernel.Proof.Native

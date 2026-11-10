@@ -6,8 +6,8 @@ open Aeneas Aeneas.Std Result ConLeche
 
 namespace Kernel.Proof.Native
 
-/-- The fixed declaration-syntax carrier for each embedded release. Exact
-reading of the successful generated loader is proved separately. -/
+/-- The fixed declaration-syntax carrier for each embedded release. Runtime
+reference readings are supplied by `RuntimeReferenceInitialization`. -/
 def embeddedImage : ReferenceVersion → Env
   | .v4_29_1 => FixedImages.V4_29_1.image
   | .v4_34_1 => FixedImages.V4_34_1.image

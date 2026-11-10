@@ -21,7 +21,7 @@ single runtime-initialization premise: every successful embedded reference
 initialization supplies the fixed arena/declaration readings and group layout.
 It is checked mechanically by Rust test
 `native::image_tests::runtime_reference_initialization_yields_pinned_images`,
-using direct fixtures emitted alongside the Lean images by `generate_images.py`.
+using compact direct-construction fixtures emitted alongside the Lean images by `generate_images.py`.
 The test is evidence for this trust premise, not a Lean proof of JSON decoding. -/
 def RuntimeReferenceInitialization : Prop :=
   ∀ version reference, native.Reference.load version.source = ok reference →

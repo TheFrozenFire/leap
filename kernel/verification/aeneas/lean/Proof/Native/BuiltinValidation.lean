@@ -35,12 +35,13 @@ theorem builtin_signature_compared {before after : check.Checker} {spelling : St
 representative built by a successful reserved-signature check. -/
 theorem builtin_signature_reads {before after : check.Checker} {spelling : Str} {u ty : U32}
     {environment locals expression}
+    (storage : ArenaWF after.en.t.scope.nodes)
     (accepted : builtins.check_signature before spelling u ty = ok (.Ok (), after))
     (canonical : ∀ expected, builtins.expected_type before spelling u = ok (.Ok expected, after) →
       ExprReads after.en.t environment locals expected expression) :
     ExprReads after.en.t environment locals ty expression := by
   obtain ⟨expected, generated, compared⟩ := builtin_signature_compared accepted
-  exact Terms.same_structure_reads (canonical expected generated) compared
+  exact Terms.same_structure_reads storage (canonical expected generated) compared
 
 /-- Appending syntax and names preserves an established reserved signature.
 Declaration installation and replacement must retain this certificate for
