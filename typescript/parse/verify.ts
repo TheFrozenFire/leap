@@ -66,6 +66,8 @@ type Unit = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclar
 type FieldInfo = { name: string; ty: Ty; init: ts.Expression | undefined; node: ts.PropertyDeclaration };
 /** A class: its fields in order, its units, its constructor and its invariant. */
 type ClassInfo = { name: string; node: ts.ClassDeclaration; fields: FieldInfo[]; units: Unit[]; ctor?: ts.ConstructorDeclaration; invariant: Tag[] };
+/** The fields of a class with a linked constructor: those with initializers, then those the constructor assigns. */
+type CtorFields = { inits: { fl: FieldInfo; idx: number; sval: string; proof: string }[]; assigns: { fl: FieldInfo; rhs: ts.Expression }[] };
 type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[]; sizes: { code: string; index: number }[]; reqNames: string[]; postNames: string[] };
   classInv: boolean;
   loops: { k: number; node: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement; kind: 'while' | 'for' | 'forOf'; tags: Tag[]; init: string[] }[];
@@ -293,12 +295,44 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const fnDecls = order.filter((d): d is ts.FunctionDeclaration | ts.ArrowFunction => ts.isFunctionDeclaration(d) || ts.isArrowFunction(d));
   /** The methods and getters of a class, on its prototype. */
   const methodsOf = (c: ClassInfo) => c.units.filter(u => ts.isMethodDeclaration(u) || ts.isGetAccessorDeclaration(u));
-  /** The field assignments of a constructor that `construct_assigns` covers: of a class whose
-  fields have no initializers, by a constructor with parameters of primitive types whose body
-  assigns each field once, in order, a primitive, a new array of primitives or, to a field of
-  pairs, `[]`, from the parameters. */
-  const ctorAssigns = (c: ClassInfo): { fl: FieldInfo; rhs: ts.Expression }[] | undefined => {
-    if (!c.ctor || c.fields.some(fl => fl.init)) return undefined;
+  /** A field initializer that `ClosedInit` covers, with the field's value as the instance holds it
+  and the proof: `[]` for a field holding an array of primitives or of pairs, a number literal for a
+  number field, a Boolean literal. */
+  const closedInit = (fl: FieldInfo): { sval: string; proof: string } | undefined => {
+    const e = fl.init && strip(fl.init);
+    if (!e) return undefined;
+    if (ts.isArrayLiteralExpression(e) && e.elements.length === 0) {
+      if (fl.ty.k === 'arr') return { sval: sval(fl.ty, `(#[] : ${leanType(fl.ty)})`), proof: 'ClosedInit.emptyArr' };
+      if (fl.ty.k === 'nest' && fl.ty.el.k === 'tuple') return { sval: sval(fl.ty, `(#[] : ${leanType(fl.ty)})`), proof: 'ClosedInit.emptyNest' };
+      return undefined;
+    }
+    if (ts.isNumericLiteral(e)) {
+      const v = Number(e.text);
+      if (fl.ty.k === 'num') return { sval: sval(fl.ty, numberLit(v)), proof: 'ClosedInit.num _' };
+      if (fl.ty.k === 'int' && Number.isInteger(v) && v <= 2 ** 53) return { sval: sval(fl.ty, `(${v} : Int)`), proof: `ClosedInit.int _ ${v} (by decide) (by decide)` };
+      return undefined;
+    }
+    if (fl.ty.k === 'bool' && (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword))
+      return { sval: sval(fl.ty, e.kind === ts.SyntaxKind.TrueKeyword ? 'true' : 'false'), proof: 'ClosedInit.bool _' };
+    return undefined;
+  };
+  /** The fields of a class whose constructor `construct_inits` or `construct_default` covers: first
+  the fields with initializers that `closedInit` covers, with their indices among the class's
+  elements, then the fields that a constructor with parameters of primitive types assigns once
+  each, in order, a primitive, a new array of primitives or, to a field of pairs, `[]`, from the
+  parameters. A class without a constructor has only fields with initializers. */
+  const ctorAssigns = (c: ClassInfo): CtorFields | undefined => {
+    const nInit = c.fields.findIndex(fl => !fl.init) < 0 ? c.fields.length : c.fields.findIndex(fl => !fl.init);
+    const rest = c.fields.slice(nInit);
+    if (rest.some(fl => fl.init)) return undefined;
+    const elems = c.node.members.filter(m => !ts.isConstructorDeclaration(m) && !ts.isSemicolonClassElement(m));
+    const inits: CtorFields['inits'] = [];
+    for (const fl of c.fields.slice(0, nInit)) {
+      const ci = closedInit(fl);
+      if (!ci) return undefined;
+      inits.push({ fl, idx: elems.indexOf(fl.node), ...ci });
+    }
+    if (!c.ctor) return rest.length ? undefined : { inits, assigns: [] };
     const prims = [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BooleanKeyword, ts.SyntaxKind.StringKeyword];
     if (!c.ctor.parameters.every(p => p.type && prims.includes(p.type.kind) && ts.isIdentifier(p.name))) return undefined;
     // An expression of the parameters: no receiver, and calls only of `Array` and `fill`.
@@ -308,10 +342,10 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
       (!ts.isNewExpression(n) || (ts.isIdentifier(n.expression) && n.expression.text === 'Array')) &&
       !ts.forEachChild(n, x => !ofParams(x) || undefined);
     const st = c.ctor.body!.statements;
-    if (st.length !== c.fields.length) return undefined;
-    const out: { fl: FieldInfo; rhs: ts.Expression }[] = [];
+    if (st.length !== rest.length) return undefined;
+    const assigns: CtorFields['assigns'] = [];
     for (let i = 0; i < st.length; i++) {
-      const fl = c.fields[i], t = st[i];
+      const fl = rest[i], t = st[i];
       if (!ts.isExpressionStatement(t)) return undefined;
       const e = strip(t.expression);
       if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
@@ -321,10 +355,16 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
       const ok = fl.ty.k === 'nest' ? fl.ty.el.k === 'tuple' && ts.isArrayLiteralExpression(r) && r.elements.length === 0
         : fl.ty.k === 'arr' || fl.ty.k === 'num' || fl.ty.k === 'int' || fl.ty.k === 'bool' || fl.ty.k === 'str';
       if (!ok) return undefined;
-      out.push({ fl, rhs: e.right });
+      assigns.push({ fl, rhs: e.right });
     }
-    return out;
+    return { inits, assigns };
   };
+  /** The locations of the initializers of a class's fields that `ctorAssigns` covers. */
+  const initLocs = (c: ClassInfo) => (ctorAssigns(c)?.inits ?? []).map(i => `${c.name}.${i.fl.name}_init`);
+  /** The constructor of a class that `ctorAssigns` covers, as its environment predicate states it. */
+  const ctorFieldsAt = (c: ClassInfo, ca: CtorFields) => `CtorFieldsAt realm ${q(c.name + '_ctor')} ${q(c.name + '_proto')} ` +
+    `([${ca.inits.map(i => `(${str(i.fl.name)}, ${q(`${c.name}.${i.fl.name}_init`)}, ${q(`${c.name}.${i.fl.name}_initE`)}, ${i.sval})`).join(', ')}] : List (String × Loc × Expr × SVal)) ` +
+    `[${ca.assigns.map(({ fl }) => `.string ${jsString(fl.name)}`).join(', ')}] ${c.ctor ? `(.function ${q(c.name + '.constructor')}.fn)` : '.defaultConstructor'} ${q(c.name + '_cenv')}`;
   /** The name of a method's or getter's fact in its class's environment predicate. */
   const memberFact = (c: ClassInfo, u: Unit) => q(nameOf(u).slice(c.name.length + 1) + (ts.isGetAccessorDeclaration(u) ? '_getter' : '_method'));
   /** The location parameters of a class's environment predicate: its prototype, its methods,
@@ -333,7 +373,7 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     ...ctorGlobals.map(g => `${g}_ctor`)];
   const locRaw = [...fnDecls.map(d => nameOf(d) + '_fn'), ...(moduleMath ? ['mo'] : []), ...ctorGlobals.map(g => `${g}_ctor`),
     ...importedModules.flatMap(m => [`${m.key}/menv`, ...m.iface.locs.map(l => `${m.key}/${l}`)]),
-    ...[...classes.values()].flatMap(c => [`${c.name}_ctor`, `${c.name}_cenv`, ...classLocRaw(c).filter(l => l !== 'mo' && !ctorGlobals.some(g => l === `${g}_ctor`))])];
+    ...[...classes.values()].flatMap(c => [`${c.name}_ctor`, `${c.name}_cenv`, ...initLocs(c), ...classLocRaw(c).filter(l => l !== 'mo' && !ctorGlobals.some(g => l === `${g}_ctor`))])];
   const locNames = locRaw.map(q);
   const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
   const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
@@ -353,6 +393,9 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     for (const t of c.invariant) { const w = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && strip(n.expression.expression).kind === ts.SyntaxKind.ThisKeyword) fail(n, 'a class invariant reads fields and calls no methods'); ts.forEachChild(n, w); }; w(t.expr); }
     out.push(at(c.node, `/-- The fields of a \`${c.name}\` instance as its object holds them. -/\ndef ${q(c.name + '_inst')} (x : ${q(c.name)}) : List (PropertyKey × SVal) :=\n  [${c.fields.map(fl => `(.string ${jsString(fl.name)}, ${sval(fl.ty, `x.${q(fl.name)}`)})`).join(', ')}]\n\ntheorem ${q(c.name + '_inst_keys')} (x : ${q(c.name)}) : (${q(c.name + '_inst')} x).map Prod.fst = [${c.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}] := rfl`));
   }
+  // The initializers of the fields of classes with linked constructors.
+  for (const c of classes.values()) for (const i of ctorAssigns(c)?.inits ?? [])
+    out.push(`def ${q(`${c.name}.${i.fl.name}_initE`)} : Expr := match ${q(stem)}.module.body[${bodyIndex.get(c.node)}]? with\n  | some (JS.Stmt.classDecl _ (.mk _ _ es)) => match es[${i.idx}]? with\n    | some (JS.ClassElem.field _ _ (some e)) => e\n    | _ => default\n  | _ => default`);
   // The declarations of every function come first; the module environment refers to them.
   for (const d of decls.filter(d => !ts.isFunctionDeclaration(d) && !ts.isClassDeclaration(d) && !ts.isArrowFunction(d)) as (ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration)[]) {
     const n = nameOf(d);
@@ -408,7 +451,8 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     envFields.push([b, `lookupValue s menv ${str(c.name)} = some (.object ${q(c.name + '_ctor')})`, `(lookupValue_envs_eq hk.env hm _).trans h.${b}`]);
     envFields.push([lt, `${q(c.name + '_cenv')} < s.envs.size`, `Nat.lt_of_lt_of_le h.${lt} hk.envs_size`]);
     envFields.push([k, `${q(c.name + '_Env')} s ${q(c.name + '_cenv')} realm ${classLocRaw(c).map(q).join(' ')}`, `h.${k}.keepsBut hk h.${lt}`]);
-    if (ctorAssigns(c)) envFields.push([q(c.name + '_ctor_at'), `CtorAt realm ${q(c.name + '_ctor')} ${q(c.name + '_proto')} (plainFields [${c.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}]) (.function ${q(c.name + '.constructor')}.fn) ${q(c.name + '_cenv')}`, `h.${q(c.name + '_ctor_at')}`]);
+    const ca = ctorAssigns(c);
+    if (ca) envFields.push([q(c.name + '_ctor_at'), ctorFieldsAt(c, ca), `h.${q(c.name + '_ctor_at')}`]);
   }
   out.push(`/-- The module's functions, the realm values they read, and the imported functions with the environments of their modules, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
   out.push(`/-- The environment is kept by a state that keeps its records and every object other than \`owned\`, which holds no closure. -/
@@ -2387,7 +2431,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   ${[...dests, ''].join('\n  ')}obtain ⟨r, hcall, hm⟩ := Option.map_eq_some_iff.1 hm
   cases hm
   refine evalExpr_new ((hr.lookupValue_outer (x := ${str(C)}) (by decide) (by decide)).trans henv.${q(C + '_binding')}) ?_
-  ${steps.map(t => t + '\n  ').join('')}refine argsK_nil hr.world ⟨CtorAt.closure henv.${q(C + '_ctor_at')} hr.realm, ?_⟩
+  ${steps.map(t => t + '\n  ').join('')}refine argsK_nil hr.world ⟨CtorAt.closure henv.${q(C + '_ctor_at')}.1 hr.realm, ?_⟩
   exact Total.mono (${linkOf(g)} hcall st hr.world hr.realmWorld hr.realm henv.${q(C + '_ctor_at')} hc0.${q(C + '_class')}${hyps.map(h => ' ' + h).join('')})
     (fun v st' ⟨l, hv, hl, hinst, hfl, hz, hw', hx', hh'⟩ => ⟨hw', hx', hh', l, hv, hinst, hl, hfl, hz⟩) (fun _ _ h => h))`;
       return { model, proof };
@@ -3537,7 +3581,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     /** A method's link is over its class's environment; constructors and getters have models only. */
     const isMethod = !!cls && (ts.isMethodDeclaration(f) || ts.isGetAccessorDeclaration(f));
     /** A constructor with a link: one whose body assigns the fields from the parameters. */
-    const ctorAsg = cls && ts.isConstructorDeclaration(f) ? ctorAssigns(cls) : undefined;
+    const ctorAsg = cls && isCtor(f) ? ctorAssigns(cls) : undefined;
     const linkedUnit = !unlinkedUnits.has(name);
     const cLocs = cls ? classLocRaw(cls).map(q) : [];
     const cEnv = cls ? q(cls.name + '_Env') : '';
@@ -3703,11 +3747,11 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${cLocs.map(l => `(${l} : Loc)`).joi
   ∀ (s : JS.State) («thisL» : Loc)${objArgs.map(sl => ` (${q(sl.v.name + 'L')} : Loc)`).join('')}, World s → World realm → Extends realm s → ${cEnv} s menv realm ${cLocs.join(' ')} →
     InstAt s realm «thisL» ${q(cls!.name + '_proto')} (${q(cls!.name + '_inst')} «this») → ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${q(name + '_fn')}) (.object «thisL») [${args.join(', ')}])
       (CallPost s realm ${ownedList} («thisL» :: ${objArgs.map(sl => `${q(sl.v.name + 'L')} :: `).join('')}(SVal.inst (${q(cls!.name + '_inst')} «this»)).frozen s «thisL») ${retPred} False s.host) s`);
-    const ctorLocs = cls ? [q(cls.name + '_ctor'), q(cls.name + '_cenv'), ...cLocs] : [];
+    const ctorLocs = cls ? [q(cls.name + '_ctor'), q(cls.name + '_cenv'), ...initLocs(cls).map(q), ...cLocs] : [];
     if (ctorAsg) lines.push(`\n/-- \`new ${cls!.name}(...)\`, from a world that extends the realm with the class's constructor and environment, returns a new instance whose fields are the model's \`r\`. -/
 def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBinders} (r : ${q(cls!.name)}) : Prop :=
   ∀ (s : JS.State), World s → World realm → Extends realm s →
-    CtorAt realm ${ctorLocs[0]} ${cLocs[0]} (plainFields [${cls!.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}]) (.function ${q(name)}.fn) ${ctorLocs[1]} →
+    ${ctorFieldsAt(cls!, ctorAsg)} →
     ${cEnv} s ${ctorLocs[1]} realm ${cLocs.join(' ')} → ${[...specHyps, ''].join(' → ')}Total (construct · (.object ${ctorLocs[0]}) [${args.join(', ')}] (.object ${ctorLocs[0]}))
       ⟨fun v st' => ∃ l, v = .object l ∧ s.objs.size ≤ l ∧ InstAt st' realm l ${cLocs[0]} (${q(cls!.name + '_inst')} r) ∧
         (∀ m ∈ (SVal.inst (${q(cls!.name + '_inst')} r)).fieldLocs st' l, s.objs.size ≤ m) ∧
@@ -3718,11 +3762,11 @@ def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBi
     if (ctorAsg) {
       const cps = params;
       const scs = [fnScope];
-      const S = `(σ := State) (Δ := ctorCtx s realm ${ctorLocs[0]} ${ctorLocs[1]}) (scs := ${scsLit(scs)})`;
+      const S = `(σ := State) (Δ := ctorCtx s realm ${ctorLocs[0]} ${ctorLocs[1]} argsL) (scs := ${scsLit(scs)})`;
       const liveCases = cps.length
         ? `simp only [List.flatten_cons, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${cps.map(() => 'rfl').join(' | ')} <;> rfl`
         : 'simp at hsl';
-      const steps = ctorAsg.map(({ fl, rhs }) => {
+      const steps = ctorAsg.assigns.map(({ fl, rhs }) => {
         const set = `set_this_${fl.name}`;
         const frame = `(fun s a x ⟨sl, hsl, hx, _⟩ => by subst hx; ${liveCases}) (fun _ _ => rfl)`;
         if (fl.ty.k === 'nest') return { f: `fun (s : State) => (some #[]).map (${set} s)`,
@@ -3737,9 +3781,23 @@ def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBi
         return { f: `fun (s : State) => (${v.model}).map (${set} s)`,
           proof: `CtorStep.ofPure ${S} (g := fun (s : State) => ${v.model}) ${v.proof} ${set} (fun _ _ => rfl) ${frame}` };
       });
-      ctorDefs = (`\n/-- The field assignments of the constructor's body with the steps of its model. -/
+      const isteps = ctorAsg.inits.map(({ fl }) => {
+        const set = `set_this_${fl.name}`;
+        const m = isObj(fl.ty) ? obj(fl.init!, [fnScope], fl.ty).model : stored(fl.init!, [fnScope], fl.ty).model;
+        return `fun (s : State) => (${m}).map (${set} s)`;
+      });
+      const iproofs = ctorAsg.inits.map(() => `fun s s' h => by simp [${['JS.Shallow.arrayOf']}] at h; subst h; exact ⟨fun x ⟨sl, hsl, hx, _⟩ => by subst hx; ${liveCases}, rfl, rfl⟩`);
+      ctorDefs = (`\n/-- The steps of the constructor's model for the fields with initializers. -/
+def initSteps : List (State → Option State) :=
+  [${isteps.join(',\n   ')}]
+
+theorem initSteps_ok : InitSteps [(${scopeLit(cps)} : Scope Var)] (fun (s : State) => ${q(cls!.name + '_inst')} s.«this») 0
+    [${ctorAsg.inits.map(i => `(${str(i.fl.name)}, ${i.sval})`).join(', ')}] initSteps :=
+  ⟨${[...iproofs, 'trivial'].join(',\n   ')}⟩
+
+/-- The field assignments of the constructor's body with the steps of its model. -/
 def fieldSteps : List (String × Expr × (State → Option State)) :=
-  [${ctorAsg.map(({ fl }, j) => `(${str(fl.name)}, fieldAssignExpr (stmts[${j}]!), ${steps[j].f})`).join(',\n   ')}]
+  [${ctorAsg.assigns.map(({ fl }, j) => `(${str(fl.name)}, fieldAssignExpr (stmts[${j}]!), ${steps[j].f})`).join(',\n   ')}]
 
 theorem scalars : ∀ (s : State) x, Live [(${scopeLit(cps)} : Scope Var)] x → (Vars.val s x).isObj = false :=
   ${cps.length ? `fun s x ⟨sl, hsl, hx, _⟩ => by subst hx; ${liveCases}` : 'fun s x ⟨sl, hsl, _⟩ => by simp at hsl'}
@@ -3748,9 +3806,9 @@ theorem oks ${pBinders} ${params.filter(sl => sl.v.ty.k === 'int').map(sl => `($
     ∀ sl ∈ (${scopeLit(cps)} : Scope Var), (Vars.val (⟨${stateVars.map(v => v.param ? q(v.name) : zero(v.ty)).join(', ')}⟩ : State) sl.var).Ok :=
   ${cps.length ? `by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${cps.map(() => 'rfl').join(' | ')} <;> first | trivial${cps.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')}` : 'fun sl hsl => by cases hsl'}
 
-theorem steps {s realm : JS.State} ${ctorLocs.map(l => `{${l} : Loc}`).join(' ')} (henv : ${cEnv} s ${ctorLocs[1]} realm ${cLocs.join(' ')}) :
-    CtorSteps (ctorCtx s realm ${ctorLocs[0]} ${ctorLocs[1]}) [(${scopeLit(cps)} : Scope Var)] (fun (s : State) => ${q(cls!.name + '_inst')} s.«this») 0 fieldSteps :=
-  ⟨${steps.map(t => t.proof).join(',\n   ')}, trivial⟩`);
+theorem steps {s realm : JS.State} ${[ctorLocs[0], ctorLocs[1], ...cLocs].map(l => `{${l} : Loc}`).join(' ')} {argsL : Loc} (henv : ${cEnv} s ${ctorLocs[1]} realm ${cLocs.join(' ')}) :
+    CtorSteps (ctorCtx s realm ${ctorLocs[0]} ${ctorLocs[1]} argsL) [(${scopeLit(cps)} : Scope Var)] (fun (s : State) => ${q(cls!.name + '_inst')} s.«this») ${ctorAsg.inits.length} fieldSteps :=
+  ${steps.reduceRight((acc, t) => `⟨${t.proof},\n   ${acc}⟩`, 'trivial')}`);
     }
     if (!cls && linkedUnit && !arrowInfo) lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
 outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
@@ -3945,15 +4003,21 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
   cases hout
   exact ${exitM.replace('hr hpre', 'hr (by decide)')} ⟨rfl, trivial⟩` : `
   cases hout`}`;
+    /** The proofs that the initializers give the values of the fields. */
+    const closedInits = ctorAsg ? ctorAsg.inits.reduceRight((acc, i) =>
+      `(List.forall_mem_cons.2 ⟨(${i.proof} : ClosedInit ${q(`${cls!.name}.${i.fl.name}_initE`)} (${i.sval})), ${acc}⟩)`, '(fun _ h => nomatch h)') : '';
     const ctorProof = ctorAsg ? `intro s hw hrw hx hctor henv ${specHypNames.join(' ')}
 obtain ⟨s', hm', hr'⟩ := runModel_ctorModel (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State))
-  (fs := ${q(name)}.fieldSteps.map fun (p : String × Expr × (${q(name)}.State → Option ${q(name)}.State)) => p.2.2)
+  (fs := ${q(name)}.initSteps${cls!.ctor ? ` ++ ${q(name)}.fieldSteps.map fun (p : String × Expr × (${q(name)}.State → Option ${q(name)}.State)) => p.2.2` : ''})
   (onRet := fun r _ => some r) (g := fun (s : ${q(name)}.State) => s.«this») hm
-refine Total.mono (construct_assigns (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (ks := [${ctorAsg.map(({ fl }) => str(fl.name)).join(', ')}])
-    (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (rest := ${q(name)}.fieldSteps)
-    hw hrw hx hctor (by rw [${q(name)}.fn_eq]; rfl) rfl (by decide) (by decide) (by decide) (fun _ => 0) (${init} : ${q(name)}.State)
+refine Total.mono ${cls!.ctor ? `(construct_inits (σ := ${q(name)}.State) (ρ := ${q(name)}.R)
+    (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (isteps := ${q(name)}.initSteps) (rest := ${q(name)}.fieldSteps)
+    hw hrw hx hctor ${closedInits} (by rw [${q(name)}.fn_eq]; rfl) (by simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append, ${q(name)}.fieldSteps]; decide) (by decide) (by decide) (fun _ => 0) (${init} : ${q(name)}.State)
     ${q(name)}.scalars (${q(name)}.oks ${pNames}${params.filter(sl => sl.v.ty.k === 'int').map(sl => ' ' + q('h' + sl.v.name)).join('')}) (fun _ => rfl)
-    (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) (${q(name)}.steps henv) (by rw [hm']; nofun))
+    (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) ${q(name)}.initSteps_ok (fun _ => ${q(name)}.steps henv) (by rw [hm']; nofun))` :
+  `(construct_default (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (isteps := ${q(name)}.initSteps)
+    hw hx hctor ${closedInits} (by simp only [List.map_cons, List.map_nil]; decide) (${init} : ${q(name)}.State)
+    (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) ${q(name)}.initSteps_ok (by rw [hm']; nofun))`}
   (fun v st' ⟨s'', hm'', hv, hinst, hfl, hz, hw', hx', hh'⟩ => by
     rw [hm'] at hm''; cases hm''; rw [hr'] at hinst hfl hz
     exact ⟨_, hv, Nat.le_refl _, hinst, hfl, hz, hw', hx', hh'⟩)

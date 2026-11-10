@@ -22,6 +22,7 @@ import JS.Shallow.PairField
 import JS.Shallow.ReadOnly
 import JS.Shallow.Ctor
 import JS.Shallow.CtorLink
+import JS.Shallow.CtorInit
 import JS.Shallow.InstVar
 import JS.Shallow.Callback
 import JS.Shallow.Closure
@@ -63,8 +64,9 @@ turn a simulation of a function body into a statement about calls of the functio
 specifies function values by `Callback` hypotheses and links the methods of arrays that call them
 to their built-ins; `JS.Shallow.Closure` creates and calls arrow functions and gives the judgments
 of expressions with function values. `JS.Shallow.Class`, `JS.Shallow.Inst` and `JS.Shallow.PairField`
-link the methods of classes over their instances (`link_method`), `JS.Shallow.CtorLink` their
-constructors (`construct_assigns`), and `JS.Shallow.InstVar` the variables holding instances
+link the methods of classes over their instances (`link_method`), `JS.Shallow.CtorLink` and
+`JS.Shallow.CtorInit` their constructors, with field initializers (`construct_inits`,
+`construct_default`), and `JS.Shallow.InstVar` the variables holding instances
 (`sim_declNew`).
 
 `parse/verify.ts` generates, per function, the state, the model, a proof term of the body's
