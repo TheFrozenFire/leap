@@ -1,6 +1,6 @@
 //! Lean's auxiliary constructions of an inductive type from its recursor (`Lean.Meta.Constructions`): `casesOn`
 //! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
-//! `ctorIdx` (`mkCtorIdx`).
+//! `ctorIdx` (`mkCtorIdx`), and `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -303,6 +303,304 @@ impl<C: Core> Elab<C> {
     }
 }
 
+
+impl<C: Core> Elab<C> {
+    fn cnst_named(&mut self, n: &str, us: &[Level]) -> Expr {
+        let n = self.m.n(n);
+        self.m.st().cnst(n, us)
+    }
+
+    /// The universe parameters of `c` as levels.
+    fn lparam_levels(&mut self, c: &Const) -> Vec<Level> {
+        c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect()
+    }
+
+    /// Lean's `reassocMax`: the arguments of a nest of `max`, nested to the right.
+    fn reassoc_max(&mut self, l: Level) -> Level {
+        fn args(lv: &crate::level::LevelStore, l: Level, out: &mut Vec<Level>) {
+            match lv.get(l) {
+                crate::level::LNode::Max(a, b) => {
+                    args(lv, a, out);
+                    args(lv, b, out);
+                }
+                _ => out.push(l),
+            }
+        }
+        let mut xs = Vec::new();
+        args(&self.m.st_ref().lv, l, &mut xs);
+        let mut r = xs.pop().expect("a level");
+        for &x in xs.iter().rev() {
+            r = self.m.st().lv.max_raw(x, r);
+        }
+        r
+    }
+
+    /// Lean's `mkNatLookupTableLifting`: `es[i]` for `i < es.size`, each lifted to the greatest of their universes
+    /// (`PULift`), by a binary search on `n` (`mkNatLookupTable`).
+    fn nat_lookup_table_lifting(&mut self, n: Expr, es: &[Expr]) -> R<Expr> {
+        let mut u = self.m.get_level(es[0])?;
+        for &e in &es[1..] {
+            let l = self.m.get_level(e)?;
+            u = self.m.st().lv.max(u, l);
+        }
+        let u = self.m.normalize_level(u);
+        let u = self.reassoc_max(u);
+        let one = self.m.st().lv.one();
+        let u1 = self.m.st().lv.max(u, one);
+        let u1 = self.m.normalize_level(u1);
+        let u1 = self.reassoc_max(u1);
+        let mut lifted = Vec::new();
+        for &e in es {
+            let s = self.m.get_level(e)?;
+            let f = self.cnst_named("PULift", &[u, s]);
+            lifted.push(self.m.st().app(f, e));
+        }
+        let ty = self.m.st().sort(u1);
+        let tu = self.m.get_level(ty)?;
+        Ok(self.nat_lookup(n, ty, tu, &lifted, 0, lifted.len()))
+    }
+
+    fn nat_lookup(&mut self, n: Expr, ty: Expr, u: Level, es: &[Expr], start: usize, stop: usize) -> Expr {
+        if start + 1 == stop {
+            return es[start];
+        }
+        let mid = (start + stop) / 2;
+        let low = self.nat_lookup(n, ty, u, es, start, mid);
+        let high = self.nat_lookup(n, ty, u, es, mid, stop);
+        let ble = self.cnst_named("Nat.ble", &[]);
+        let lit = self.m.st().nat_lit((mid - 1) as u64);
+        let c = self.m.st().apps(ble, &[n, lit]);
+        let cond = self.cnst_named("cond", &[u]);
+        self.m.st().apps(cond, &[ty, c, low, high])
+    }
+
+    /// Lean's `mkEq`: `a = b`.
+    fn eq_of(&mut self, a: Expr, b: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        let eq = self.cnst_named("Eq", &[u]);
+        Ok(self.m.st().apps(eq, &[t, a, b]))
+    }
+
+    /// The type `α` and sides of the equation `h` proves.
+    fn eq_sides(&mut self, h: Expr) -> R<(Expr, Expr, Expr)> {
+        let t = self.m.infer(h)?;
+        let t = self.m.whnf(t);
+        let (f, args) = self.m.st().app_args(t);
+        match self.m.st_ref().get(f) {
+            E::Const(n, _) if self.m.st_ref().names.display(n) == "Eq" && args.len() == 3 => Ok((args[0], args[1], args[2])),
+            _ => err("equality proof expected"),
+        }
+    }
+
+    /// Lean's `mkEqSymm`.
+    fn eq_symm_of(&mut self, h: Expr) -> R<Expr> {
+        let (a, x, y) = self.eq_sides(h)?;
+        let u = self.m.get_level(a)?;
+        let f = self.cnst_named("Eq.symm", &[u]);
+        Ok(self.m.st().apps(f, &[a, x, y, h]))
+    }
+
+    /// Lean's `mkEqNDRec motive h1 h2`.
+    fn eq_ndrec_of(&mut self, motive: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+        let (a, x, y) = self.eq_sides(h2)?;
+        let u2 = self.m.get_level(a)?;
+        let mt = self.m.infer(motive)?;
+        let E::Pi(_, _, _, b) = self.m.st_ref().get(mt) else { return err("invalid motive") };
+        let E::Sort(u1) = self.m.st_ref().get(b) else { return err("invalid motive") };
+        let f = self.cnst_named("Eq.ndrec", &[u1, u2]);
+        Ok(self.m.st().apps(f, &[a, x, motive, h1, y, h2]))
+    }
+
+    /// The argument and levels of `t` reduced to `PULift t'`.
+    fn pulift_of(&mut self, t: Expr) -> R<(Expr, crate::level::Levels)> {
+        let t = self.m.whnf(t);
+        let (f, args) = self.m.st().app_args(t);
+        match self.m.st_ref().get(f) {
+            E::Const(n, us) if self.m.st_ref().names.display(n) == "PULift" && args.len() == 1 => Ok((args[0], us)),
+            _ => err("expected a PULift type"),
+        }
+    }
+
+    /// Lean's `mkCtorElim`: for a type that is not a proposition, eliminates into every universe and has more than
+    /// one constructor, `I.ctorElimType` (the minor premise of constructor `i` by a lookup on `i`), `I.ctorElim`
+    /// (`casesOn` for the constructor `I.ctorIdx` says) and each constructor's `C.elim`; nothing otherwise.
+    pub fn mk_ctor_elims(&mut self, ind: Name) -> R<Vec<Const>> {
+        let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
+        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        if self.m.env().get(ctor_idx).is_none() || ctors.len() <= 1 {
+            return Ok(Vec::new());
+        }
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        if cases.lparams.len() <= info.lparams.len() {
+            return Ok(Vec::new());
+        }
+        let (np, ni) = (nparams as usize, nindices as usize);
+        let lv = self.lparam_levels(&cases);
+        let us = lv[1..].to_vec();
+        let nat = self.cnst_named("Nat", &[]);
+        let one = self.m.st().lv.one();
+        let ty_name = self.m.st().names.str(ind, "ctorElimType");
+        let elim_name = self.m.st().names.str(ind, "ctorElim");
+        let mut out = Vec::new();
+        // `ctorElimType`.
+        {
+            let lctx = self.m.lctx();
+            let (xs, _) = self.telescope_locals(cases.ty);
+            let alts = xs[np + 1 + ni + 1..].to_vec();
+            let ci = self.m.n("ctorIdx");
+            let k = self.m.push_local(ci, nat, None, crate::expr::BI::Default, false);
+            let mut es = Vec::new();
+            for &a in &alts {
+                es.push(self.m.fdecl(self.m.fvar_id(a)).ty);
+            }
+            let table = self.nat_lookup_table_lifting(k, &es)?;
+            let mut bs = xs[..np + 1].to_vec();
+            bs.push(k);
+            let value = self.m.mk_lambda(&bs, table)?;
+            let ty = self.m.infer(value)?;
+            self.m.set_lctx(lctx);
+            let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            self.m.add_aux(c.clone());
+            out.push(c);
+        }
+        // `ctorElim`.
+        {
+            let lctx = self.m.lctx();
+            let (xs, _) = self.telescope_locals(cases.ty);
+            let params = xs[..np].to_vec();
+            let motive = xs[np];
+            let mut ism = xs[np + 1..np + 1 + ni + 1].to_vec();
+            let ci = self.m.n("ctorIdx");
+            let k = self.m.push_local(ci, nat, None, crate::expr::BI::Default, false);
+            let ktf = self.m.st().cnst(ty_name, &lv);
+            let mut pm = params.clone();
+            pm.push(motive);
+            let ktf = self.m.st().apps(ktf, &pm);
+            let ktype = self.m.st().app(ktf, k);
+            let cidx = self.m.st().cnst(ctor_idx, &us);
+            let mut pi = params.clone();
+            pi.extend(&ism);
+            let ctor_app = self.m.st().apps(cidx, &pi);
+            let htype = self.eq_of(k, ctor_app)?;
+            let hn = self.m.n("h");
+            let h = self.m.push_local(hn, htype, None, crate::expr::BI::Default, false);
+            let kn = self.m.n("k");
+            let kk = self.m.push_local(kn, ktype, None, crate::expr::BI::Default, false);
+            let mi = self.m.st().apps(motive, &ism);
+            let xn = self.m.n("x");
+            let arrow = self.m.st().pi(xn, crate::expr::BI::Default, htype, mi);
+            let motive2 = self.m.mk_lambda(&ism, arrow)?;
+            let f = self.m.st().cnst(cases_on, &lv);
+            let mut args = params.clone();
+            args.push(motive2);
+            args.extend(&ism);
+            for (i, &ctor) in ctors.iter().enumerate() {
+                let cf = self.m.st().cnst(ctor, &us);
+                let capp = self.m.st().apps(cf, &params);
+                let ct = self.m.infer(capp)?;
+                let inner = self.m.lctx();
+                let (zs, _) = self.telescope_locals(ct);
+                let eqn = self.cnst_named("Eq", &[one]);
+                let lit = self.m.st().nat_lit(i as u64);
+                let heq = self.m.st().apps(eqn, &[nat, k, lit]);
+                let h2 = self.m.push_local(hn, heq, None, crate::expr::BI::Default, false);
+                let e1 = self.eq_ndrec_of(ktf, kk, h2)?;
+                let e1t = self.m.infer(e1)?;
+                let (t1, pus) = self.pulift_of(e1t)?;
+                let pus: Vec<Level> = self.m.st_ref().lv.list_get(pus).to_vec();
+                let down = self.cnst_named("PULift.down", &pus);
+                let e2 = self.m.st().apps(down, &[t1, e1]);
+                let e3 = self.m.st().apps(e2, &zs);
+                let mut zh = zs.clone();
+                zh.push(h2);
+                let alt = self.m.mk_lambda(&zh, e3)?;
+                self.m.set_lctx(inner);
+                args.push(alt);
+            }
+            args.push(h);
+            let body = self.m.st().apps(f, &args);
+            let mut bs = params.clone();
+            bs.extend([motive, k]);
+            bs.append(&mut ism);
+            bs.extend([h, kk]);
+            let value = self.m.mk_lambda(&bs, body)?;
+            let ty = self.m.infer(value)?;
+            self.m.set_lctx(lctx);
+            let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            self.m.add_aux(c.clone());
+            out.push(c);
+        }
+        // Each constructor's `elim`, named as privately as the type (`asPrivateAs`).
+        for (i, &ctor) in ctors.iter().enumerate() {
+            let lctx = self.m.lctx();
+            let (xs, _) = self.telescope_locals(cases.ty);
+            let params = xs[..np].to_vec();
+            let motive = xs[np];
+            let ism = xs[np + 1..np + 1 + ni + 1].to_vec();
+            let alt = xs[np + 1 + ni + 1 + i];
+            let cidx = self.m.st().cnst(ctor_idx, &us);
+            let mut pi = params.clone();
+            pi.extend(&ism);
+            let ctor_app = self.m.st().apps(cidx, &pi);
+            let lit = self.m.st().nat_lit(i as u64);
+            let htype = self.eq_of(ctor_app, lit)?;
+            let hn = self.m.n("h");
+            let h = self.m.push_local(hn, htype, None, crate::expr::BI::Default, false);
+            let f = self.m.st().cnst(elim_name, &lv);
+            let mut args = params.clone();
+            args.extend([motive, lit]);
+            args.extend(&ism);
+            args.push(self.eq_symm_of(h)?);
+            let tf = self.m.st().cnst(ty_name, &lv);
+            let mut targs = params.clone();
+            targs.extend([motive, lit]);
+            let tapp = self.m.st().apps(tf, &targs);
+            let (t1, pus) = self.pulift_of(tapp)?;
+            let pus: Vec<Level> = self.m.st_ref().lv.list_get(pus).to_vec();
+            let up = self.cnst_named("PULift.up", &pus);
+            let lifted = self.m.st().apps(up, &[t1, alt]);
+            args.push(lifted);
+            let body = self.m.st().apps(f, &args);
+            let mut bs = params.clone();
+            bs.push(motive);
+            bs.extend(&ism);
+            bs.extend([h, alt]);
+            let value = self.m.mk_lambda(&bs, body)?;
+            let ty = self.m.infer(value)?;
+            self.m.set_lctx(lctx);
+            let elim = self.m.st().names.str(ctor, "elim");
+            let name = self.as_private_as(elim, ind);
+            out.push(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ });
+        }
+        Ok(out)
+    }
+
+    /// Lean's `asPrivateAs n1 n2`: `n1` under `n2`'s private prefix, or public when `n2` is.
+    fn as_private_as(&mut self, n1: Name, n2: Name) -> Name {
+        let parts1 = self.m.st().names.parts(n1);
+        let user: Vec<crate::name::Part> = match parts1.iter().position(|p| matches!(p, crate::name::Part::Num(0))) {
+            Some(k) if self.m.st_ref().names.display(self.m.st_ref().names.root(n1)) == "_private" => parts1[k + 1..].to_vec(),
+            _ => parts1,
+        };
+        let parts2 = self.m.st().names.parts(n2);
+        let mut out = Name::ANON;
+        if self.m.st_ref().names.display(self.m.st_ref().names.root(n2)) == "_private"
+            && let Some(k) = parts2.iter().position(|p| matches!(p, crate::name::Part::Num(0)))
+        {
+            for &p in &parts2[..=k] {
+                out = self.m.st().names.mk(out, p);
+            }
+        }
+        for p in user {
+            out = self.m.st().names.mk(out, p);
+        }
+        out
+    }
+}
+
 /// `constructions-check ENV`: `casesOn` and `recOn` made for every inductive type of the environment against the
 /// stock ones: type and value up to binder names, binder kinds, universe parameters.
 pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
@@ -317,6 +615,55 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
         }
     }
     inds.sort_by_key(|&d| e.m.st_ref().names.display(d));
+    // `ctorElimType`, `ctorElim` and the constructors' `elim`s, each against the stock constant of its name.
+    {
+        let (mut same, mut differ, mut failed, mut missing) = (0, 0, 0, 0);
+        for &ind in &inds {
+            if only.as_ref().is_some_and(|o| *o != e.m.st_ref().names.display(ind)) {
+                continue;
+            }
+            e.reset();
+            let ours = match e.mk_ctor_elims(ind) {
+                Ok(v) => v,
+                Err(x) => {
+                    failed += 1;
+                    if show {
+                        eprintln!("ctorElim {}: {x:?}", e.m.st_ref().names.display(ind));
+                    }
+                    continue;
+                }
+            };
+            let sn = e.m.st().names.str(ind, "ctorElim");
+            if ours.is_empty() && e.m.env().get(sn).is_some() {
+                missing += 1;
+            }
+            for c in ours {
+                let Some(stock) = e.m.env().get(c.name).cloned() else {
+                    missing += 1;
+                    continue;
+                };
+                let ok = c.lparams == stock.lparams
+                    && super::predef::dev::alpha_eq_levels(e, c.ty, stock.ty, &mut Default::default())
+                    && same_binders(e, c.ty, stock.ty)
+                    && matches!((c.value(), stock.value()), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
+                if ok {
+                    same += 1;
+                } else {
+                    differ += 1;
+                    if show {
+                        eprintln!("ctorElim {}: differs", e.m.st_ref().names.display(c.name));
+                        eprintln!("  ours:  {}", crate::pp::pp(&e.m, c.ty, 30));
+                        eprintln!("  stock: {}", crate::pp::pp(&e.m, stock.ty, 30));
+                        if let (Some(a), Some(b)) = (c.value(), stock.value()) {
+                            eprintln!("  ours  := {}", crate::pp::pp(&e.m, a, 30));
+                            eprintln!("  stock := {}", crate::pp::pp(&e.m, b, 30));
+                        }
+                    }
+                }
+            }
+        }
+        println!("ctorElim and elim: {same} same, {differ} differ, {failed} failed, {missing} missing or extra");
+    }
     for which in ["casesOn", "recOn", "ctorIdx"] {
         let (mut same, mut differ, mut failed, mut absent) = (0, 0, 0, 0);
         let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
