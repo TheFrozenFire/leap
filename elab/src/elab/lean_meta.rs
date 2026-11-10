@@ -95,6 +95,8 @@ pub struct MetaHost<C: Core> {
     command: bool,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
+    /// The Lean attribute running whose constants must be the native elaborator's: `addDecl` from it is an error.
+    adds_native: Option<String>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -272,6 +274,7 @@ impl<C: Core> Meta<C> {
             realizing: Vec::new(),
             command: false,
             record_exts: None,
+            adds_native: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -1008,6 +1011,47 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's own `grind` attribute `name` (`grind`, `lia` and their `?` and `!` forms) with a pattern kind applied to
+    /// `decl` (`inst`, an `attrInstance`): Lean's handler (`mkGrindAttr`'s `add`) run through `LeapMeta.runAttribute`
+    /// as a run of a Lean tactic (`coreTactics`, as `@[grind]`), and the records of the entries it adds. A
+    /// definition's equation lemmas, from which it makes the patterns, are the native elaborator's.
+    pub(super) fn lean_meta_grind_attribute(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> R<Vec<serde_json::Value>> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("attribute {name} needs the meta layer")) };
+        if matches!(self.m.env().get(decl).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+            self.eqns_for(decl)?;
+        }
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        meta.rt.host.adds_native = Some(name.to_string());
+        let n = self.m.n(name);
+        let out = meta.core_run(true, "@[grind]", |meta| self.run_attribute(meta, decl, n, inst));
+        meta.rt.host.adds_native = None;
+        meta.rt.host.elab = saved;
+        let recs = match out {
+            Ok(Some(recs)) => recs,
+            Ok(None) => return err(format!("attribute {name} rejects its syntax")),
+            Err(msg) => return err(msg),
+        };
+        recs.iter().map(|r| serde_json::from_str(r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))).collect()
+    }
+
+    /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
+    /// it rejects its syntax.
+    fn run_attribute(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, n: crate::name::Name, inst: &Stx) -> Result<Option<Vec<String>>, String> {
+        if let Some(e) = &meta.rt.host.exts.module_error {
+            return Err(e.clone());
+        }
+        let rt = &mut meta.rt;
+        let ln = syntax::lean_name(&mut rt.host, n);
+        // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
+        // global, local, scoped, an enumeration the IR passes unboxed.
+        let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
+        let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
+        let ldecl = syntax::lean_name(&mut rt.host, decl);
+        let run = rt.host.fns.run_attribute;
+        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind], &[])
+    }
+
     fn lean_meta_attribute_go(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
         let n = self.m.n(name);
         let rt = &mut meta.rt;
@@ -1026,16 +1070,7 @@ impl<C: Core> Elab<C> {
         if in_core {
             return None;
         }
-        if let Some(e) = &rt.host.exts.module_error {
-            return Some(err(e.clone()));
-        }
-        // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
-        // global, local, scoped.
-        let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
-        let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
-        let ldecl = syntax::lean_name(&mut rt.host, decl);
-        let run = rt.host.fns.run_attribute;
-        Some(match meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, bx(kind) as u64], &[]) {
+        Some(match self.run_attribute(meta, decl, n, inst) {
             Ok(Some(recs)) => self.take_records(recs),
             Ok(None) => err(format!("attribute {name} rejects its syntax")),
             Err(msg) => err(msg),
