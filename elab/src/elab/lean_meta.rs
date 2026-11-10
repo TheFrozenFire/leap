@@ -842,15 +842,18 @@ impl<C: Core> Elab<C> {
             _ => crate::modules::Exported::AsIs,
         };
         let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: false };
-        self.m.add_const(c.clone(), export);
-        self.register_name_prefixes(c.name)?;
-        self.effects.consts.push(c);
+        let name = c.name;
+        self.m.add_const(c, export);
+        self.register_name_prefixes(name)?;
+        // The environment's copy, whose terms outlive this command's.
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
         Ok(())
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
-    pub(super) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+    pub(crate) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
         let meta = Meta::<C>::get()?;
         if let Some(e) = &meta.rt.host.exts.module_error {
             return Some(Err(e.clone()));
