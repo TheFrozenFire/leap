@@ -7,7 +7,7 @@ use super::simp::{SimpCfg, SimpCtx, UnfoldPre};
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{MKind, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
