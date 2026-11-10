@@ -346,9 +346,11 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
         (Some(v), Some(w)) if first_difference(&st, v, w).is_some() => (v, w),
         _ => (a.ty, b.ty),
     };
+    let lps = |c: &Const| c.lparams.iter().map(|&l| st.names.display(l)).collect::<Vec<_>>().join(", ");
+    let head = format!("stock {{{}}} : {}\nours  {{{}}} : {}\n", lps(a), show_expr(&st, a.ty, depth), lps(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
-        Some((p, q)) => format!("stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
-        None => "no difference up to hygienic names".into(),
+        Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
+        None => format!("{head}no difference up to hygienic names"),
     }
 }
 
@@ -395,8 +397,11 @@ fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
         E::BVar(i) => format!("#{i}"),
         E::FVar(i) => format!("%{i}"),
         E::MVar(i) => format!("?{i}"),
-        E::Sort(_) => "Sort".into(),
-        E::Const(c, _) => n(c),
+        E::Sort(l) => format!("Sort {}", show_level(st, l)),
+        E::Const(c, us) => {
+            let us = st.lv.list_get(us);
+            if us.is_empty() { n(c) } else { format!("{}.{{{}}}", n(c), us.iter().map(|&l| show_level(st, l)).collect::<Vec<_>>().join(", ")) }
+        }
         E::App(..) => {
             let (f, args) = st.app_args(e);
             let mut s = format!("({}", show_expr(st, f, d));
@@ -414,5 +419,17 @@ fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
         E::Str(i) => format!("{:?}", st.ex.strs[i as usize]),
         E::Proj(s, i, x) => format!("{}.{}#{}", show_expr(st, x, d), n(s), i),
         E::MData(_, x) => format!("[mdata {}]", show_expr(st, x, d)),
+    }
+}
+
+fn show_level(st: &Store, l: crate::level::Level) -> String {
+    use crate::level::LNode;
+    match st.lv.get(l) {
+        LNode::Zero => "0".into(),
+        LNode::Succ(a) => format!("{}+1", show_level(st, a)),
+        LNode::Max(a, b) => format!("max ({}) ({})", show_level(st, a), show_level(st, b)),
+        LNode::IMax(a, b) => format!("imax ({}) ({})", show_level(st, a), show_level(st, b)),
+        LNode::Param(p) => st.names.display(p),
+        LNode::MVar(m) => format!("?u{m}"),
     }
 }
