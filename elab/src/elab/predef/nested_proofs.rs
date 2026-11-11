@@ -198,7 +198,7 @@ impl<C: Core> Elab<C> {
         }
         let n = self.mk_aux_decl_name(kind);
         let aux_kind = if kind == "_simp" { super::super::decl::AuxKind::ExposedThm } else { super::super::decl::AuxKind::Thm };
-        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, unsafe_: false }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported: self.aux_export(n, aux_kind), unsafe_: false }, None, None);
         if defeq || (infer_rfl && self.infers_defeq(ty, value)) {
             self.tag_defeq(n);
         }

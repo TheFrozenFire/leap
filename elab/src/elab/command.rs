@@ -205,15 +205,12 @@ impl<C: Core> Elab<C> {
                 consts.push(main.clone());
             }
             let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
-            let thm = matches!(a.kind, super::decl::AuxKind::Thm);
             let kind = match a.kind {
                 super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };
-            let aux_private = self.m.st_ref().names.display(self.m.st_ref().names.root(a.name)) == "_private";
-            let e = if !module_file { crate::modules::Exported::AsIs } else if aux_private { crate::modules::Exported::Absent } else if thm { crate::modules::Exported::Axiom } else { crate::modules::Exported::AsIs };
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, e));
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);

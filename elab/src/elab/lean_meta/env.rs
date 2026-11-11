@@ -837,7 +837,8 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Opaque
             }
         };
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, unsafe_: false });
+        let exported = rt.host.elab().aux_export(name, kind);
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_: false });
     }
     if let Some(attr) = rt.host.adds_native.clone() {
         let names: Vec<String> = aux.iter().map(|x| rt.host.elab().m.st_ref().names.display(x.name).to_string()).collect();

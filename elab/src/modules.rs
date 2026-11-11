@@ -17,6 +17,46 @@ pub struct ModuleSet {
     private: Vec<u64>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::Store;
+
+    #[test]
+    fn realized_ownership_merges_visible_forms_across_import_paths() {
+        let mut st = Store::empty();
+        let origin = st.names.of("Origin");
+        let realizing = st.names.of("Realizing");
+        let importer = st.names.of("Importer");
+        let only_origin = st.names.of("OnlyOrigin");
+        let all_origin = st.names.of("AllOrigin");
+        let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
+            kind: Kind::Thm { value: st.prop() }, unsafe_: false };
+        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let a = modules.add_module(origin, &[], true);
+        let b = modules.add_module(realizing, &[(a, true, false)], true);
+        let d = modules.add_module(importer, &[(a, true, false), (b, true, false)], true);
+        let e = modules.add_module(only_origin, &[(a, true, false)], true);
+        let f = modules.add_module(all_origin, &[(a, true, true)], true);
+        modules.push_const(a, 0, &c, Exported::Absent);
+        modules.adopt(b, 0, &c, Exported::Axiom);
+        // A module sees the original theorem it realizes, even when the first owner hides it.
+        assert!(matches!(modules.as_seen(&modules.visible(b), 0, &c).unwrap().kind, Kind::Thm { .. }));
+        // Ordinary import sees only the realizing module's axiom view; unrelated imports cannot see it.
+        assert!(matches!(modules.as_seen(&modules.visible(d), 0, &c).unwrap().kind, Kind::Axiom));
+        assert!(modules.as_seen(&modules.visible(e), 0, &c).is_none());
+        assert!(matches!(modules.as_seen(&modules.visible(f), 0, &c).unwrap().kind, Kind::Thm { .. }));
+        assert_eq!(modules.exported_form(a, 0), Some(Exported::Absent));
+        assert_eq!(modules.exported_form(b, 0), Some(Exported::Axiom));
+        // A weaker first import does not hide a full theorem independently exported by another owner.
+        modules.form[0] = Exported::Axiom;
+        modules.adopted.get_mut(&0).unwrap()[0].1 = Exported::AsIs;
+        assert!(matches!(modules.as_seen(&modules.visible(d), 0, &c).unwrap().kind, Kind::Thm { .. }));
+        assert!(matches!(c.kind, Kind::Thm { .. }));
+    }
+}
+
 fn has(s: &[u64], m: u32) -> bool {
     s[m as usize / 64] >> (m % 64) & 1 != 0
 }
@@ -219,11 +259,21 @@ impl Modules {
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
-        if v.contains(m) {
-            return self.seen_through(v, m, self.form[i], i, c);
+        let mut seen = if v.contains(m) { self.seen_through(v, m, self.form[i], i, c) } else { None };
+        if seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
+            return seen;
         }
-        let (a, f) = self.adopted.get(&(i as u32))?.iter().find(|(a, _)| v.contains(*a))?;
-        self.seen_through(v, *a, *f, i, c)
+        for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
+            if v.contains(a) && let Some(k) = self.seen_through(v, a, f, i, c) {
+                // An independent realization can make a declaration visible when its first owner hides it, or
+                // retain its theorem form where another import has an axiom view (Lean's `subsumesInfo`).
+                if !matches!(k.kind, Kind::Axiom) {
+                    return Some(k);
+                }
+                seen = Some(k);
+            }
+        }
+        seen
     }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it through module `m`, which exports it as `form`.
     fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: Exported, i: usize, c: &'a Const) -> Option<&'a Const> {

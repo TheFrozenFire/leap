@@ -68,10 +68,10 @@ impl<C: Core> Elab<C> {
                 if self.in_file && !rfl
                     && let Some(value) = self.structural_unfold_proof(ty, pos)?
                 {
-                    self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
-                self.realize_unfold_eqn(name, lparams, ty, rfl)?;
+                self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
                 return Ok(Some(name));
             }
             // Well-founded recursion and fixpoints prove `c.eq_def` eagerly.
@@ -83,14 +83,14 @@ impl<C: Core> Elab<C> {
         let k = self.m.find(c).cloned().unwrap();
         let v = k.value().unwrap();
         let (ty, rfl) = self.unfold_eq_type(c, &k.lparams, v, true)?;
-        self.realize_unfold_eqn(name, k.lparams, ty, rfl)?;
+        self.realize_unfold_eqn(c, name, k.lparams, ty, rfl)?;
         Ok(Some(name))
     }
 
     /// A realized unfolding equation: in a file build one `Eq.refl` proves a constant of the module.
-    fn realize_unfold_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, rfl: bool) -> R<()> {
+    fn realize_unfold_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr, rfl: bool) -> R<()> {
         if self.in_file && rfl {
-            return self.add_rfl_eqn(name, lparams, ty);
+            return self.add_rfl_eqn(for_const, name, lparams, ty);
         }
         self.realize_eqn(name, lparams, ty, rfl);
         Ok(())
@@ -144,7 +144,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkEqns`'s `doRealize` in a file build for an equation `tryURefl` proves: the theorem
     /// `fun xs => @Eq.refl α lhs` over the equation's binders (`intros`), its unused hypotheses removed
     /// (`removeUnusedEqnHypotheses`), a constant of the module, tagged `@[defeq]` by `inferDefEqAttr`.
-    fn add_rfl_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+    fn add_rfl_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, body) = self.m.forall_telescope(ty);
@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope(ty);
         let strict = match self.match_eq(body) {
@@ -241,11 +241,11 @@ impl<C: Core> Elab<C> {
                 r
             };
             if self.in_file && rfl {
-                self.add_rfl_eqn(n, lparams.clone(), ty)?;
+                self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
             } else if self.in_file
                 && let Some(value) = self.prove_by_cases(ty, 0)?
             {
-                self.add_realized_const(Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }
