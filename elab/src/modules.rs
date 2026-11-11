@@ -5,7 +5,7 @@
 //! it is reached along imports that are each public or under `import all`, and its private part (the bodies of the
 //! definitions it does not expose, its private declarations) when every import on the way is `import all`.
 use crate::env::{Const, Env, Kind};
-use crate::name::{Name, Names};
+use crate::name::{Name, Names, NameDelta};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::path::Path;
@@ -23,6 +23,47 @@ pub struct ModuleSet {
 mod tests {
     use super::*;
     use crate::env::Store;
+
+    #[test]
+    fn cached_visibility_preserves_names_imports_and_adopted_axioms() {
+        let dir = std::env::temp_dir().join(format!("leap-module-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut st = Store::empty();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
+            kind: Kind::Thm { value: st.prop() }, unsafe_: false });
+        std::fs::write(dir.join("modules.txt"), "Origin\nRealizing\nPublic\nAll\n").unwrap();
+        std::fs::write(dir.join("imports.txt"), "\n0p\n1p\n0pa\n").unwrap();
+        let recs = [1, 1, 1, 1].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
+        std::fs::write(dir.join("modules.bin"), bytemuck::cast_slice(&recs)).unwrap();
+        std::fs::write(dir.join("dups.bin"), bytemuck::cast_slice(&[[1u32, 0u32]])).unwrap();
+        std::fs::write(dir.join("visibility.jsonl"), concat!(
+            r#"{"module":true,"absent":[["Origin","realized"],["Absent",7]],"axioms":[]}"#, "\n",
+            r#"{"module":true,"absent":[],"axioms":[["Origin","realized"]]}"#, "\n",
+            r#"{"module":true,"absent":[],"axioms":[]}"#, "\n",
+            r#"{"module":true,"absent":[],"axioms":[]}"#, "\n")).unwrap();
+        let mut other = Store::empty();
+        other.names.of("Origin.realized");
+        let original = Modules::load_cached(&dir, &mut st.names, &env);
+        std::fs::remove_file(dir.join("visibility.jsonl")).unwrap();
+        let restored = Modules::load_cached(&dir, &mut other.names, &env);
+        assert_eq!(st.names.len(), other.names.len());
+        for i in 0..st.names.len() {
+            assert_eq!(st.names.display(Name(i as u32)), other.names.display(Name(i as u32)));
+        }
+        for m in 0..4 {
+            assert_eq!(original.visible(m), restored.visible(m));
+            let view = restored.visible(m);
+            assert_eq!(original.exported_form(m, 0), restored.exported_form(m, 0));
+            let actual = restored.as_seen(&view, 0, &env.since(0)[0]);
+            match m {
+                0 | 1 | 3 => assert!(matches!(actual.unwrap().kind, Kind::Thm { .. })),
+                2 => assert!(matches!(actual.unwrap().kind, Kind::Axiom)),
+                _ => unreachable!(),
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn stand_in_retains_unaffected_closures_across_bitset_growth() {
@@ -234,7 +275,7 @@ impl ModuleSet {
 }
 
 /// An import: the imported module, whether it is public (re-exported) and whether it is `import all`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Import {
     module: u32,
     public: bool,
@@ -243,7 +284,7 @@ struct Import {
 
 /// How a constant of a `module` file appears in its module's exported part, which importers that do not see the
 /// module's private part see.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Exported {
     AsIs,
     /// As an axiom: a definition whose body it does not expose, or a theorem.
@@ -271,7 +312,44 @@ pub struct Modules {
     adopted: FxHashMap<u32, Vec<(u32, Exported)>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedModules {
+    added_names: NameDelta,
+    names: Vec<Name>,
+    imports: Vec<Vec<Import>>,
+    is_module: Vec<bool>,
+    of_const: Vec<u32>,
+    form: Vec<Exported>,
+    axioms: Vec<u32>,
+    adopted: FxHashMap<u32, Vec<(u32, Exported)>>,
+}
+
 impl Modules {
+    /// Dependency visibility cached inside the build's binary- and input-keyed snapshot lease.
+    pub(crate) fn load_cached(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        let path = dir.join("module-visibility.bin");
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
+                saved.added_names.restore(names);
+                let by_name = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
+                let axioms = saved.axioms.into_iter().map(|i| (i, Const { kind: Kind::Axiom, ..env.since(i as usize)[0].clone() })).collect();
+                Modules { current: None, closures: Default::default(), names: saved.names, by_name, imports: saved.imports,
+                    is_module: saved.is_module, of_const: saved.of_const, form: saved.form, axioms, adopted: saved.adopted }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let first = names.len();
+                let modules = Self::load(dir, names, env);
+                let saved = SavedModules { added_names: NameDelta::capture(names, first), names: modules.names, imports: modules.imports,
+                    is_module: modules.is_module, of_const: modules.of_const, form: modules.form,
+                    axioms: modules.axioms.keys().copied().collect(), adopted: modules.adopted };
+                crate::env::replace(&path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
+                Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
+                    form: saved.form, adopted: saved.adopted, ..modules }
+            }
+            Err(e) => panic!("{}: {e}", path.display()),
+        }
+    }
     /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
     /// `modules.bin` from build-env), whose environment is `env`.
     pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {

@@ -4,7 +4,7 @@ use super::eval::{Head, Th, Thunk, V};
 use super::parsers::Parsers;
 use super::stx::Stx;
 use crate::expr::Expr;
-use crate::name::{Name, Names, Part};
+use crate::name::{Name, Names, NameDelta};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -23,11 +23,8 @@ enum Suspended {
 }
 
 #[derive(Serialize, Deserialize)]
-enum Component { Str(String), Num(u64) }
-
-#[derive(Serialize, Deserialize)]
 struct Saved {
-    names: Vec<(Name, Component)>,
+    names: NameDelta,
     parsers: Parsers,
     closures: Vec<Value>,
     aliases: FxHashMap<Name, Value>,
@@ -36,7 +33,7 @@ struct Saved {
 
 #[derive(Serialize, Deserialize)]
 struct Plan {
-    names: Vec<(Name, Component)>,
+    names: NameDelta,
     builtin: String,
     modules: FxHashMap<String, super::state::Module>,
     prefixes: Vec<Vec<String>>,
@@ -50,32 +47,15 @@ pub fn load_plan(path: &Path, names: &mut Names) -> Option<(super::state::Export
         Err(e) => panic!("{}: {e}", path.display()),
     };
     let plan: Plan = bincode::deserialize(&bytes).expect("parser import plan");
-    restore_names(names, plan.names);
+    plan.names.restore(names);
     let export = super::state::Export { builtin: serde_json::from_str(&plan.builtin).expect("builtin parsers"), modules: plan.modules };
     Some((export, plan.prefixes))
 }
 
 pub fn save_plan(path: &Path, names: &Names, first_name: usize, export: super::state::Export, prefixes: Vec<Vec<String>>) -> (super::state::Export, Vec<Vec<String>>) {
-    let plan = Plan { names: save_names(names, first_name), builtin: export.builtin.to_string(), modules: export.modules, prefixes };
+    let plan = Plan { names: NameDelta::capture(names, first_name), builtin: export.builtin.to_string(), modules: export.modules, prefixes };
     crate::env::replace(path, &bincode::serialize(&plan).expect("serialize parser import plan")).expect("save parser import plan");
     (super::state::Export { builtin: export.builtin, modules: plan.modules }, plan.prefixes)
-}
-
-fn save_names(names: &Names, first_name: usize) -> Vec<(Name, Component)> {
-    (first_name..names.len()).map(|i| {
-        let n = Name(i as u32);
-        (names.prefix(n), match names.part(n) {
-            Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
-        })
-    }).collect()
-}
-
-fn restore_names(names: &mut Names, saved: Vec<(Name, Component)>) {
-    let first = names.len();
-    for (i, (prefix, part)) in saved.into_iter().enumerate() {
-        let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
-        assert_eq!(n.0 as usize, first + i, "parser cache name table");
-    }
 }
 
 #[derive(Default)]
@@ -133,7 +113,7 @@ pub fn save(path: &Path, names: &Names, first_name: usize, mut ps: Parsers) -> P
     let closures = ps.g.closures.iter().map(|v| encoder.value(v)).collect();
     let aliases = ps.aliases.iter().map(|(&n, v)| (n, encoder.value(v))).collect();
     let thunks = encoder.finish();
-    let names = save_names(names, first_name);
+    let names = NameDelta::capture(names, first_name);
     // The archive borrows the live parser state through serialization, without making a second graph.
     let saved = Saved { names, parsers: ps, closures, aliases, thunks };
     let bytes = bincode::serialize(&saved).expect("serialize dependency parsers");
@@ -149,7 +129,7 @@ pub fn load(path: &Path, names: &mut Names) -> Option<Parsers> {
         Err(e) => panic!("{}: {e}", path.display()),
     };
     let saved: Saved = bincode::deserialize(&bytes).expect("dependency parsers");
-    restore_names(names, saved.names);
+    saved.names.restore(names);
     let thunks: Vec<Th> = saved.thunks.iter().map(|_| Rc::new(RefCell::new(Thunk::Busy))).collect();
     for (t, saved) in thunks.iter().zip(saved.thunks) {
         *t.borrow_mut() = match saved {
