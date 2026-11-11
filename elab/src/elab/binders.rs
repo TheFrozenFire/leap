@@ -20,7 +20,7 @@ impl<C: Core> Elab<C> {
             Some(n) => n,
             None => {
                 // `_`: an inaccessible fresh name.
-                self.m.fresh_name("x._@._hyg")
+                self.macro_scoped("x")
             }
         }
     }
@@ -54,7 +54,7 @@ impl<C: Core> Elab<C> {
             let id = if opt.nargs() > 0 { opt.arg(0).ident_name() } else { None };
             let id = match id {
                 Some(n) => n,
-                None => self.m.fresh_name("inst._@._hyg"),
+                None => self.macro_scoped("inst"),
             };
             return Ok(vec![BinderView { id, bi: BI::Inst, ty: b.arg(2) }]);
         } else {
@@ -226,7 +226,7 @@ impl<C: Core> Elab<C> {
             // Lean's `elabLetDeclCore`: `let _ := v` is an identifier declaration; another pattern is
             // `match v with | pat => body`, with `(v : T)` when typed.
             if pat.kind() == self.k.hole {
-                let id = Syntax::ident(self.m.fresh_name("x._@._hyg"));
+                let id = Syntax::ident(self.macro_scoped("x"));
                 let id_decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(self.k.let_id, vec![id]), d.arg(1), d.arg(2), d.arg(3), d.arg(4)]);
                 let decl = Syntax::node(stx.arg(2).kind(), vec![id_decl]);
                 let mut args = stx.args().to_vec();
@@ -326,7 +326,7 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            let x = self.m.fresh_name("x._@._hyg");
+            let x = self.macro_scoped("x");
             let h = hole(self);
             new_binders.push(explicit(self, Syntax::ident(x), h));
             matches.push((bd.clone(), x));

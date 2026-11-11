@@ -27,21 +27,6 @@ struct Initializer {
 thread_local! {
     /// The initializers the build's modules declared, in order.
     static INITIALIZERS: RefCell<Vec<Initializer>> = const { RefCell::new(Vec::new()) };
-    /// The quotation context of the top-level command being elaborated.
-    static QUOT: RefCell<Quot> = RefCell::new(Quot::default());
-}
-
-/// Lean's quotation context of a top-level command (`withInitQuotContext` in `elabCommandTopLevel`): the context
-/// name `<module>.<idx>._hygCtx`, `idx` the hash of the command's source, and the macro scopes it has given, which
-/// start after `firstFrontendMacroScope` (1). `used` holds the indices the module's commands have taken. Lean also
-/// takes one per declaration (the hash of its name); this skips those, which a command's index meets only on a
-/// 32-bit hash collision.
-#[derive(Default)]
-struct Quot {
-    module: Option<Name>,
-    used: rustc_hash::FxHashSet<u32>,
-    idx: Option<u32>,
-    scope: u64,
 }
 
 impl<C: Core> Elab<C> {
@@ -204,44 +189,16 @@ impl<C: Core> Elab<C> {
     /// index past those the module has used, its macro scopes starting afresh.
     pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
         self.m.begin_heartbeats();
-        let module = self.module;
         let span = source_span(stx);
-        QUOT.with(|q| {
-            let mut q = q.borrow_mut();
-            if q.module != Some(module) {
-                *q = Quot { module: Some(module), ..Quot::default() };
-            }
-            q.idx = span.and_then(|(a, b)| text.get(a as usize..b as usize)).map(|src| {
-                let mut idx = lean_rt::name::string_hash(src.trim_matches([' ', '\t', '\r', '\n']).as_bytes()) as u32;
-                while q.used.contains(&idx) {
-                    idx = idx.wrapping_add(1);
-                }
-                q.used.insert(idx);
-                idx
-            });
-            q.scope = 1;
-        });
+        let hint = span.and_then(|(a, b)| text.get(a as usize..b as usize))
+            .map(|src| lean_rt::name::string_hash(src.trim_matches([' ', '\t', '\r', '\n']).as_bytes()));
+        self.enter_command_quot_context(hint);
     }
 
     /// A fresh hygienic name `base`, as a quotation in the command's context makes it:
     /// `base._@.<module>.<idx>._hygCtx._hyg.<scope>`.
     fn hygienic(&mut self, base: &str) -> R<Name> {
-        let Some((idx, k)) = QUOT.with(|q| {
-            let mut q = q.borrow_mut();
-            q.scope += 1;
-            q.idx.map(|i| (i, q.scope))
-        }) else {
-            return err("initialize: the command has no source to name its quotation context after");
-        };
-        let names = &mut self.m.st().names;
-        let mut n = names.str(Name::ANON, base);
-        n = names.str(n, "_@");
-        let module = self.module;
-        n = names.append(n, module);
-        n = names.num(n, idx as u64);
-        n = names.str(n, "_hygCtx");
-        n = names.str(n, "_hyg");
-        Ok(names.num(n, k))
+        Ok(self.macro_scoped(base))
     }
 
     /// The names `seq` quotes (`` `x ``): what its code registers.

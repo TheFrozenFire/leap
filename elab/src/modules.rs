@@ -354,6 +354,10 @@ impl Modules {
         }
         n
     }
+    /// Whether module `m` stands in for an earlier module of its name (`stand_in`).
+    pub fn is_stand_in(&self, m: u32) -> bool {
+        self.names[..m as usize].contains(&self.names[m as usize])
+    }
     /// Note the environment's `i`-th constant, `c`, just added, as a constant of module `m` that importers not
     /// seeing `m`'s private part see as `export` says.
     pub fn push_const(&mut self, m: u32, i: usize, c: &Const, export: Exported) {

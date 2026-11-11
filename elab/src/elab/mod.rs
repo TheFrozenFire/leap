@@ -20,6 +20,7 @@ pub mod ext;
 pub mod ext_attr;
 pub mod goal;
 pub mod grind_attr;
+pub mod hygiene;
 pub mod induction;
 pub mod initialize;
 pub mod injective;
@@ -900,6 +901,12 @@ impl<C: Core> Elab<C> {
 
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        self.elab_term_scopes(stx);
+        self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+    }
+
+    /// `elab_term` after `elabTermAux`'s scopes: also the body of an implicit lambda (`elabImplicitLambdaAux`).
+    fn elab_term_scoped(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         if !self.m.tick() {
             return Err(self.m.fuel_error("elaborator"));
         }
@@ -1072,12 +1079,15 @@ impl<C: Core> Elab<C> {
                 if bi == BI::Default {
                     break;
                 }
+                // `withFreshMacroScope <| addMacroScope n`.
+                let k = self.fresh_macro_scope();
+                let x = self.add_scope(x, k);
                 let h = self.m.push_local(x, d, None, bi, false);
                 xs.push(h);
                 let b = self.m.st().instantiate1(b, h);
                 t = self.m.whnf_forall(b);
             }
-            let body = self.elab_term(stx, Some(t), true, true)?;
+            let body = self.elab_term_scoped(stx, Some(t), true, true)?;
             let body = self.ensure_has_type(Some(t), body)?;
             // Pending problems in the body are solved in its context.
             self.synthesize(Postpone::Yes)?;

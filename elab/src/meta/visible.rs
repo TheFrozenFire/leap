@@ -121,6 +121,37 @@ impl Meta {
         modules.adopt(m, i, &k, export);
         true
     }
+    /// A file build's measurement on stand-ins: adopt the constant of `c`'s name that a stock stand-in module realized
+    /// when `c` equals it up to binder names (universe parameters, safety and kind the same; the types, and the
+    /// values but a theorem's, alpha-equivalent). False when no stand-in made it or they differ.
+    pub fn adopt_stand_in_realization(&mut self, c: &Const, export: Exported) -> bool {
+        let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
+        let k = k.clone();
+        let Some(modules) = &self.modules else { return false };
+        if !modules.is_stand_in(modules.of_const(i)) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {
+            return false;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let ty = self.st.persist(c.ty).expect("the persistent segment is full");
+        if !alpha_eq(&self.st, ty, k.ty, &mut seen) {
+            return false;
+        }
+        let same = match (&c.kind, &k.kind) {
+            (Kind::Thm { .. }, Kind::Thm { .. }) | (Kind::Axiom, Kind::Axiom) => true,
+            (Kind::Def { value: a, hints: h }, Kind::Def { value: b, hints: g }) => {
+                let a = self.st.persist(*a).expect("the persistent segment is full");
+                h == g && alpha_eq(&self.st, a, *b, &mut seen)
+            }
+            _ => false,
+        };
+        if !same {
+            return false;
+        }
+        let modules = self.modules.as_mut().expect("modules");
+        let m = modules.current.expect("adopt outside a module");
+        modules.adopt(m, i, &k, export);
+        true
+    }
     /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
     /// built on instances dropped.
@@ -173,5 +204,22 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
+    }
+}
+
+/// Whether `a` and `b` are equal up to binder names and binder infos.
+fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    use crate::expr::E;
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => alpha_eq(st, f, g, seen) && alpha_eq(st, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq(st, t, u, seen) && alpha_eq(st, x, y, seen),
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq(st, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
+        (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
+        _ => false,
     }
 }

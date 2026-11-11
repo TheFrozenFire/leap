@@ -56,6 +56,8 @@ pub trait Core: 'static {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
+    /// `Meta::adopt_stand_in_realization`.
+    fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
@@ -278,6 +280,9 @@ impl Core for Meta {
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
+    }
+    fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
+        Meta::adopt_stand_in_realization(self, c, export)
     }
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)

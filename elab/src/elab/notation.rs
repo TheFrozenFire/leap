@@ -764,13 +764,13 @@ impl<C: Core> Elab<C> {
     fn mk_subst_motive(&mut self, alpha: Expr, lhs: Expr, t: Expr) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
-            let xn = self.m.fresh_name("x._@._hyg");
+            let xn = self.macro_scoped("x");
             let x = self.m.push_local(xn, alpha, None, crate::expr::BI::Default, false);
             let u = self.m.get_level(alpha)?;
             let eq = self.m.k().eq;
             let eq = self.m.st().cnst(eq, &[u]);
             let eqt = self.m.st().apps(eq, &[alpha, lhs, x]);
-            let hn = self.m.fresh_name("h._@._hyg");
+            let hn = self.macro_scoped("h");
             let h = self.m.push_local(hn, eqt, None, crate::expr::BI::Default, false);
             let body = self.m.st().instantiate1(t, x);
             self.m.mk_lambda(&[x, h], body)

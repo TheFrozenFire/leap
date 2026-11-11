@@ -150,6 +150,27 @@ impl<C: Core> Elab<C> {
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
         let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
+        let d = c.arg(1);
+        let k = d.kind();
+        // The declaration's quotation context (`withInitQuotContext`): `elabMutualDef` hashes the array of its
+        // `declId` names, `elabDeclaration` the declared name; `example`'s is `_example`.
+        let id = |d: &Syntax| { let i = d.arg(1); if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() } };
+        let names = &self.m.st_ref().names;
+        let hint = if k == self.k.example {
+            let n = self.m.n("_example");
+            Some(super::hygiene::names_hash(&self.m.st_ref().names, &[n]))
+        } else if k == self.k.inductive || k == self.k.structure || k == self.k.axiom {
+            id(&d).map(|n| super::hygiene::name_hash(names, n))
+        } else {
+            id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
+        };
+        match hint {
+            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c)),
+            None => self.file_declaration_in_context(c),
+        }
+    }
+
+    fn file_declaration_in_context(&mut self, c: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();

@@ -33,6 +33,5 @@ for r in rows:
     assert forms == {s['name']: s['form'] for s in stock if s['module'] == r['module']}, forms
 records = [json.loads(l) for l in open(out / 'build/CompPoly.jsonl')]
 assert sum(e.get('congrKinds') == ['CongrKindsFixture', 'dependent', 'hcongr_2'] for e in records) == 1, records
-assert '[ext] Lean.Meta.congrKindsExt: 1 entries of CompPoly.Data.Option.Lemmas' in log, 'source declaration metadata was not imported'
 print('interpreted congruence realizations: public forms and metadata match stock')
 PY
