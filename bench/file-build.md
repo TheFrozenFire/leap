@@ -28,15 +28,15 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` builds every module of the three projects and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). A failed module is stood in for by stock's export so that importers can be measured; those measurements cannot count as own-import builds. A stand-in fails when its constants reference a declaration our import does not provide, leaving descendants blocked. The shared diagnostic board below covers 943 modules at integrated `origin/main` revision `cbe6a9f02a77edb99e57f2b4e0f9b707c1228966` (`shared-validation/batch03`). Release compilation and the matching Lean meta-image build succeeded at that exact SHA; one copied binary served all phases serially. Term declarations retain 978/991 passes and verification reaches 1014/1032, gaining `CPoly.fromCMvPolynomial` with zero lost passes or crashes against both the retained baseline and batch02. Verification costs 492.09 G instructions overall and 488.52 G on passing declarations, against 492.26 G stock instructions on the same passing population, with a 9.5× geometric mean speedup.
+`bench/file-build/board.sh OUT` builds every module of the three projects and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). A failed module is stood in for by stock's export so that importers can be measured; those measurements cannot count as own-import builds. A stand-in fails when its constants reference a declaration our import does not provide, leaving descendants blocked. The shared diagnostic board below covers 943 modules at integrated `origin/main` revision `e127caf20f9ac57adb230bb3a2c191b734cc547e` (`shared-validation/batch04`). Release compilation and the matching Lean meta-image build succeeded at that exact SHA; one copied binary served all phases serially. Term declarations retain 978/991 passes and verification retains 1014/1032, with zero lost passes or crashes against both the retained baseline and batch03; `CPoly.fromCMvPolynomial` remains an additional pass over the retained baseline. Verification costs 492.37 G instructions overall and 488.81 G on passing declarations, against 492.26 G stock instructions on the same passing population, with a 9.5× geometric mean speedup.
 
-All 67 `fbb16` own-import builds and 153 equivalent outputs are retained, together with the additional own-import `CompPoly.Univariate.NTTFast.Packed.Unrolled` build (91 constants, two original theorem proofs, zero original axioms). Its missing `leafStage.match_7` and hygienic-name differences remain diagnostic. The 350 built outputs and 164 equivalent outputs gain 19 and 11 respectively against batch02, with no losses; all 68 own-import builds and their equivalence pass sets are unchanged. Full exact/hygienic reports retain 330 comparisons against `fbb16` (103 unchanged, 227 changed) and 331 against batch02 (124 unchanged, 207 changed); both old/new diagnostic sets are preserved in batch03. The retained `CompStark.Fs.BatchSimulate` case builds on stock stand-ins, with 18 constants and 15 original theorem proofs checked, zero original axioms, and a local public-interface pass. Its `injNodeWith_map._f` content differs, its own-import chain is unchecked, and `StarkSimulate`'s source still fails `simp` at line 179. This resolves the stand-in blockage without claiming a complete own-import source build.
+All 67 `fbb16` own-import builds and 153 equivalent outputs are retained, together with the additional own-import `CompPoly.Univariate.NTTFast.Packed.Unrolled` build (91 constants, two original theorem proofs, zero original axioms). Its missing `leafStage.match_7` and hygienic-name differences remain diagnostic. The 355 built outputs and 165 equivalent outputs gain five and one respectively against batch03, with no losses; all 68 own-import builds and their equivalence pass sets are unchanged. All five additional builds are stand-in measurements. Full exact/hygienic reports retain 330 comparisons against `fbb16` (102 unchanged, 228 changed) and 350 against batch03 (150 unchanged, 200 changed); both old/new diagnostic sets are preserved in batch04. The retained `CompStark.Fs.BatchSimulate` case builds on stock stand-ins, with 18 constants and 15 original theorem proofs checked, zero original axioms, and a local public-interface pass. Its `injNodeWith_map._f` content differs, its own-import chain is unchecked, and `StarkSimulate`'s source still fails `simp` at line 179. This resolves the stand-in blockage without claiming a complete own-import source build.
 
-The 68 own-import certificates record 1,258 original theorem proofs checked, including 679 exported as axiom views, and zero original axiom declarations. Across all 350 outputs, including stand-in measurements, 7,769 original theorem proofs were checked and zero original axioms were added. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. No full compatibility chain passes: 44 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked throughout.
+The 68 own-import certificates record 1,258 original theorem proofs checked, including 679 exported as axiom views, and zero original axiom declarations. Across all 355 outputs, including stand-in measurements, 8,089 original theorem proofs were checked and zero original axioms were added. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. No full compatibility chain passes: 44 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked throughout.
 
-Own-import public-interface, declaration-content and parser-entry pass sets are unchanged against batch02. Captured elaboration-record agreement additionally passes for `CompPoly.Data.Bytes.Delimited`, with no lost component passes. `Native64x4`, `Native64x4Mul`, `Native64x8`, `Native64x8Mul` and both projects' `Unrolled` modules retain their restored public-interface evidence. The three nested matcher-helper forms in each of `CompStark.Hash.Sponge` and `CompPoly.Data.Fin.BigOperators` remain exported as absent instead of stock's original constant view. These six own-import visibility differences are unresolved realization-scope diagnostics. The construction, imported-macro, realization, visibility, dependent-projection, sparse-case and public-import exposure fixtures all pass with original theorem proofs checked and zero original axioms.
+Own-import declaration-content and parser-entry pass sets are unchanged against batch03, with no lost component passes. `CompStark.Hash.Sponge` additionally passes its public-interface check. Captured elaboration-record agreement additionally passes for `Goldilocks.FastDefs`, `Native64x4InvDefs` and `Native64x8InvDefs`. All six targeted own-import matcher-helper visibility differences in Sponge and `CompPoly.Data.Fin.BigOperators` are cleared; Fin retains its public auxiliary, type and content differences. The construction, imported-macro, realization, visibility, dependent-projection, sparse-case, public-import exposure, WF-reducibility, applied-eliminator, congruence-metadata, nested-realization and original-kind fixtures all pass with original theorem proofs checked and zero original axioms.
 
-Well-founded reducibility/equation generation (`11780c4a`), applied induction/cases eliminators (`6252881a`) and visible imported metadata ownership (`05dcf34e`) are outside this pinned revision. Independent sparse-helper target checks against trusted stock direct imports build `SubproductTree` (52 constants, seven original proofs, zero axioms; hygienic equivalence with 83 renames) and `Fri.Verifier` (118 constants, 20 original proofs, zero axioms). A fresh `6252881a` target-only Verifier check also matches the `foldArities` irreducibility record and retains matching `reduceQuery` names, content and metadata; private lagrange matcher naming/records and three `sampleList.match_1` export forms remain different. These target-only checks do not certify complete own-import project chains or full compatibility.
+Lazy functional-principle/matcher-congruence realization and the proof-versus-realization export-context refinement (`fcc72a69`, implementation `3131bb93`) and grouped/typed introduction patterns (`956dc606`) are outside this pinned revision. Their focused evidence is separate: the functional fixture checks 53 constants and 28 original proofs with zero axioms and all 53 public names/forms equal to its independent stock oracle; the existing 18-constant nested fixture and four-module 17-constant equation diamond retain their complete stock name/form agreement. The introduction-pattern fixture checks 11 constants and 11 original proofs with zero axioms and all ten public names/forms equal to stock. A preserved actual Array prefix checks 84 constants and 71 original proofs across Array and its List dependency, with zero axioms; this partial prefix is not a full Array source build or whole-board gain.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
@@ -61,14 +61,14 @@ Well-founded reducibility/equation generation (`11780c4a`), applied induction/ca
 | kernel and compatibility chain: different | 2 | 30 | 12 |
 | kernel and compatibility chain: unchecked | 6 | 17 | 1 |
 | **compatibility evidence (own-import builds)** | | | |
-| public interface: passed | 6 | 27 | 4 |
-| public interface: different | 2 | 20 | 9 |
+| public interface: passed | 6 | 27 | 5 |
+| public interface: different | 2 | 20 | 8 |
 | public interface: unchecked | 0 | 0 | 0 |
 | declaration content: passed | 6 | 26 | 4 |
 | declaration content: different | 2 | 21 | 9 |
 | declaration content: unchecked | 0 | 0 | 0 |
-| captured elaboration records: passed | 6 | 40 | 8 |
-| captured elaboration records: different | 2 | 7 | 5 |
+| captured elaboration records: passed | 6 | 43 | 8 |
+| captured elaboration records: different | 2 | 4 | 5 |
 | captured elaboration records: unchecked | 0 | 0 | 0 |
 | parser entries: passed | 8 | 46 | 12 |
 | parser entries: different | 0 | 1 | 1 |
@@ -82,7 +82,6 @@ Well-founded reducibility/equation generation (`11780c4a`), applied induction/ca
 | **classified declaration differences (own-import builds)** | | | |
 | public-declaration | 2 | 117 | 65 |
 | private-proof-only-in-captured-exports | 0 | 192 | 36 |
-| export-visibility | 0 | 3 | 3 |
 | private-computational-declaration | 0 | 15 | 21 |
 | private-proof-with-observable-or-unchecked-references | 0 | 1 | 0 |
 | **first blockers** | | | |
@@ -92,9 +91,9 @@ Well-founded reducibility/equation generation (`11780c4a`), applied induction/ca
 | elaborate | 14 | 17 | 9 |
 | parse | 1 | 0 | 0 |
 | **on stand-ins** | | | |
-| built | 25 | 218 | 39 |
+| built | 25 | 222 | 40 |
 | blocked | 171 | 55 | 95 |
-| failed | 51 | 129 | 48 |
+| failed | 51 | 125 | 47 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
 | `grind` failed | 0 | 7 | 0 |
@@ -122,17 +121,17 @@ Well-founded reducibility/equation generation (`11780c4a`), applied induction/ca
 | attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
 | auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.98 | 1.05 | 0.08 |
+| load | 3.97 | 1.05 | 0.08 |
 | parse | 1.43 | 0.51 | 0.04 |
-| elaborate | 0.03 | 0.90 | 0.01 |
+| elaborate | 0.03 | 0.88 | 0.01 |
 | check | 0.02 | 0.13 | 0.00 |
 | write | 0.00 | 0.01 | 0.00 |
 | stock | 8.63 | 43.00 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.4x | 33.2x |
+| geomean of stock over ours | 10.4x | 16.5x | 33.1x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 89 | 21 |
-| runs | 28 | 199 | 105 |
+| runs | 28 | 201 | 105 |
 | instructions (G) | 0.39 | 11.56 | 1.41 |
 | share of elaboration (%) | 12.2 | 2.9 | 2.7 |
 
