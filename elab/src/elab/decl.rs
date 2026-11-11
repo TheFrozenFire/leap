@@ -837,7 +837,10 @@ impl<C: Core> Elab<C> {
             names.dedup();
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
-        // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
+        if !recursive {
+            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len(), hints: None });
+        }
+        // The pre-definition added (structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: Syntax::missing(),
             kind,
