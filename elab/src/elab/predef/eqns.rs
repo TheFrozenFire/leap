@@ -8,6 +8,15 @@ use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
+    /// branch, while the equation itself retains the caller's export context.
+    fn eqn_realization_value<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = std::mem::replace(&mut self.async_branch, true);
+        let r = f(self);
+        self.async_branch = saved;
+        r
+    }
+
     /// Lean's `shouldGenerateEqnThms`: a definition, not a matcher, whose type is not a proposition.
     fn should_generate_eqn_thms(&mut self, c: Name) -> bool {
         let Some(k) = self.m.find(c) else { return false };
@@ -66,7 +75,7 @@ impl<C: Core> Elab<C> {
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
                 let pos = self.m.info().structural_rec[&c] as usize;
                 if self.in_file && !rfl
-                    && let Some(value) = self.structural_unfold_proof(ty, pos)?
+                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
                 {
                     self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
                     return Ok(Some(name));
@@ -226,7 +235,7 @@ impl<C: Core> Elab<C> {
             return Ok(Some(eqs));
         }
         let lparams = self.m.find(c).unwrap().lparams.clone();
-        let types = self.eqn_statements(c)?;
+        let types = self.eqn_realization_value(|me| me.eqn_statements(c))?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
@@ -243,11 +252,11 @@ impl<C: Core> Elab<C> {
             if self.in_file && rfl {
                 self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
             } else if self.in_file
-                && let Some(value) = self.prove_eqn_from_unfold(c, ty)?
+                && let Some(value) = self.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
             {
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
             } else if self.in_file
-                && let Some(value) = self.prove_by_cases(ty, 0)?
+                && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
             } else {
