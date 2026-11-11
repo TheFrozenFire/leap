@@ -1057,7 +1057,7 @@ partial def levelJson : Level → Json
   | .param n => Json.mkObj [("param", nameToJson n)]
   | .mvar _ => Json.mkObj [("mvar", Json.null)]
 
-/-- A term of a `grind` record: bound variables as indices, no binder names, metadata maps dropped. -/
+/-- A term of a `grind` record: bound variables as indices, no binder names, metadata keys and primitive value types retained. -/
 partial def exprJson : Expr → Json
   | .bvar i => Json.mkObj [("bvar", i)]
   | .sort u => Json.mkObj [("sort", levelJson u)]
@@ -1068,7 +1068,17 @@ partial def exprJson : Expr → Json
   | .letE _ t v b _ => Json.mkObj [("letE", Json.arr #[exprJson t, exprJson v, exprJson b])]
   | .lit (.natVal k) => Json.mkObj [("natVal", toString k)]
   | .lit (.strVal s) => Json.mkObj [("strVal", s)]
-  | .mdata _ e => Json.mkObj [("mdata", exprJson e)]
+  | .mdata d e =>
+    let data := d.entries.toArray.map fun (k, v) =>
+      let v := match v with
+        | .ofString s => Json.mkObj [("string", toJson s)]
+        | .ofBool b => Json.mkObj [("bool", toJson b)]
+        | .ofName n => Json.mkObj [("name", nameToJson n)]
+        | .ofNat n => Json.mkObj [("nat", toJson (toString n))]
+        | .ofInt n => Json.mkObj [("int", toJson (toString n))]
+        | .ofSyntax _ => Json.mkObj [("syntax", Json.null)]
+      Json.arr #[nameToJson k, v]
+    Json.mkObj [("mdata", exprJson e), ("data", Json.arr data)]
   | .proj s i e => Json.mkObj [("proj", Json.arr #[nameToJson s, i, exprJson e])]
   | .fvar _ => Json.mkObj [("fvar", Json.null)]
   | .mvar _ => Json.mkObj [("mvar", Json.null)]

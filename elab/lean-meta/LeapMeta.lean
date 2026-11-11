@@ -352,7 +352,7 @@ partial def levelJson : Level → Json
   | .param n => Json.mkObj [("param", nameToJson n)]
   | .mvar _ => Json.mkObj [("mvar", Json.null)]
 
-/-- A term of a `grind` record: bound variables as indices, no binder names, metadata maps dropped. -/
+/-- A term of a `grind` record: bound variables as indices, no binder names, metadata keys and primitive value types retained. -/
 partial def exprJson : Expr → Json
   | .bvar i => Json.mkObj [("bvar", i)]
   | .sort u => Json.mkObj [("sort", levelJson u)]
@@ -363,7 +363,17 @@ partial def exprJson : Expr → Json
   | .letE _ t v b _ => Json.mkObj [("letE", Json.arr #[exprJson t, exprJson v, exprJson b])]
   | .lit (.natVal k) => Json.mkObj [("natVal", toString k)]
   | .lit (.strVal s) => Json.mkObj [("strVal", s)]
-  | .mdata _ e => Json.mkObj [("mdata", exprJson e)]
+  | .mdata d e =>
+    let data := d.entries.toArray.map fun (k, v) =>
+      let v := match v with
+        | .ofString s => Json.mkObj [("string", toJson s)]
+        | .ofBool b => Json.mkObj [("bool", toJson b)]
+        | .ofName n => Json.mkObj [("name", nameToJson n)]
+        | .ofNat n => Json.mkObj [("nat", toJson (toString n))]
+        | .ofInt n => Json.mkObj [("int", toJson (toString n))]
+        | .ofSyntax _ => Json.mkObj [("syntax", Json.null)]
+      Json.arr #[nameToJson k, v]
+    Json.mkObj [("mdata", exprJson e), ("data", Json.arr data)]
   | .proj s i e => Json.mkObj [("proj", Json.arr #[nameToJson s, i, exprJson e])]
   | .fvar _ => Json.mkObj [("fvar", Json.null)]
   | .mvar _ => Json.mkObj [("mvar", Json.null)]
@@ -458,7 +468,30 @@ partial def exprOfJson (j : Json) : Except String Expr := do
   if let .ok k := j.getObjValAs? String "natVal" then
     if let some k := k.toNat? then return .lit (.natVal k)
   if let .ok s := j.getObjValAs? String "strVal" then return .lit (.strVal s)
-  if let .ok e := j.getObjVal? "mdata" then return .mdata {} (← exprOfJson e)
+  if let .ok e := j.getObjVal? "mdata" then
+    -- Retained stock snapshots without `data` contain only the annotation body.
+    let mut data : KVMap := {}
+    if let .ok es := j.getObjVal? "data" then
+      for entry in ← es.getArr? do
+        let a ← entry.getArr?
+        unless a.size == 2 do throw "a metadata key/value pair"
+        let key ← nameOfJson a[0]!
+        let v := a[1]!
+        let value ←
+          if let .ok s := v.getObjValAs? String "string" then pure (DataValue.ofString s)
+          else if let .ok b := v.getObjValAs? Bool "bool" then pure (.ofBool b)
+          else if let .ok n := v.getObjVal? "name" then pure (.ofName (← nameOfJson n))
+          else if let .ok s := v.getObjValAs? String "nat" then
+            match s.toNat? with
+            | some n => pure (.ofNat n)
+            | none => throw "a natural metadata value"
+          else if let .ok s := v.getObjValAs? String "int" then
+            match s.toInt? with
+            | some n => pure (.ofInt n)
+            | none => throw "an integer metadata value"
+          else throw s!"an unsupported metadata value {v.compress}"
+        data := data.insert key value
+    return .mdata data (← exprOfJson e)
   if let .ok a := arr "proj" then return .proj (← nameOfJson a[0]!) (← a[1]!.getNat?) (← exprOfJson a[2]!)
   throw s!"a term {j.compress}"
 
