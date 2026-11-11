@@ -1,5 +1,5 @@
 /-
-meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and command 25 reports an unsupported core attribute.
+meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and command 31 reports an unsupported core attribute.
 Apply and rewrite retry instances after out-parameters resolve; array patterns split lengths and expose elements for nested, polymorphic and dependent matches; a failed rewrite restores implicit-variable errors.
 -/
 module
@@ -83,6 +83,19 @@ theorem failedRewrite : (0 : Nat) = 0 := by
   rfl
 
 theorem leapPublicRecord : Records.publicValue 3 = 6 := by
+  grind
+
+opaque Scalar : Type
+
+@[instance] axiom scalarZero : Zero Scalar
+
+abbrev scalarZeroAlias : Zero Scalar := scalarZero
+
+opaque scalarValue : Scalar → Nat
+
+@[grind .] axiom scalarValue_zero : scalarValue (@Zero.zero Scalar scalarZero) = 1
+
+theorem scalarValue_alias : scalarValue (@Zero.zero Scalar scalarZeroAlias) = 1 := by
   grind
 
 @[extern "leap_regress_extern"] opaque leapExtern : Nat → Nat

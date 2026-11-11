@@ -44,7 +44,8 @@ done < "$here/meta-regress.txt"
 # Instance synthesis for apply/rw retries after out-parameters resolve, array literal matches cover lengths and
 # nested patterns with polymorphic and dependent targets, and failed rewrites restore implicit-variable errors.
 # The imported fixture uses private grind annotations internally; command 24 uses its public registration.
-# Command 25 stops at the unsupported core attribute `extern`.
+# Grind canonicalizes a project instance and its alias through native symbolic instance search (commands 25–30).
+# Command 31 stops at the unsupported core attribute `extern`.
 d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
@@ -60,12 +61,12 @@ records, root = rows
 assert records['module'] == 'CompPoly.Data.Option.Lemmas' and records['status'] == 'built', records
 assert not records['onStandIns'], records
 assert root['module'] == 'CompPoly' and root['status'] == 'failed', root
-assert root.get('command') == 25 and root.get('reason') == 'attribute not supported: extern', root
+assert root.get('command') == 31 and root.get('reason') == 'attribute not supported: extern', root
 assert not root['onStandIns'], root
 metadata = Path(sys.argv[1]).parent / 'CompPoly.Data.Option.Lemmas.jsonl'
 private = [j for j in map(json.loads, metadata.read_text().splitlines())
            if j.get('proof', [])[-1:] == ['privateValue_eq']]
 assert any('simp' in j for j in private) and any('grind' in j for j in private), private
 EOF
-then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, lift/congr metavariables, instance retries, array patterns, rewrite rollback, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
+then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, native project instances in grind, lift/congr metavariables, instance retries, array patterns, rewrite rollback, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
 exit $fail

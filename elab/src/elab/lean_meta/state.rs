@@ -501,6 +501,16 @@ fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
     }
 }
 
+/// Restore a version's engine state, depth and names, including after an interrupted synchronization.
+pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
+    let v = &rt.host.sync.versions[i];
+    let (saved, depth, renamed) = (v.saved.clone(), v.depth, v.renamed);
+    rt.host.elab().m.restore(saved);
+    set_depth(rt, depth);
+    unrename(rt, renamed);
+    truncate(rt, i + 1);
+}
+
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let t = crate::instr::count();
@@ -519,14 +529,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             eprintln!("[sync] restore version {i} of {top}");
         }
         // A context Lean restored.
-        let saved = rt.host.sync.versions[i].saved.clone();
-        rt.host.elab().m.restore(saved);
-        let d = rt.host.sync.versions[i].depth;
-        set_depth(rt, d);
-        unrename(rt, rt.host.sync.versions[i].renamed);
-        for v in rt.host.sync.versions.drain(i + 1..) {
-            dec(v.obj);
-        }
+        restore_version(rt, i);
         return Ok(());
     }
     // A context Lean made from one of the versions, the newest it extends.
@@ -548,12 +551,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             continue;
         }
         if i < top {
-            let saved = rt.host.sync.versions[i].saved.clone();
-            rt.host.elab().m.restore(saved);
-            unrename(rt, rt.host.sync.versions[i].renamed);
-            for v in rt.host.sync.versions.drain(i + 1..) {
-                dec(v.obj);
-            }
+            restore_version(rt, i);
         }
         let mut open = rt.host.sync.versions[i].open.clone();
         let (mut lmvars, mut lopen, llog) = {
