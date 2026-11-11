@@ -459,7 +459,8 @@ impl<C: Core> Elab<C> {
                 let Some(n) = h.ident_name() else { return err("subst: hypothesis expected") };
                 let Some((x, _)) = self.resolve_local(n) else { return err("subst: unknown hypothesis") };
                 let x = self.m.fvar_id(x);
-                goals[0] = self.subst(g, x)?;
+                let d = self.m.fdecl(x);
+                goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
             return Ok(());
         }
@@ -1069,9 +1070,9 @@ impl<C: Core> Elab<C> {
                 let x = self.m.push_local(name, d, None, bi, false);
                 (x, self.m.st().instantiate1(b, x))
             }
-            E::Let(n, ty, v, b, nd) => {
+            E::Let(n, ty, v, b, _) => {
                 let name = self.intro_name(name, n);
-                let x = self.m.push_local(name, ty, Some(v), BI::Default, nd);
+                let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
                 (x, self.m.st().instantiate1(b, x))
             }
             _ => return err("intro: insufficient number of binders"),

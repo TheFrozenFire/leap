@@ -119,8 +119,9 @@ impl<C: Core> Elab<C> {
                     t = self.m.st().instantiate1(b, x);
                     x
                 }
-                E::Let(_, ty, v, b, nd) => {
-                    let x = self.m.push_local(name, ty, Some(v), BI::Default, nd);
+                E::Let(_, ty, v, b, _) => {
+                    // `introN` makes `have` binders transparent local definitions too.
+                    let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
                     t = self.m.st().instantiate1(b, x);
                     x
                 }
@@ -359,6 +360,45 @@ impl<C: Core> Elab<C> {
             }
         }
         err("subst: did not find an equation for eliminating the variable")
+    }
+
+    /// The tactic-level `subst` let case: zeta-delta the definition and restore its forward
+    /// dependencies. Keep dependent and unused lets as lets when rebuilding the context.
+    pub(super) fn subst_let(&mut self, g: u32, x: u32) -> R<u32> {
+        let target = self.goal_type(g);
+        let value = self.m.fdecl(x).val.expect("subst_let: let declaration expected");
+        let lctx = self.m.lctx();
+        let vars = self.collect_forward_deps(&[x], true);
+        let rest = &vars[1..];
+        let target = self.m.elim_mvar_deps(&vars, target)?;
+        let mut ty = self.m.st().abstract_fvars(target, rest);
+        for (i, &y) in rest.iter().enumerate().rev() {
+            let d = self.m.fdecl(y).clone();
+            let t = self.m.elim_mvar_deps(&vars[..i + 1], d.ty)?;
+            let t = self.m.st().abstract_fvars(t, &rest[..i]);
+            ty = if let Some(v) = d.val {
+                let v = self.m.elim_mvar_deps(&vars[..i + 1], v)?;
+                let v = self.m.st().abstract_fvars(v, &rest[..i]);
+                self.m.st().mk(E::Let(d.name, t, v, ty, d.nondep))
+            } else {
+                self.m.st().pi(d.name, d.bi, t, ty)
+            };
+        }
+        let ty = self.replace_fvar(ty, x, value);
+        let ctx = self.m.ctx_erase(lctx, &vars);
+        self.m.set_lctx(ctx);
+        let ng = self.new_goal_of(g, ty);
+        self.m.set_lctx(lctx);
+        let mut args = Vec::new();
+        for &y in rest {
+            if self.m.fdecl(y).val.is_none() {
+                args.push(self.m.st().fvar(y));
+            }
+        }
+        let proof = self.m.st().apps(ng, &args);
+        self.m.assign(g, proof);
+        let names: Vec<Name> = rest.iter().map(|&y| self.m.fdecl(y).name).collect();
+        Ok(self.intro_n(self.mvar_id(ng), rest.len(), &names, false, true)?.1)
     }
 
     /// Lean's `subst`: an equation, or a variable with an equation for it.
