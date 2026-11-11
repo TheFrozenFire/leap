@@ -973,18 +973,19 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    // A constant realized for an earlier declaration is visible to later elaboration and is not the command's: the
-    // gate takes it from stock's environment, as the native realizations do.
-    let older = rt.host.realizing.last().copied().unwrap_or(false);
+    // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
+    let older = rt.host.realizing.last().copied().flatten();
     let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
     for x in aux {
-        if older {
+        if let Some(parent) = older {
             let kind = match x.kind {
                 crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => Kind::Thm { value: x.value },
                 crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
             };
-            rt.host.elab().add_realized(crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false });
+            if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false }) {
+                return super::boundary::meta_error(rt, &format!("{e:?}"));
+            }
         } else {
             rt.host.elab().add_aux_decl(x, None, None);
         }
@@ -1030,19 +1031,51 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let for_const = native_name(&mut rt.host, a[0] as O);
     let older = !rt.host.elab().m.is_hidden(for_const);
-    rt.host.realizing.push(older);
+    let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
+    inc(env0);
+    rt.host.realizing.push(older.then_some(for_const));
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
-    let r = r?;
-    if unsafe { tag(r) } != 0 {
-        return Ok(r as u64);
-    }
-    dec(r);
-    if rt.host.elab().m.find(n).is_none() {
-        let s = format!("Lean.Meta.realizeConst: {} was not added to the environment", rt.host.elab().m.st_ref().names.display(n));
-        return super::boundary::meta_error(rt, &s);
-    }
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+    let result = (|| {
+        let r = r?;
+        if unsafe { tag(r) } != 0 {
+            return Ok(r as u64);
+        }
+        dec(r);
+        if rt.host.elab().m.find(n).is_none() {
+            let s = format!("Lean.Meta.realizeConst: {} was not added to the environment", rt.host.elab().m.st_ref().names.display(n));
+            return super::boundary::meta_error(rt, &s);
+        }
+        // Command runners capture their extension changes together when the command returns.
+        if super::file_build() && !rt.host.command {
+            let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
+            let changed = changed_extensions(rt, env0, env1)?;
+            let names: Vec<O> = changed.into_iter().filter(|(name, _)|
+                matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt")
+            ).map(|(_, n)| { inc(n); n }).collect();
+            if !names.is_empty() {
+                let names = lean_rt::prims::array::mk_array(&names);
+                inc(env0);
+                inc(env1);
+                let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64])? as O;
+                let entries = est_value(rt, out, "a realization's declaration metadata")?;
+                let records: Vec<String> = (0..unsafe { array_size(entries) }).map(|i| unsafe { str_ref(array_get(entries, i)) }.to_string()).collect();
+                dec(entries);
+                for record in records {
+                    let record = serde_json::from_str(&record).map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
+                    let elab = rt.host.elab();
+                    // An enclosing realization can include a nested realization's same map entry.
+                    if !elab.effects.entries.contains(&record) {
+                        elab.m.add_entry(&record);
+                        elab.effects.entries.push(record);
+                    }
+                }
+            }
+        }
+        Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+    })();
+    dec(env0);
+    result
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
