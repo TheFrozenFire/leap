@@ -265,8 +265,19 @@ impl<C: Core> Elab<C> {
         let splitter_info = MatcherInfo { alt_infos, ..mi.clone() };
         if !mi.overlaps.is_empty() || self.mentions_any(c.ty, &[np]) {
             if self.m.find(splitter).is_none() {
-                // `realizeConst`: the splitter's auxiliary names are generated under its own name.
-                self.with_aux_name_base(splitter, |me| me.mk_splitter(m, splitter))?;
+                // `realizeConst`: the splitter's auxiliary names are generated under its own name; under
+                // `Elab.async` the realization's generator starts one index in (stock's sparse `casesOn`s of a
+                // splitter are `_2`, `_4`, …).
+                let async_ = self.m.opts().elab_async;
+                self.with_aux_name_base(splitter, |me| {
+                    let saved = std::mem::replace(&mut me.realizing_async, async_);
+                    if async_ {
+                        me.aux_name_idx += 1;
+                    }
+                    let r = me.mk_splitter(m, splitter);
+                    me.realizing_async = saved;
+                    r
+                })?;
             }
             let Some(splitter_type) = self.m.find(splitter).map(|k| k.ty) else { return err("the splitter was not made") };
             return Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type });
