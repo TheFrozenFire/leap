@@ -190,13 +190,14 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.st().strip_mdata(el.ty);
         let value = self.m.st().strip_mdata(el.value);
+        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
         let kind = match el.kind {
-            super::decl::DeclKind::Theorem => crate::env::Kind::Thm { value },
+            _ if theorem => crate::env::Kind::Thm { value },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev },
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
