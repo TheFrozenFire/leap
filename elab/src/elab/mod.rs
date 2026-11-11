@@ -54,6 +54,7 @@ pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
 pub mod unsafe_partial;
+mod wrap_instance;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};

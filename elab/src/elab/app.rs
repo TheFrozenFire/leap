@@ -604,8 +604,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The structure among `s` and its ancestors (through subobjects) with field `f`.
-    fn find_field(&self, s: Name, f: Name) -> Option<Name> {
+    /// The structure among `s` and its ancestors (through subobjects) with field `f` (Lean's `findField?`).
+    pub(super) fn find_field(&self, s: Name, f: Name) -> Option<Name> {
         let si = self.m.info().structures.get(&s)?;
         if si.field_names.contains(&f) {
             return Some(s);
@@ -642,6 +642,10 @@ impl<C: Core> Elab<C> {
 
     /// The path of parent projections from structure `s` to its ancestor `base` (Lean's
     /// `getPathToBaseStructure?`): subobject parents first, then the other parents.
+    pub(super) fn path_to_base_pub(&self, base: Name, s: Name) -> Option<Vec<Name>> {
+        self.path_to_base(base, s)
+    }
+
     fn path_to_base(&self, base: Name, s: Name) -> Option<Vec<Name>> {
         self.path_to_base_go(base, s, &mut FxHashSet::default())
     }

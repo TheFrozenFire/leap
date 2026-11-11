@@ -824,9 +824,8 @@ impl<C: Core> Elab<C> {
 
     /// `(↑)`: `fun x => ↑x` at the expected function type.
     /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its
-    /// instance-implicit arguments synthesized afresh, and the instance of the result. Lean
-    /// rewraps the instance in auxiliary definitions to match the expected type; the
-    /// unwrapped instance is definitionally equal.
+    /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
+    /// (`wrapInstance`).
     fn elab_infer_instance_as(&mut self, type_stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
@@ -861,6 +860,12 @@ impl<C: Core> Elab<C> {
             Ok(None) | Err(Ex::Stuck) => return err(format!("failed to synthesize {}", self.show(ty))),
             Err(e) => return Err(e),
         };
+        // `exposedDefEq`: whether the source and target types agree, which Lean decides in the exporting view
+        // (`withExporting`); Meta has no such view, so unfolding is not restricted to exposed bodies here.
+        let saved = self.m.save();
+        let exposed = self.m.is_def_eq(ty, et).unwrap_or(false);
+        self.m.restore(saved);
+        let inst = self.wrap_instance(inst, et, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }
 

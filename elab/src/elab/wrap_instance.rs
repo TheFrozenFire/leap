@@ -1,0 +1,266 @@
+//! Lean's `wrapInstance` (`Lean.Meta.WrapInstance`): an instance found for a source type, adjusted to the expected
+//! type by `inferInstanceAs` and the default `deriving` handler, so that reducing it below default transparency does
+//! not unfold the source type. Lean's options `backward.inferInstanceAs.wrap.*` at their defaults.
+use super::decl::{AuxDecl, AuxKind};
+use super::{err, Elab, R};
+use crate::core::Core;
+use crate::env::Kind;
+use crate::expr::{Expr, E};
+use crate::info::Red;
+use crate::meta::{Ex, MKind, Transparency as T};
+use crate::name::Name;
+
+impl<C: Core> Elab<C> {
+    /// `wrapInstance inst expectedType (exposeAux)` at `instances` transparency, its auxiliary declarations exported
+    /// as `expose_aux` says.
+    pub(super) fn wrap_instance(&mut self, inst: Expr, expected: Expr, expose_aux: bool) -> R<Expr> {
+        let old = self.m.transparency();
+        self.m.set_transparency(T::Instances);
+        let r = self.wrap_go(inst, expected, false, expose_aux);
+        self.m.set_transparency(old);
+        Ok(r?.expect("wrapInstance outside eta-expansion returns an instance"))
+    }
+
+    /// `wrapInstance.go`: with `is_eta`, `None` when no sub-instance was found (eta-expansion had no effect).
+    fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
+        let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
+        if self.m.is_prop(expected) {
+            let base = self.aux_name_base;
+            return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
+        }
+        let w = self.m.whnf(inst);
+        let (f, args) = self.m.st().app_args(w);
+        let ctor = self.m.st().const_name(f).filter(|&c| matches!(self.m.const_kind(c), Some(Kind::Ctor { .. })));
+        let Some(ctor) = ctor else {
+            let inst_ty = self.m.infer(inst)?;
+            if self.m.is_def_eq(expected, inst_ty)? {
+                return Ok(Some(inst));
+            }
+            if let Some(e) = self.eta_struct_expand(inst)?
+                && let Some(r) = self.wrap_go(e, expected, true, expose_aux)?
+            {
+                return Ok(Some(r));
+            }
+            let name = self.mk_aux_decl_name("_aux");
+            let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(expected, inst_ty))?;
+            let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
+            return Ok(Some(self.mk_aux_definition(name, expected, inst, red, expose_aux)?));
+        };
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { unreachable!() };
+        // `forallMetaTelescope` of the constructor's type, the binder names kept for the fields' origins.
+        let mut t = self.m.infer(f)?;
+        let mut mvars = Vec::new();
+        let mut names = Vec::new();
+        loop {
+            let tw = self.m.whnf(t);
+            let E::Pi(n, _, d, b) = self.m.st().get(tw) else { break };
+            let mv = self.m.new_mvar(d, MKind::Natural);
+            mvars.push(mv);
+            names.push(n);
+            t = self.m.st().instantiate1(b, mv);
+        }
+        if args.len() != mvars.len() {
+            return err("wrapInstance: incorrect number of arguments for constructor application");
+        }
+        if !self.m.is_def_eq(expected, t)? {
+            return err("wrapInstance: the expected type does not unify with the conclusion of the constructor");
+        }
+        let mut is_eta = is_eta;
+        for i in nparams as usize..args.len() {
+            let mv = mvars[i];
+            let E::MVar(m) = self.m.st().get(mv) else { unreachable!() };
+            let arg_ty = self.m.mdecl(m).ty;
+            let arg_ty = self.m.instantiate_mvars(arg_ty);
+            let arg = args[i];
+            if self.m.is_prop(arg_ty) {
+                let at = self.m.infer(arg)?;
+                let v = if self.m.is_def_eq(arg_ty, at)? {
+                    arg
+                } else {
+                    let base = self.aux_name_base;
+                    self.mk_aux_theorem(arg_ty, arg, base, true)?
+                };
+                self.m.assign(m, v);
+                continue;
+            }
+            if self.m.is_class(arg_ty).is_some() {
+                // An existing instance of the target type, unless it is from a non-defeq diamond.
+                let saved = self.m.save();
+                match self.m.synth_instance(arg_ty) {
+                    Ok(Some(new)) if self.m.with_transparency(T::Default, |m| m.is_def_eq(new, arg)).unwrap_or(false) => {
+                        self.m.assign(m, new);
+                        is_eta = false;
+                        continue;
+                    }
+                    Ok(_) | Err(Ex::Stuck) => self.m.restore(saved),
+                    Err(e) => return Err(e),
+                }
+                if is_eta
+                    && let Some(e) = self.eta_struct_expand(arg)?
+                    && let Some(r) = self.wrap_go(e, arg_ty, true, expose_aux)?
+                {
+                    self.m.assign(m, r);
+                    is_eta = false;
+                    continue;
+                }
+                let r = self.wrap_go(arg, arg_ty, false, expose_aux)?.expect("an instance");
+                self.m.assign(m, r);
+                continue;
+            }
+            // A data field without any sub-instance found: eta-expansion stops here.
+            if is_eta {
+                return Ok(None);
+            }
+            let (base_class, field) = self.field_origin(class, names[i])?;
+            if base_class != class
+                && let Some(base_ty) = self.wrap_parent_struct_type(class, base_class, expected)?
+            {
+                let saved = self.m.save();
+                let reused = match self.m.synth_instance(base_ty) {
+                    Ok(Some(existing)) => {
+                        let proj = self.mk_projection(existing, field)?;
+                        if self.m.with_transparency(T::Default, |m| m.is_def_eq(proj, arg))? { Some(proj) } else { None }
+                    }
+                    Ok(None) | Err(Ex::Stuck) => None,
+                    Err(e) => return Err(e),
+                };
+                match reused {
+                    Some(p) => {
+                        self.m.assign(m, p);
+                        continue;
+                    }
+                    None => self.m.restore(saved),
+                }
+            }
+            let at = self.m.infer(arg)?;
+            let v = if self.m.is_def_eq(arg_ty, at)? {
+                arg
+            } else {
+                let name = self.mk_aux_decl_name("_aux");
+                let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(arg_ty, at))?;
+                let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
+                self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?
+            };
+            self.m.assign(m, v);
+        }
+        let vals: Vec<Expr> = mvars.iter().map(|&v| self.m.instantiate_mvars(v)).collect();
+        Ok(Some(self.m.st().apps(f, &vals)))
+    }
+
+    /// Lean's `mkAuxDefinition name type value (compile := false)` with the reducibility status `red`: the closure as
+    /// a definition of regular hints, applied to what it closes over; exported unless `expose` is false
+    /// (`withoutExporting`).
+    fn mk_aux_definition(&mut self, name: Name, ty: Expr, value: Expr, red: Red, expose: bool) -> R<Expr> {
+        let c = self.mk_value_type_closure(ty, value, false)?;
+        let kind = AuxKind::Def(self.regular_hints(c.value));
+        let exporting = self.exporting;
+        self.exporting &= expose;
+        let exported = self.aux_export(name, kind);
+        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false }, None, Some(red));
+        self.exporting = exporting;
+        let f = self.m.st().cnst(name, &c.level_args);
+        Ok(self.m.st().apps(f, &c.expr_args))
+    }
+
+    /// Lean's `etaStructExpand?`: `e` of a non-recursive structure type (not a proposition), as the constructor
+    /// applied to its projections; `None` when `e` is a constructor application already.
+    fn eta_struct_expand(&mut self, e: Expr) -> R<Option<Expr>> {
+        if self.m.is_constructor_app(e).is_some() {
+            return Ok(None);
+        }
+        let t = self.m.infer(e)?;
+        let t = self.m.whnf(t);
+        let t = self.m.instantiate_mvars(t);
+        let (h, targs) = self.m.st().app_args(t);
+        let E::Const(ind, us) = self.m.st().get(h) else { return Ok(None) };
+        let Some(si) = self.m.info().structures.get(&ind).cloned() else { return Ok(None) };
+        let Some(Kind::Induct { ctors, is_rec: false, .. }) = self.m.const_kind(ind).cloned() else { return Ok(None) };
+        if self.m.is_prop(t) {
+            return Ok(None);
+        }
+        let Some(&ctor) = ctors.first() else { return Ok(None) };
+        let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(ctor).cloned() else { return Ok(None) };
+        let params = &targs[..nparams as usize];
+        let c = self.m.st().cnst_l(ctor, us);
+        let mut r = self.m.st().apps(c, params);
+        for i in 0..nfields {
+            let proj = match si.fields.get(i as usize) {
+                Some(fi) => {
+                    let pf = self.m.st().cnst_l(fi.proj_fn, us);
+                    let pf = self.m.st().apps(pf, params);
+                    self.m.st().app(pf, e)
+                }
+                None => self.m.st().mk(E::Proj(ind, i, e)),
+            };
+            r = self.m.st().app(r, proj);
+        }
+        Ok(Some(r))
+    }
+
+    /// Lean's `getFieldOrigin`: the structure among `s` and its ancestors that declares `field`, and the field.
+    fn field_origin(&mut self, s: Name, field: Name) -> R<(Name, Name)> {
+        let Some(si) = self.m.info().structures.get(&s).cloned() else { return err("getFieldOrigin: not a structure") };
+        for p in &si.parents {
+            if self.find_field(p.struct_name, field).is_some() {
+                return self.field_origin(p.struct_name, field);
+            }
+        }
+        if si.field(field).is_none() {
+            return err(format!("no such field {} in {}", self.m.st_ref().names.display(field), self.m.st_ref().names.display(s)));
+        }
+        Ok((s, field))
+    }
+
+    /// `WrapInstance.getParentStructType?`: the type of ancestor `parent` of an instance of `ty` (structure `s`),
+    /// through the projections of `getPathToBaseStructure?`; `None` when that type depends on the instance.
+    fn wrap_parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr) -> R<Option<Expr>> {
+        let Some(path) = self.path_to_base_pub(parent, s) else { return Ok(None) };
+        let lctx = self.m.lctx();
+        let self_n = self.m.n("self");
+        let x = self.m.push_local(self_n, ty, None, crate::expr::BI::Default, false);
+        let xid = self.m.fvar_id(x);
+        let r = (|| {
+            let mut e = x;
+            for proj in path {
+                let t = self.m.infer(e)?;
+                let t = self.m.whnf(t);
+                let (h, params) = self.m.st().app_args(t);
+                let E::Const(_, us) = self.m.st().get(h) else { return Ok(None) };
+                let f = self.m.st().cnst_l(proj, us);
+                let f = self.m.st().apps(f, &params);
+                e = self.m.st().app(f, e);
+            }
+            let pt = self.m.infer(e)?;
+            let pt = self.m.whnf(pt);
+            if self.fvars_of(pt).contains(&xid) {
+                return Ok(None);
+            }
+            Ok(Some(pt))
+        })();
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// Lean's `mkProjection`: field `field` of `s`, through subobject parents when it is not `s`'s own.
+    fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
+        let t = self.m.infer(s)?;
+        let t = self.m.whnf(t);
+        let (h, params) = self.m.st().app_args(t);
+        let E::Const(sn, us) = self.m.st().get(h) else { return err("mkProjection: structure expected") };
+        let Some(si) = self.m.info().structures.get(&sn).cloned() else { return err("mkProjection: structure expected") };
+        if let Some(fi) = si.field(field) {
+            let f = self.m.st().cnst_l(fi.proj_fn, us);
+            let f = self.m.st().apps(f, &params);
+            return Ok(self.m.st().app(f, s));
+        }
+        for fi in si.fields.iter().filter(|f| f.subobject.is_some()) {
+            let parent = self.mk_projection(s, fi.name)?;
+            let saved = self.m.save();
+            match self.mk_projection(parent, field) {
+                Ok(r) => return Ok(r),
+                Err(_) => self.m.restore(saved),
+            }
+        }
+        err(format!("mkProjection: invalid field {}", self.m.st_ref().names.display(field)))
+    }
+}
