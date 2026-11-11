@@ -17,6 +17,7 @@ use lean_rt::name::{NameKey, name_eq};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+use std::hash::{Hash, Hasher};
 
 type H<C> = MetaHost<C>;
 
@@ -105,6 +106,47 @@ fn key_eq(a: O, b: O) -> bool {
     }
 }
 
+/// Borrowed discrimination-tree keys, with the same equality as the Lean-object comparison.
+#[derive(Clone, Copy)]
+struct TreeKey(O);
+
+impl PartialEq for TreeKey {
+    fn eq(&self, other: &Self) -> bool { key_eq(self.0, other.0) }
+}
+impl Eq for TreeKey {}
+impl Hash for TreeKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        unsafe {
+            let k = self.0;
+            is_scalar(k).hash(state);
+            if is_scalar(k) {
+                k.hash(state);
+                return;
+            }
+            tag(k).hash(state);
+            match tag(k) {
+                2 => {
+                    let literal = ctor_get(k, 0);
+                    tag(literal).hash(state);
+                    let value = ctor_get(literal, 0);
+                    let string = !is_scalar(value) && tag(value) == STRING;
+                    string.hash(state);
+                    if string { str_bytes(value).hash(state); } else { nat_value(value).hash(state); }
+                }
+                3 | 4 => {
+                    NameKey(ctor_get(k, 0)).hash(state);
+                    nat_value(ctor_get(k, 1)).hash(state);
+                }
+                _ => {
+                    NameKey(ctor_get(k, 0)).hash(state);
+                    nat_value(ctor_get(k, 1)).hash(state);
+                    nat_value(ctor_get(k, 2)).hash(state);
+                }
+            }
+        }
+    }
+}
+
 /// A `Nat` object's value, when it fits `u64`.
 fn nat_value(o: O) -> Option<u64> {
     if is_scalar(o) {
@@ -134,19 +176,28 @@ unsafe fn trie_added(old: Option<O>, new: O, out: &mut Vec<O>) {
         }
         let vs = ctor_get(new, 0);
         let ovs = old.map(|o| ctor_get(o, 0));
-        for i in 0..array_size(vs) {
-            let v = array_get(vs, i);
-            if !ovs.is_some_and(|ovs| (0..array_size(ovs)).any(|j| array_get(ovs, j) == v)) {
-                out.push(v);
+        if ovs != Some(vs) {
+            for i in 0..array_size(vs) {
+                let v = array_get(vs, i);
+                if !ovs.is_some_and(|ovs| (0..array_size(ovs)).any(|j| array_get(ovs, j) == v)) {
+                    out.push(v);
+                }
             }
         }
         let cs = ctor_get(new, 1);
-        let ocs = old.map(|o| ctor_get(o, 1));
+        if array_size(cs) == 0 { return; }
+        let mut old_children = FxHashMap::default();
+        if let Some(old) = old {
+            let ocs = ctor_get(old, 1);
+            for i in 0..array_size(ocs) {
+                let child = array_get(ocs, i);
+                old_children.entry(TreeKey(ctor_get(child, 0))).or_insert(ctor_get(child, 1));
+            }
+        }
         for i in 0..array_size(cs) {
             let c = array_get(cs, i);
             let (k, t) = (ctor_get(c, 0), ctor_get(c, 1));
-            let ot = ocs.and_then(|ocs| (0..array_size(ocs)).map(|j| array_get(ocs, j)).find(|&oc| key_eq(ctor_get(oc, 0), k)).map(|oc| ctor_get(oc, 1)));
-            trie_added(ot, t, out);
+            trie_added(old_children.get(&TreeKey(k)).copied(), t, out);
         }
     }
 }
@@ -227,22 +278,25 @@ fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, O)>> {
 /// The base among `bases` that `t` extends with the fewest additions to the persistent map at field `set`:
 /// its index (`None` for none) and the additions.
 fn closest(bases: &[(O, O)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> (Option<usize>, Vec<(O, O, Option<O>)>) {
+    if let Some(i) = bases.iter().position(|&(_, b)| b == t) {
+        return (Some(i), Vec::new());
+    }
     let mut best: (Option<usize>, Vec<(O, O, Option<O>)>) = (None, Vec::new());
     unsafe {
-        let mut all = Vec::new();
-        let mut removed = false;
-        phm_diff(None, ctor_get(t, set), eq, &mut all, &mut removed);
-        best.1 = all;
         for (i, &(_, b)) in bases.iter().enumerate() {
-            if b == t {
-                return (Some(i), Vec::new());
-            }
             let mut d = Vec::new();
             let mut removed = false;
             phm_diff(Some(ctor_get(b, set)), ctor_get(t, set), eq, &mut d, &mut removed);
+            if !removed && d.is_empty() {
+                return (Some(i), d);
+            }
             if !removed && (best.0.is_none() || d.len() < best.1.len()) {
                 best = (Some(i), d);
             }
+        }
+        if best.0.is_none() {
+            let mut removed = false;
+            phm_diff(None, ctor_get(t, set), eq, &mut best.1, &mut removed);
         }
     }
     best
@@ -781,4 +835,87 @@ use crate::expr::Expr;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.Simp.mainCore", main_core, Own::Borrow);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(keys: &[usize]) -> O {
+        unsafe {
+            let ks = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k)).collect::<Vec<_>>());
+            let vs = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k + 10)).collect::<Vec<_>>());
+            let root = alloc_ctor(1, 2, 0);
+            ctor_set(root, 0, ks);
+            ctor_set(root, 1, vs);
+            let state = alloc_ctor(0, 3, 0);
+            ctor_set(state, 0, bx(0));
+            ctor_set(state, 1, bx(0));
+            ctor_set(state, 2, root);
+            state
+        }
+    }
+
+    #[test]
+    fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
+        let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
+        let bases = [(bx(0), a), (bx(1), b)];
+        assert_eq!(closest(&bases, b, 2, &|x, y| x == y), (Some(1), Vec::new()));
+        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(0), Vec::new()));
+        for o in [a, b, t] { dec(o); }
+    }
+
+    #[test]
+    fn simp_base_minimizes_additions_and_rejects_removed_keys() {
+        let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
+        let bases = [(bx(0), a), (bx(1), c), (bx(2), b)];
+        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(2), vec![(bx(3), bx(13), None)]));
+        assert_eq!(closest(&[(bx(0), c)], t, 2, &|x, y| x == y), (None, vec![(bx(1), bx(11), None), (bx(2), bx(12), None), (bx(3), bx(13), None)]));
+        for o in [a, b, c, t] { dec(o); }
+    }
+
+    fn key(name: &str) -> O {
+        unsafe {
+            let key = alloc_ctor(4, 2, 0);
+            ctor_set(key, 0, lean_rt::images::mk_name(name));
+            ctor_set(key, 1, bx(0));
+            key
+        }
+    }
+    fn trie(values: &[O], children: &[O]) -> O {
+        unsafe {
+            let trie = alloc_ctor(0, 2, 0);
+            ctor_set(trie, 0, lean_rt::prims::array::mk_array(values));
+            ctor_set(trie, 1, lean_rt::prims::array::mk_array(children));
+            trie
+        }
+    }
+    fn child(key: O, trie: O) -> O {
+        unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, key);
+            ctor_set(pair, 1, trie);
+            pair
+        }
+    }
+
+    #[test]
+    fn trie_diff_matches_structural_keys_and_keeps_the_first_match() {
+        let old = trie(&[], &[
+            child(key("Example.a"), trie(&[bx(10)], &[])),
+            child(key("Example.b"), trie(&[bx(20)], &[])),
+            child(key("Example.a"), trie(&[bx(30)], &[])),
+        ]);
+        let new = trie(&[], &[
+            child(key("Example.b"), trie(&[bx(20), bx(21)], &[])),
+            child(key("Example.a"), trie(&[bx(30)], &[])),
+            child(key("Example.c"), trie(&[bx(40)], &[])),
+        ]);
+        let mut added = Vec::new();
+        unsafe { trie_added(Some(old), new, &mut added); }
+        assert_eq!(added, [bx(21), bx(30), bx(40)]);
+        dec(old);
+        dec(new);
+    }
+
 }
