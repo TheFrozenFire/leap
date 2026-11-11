@@ -25,6 +25,9 @@ libc = "0.2"
 lean-rt = { path = "lean-rt" }
 leap-kernel = { path = "../kernel" }
 
+[build-dependencies]
+blake3 = "1"
+
 [profile.release]
 debug = 1
 codegen-units = 1

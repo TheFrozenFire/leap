@@ -8,6 +8,7 @@
 use crate::obj::*;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 
 const HEADER: usize = 88;
 
@@ -20,7 +21,7 @@ pub struct Region {
     pub begin: usize,
     pub size: usize,
     pub root: O,
-    /// Content identity of this image and the images its pointers refer to.
+    /// File identity of this image and the images its pointers refer to.
     pub fingerprint: [u8; 32],
 }
 
@@ -46,7 +47,8 @@ impl std::fmt::Display for Error {
 /// Map `path`, whose pointers may also point into the regions `deps`.
 pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
     let f = File::open(path)?;
-    let size = f.metadata()?.len() as usize;
+    let metadata = f.metadata()?;
+    let size = metadata.len() as usize;
     if size < HEADER + 8 {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
@@ -73,10 +75,9 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
     }
     let begin = begin as usize;
     let mut hash = blake3::Hasher::new();
-    // Hash the bytes from the same open file that supplies the mapping, before relocation changes pointers.
-    hash.update(&(size as u64).to_le_bytes());
+    // Use the identity of the open file that supplies the mapping, including its inode and change time.
+    hash.update(&file_identity(&metadata));
     hash.update(&(deps.len() as u64).to_le_bytes());
-    hash.update(unsafe { std::slice::from_raw_parts(begin as *const u8, size) });
     for dependency in deps { hash.update(&dependency.fingerprint); }
     let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint: *hash.finalize().as_bytes() };
     let root_slot = (begin + HEADER) as *const usize;
@@ -86,6 +87,15 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
         r.root = unsafe { relocate(&r, deps) }.map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
     }
     Ok(r)
+}
+
+/// Change time also detects in-place rewrites that preserve length and modification time.
+pub fn file_identity(metadata: &std::fs::Metadata) -> [u8; 56] {
+    let mut bytes = [0; 56];
+    let fields = [metadata.dev(), metadata.ino(), metadata.len(), metadata.mtime() as u64,
+        metadata.mtime_nsec() as u64, metadata.ctime() as u64, metadata.ctime_nsec() as u64];
+    for (slot, field) in bytes.chunks_exact_mut(8).zip(fields) { slot.copy_from_slice(&field.to_le_bytes()); }
+    bytes
 }
 
 fn fix(p: O, own: &Region, deps: &[Region]) -> Result<O, String> {
@@ -163,7 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn image_identity_tracks_mapped_bytes_and_region_dependencies() {
+    fn image_identity_tracks_replaced_files_and_region_dependencies() {
         let dir = std::env::temp_dir().join(format!("leap-region-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("fixture.olean");
