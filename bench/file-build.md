@@ -28,7 +28,9 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The diagnostic board at code revision `79b8c66e` (943 modules) follows. These retained statuses have no explicit compatibility certificates; the evidence report counts their compatibility as unchecked and preserves every equivalence result and its instruction population:
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The diagnostic board at code revision `218b45936eb466fa830b98bd6a467c7d4a0b59e6` (943 modules, `fbb16`) follows. A release compile succeeded at that exact integrated `origin/main` revision, including proposition-valued instance and grind-record loading fixes. The run retains all 67 own-import builds and all 141 equivalent outputs from `fbb15` (`79b8c66e`), with 12 additional equivalent outputs, two on own-import chains (`CompPoly.Data.Bytes.Codec` and `CompPoly.Fields.Extension.Cardinality`). Full retained-output differential reports compare 322 pairs: 87 unchanged and 235 changed, with every removed and added diagnostic retained under `fbb16/diagnostic-changes`. One formerly built, non-equivalent stand-in measurement, `CompStark.Fs.BatchSimulate`, is now blocked: `StarkSimulate` still fails `simp` at line 179, and its stock stand-in cannot resolve `CompStark.Fri.reduceQuery.match_12` referenced by `reduceQuery.eq_1`. This loses no equivalent result or own-import build.
+
+Across the 67 own-import builds, certificates record 1,255 original theorem proofs checked, including 675 theorems exported as axiom views, and zero original axiom declarations. Across all 330 outputs, including stand-in measurements, 7,393 original theorem proofs were checked and zero original axioms were added. Direct-import certificates retain the distinction between checked own outputs, stock stand-ins and the trusted dependency base. Full milestone compatibility has no passed chains: 43 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked for every own-import build. Instruction figures use the equivalent-module population of this run, which differs from `fbb15`.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
@@ -38,58 +40,110 @@ Wall time is not recorded. A module that is not built is reported with the first
 | built and equal to stock exactly | 5 | 2 | 1 |
 | failed | 15 | 18 | 9 |
 | measured on stand-ins (not ours) | 247 | 402 | 182 |
-| built and equal to stock up to hygienic names | 1 | 15 | 0 |
+| built and equal to stock up to hygienic names | 1 | 17 | 0 |
 | blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
+| **kernel evidence (own-import builds)** | | | |
+| chain checked | 8 | 46 | 13 |
+| empty local constant set (vacuous local check) | 0 | 1 | 0 |
+| **proof-check provenance (own-import builds)** | | | |
+| vacuous | 5 | 5 | 1 |
+| original theorem proofs checked | 11 | 1060 | 184 |
+| original axiom declarations (assumptions) | 0 | 0 | 0 |
+| passed | 3 | 41 | 12 |
+| **milestone evidence (own-import builds)** | | | |
+| kernel and compatibility chain: passed | 0 | 0 | 0 |
+| kernel and compatibility chain: different | 2 | 29 | 12 |
+| kernel and compatibility chain: unchecked | 6 | 17 | 1 |
+| **compatibility evidence (own-import builds)** | | | |
+| public interface: passed | 6 | 26 | 3 |
+| public interface: different | 2 | 20 | 10 |
+| public interface: unchecked | 0 | 0 | 0 |
+| declaration content: passed | 6 | 26 | 4 |
+| declaration content: different | 2 | 20 | 9 |
+| declaration content: unchecked | 0 | 0 | 0 |
+| captured elaboration records: passed | 6 | 39 | 8 |
+| captured elaboration records: different | 2 | 7 | 5 |
+| captured elaboration records: unchecked | 0 | 0 | 0 |
+| parser entries: passed | 8 | 46 | 12 |
+| parser entries: different | 0 | 0 | 1 |
+| parser entries: unchecked | 0 | 0 | 0 |
+| source import access: passed | 0 | 0 | 0 |
+| source import access: different | 0 | 0 | 0 |
+| source import access: unchecked | 8 | 46 | 13 |
+| extension coverage: passed | 0 | 0 | 0 |
+| extension coverage: different | 0 | 0 | 0 |
+| extension coverage: unchecked | 8 | 46 | 13 |
+| **classified declaration differences (own-import builds)** | | | |
+| public-declaration | 2 | 119 | 65 |
+| private-proof-only-in-captured-exports | 0 | 192 | 36 |
+| export-visibility | 0 | 8 | 29 |
+| private-computational-declaration | 0 | 2 | 23 |
+| private-proof-with-observable-or-unchecked-references | 0 | 1 | 0 |
 | **first blockers** | | | |
-| command elaboration | 15 | 18 | 9 |
+| command elaboration | 14 | 18 | 9 |
+| parse | 1 | 0 | 0 |
 | **failures by stage** | | | |
-| elaborate | 15 | 18 | 9 |
+| elaborate | 14 | 18 | 9 |
+| parse | 1 | 0 | 0 |
 | **on stand-ins** | | | |
-| built | 25 | 193 | 38 |
-| blocked | 171 | 75 | 95 |
-| failed | 51 | 134 | 49 |
+| built | 25 | 200 | 38 |
+| blocked | 171 | 75 | 96 |
+| failed | 51 | 127 | 48 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
-| meta layer: building the entries of a module's records failed: an E-matching theorem kind  (in _priv | 0 | 9 | 0 |
+| `grind` failed | 0 | 8 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
 | unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 5 | 0 |
+| the elab's elab_rules: not ported yet | 4 | 0 | 0 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| match: array literal patterns are not supported | 3 | 0 | 0 |
+| attribute not supported: command_elab | 3 | 0 | 0 |
 | tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
 | tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 3 | 0 | 0 |
-| the elab's elab_rules: not ported yet | 3 | 0 | 0 |
-| `grind` failed | 0 | 3 | 0 |
 | aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
 | rfl: the two sides are not definitionally equal | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
 | omega could not prove the goal | 0 | 1 | 2 |
 | unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
-| meta layer: building the entries of a module's records failed: a record's proof _private.CompPoly.Un | 0 | 3 | 0 |
-| invalid field on a function | 0 | 2 | 1 |
 | deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
-| attribute not supported: command_elab | 2 | 0 | 0 |
 | inductive families not supported yet | 2 | 0 | 0 |
 | unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
 | attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
 | tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
 | attribute not supported: simp_lists_safe | 2 | 0 | 0 |
+| unsupported syntax choice | 2 | 0 | 0 |
+| attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
+| auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
+| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.97 | 1.07 | 0.08 |
-| parse | 1.43 | 0.45 | 0.04 |
-| elaborate | 0.03 | 0.68 | 0.01 |
-| check | 0.02 | 0.14 | 0.00 |
+| load | 3.99 | 1.05 | 0.08 |
+| parse | 1.43 | 0.51 | 0.04 |
+| elaborate | 0.03 | 0.88 | 0.01 |
+| check | 0.02 | 0.16 | 0.00 |
 | write | 0.00 | 0.01 | 0.00 |
-| stock | 8.63 | 38.37 | 4.37 |
+| stock | 8.63 | 43.00 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.5x | 16.2x | 33.3x |
+| geomean of stock over ours | 10.4x | 16.4x | 33.2x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 83 | 21 |
-| runs | 28 | 161 | 105 |
-| instructions (G) | 0.39 | 10.66 | 1.39 |
-| share of elaboration (%) | 15.8 | 3.0 | 2.7 |
+| runs | 28 | 191 | 105 |
+| instructions (G) | 0.39 | 14.98 | 1.41 |
+| share of elaboration (%) | 13.1 | 3.9 | 2.7 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
+
+The `fbb16` stand-in failure classification counts each failed root and its blocked descendants; these are diagnostic populations, not predicted gains in own-import builds:
+
+| construct | failed roots | roots and blocked descendants |
+| --- | ---: | ---: |
+| Aeneas CoInd application type mismatch | 1 | 172 |
+| nested `_proof_N` references | 10 | 118 |
+| CompStark ProgWords application type mismatch | 1 | 33 |
+| inductive construction (`below`, `brecOn`) | 1 | 30 |
+| matcher (`match_N`) | 1 | 5 |
+| sparse cases construction | 1 | 2 |
+
+Realized declaration export form and ownership account for 37 visibility differences in own-import outputs (8 CompPoly, 29 CompStark), and `add_realized_const` adopts and adds declarations as `AsIs`. Examples include public equation lemmas expected as axiom views and private argument pushers expected absent. This path requires Lean's realization export rules while retaining original proof bodies for kernel checking. Public computational `SubproductTree.below` and `brecOn` generation is a separate elaborator construction gap behind 30 modules. The nested-proof class includes both private proofs and public generated declarations: `CompStark.Fri.foldRange._proof_1`, for example, is public and exported as an axiom. A suffix alone cannot justify accepting a difference.
 
 ## Compatibility contract
 
