@@ -5,7 +5,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::info::MatcherInfo;
-use crate::meta::{R, err};
+use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
 
@@ -150,8 +150,17 @@ impl<C: Core> Elab<C> {
         false
     }
 
-    /// Lean's `getEquationsFor`: the equations and splitter of the matcher `m`, realized when missing.
+    /// Lean's `getEquationsFor`: the equations and splitter of the matcher `m`, realized when missing, at default
+    /// transparency whatever the caller's (`realizeConst`'s own context).
     pub fn match_eqns(&mut self, m: Name) -> R<MatchEqns> {
+        let old = self.m.transparency();
+        self.m.set_transparency(Transparency::Default);
+        let r = self.match_eqns_core(m);
+        self.m.set_transparency(old);
+        r
+    }
+
+    fn match_eqns_core(&mut self, m: Name) -> R<MatchEqns> {
         let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("not a matcher") };
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");

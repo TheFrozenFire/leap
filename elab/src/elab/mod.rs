@@ -240,6 +240,9 @@ pub struct Elab<C: Core> {
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
+    /// (`PartialFixpoint.eqnInfoExt`).
+    pub(in crate::elab) pf_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::partial_fixpoint::EqnInfo>>,
     /// The argument correspondences of native functional principles.
     pub(in crate::elab) fun_ind_infos: rustc_hash::FxHashMap<Name, predef::fun_ind::FunIndInfo>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
@@ -320,6 +323,7 @@ impl<C: Core> Elab<C> {
             module_matchers: Vec::new(),
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),
+            pf_eqn_infos: Default::default(),
             fun_ind_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,

@@ -83,8 +83,8 @@ impl<C: Core> Elab<C> {
                 self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
                 return Ok(Some(name));
             }
-            // Well-founded recursion and fixpoints prove `c.eq_def` eagerly.
-            return Ok(None);
+            // `PartialFixpoint.getUnfoldFor?`; well-founded recursion proves `c.eq_def` eagerly.
+            return Ok(self.pf_unfold_eq(c, name)?.then_some(name));
         }
         if !non_rec {
             return Ok(None);

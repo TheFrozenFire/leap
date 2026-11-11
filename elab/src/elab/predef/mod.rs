@@ -21,6 +21,7 @@ mod match_eqs;
 mod match_rewrite;
 mod matcher_app;
 mod nested_proofs;
+pub(in crate::elab) mod partial_fixpoint;
 mod inhabitant;
 mod pprod;
 mod smart_unfolding;
@@ -129,13 +130,17 @@ impl<C: Core> Elab<C> {
                 if let Some(e) = self.add_partial(&clique, target)? {
                     out = Some(e);
                 }
+            } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
+                if !clique.iter().all(|p| p.termination.partial_fixpoint.is_some()) {
+                    return err("partial_fixpoint: every function of the clique needs a fixpoint annotation");
+                }
+                if let Some(e) = self.partial_fixpoint(&clique, target)? {
+                    out = Some(e);
+                }
             } else {
                 let measures = self.elab_termination_by_hints(&clique)?;
                 let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
                 let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
-                if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
-                    return err("partial fixpoints are not supported");
-                }
                 let r = if wf && !structural {
                     self.wf_recursion(&clique, measures, target)?
                 } else if structural {

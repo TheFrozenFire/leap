@@ -194,7 +194,7 @@ impl<C: Core> Elab<C> {
         // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters.
         let promoted = self.fixed_indices_to_params(ty, ind, &ctors)?;
         let nindices = nindices - promoted as u32;
-        self.infer_resulting_universe(ty, ind_id, &ctors, promoted)?;
+        self.infer_resulting_universe(ty, header, ind_id, &ctors, promoted)?;
         self.propagate_universes_to_ctors(ty, &ctors, promoted)?;
         let header = self.m.instantiate_mvars(header);
         let header = self.level_mvar_to_param(header, true);
@@ -567,7 +567,7 @@ impl<C: Core> Elab<C> {
     /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
     /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
     /// already meets.
-    fn infer_resulting_universe(&mut self, ty: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
+    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
         let mut r = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
             r = b;
@@ -590,9 +590,10 @@ impl<C: Core> Elab<C> {
         let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
             return Ok(());
         };
-        // The level metavariables of the type former, which fields may mention as constraints.
+        // The level metavariables of the type former, its parameters' included, which fields may mention as
+        // constraints.
         let mut type_lmvars = Vec::new();
-        let tyi = self.m.instantiate_mvars(ty);
+        let tyi = self.m.instantiate_mvars(header);
         self.collect_level_mvars(tyi, &mut type_lmvars, &mut rustc_hash::FxHashSet::default());
         let mut acc: Vec<(Level, i64)> = Vec::new();
         let lctx = self.m.lctx();
