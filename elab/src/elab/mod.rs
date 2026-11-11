@@ -190,6 +190,10 @@ pub struct Elab<C: Core> {
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
     /// declarations under the record of what the declaration that made them looked up (see `Core::shared_end`).
     pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
+    /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
+    /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
+    /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
+    pub realizations_off: rustc_hash::FxHashMap<Name, std::rc::Rc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     /// `convert` elaborates with `ignoreTCFailures` and `ignoreStuckTC`, collecting unresolved instances as goals.
@@ -332,6 +336,7 @@ impl<C: Core> Elab<C> {
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
+            realizations_off: Default::default(),
         }
     }
 

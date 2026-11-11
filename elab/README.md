@@ -9,20 +9,7 @@ cargo build --release && ./target/release/leap-elab build-env MODULES META ENV_D
 ./target/release/leap-elab run ENV_DIR CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
 ./score.sh OUT                                                 # build, elaborate, gate and print the scoreboard
 ./verif.sh CORPUS OUT                                          # the same for a verification corpus, by project and by term and tactic part
-./constructions-regress.sh BIN CORPUS OUT                      # kernel-check recursive inductive constructions with an existing binary
-./syntax-macros-regress.sh BIN CORPUS OUT                      # kernel-check macro definitions with list literals and quotations
-./visibility-regress.sh BIN CORPUS OUT                         # check syntax exposure and private inductive exports
-./projections-regress.sh BIN CORPUS OUT                        # kernel-check dependent proof and data projections
-./sparse-cases-regress.sh BIN CORPUS OUT                       # check sparse matches, helper names and metadata against stock
-./wf-reducibility-regress.sh BIN CORPUS OUT                    # check well-founded reducibility and kernel-check equation proofs
-./induction-using-regress.sh BIN CORPUS OUT                    # kernel-check expression eliminators in induction/cases using clauses
-./fun-ind-reserved-regress.sh BIN CORPUS OUT                  # kernel-check lazily realized functional induction and case principles
-./rintro-patterns-regress.sh BIN CORPUS OUT                   # kernel-check grouped and typed binders in rintro and ext
-./fun-ind-metadata-regress.sh BIN CORPUS OUT                  # check source functional-induction tactics, metadata and exported forms
-./expected-type-regress.sh BIN CORPUS OUT                     # check result propagation, higher-order out-parameters and index proofs
-./subst-let-regress.sh BIN CORPUS OUT                         # check let substitution, dependent contexts and invalid proof rejection
-./expected-projection-regress.sh BIN CORPUS OUT              # compare projected result types and all declarations with stock
-./congr-replay-regress.sh BIN CORPUS OUT                     # check congruence export forms across async generation and synchronous reuse
+./NAME-regress.sh BIN CORPUS OUT                              # a feature's fixture built by `leap-elab build` with an existing binary and checked against stock
 ```
 
 `MODULES` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export) with `--modules=MODULES`, lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on): one file per module in import order, of the module's constants in the binary form of [Binary.lean](../bench/term-elab/export/LeapExport/Binary.lean), so that a changed module is exported again alone (`--modules=MODULES -- M`). `META` is the elaboration data written by `TermElab.lean meta`, one file per module, which `build-env` stores in the snapshot. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.

@@ -500,6 +500,18 @@ impl<H: Host> Rt<H> {
         self.fns[f as usize].head.as_ref().map(|h| h.params.len())
     }
 
+    /// Call function `f` with arguments the caller keeps: those `f` takes owned are retained for it.
+    pub fn call_borrowing(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        if let Some(h) = self.fns[f as usize].head.as_ref() {
+            for (p, &a) in h.params.iter().zip(args) {
+                if p.ty.is_obj() && !p.borrow {
+                    inc(a as O);
+                }
+            }
+        }
+        self.call(f, args)
+    }
+
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
     pub fn call(&mut self, f: u32, args: &[u64]) -> R<u64> {
         let base = self.frames.len();

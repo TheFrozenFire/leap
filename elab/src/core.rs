@@ -91,6 +91,8 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
+    /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
+    fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
     /// The number of metavariables created so far in this declaration (Lean's `mvarCounter`).
     fn num_mvars(&self) -> usize;
     /// The assignment of `m`, if `m` exists and is assigned.
@@ -335,6 +337,9 @@ impl Core for Meta {
     }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
+    }
+    fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
+        Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
     fn num_mvars(&self) -> usize {
         self.mvars.len()

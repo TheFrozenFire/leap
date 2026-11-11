@@ -33,6 +33,8 @@ use rustc_hash::FxHashMap;
 #[derive(Default, Clone, Copy)]
 pub struct HostFns {
     run_tactic: u32,
+    /// Lean's own `inferType` (`inferTypeImp`).
+    pub infer_type_imp: u32,
     run_term: u32,
     run_command: u32,
     attribute_kind: u32,
@@ -55,9 +57,10 @@ pub struct HostFns {
     exception_to_string: u32,
 }
 
-/// Persistent extensions whose entries do not bear on elaboration (documentation, source ranges, alias
-/// information), which a dependency's command may change.
-const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt"];
+/// Persistent extensions a dependency's command may change whose entries the elaboration data of a module does not
+/// carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information, `backward_defeq`
+/// tags (read by `dsimp` only under `backward.defeqAttrib.useBackward`) and the lemmas `@[simps]` generated.
+const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "Lean.backwardDefeqAttr", "simpsAttr"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -106,6 +109,8 @@ pub struct MetaHost<C: Core> {
     record_exts: Option<Vec<String>>,
     /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
     adds_native: Option<String>,
+    /// The constants `realizeConst` must not realize for (`Elab::realizations_off`) while an attribute runs.
+    realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began.
     tasks: Vec<(usize, usize, usize, Vec<usize>)>,
@@ -167,7 +172,7 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// The records of a file build's own modules that `LeapMeta.recordEntriesUnsafe` decodes (simp sets, `grind`), by
+    /// The records of a file build's own modules that `LeapMeta.recordEntriesUnsafe` decodes (simp sets, `grind`, `ext`), by
     /// module, in the order the modules added them.
     static RECORDS: std::cell::RefCell<FxHashMap<String, Vec<String>>> = std::cell::RefCell::new(FxHashMap::default());
 }
@@ -176,7 +181,7 @@ thread_local! {
 /// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
 /// build's own modules cannot take from an image, enter those states for the modules that see it.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
-    if file_build() && ["simp", "grind", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility"].iter().any(|k| v.get(*k).is_some()) {
+    if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }
@@ -322,6 +327,7 @@ impl<C: Core> Meta<C> {
             command: false,
             record_exts: None,
             adds_native: None,
+            realizations_off: Default::default(),
             tasks: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
@@ -377,7 +383,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -1064,9 +1070,11 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         meta.rt.host.adds_native = Some(name.to_string());
+        meta.rt.host.realizations_off = self.realizations_off.remove(&decl).unwrap_or_default();
         let n = self.m.n(name);
         let out = meta.core_run(true, "@[grind]", |meta| self.run_attribute(meta, decl, n, inst));
         meta.rt.host.adds_native = None;
+        meta.rt.host.realizations_off = Default::default();
         meta.rt.host.elab = saved;
         let recs = match out {
             Ok(Some(recs)) => recs,

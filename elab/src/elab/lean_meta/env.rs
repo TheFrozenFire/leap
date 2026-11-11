@@ -870,7 +870,14 @@ fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a[3] as O;
     let Some(f) = rt.find(n).filter(|&f| rt.arity(f).is_some()) else {
-        let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
+        // A declaration of the build's modules: its code waits for the compiler.
+        let c = native_name(&mut rt.host, n);
+        let msg = if rt.host.elab().m.find(c).is_some() && module_of_const(rt, n)?.is_none() {
+            format!("compiled code for {} (compiler session)", lean_rt::name::name_string(n))
+        } else {
+            format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))
+        };
+        let msg = mk_string(&msg);
         return Ok(mk(0, &[msg], 0) as u64);
     };
     let v = match rt.arity(f).unwrap() {
@@ -996,20 +1003,10 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
-// `compileDecl (decl) (logErrors)` and `compileDecls (decls) (logErrors)`: compiling code at run time waits for
-// the compiler's design, so only declarations without code (theorems) pass.
-fn compile_decl<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let d = a[0] as O;
-    if !is_scalar(d) && unsafe { tag(d) } == 2 {
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
-    }
-    trap("compiling a declaration Lean code added")
-}
-fn compile_decls<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if unsafe { array_size(a[0] as O) } == 0 {
-        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
-    }
-    trap("compiling a declaration Lean code added")
+// `compileDecl (decl) (logErrors)` and `compileDecls (decls) (logErrors)`: a file build compiles no declaration, the
+// native elaborator's included; a command that runs a declaration's code fails at `evalConst`.
+fn compile_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
 // `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
@@ -1032,6 +1029,10 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let for_const = native_name(&mut rt.host, a[0] as O);
+    if rt.host.realizations_off.contains(&for_const) {
+        let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
+        return super::boundary::meta_error(rt, &s);
+    }
     let older = !rt.host.elab().m.is_hidden(for_const);
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
     inc(env0);
@@ -1100,7 +1101,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.replayConsts", replay_consts),
         ("Lean.addDecl", add_decl),
         ("Lean.compileDecl", compile_decl),
-        ("Lean.compileDecls", compile_decls),
+        ("Lean.compileDecls", compile_decl),
         ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),

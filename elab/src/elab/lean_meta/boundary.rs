@@ -107,7 +107,14 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let Some(e) = handles::try_expr(&mut rt.host, a[0] as O)? else {
+        // A term with variables the engine does not know (grind's `introNext` takes the level of a type that
+        // mentions the hypothesis it is about to add): Lean's own `inferType`, which looks a variable up only
+        // where it needs its type.
+        leave(rt, a[2] as O, old, &[])?;
+        let f = rt.host.fns.infer_type_imp;
+        return rt.call_borrowing(f, a);
+    };
     let r = rt.host.elab().m.infer(e);
     let r = match engine_err(rt, r) {
         Ok(r) => r,

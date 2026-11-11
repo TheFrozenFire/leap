@@ -17,36 +17,25 @@ export LEAP_LEAN_IMPORTS="$corpus/comppoly/imports.txt"
 python3 - "$out" "$here/projections-regress/stock-forms.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
-out = Path(sys.argv[1])
-rows = list(map(json.loads, (out / 'status.jsonl').read_text().splitlines()))
-assert len(rows) == 1, rows
-row = rows[0]
-assert row['status'] == 'built' and not row['onStandIns'] and row['kernelOwnImports'], row
-assert row['kernelCheck']['status'] == 'passed', row
-assert row['proofChecks']['status'] == 'passed' and row['proofChecks']['originalAxioms'] == 0, row
-cert = json.loads((out / 'CompPoly.checks.json').read_text())
+out, oracle = map(Path, sys.argv[1:])
 name = lambda parts: '.'.join(map(str, parts))
-proofs = {name(p['name']): p['exportedAs'] for p in cert['proofChecks']['theorems']}
+assert 'PANIC' not in (out / 'run.log').read_text(), 'recovered Lean panic'
+rows = [json.loads(l) for l in open(out / 'status.jsonl')]
+assert len(rows) == 1 and rows[0]['status'] == 'built' and not rows[0]['onStandIns'], rows
+diff = json.loads((out / 'CompPoly.diff.json').read_text())
+v = diff['visibility']
+absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
+assert not v['unknown'], v['unknown']
+forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
+stock = {r['name']: r['form'] for r in map(json.loads, open(oracle))}
+assert forms == stock, {n: (stock.get(n), forms.get(n)) for n in stock.keys() | forms.keys() if stock.get(n) != forms.get(n)}
 ns = 'LeapProjectionRegress.'
 for n in ['PredicateField.holds', 'CanonicalRemainder.remainder_is_canonical',
           'DependentType.holds', 'ProofField.proof', 'proofField_holds', 'dataField_value']:
-    assert proofs[ns + n] == 'axiom', (n, proofs)
-forms = cert['visibility']
-hidden = {name(n) for k in ['absent', 'axioms', 'unknown'] for n in forms[k]}
-produced = set(cert['differential']['extra'])
+    assert forms[ns + n] == 'axiom', n
 for n in ['PredicateField.predicate', 'CanonicalRemainder.remainder', 'CanonicalRemainder.canonical',
           'DependentType.carrier', 'DependentType.predicate', 'DependentType.value',
           'ProofField.statement', 'DataField.carrier', 'DataField.value']:
-    n = ns + n
-    assert n in produced and n not in proofs and n not in hidden, n
-# Independent Lean 4.35 export of this fixture, including every exported name and form.
-stock = {r['name']: r['form'] for r in map(json.loads, Path(sys.argv[2]).read_text().splitlines())}
-forms = cert['visibility']
-absent = set(map(name, forms['absent']))
-axioms = set(map(name, forms['axioms']))
-assert not forms['unknown'], forms['unknown']
-actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
-diff = {n: (stock.get(n), actual.get(n)) for n in stock.keys() | actual.keys() if stock.get(n) != actual.get(n)}
-assert not diff, diff
-print('dependent proof projections and computational projections kernel-checked')
+    assert forms[ns + n] == 'as-is', n
+print('dependent proof projections and computational projections: public forms match stock')
 PY

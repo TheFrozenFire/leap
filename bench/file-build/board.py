@@ -2,9 +2,9 @@
 """board.py OUT BASELINE...: the file-build board of `leap-elab build` runs, one column per project (OUT/P/status.jsonl,
 stock's per-module baseline from baseline.sh in BASELINE/P/baseline.jsonl).
 
-Rows: the modules that are ours (no stock stand-in in their import closure): built, of them equal to stock's exactly
-and equal only up to the renaming of hygienic names, failed, and the modules measured on stand-ins; the failed
-modules by the kind of their first blocker (the parser, a command the elaborator does not build yet, the kernel
+Rows: the modules that are ours (no stock stand-in in their import closure): built, of them those whose public
+interface is compatible with stock's, equal to stock's exactly and equal only up to the renaming of hygienic names,
+failed, and the modules measured on stand-ins; the failed modules by the kind of their first blocker (the parser, a command the elaborator does not build yet, the kernel
 check, or code of the project itself that would have to run) and by stage; the measurement on stand-ins, every
 module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
 each stage over our equal modules against stock's for the same modules, with the geometric mean of stock's over
@@ -22,7 +22,11 @@ for b in baselines:
             stock[p] = {r['module']: r for r in map(json.loads, open(f))}
 
 rows = collections.defaultdict(collections.Counter)
-order = []
+order = [('modules', k) for k in ('all', 'built on own imports', 'of those, public interface compatible with stock',
+                                  'built and equal to stock exactly', 'built and equal to stock up to hygienic names', 'failed',
+                                  "blocked by an import stock's export could not stand in for", 'measured on stand-ins (not ours)')]
+for r in order:
+    rows[r]
 
 
 def count(row, p, k=1):
@@ -32,45 +36,6 @@ def count(row, p, k=1):
 
 
 STAGES = ('load', 'parse', 'elaborate', 'check', 'write')
-CHECKS = {'publicInterface': 'public interface', 'declarationContent': 'declaration content',
-          'elaborationRecords': 'captured elaboration records', 'parserEntries': 'parser entries',
-          'importAccess': 'source import access', 'extensionCoverage': 'extension coverage'}
-OUTCOMES = ('passed', 'different', 'unchecked')
-
-
-def outcome_counts(section, label, state, p):
-    if state not in OUTCOMES:
-        raise ValueError(f'invalid evidence status: {state!r}')
-    for result in OUTCOMES:
-        count((section, f'{label}: {result}'), p, int(state == result))
-
-
-def evidence(s, p):
-    """Evidence is explicit: legacy records and incomplete checks cannot count as compatible."""
-    checked = s.get('kernelOwnImports') is True
-    count(('kernel evidence (own-import builds)', 'chain checked' if checked else 'chain unchecked'), p)
-    if s.get('kernelCheck', {}).get('status') == 'vacuous':
-        count(('kernel evidence (own-import builds)', 'empty local constant set (vacuous local check)'), p)
-    c = s.get('compatibility') or {}
-    proof = s.get('proofChecks') or {}
-    proof_status = proof.get('status', 'unchecked')
-    if proof_status not in ('passed', 'vacuous', 'unchecked'):
-        raise ValueError(f'invalid proof-check status: {proof_status!r}')
-    count(('proof-check provenance (own-import builds)', proof_status), p)
-    if proof_status != 'unchecked':
-        count(('proof-check provenance (own-import builds)', 'original theorem proofs checked'), p, proof['theorems'])
-        count(('proof-check provenance (own-import builds)', 'original axiom declarations (assumptions)'), p, proof['originalAxioms'])
-    for key, label in CHECKS.items():
-        outcome_counts('compatibility evidence (own-import builds)', label, c.get('checks', {}).get(key, {}).get('status', 'unchecked'), p)
-    states = [s.get('compatibilityChain', 'unchecked'), c.get('status', 'unchecked'), 'passed' if checked else 'unchecked',
-              'unchecked' if proof_status == 'unchecked' else 'passed']
-    states.extend(c.get('checks', {}).get(key, {}).get('status', 'unchecked') for key in CHECKS)
-    if any(state not in OUTCOMES for state in states):
-        raise ValueError(f'invalid evidence statuses: {states!r}')
-    state = 'different' if 'different' in states else 'unchecked' if 'unchecked' in states else 'passed'
-    outcome_counts('milestone evidence (own-import builds)', 'kernel and compatibility chain', state, p)
-    for d in c.get('differences', []):
-        count(('classified declaration differences (own-import builds)', d['class']), p)
 
 
 def blocker(s):
@@ -79,7 +44,7 @@ def blocker(s):
         return 'parse'
     if s['stage'] == 'check':
         return 'kernel check'
-    if 'project IR' in s['reason']:
+    if 'compiler session' in s['reason']:
         return 'project code'
     return 'command elaboration'
 def reason(s):
@@ -105,8 +70,8 @@ for p in projects:
             count(('on stand-ins', s['status']), p)
             continue
         if s['status'] == 'built':
-            count(('modules', 'built'), p)
-            evidence(s, p)
+            count(('modules', 'built on own imports'), p)
+            count(('modules', 'of those, public interface compatible with stock'), p, int(s['compatible']))
             if s['equivalent']:
                 count(('modules', 'built and equal to stock exactly' if s['renamed'] == 0 else 'built and equal to stock up to hygienic names'), p)
                 ours = sum(s['instructions'][k] for k in STAGES)
@@ -128,9 +93,7 @@ for p in projects:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
-SECTIONS = ('modules', 'kernel evidence (own-import builds)', 'proof-check provenance (own-import builds)', 'milestone evidence (own-import builds)',
-            'compatibility evidence (own-import builds)', 'classified declaration differences (own-import builds)',
-            'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
+SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'instructions of the equivalent modules (G)', 'speed', 'interpreted core tactics')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:

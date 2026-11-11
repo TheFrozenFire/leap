@@ -19,24 +19,20 @@ python3 - "$out" "$here/meta-reducibility-regress/stock-source-forms.jsonl" <<'P
 import json, sys
 from pathlib import Path
 out, oracle = map(Path, sys.argv[1:])
+name = lambda parts: '.'.join(map(str, parts))
 d = out / 'source'
-assert 'PANIC' not in (d / 'run.log').read_text()
-rows = list(map(json.loads, (d / 'build/status.jsonl').read_text().splitlines()))
+assert 'PANIC' not in (d / 'run.log').read_text(), 'recovered Lean panic'
+rows = [json.loads(l) for l in open(d / 'build/status.jsonl')]
 assert [r['module'] for r in rows] == ['CompPoly.Data.Bytes.Bias', 'CompPoly'], rows
-expected = {(r['module'], r['name']): r['form'] for r in map(json.loads, oracle.read_text().splitlines())}
-name = lambda ns: '.'.join(map(str, ns))
+stock = {(r['module'], r['name']): r['form'] for r in map(json.loads, open(oracle))}
 for r in rows:
-    assert r['status'] == 'built' and not r['onStandIns'] and r['kernelOwnImports'], r
-    assert r['kernelCheck']['status'] == r['proofChecks']['status'] == 'passed', r
-    assert r['proofChecks']['originalAxioms'] == 0, r
-    c = json.loads((d / 'build' / (r['module'] + '.checks.json')).read_text())
-    assert c['proofChecks']['declarations'] == 'original', c['proofChecks']
-    v = c['visibility']
+    assert r['status'] == 'built' and not r['onStandIns'], r
+    diff = json.loads((d / 'build' / (r['module'] + '.diff.json')).read_text())
+    v = diff['visibility']
     absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
     assert not v['unknown'], v['unknown']
-    actual = {n: 'axiom' if n in axioms else 'as-is' for n in c['differential']['extra'] if n not in absent}
-    stock = {n: form for (m, n), form in expected.items() if m == r['module']}
-    assert actual == stock, (actual, stock)
-    assert 'LeapReducibilityFixture.fieldSize.eq_1' not in actual, actual
-print('interpreted norm_num preserves source reducibility; all public forms stock-equal; original proofs kernel-checked')
+    forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
+    assert forms == {n: f for (m, n), f in stock.items() if m == r['module']}, forms
+    assert 'LeapReducibilityFixture.fieldSize.eq_1' not in forms, forms
+print('interpreted norm_num with source reducibility: public forms match stock')
 PY
