@@ -447,7 +447,7 @@ impl<C: Core> Elab<C> {
             return err("not an inductive type");
         };
         let ctor = ctors[0];
-        let projs = self.mk_projections(s, class)?;
+        let projs = self.mk_projections(s, class, exported)?;
         let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
         let subobjects = self.struct_subobjects.clone();
         let mut fields = Vec::new();
@@ -465,11 +465,9 @@ impl<C: Core> Elab<C> {
                 t = b;
             }
         }
-        for (i, (c, reducible)) in projs.into_iter().enumerate() {
-            let pname = c.name;
+        for (i, pname) in projs.into_iter().enumerate() {
             let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
             let fname = self.m.n(&f);
-            self.add_derived(c, exported, if reducible { &["reducible"] } else { &[] })?;
             let rec = serde_json::json!({ "projection": names(self, pname), "ctor": names(self, ctor), "nparams": nparams, "i": i, "fromClass": class });
             self.new_entries.push(rec);
             let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| names(self, *q));

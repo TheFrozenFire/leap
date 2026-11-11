@@ -693,8 +693,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkProjections` for the structure `s`: per field of its constructor, `s.f : ∀ params (self : s params),
     /// T` valued `fun params self => self.i` (the kernel projection), a theorem for a proof, a definition with
     /// `abbrev` hints otherwise; `self` instance-implicit for a class. The later fields' types mention the earlier
-    /// projections. With each projection, whether it is reducible (data of a non-class).
-    pub(super) fn mk_projections(&mut self, s: Name, class: bool) -> R<Vec<(Const, bool)>> {
+    /// projections. Each declaration is added before the next field is processed; data projections of a non-class
+    /// are reducible.
+    pub(super) fn mk_projections(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<Vec<Name>> {
         let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
@@ -745,7 +746,10 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&args, pv)?;
             let value = self.with_lambda_binder_infos(value, &bis);
             let kind = if is_prop { Kind::Thm { value } } else { Kind::Def { value, hints: crate::env::Hints::Abbrev } };
-            out.push((Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ }, !is_prop && !class));
+            let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
+            // Later fields can refer to this projection in their types.
+            self.add_derived(c, exported, if !is_prop && !class { &["reducible"] } else { &[] })?;
+            out.push(name);
             let pf = self.m.st().cnst(name, &lvls);
             let proj = self.m.st().apps(pf, &args);
             t = self.m.st().instantiate1(b, proj);
