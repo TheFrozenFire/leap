@@ -31,7 +31,18 @@ struct Rec {
     d: Decl,
     all: Vec<Name>,
 }
-fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
+/// Literal expansions mention global constants even when their syntax is a leaf.
+fn literal_has_occ(env: &Environment, node: &Node, names: &[Name]) -> bool {
+    for text in literal_names(node) {
+        if let Some(n) = env.name_map.get(*text) {
+            if names.contains(n) {
+                return true;
+            }
+        }
+    }
+    false
+}
+fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -39,7 +50,9 @@ fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
             continue;
         }
         match t.nodes[e as usize] {
-            Node::Const(n, _) if names.contains(&n) => return true,
+            Node::Const(n, _) | Node::Proj(n, _, _) if names.contains(&n) => return true,
+            Node::Nat(_) | Node::Str(_)
+                if literal_has_occ(env, &t.nodes[e as usize], names) => return true,
             Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                 todo.push(a);
                 todo.push(b);
@@ -122,6 +135,7 @@ fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) ->
 /// subterms and depths already checked.
 fn uniform(
     t: &Terms,
+    env: &Environment,
     e: Expr,
     names: &[Name],
     levels: &[Level],
@@ -148,20 +162,26 @@ fn uniform(
         return Ok(());
     }
     match t.nodes[e as usize] {
+        Node::Nat(_) | Node::Str(_) if literal_has_occ(env, &t.nodes[e as usize], names) => {
+            return Err("inductive occurrence in literal expansion".into());
+        }
+        Node::Proj(n, _, _) if names.contains(&n) => {
+            return Err("inductive occurrence in projection owner".into());
+        }
         Node::Pi(a, b) | Node::Lam(a, b) => {
-            uniform(t, a, names, levels, np, depth, seen)?;
-            uniform(t, b, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth + 1, seen)?;
         }
         Node::App(a, b) => {
-            uniform(t, a, names, levels, np, depth, seen)?;
-            uniform(t, b, names, levels, np, depth, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth, seen)?;
         }
         Node::Let(a, b, c) => {
-            uniform(t, a, names, levels, np, depth, seen)?;
-            uniform(t, b, names, levels, np, depth, seen)?;
-            uniform(t, c, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, a, names, levels, np, depth, seen)?;
+            uniform(t, env, b, names, levels, np, depth, seen)?;
+            uniform(t, env, c, names, levels, np, depth + 1, seen)?;
         }
-        Node::Proj(_, _, a) => uniform(t, a, names, levels, np, depth, seen)?,
+        Node::Proj(_, _, a) => uniform(t, env, a, names, levels, np, depth, seen)?,
         _ => {}
     }
     Ok(())
@@ -187,7 +207,7 @@ fn ind_app(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if args[params.len()..]
         .iter()
-        .any(|&e| has_occ(&ck.en.t, e, &names))
+        .any(|&e| has_occ(&ck.en.t, ck.en.env, e, &names))
     {
         return None;
     }
@@ -208,12 +228,12 @@ fn positive(
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    if !has_occ(&ck.en.t, e, &names) {
+    if !has_occ(&ck.en.t, ck.en.env, e, &names) {
         independent(&ck.en.t, e, earlier)?;
         return Ok(None);
     }
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
-        if has_occ(&ck.en.t, a, &names) {
+        if has_occ(&ck.en.t, ck.en.env, a, &names) {
             return Err("negative inductive occurrence".into());
         }
         independent(&ck.en.t, a, earlier)?;
@@ -538,7 +558,7 @@ fn check_ctor_params(
         if c.d.unsafe_ || c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, c.d.ty, names, levels, np, 0, &mut seen)?;
+        uniform(&input.t, &input.env, c.d.ty, names, levels, np, 0, &mut seen)?;
     }
     Ok(())
 }
@@ -673,7 +693,7 @@ fn generate(
     let saved_locals = ck.en.locals.clone();
     (input.t, input.checks) = ck.into_parts();
     let result = result?;
-    let recursive = has_recursive_ctor(&input.t, ctors, &names);
+    let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive)?;
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
@@ -797,17 +817,17 @@ fn check_type_formers(
     Ok(result)
 }
 /// Whether a binder of a constructor's type mentions the block's types.
-fn has_recursive_ctor(t: &Terms, ctors: &[Ctor], names: &[Name]) -> bool {
+fn has_recursive_ctor(t: &Terms, env: &Environment, ctors: &[Ctor], names: &[Name]) -> bool {
     for c in ctors {
-        if has_recursive_binder(t, c.d.ty, names) {
+        if has_recursive_binder(t, env, c.d.ty, names) {
             return true;
         }
     }
     false
 }
-fn has_recursive_binder(t: &Terms, mut ty: Expr, names: &[Name]) -> bool {
+fn has_recursive_binder(t: &Terms, env: &Environment, mut ty: Expr, names: &[Name]) -> bool {
     while let Node::Pi(a, b) = t.nodes[ty as usize] {
-        if has_occ(t, a, names) {
+        if has_occ(t, env, a, names) {
             return true;
         }
         ty = b;
@@ -914,7 +934,7 @@ fn check_ctor(
             return Err("constructor field universe too large".into());
         }
         let shape = positive(ck, a, inds, params, levels, &recursive_fields, Vec::new())?;
-        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, a, names) {
+        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
         }
         let x = ck.local(a, None);
@@ -1442,7 +1462,7 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
         let Kind::Recursor { rules, .. } = &actual.d.kind else {
             unreachable!()
         };
-        if rules.iter().any(|r| has_occ(&input.t, r.rhs, omitted)) {
+        if rules.iter().any(|r| has_occ(&input.t, &input.env, r.rhs, omitted)) {
             return Err("recursor reduces to an undeclared recursor".into());
         }
     }
@@ -1768,6 +1788,7 @@ impl Nested {
                 && args[..np].iter().any(|&a| {
                     has_occ(
                         &input.t,
+                        &input.env,
                         a,
                         &self.inds.iter().map(|i| i.d.name).collect::<Vec<_>>(),
                     )
@@ -2461,4 +2482,57 @@ mod tests {
         // The recursive field `N` itself mentions no field.
         assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new()).unwrap().is_some());
     }
+
+    #[test]
+    fn literal_support_is_visible_in_negative_domains_and_indices() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let natural = input.t.node(Node::Nat(std::sync::Arc::new(0u32.into())));
+        let string = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+        let prop = input.t.node(Node::Sort(0));
+        for literal in [natural, string] {
+            for text in literal_names(&input.t.nodes[literal as usize]) {
+                let nm = input.env.name(text);
+                let mut ind = Ind {
+                    d: Decl {
+                        name: nm,
+                        params: vec![],
+                        ty: prop,
+                        kind: Kind::Axiom,
+                        unsafe_: false,
+                        partial: false,
+                        identity: None,
+                    },
+                    params: 0,
+                    indices: 0,
+                    ctors: vec![],
+                    nested: 0,
+                    recursive: false,
+                    reflexive: false,
+                    all: vec![nm],
+                };
+                let family = input.t.constant(nm, &[]);
+                let field = input.t.node(Node::Pi(literal, prop));
+                let indexed = input.t.app(family, literal);
+                let mut ck = Checker::new(
+                    std::mem::take(&mut input.t),
+                    &input.env,
+                    Store::default(),
+                    vec![],
+                );
+                let error =
+                    positive(&mut ck, field, &[ind.clone()], &[], &[], &[], vec![]).unwrap_err();
+                assert!(
+                    error.to_string().contains("negative inductive occurrence"),
+                    "{text}: {error}"
+                );
+                ind.indices = 1;
+                assert!(
+                    ind_app(&mut ck, indexed, &[ind], &[], &[]).is_none(),
+                    "{text}"
+                );
+                (input.t, input.checks) = ck.into_parts();
+            }
+        }
+    }
+
 }

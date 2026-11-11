@@ -53,6 +53,20 @@ mod symbolic_verification {
     }
 }
 pub use crate::expr_ast::Node;
+
+/// Global names used by the constructor expansion of a literal. Scope and
+/// inductive occurrence checks use the same support as dependency validation.
+pub(crate) fn literal_names(node: &Node) -> &'static [&'static str] {
+    match node {
+        Node::Nat(_) => &["Nat", "Nat.zero", "Nat.succ"],
+        Node::Str(_) => &[
+            "String", "String.ofList", "Char", "Char.ofNat", "List.nil", "List.cons",
+            "Nat", "Nat.zero", "Nat.succ",
+        ],
+        _ => &[],
+    }
+}
+
 #[derive(Default)]
 pub struct Terms {
     pub(crate) scope: crate::scope_backend::Storage,

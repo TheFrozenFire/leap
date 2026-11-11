@@ -774,18 +774,9 @@ impl Input {
                     self.env.get(*name)?;
                     todo.push(*argument);
                 }
-                Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
-                Node::Str(_) => self.literal_dependencies(&[
-                    "String",
-                    "String.ofList",
-                    "Char",
-                    "Char.ofNat",
-                    "List.nil",
-                    "List.cons",
-                    "Nat",
-                    "Nat.zero",
-                    "Nat.succ",
-                ])?,
+                Node::Nat(_) | Node::Str(_) => {
+                    self.literal_dependencies(literal_names(&self.t.nodes[expr as usize]))?;
+                }
                 Node::Bound(_) | Node::Free(_) => {}
             }
         }
@@ -898,18 +889,9 @@ impl Input {
                 Node::Const(n, _) => {
                     self.env.get(n)?;
                 }
-                Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
-                Node::Str(_) => self.literal_dependencies(&[
-                    "String",
-                    "String.ofList",
-                    "Char",
-                    "Char.ofNat",
-                    "List.nil",
-                    "List.cons",
-                    "Nat",
-                    "Nat.zero",
-                    "Nat.succ",
-                ])?,
+                Node::Nat(_) | Node::Str(_) => {
+                    self.literal_dependencies(literal_names(&self.t.nodes[e as usize]))?;
+                }
                 _ => {}
             }
         }
