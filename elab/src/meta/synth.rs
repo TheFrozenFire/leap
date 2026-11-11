@@ -1019,39 +1019,30 @@ impl Meta {
         self.consume(s, CNode { mvar: cn.mvar, key: cn.key, snap, subgoals: rest, size: cn.size + ans.size })
     }
 
+    /// Lean's `mkLambdaFVars xs v (etaReduce := true)`: `v`'s metavariables instantiated, and each binder, from the
+    /// innermost out, dropped when its body is `f x` with `f` not mentioning `x` (`mkLambda'`).
     pub fn mk_lambda_eta_pub(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
-        let mut r = self.mk_lambda(xs, v)?;
-        // Eta-reduce `fun xs => f xs`.
-        if let Some(g) = self.eta_reduce(r) {
-            r = g;
+        if xs.is_empty() {
+            return Ok(v);
         }
-        Ok(r)
+        let v = self.instantiate_mvars(v);
+        let r = self.mk_lambda(xs, v)?;
+        Ok(self.eta_binders(r, xs.len()))
     }
-    pub fn eta_reduce(&mut self, e: Expr) -> Option<Expr> {
-        let mut n = 0u32;
-        let mut b = e;
-        while let E::Lam(_, _, _, body) = self.st.get(b) {
-            b = body;
-            n += 1;
-        }
+
+    fn eta_binders(&mut self, e: Expr, n: usize) -> Expr {
         if n == 0 {
-            return None;
+            return e;
         }
-        let (f, args) = self.st.app_args(b);
-        if args.len() < n as usize {
-            return None;
+        let E::Lam(x, bi, t, b) = self.st.get(e) else { return e };
+        let b = self.eta_binders(b, n - 1);
+        if let E::App(f, a) = self.st.get(b)
+            && matches!(self.st.get(a), E::BVar(0))
+            && !self.st.has_loose_bvar(f, 0)
+        {
+            return self.st.lower_loose(f, 0, 1);
         }
-        let k = args.len() - n as usize;
-        for (i, &a) in args[k..].iter().enumerate() {
-            if self.st.get(a) != E::BVar(n - 1 - i as u32) {
-                return None;
-            }
-        }
-        let g = self.st.apps(f, &args[..k]);
-        if self.st.ex.lbr(g) > 0 {
-            return None;
-        }
-        Some(g)
+        self.st.lam(x, bi, t, b)
     }
 
     /// Lean's `synthPending`: try to synthesize the instance metavariable `m` now.
