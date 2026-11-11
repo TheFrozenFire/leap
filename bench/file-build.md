@@ -193,6 +193,8 @@ The board displays kernel evidence and each compatibility component independentl
 
 `elab/congr-realizations-regress.sh BIN CORPUS OUT` checks congruence theorem export forms through a two-module own-import chain against a complete independent Lean 4.35 public-name/form snapshot. Reserved congruence names require their parent to exist in the public environment: an axiom view counts, an absent private definition does not, and a raw private inductive constructor exported as `AsIs` does. Synchronous and asynchronous proof contexts retain their distinct export forms. Original congruence and source theorem bodies are kernel-checked; complete compatibility remains unchecked.
 
+`elab/congr-replay-regress.sh BIN CORPUS OUT` checks asynchronous-only, asynchronous-then-synchronous and synchronous-then-asynchronous congruence realizations against all public names/forms and congr-kind records from independent stock Lean 4.35 compilation. Synchronous reuse replays the current module's public theorem view without duplicating its original proof or changing another realizing module's view. Original theorem proofs are kernel-checked; complete compatibility remains unchecked.
+
 `elab/equation-realizations-regress.sh BIN CORPUS OUT` checks matcher equations and splitters realized while constructing equation statements and proofs through a two-module own-import chain. All public names and forms are compared with an independent stock snapshot, including synchronous outer equations exported as axiom views and their nested matcher helpers exported as original constants. Original theorem proofs are kernel-checked; source import access and extension coverage remain unchecked.
 
 ## Shared validation

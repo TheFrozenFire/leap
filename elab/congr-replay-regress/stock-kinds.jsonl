@@ -1,0 +1,3 @@
+{"congrKinds":["CongrReplay","asyncOnly","congr_simp"],"kinds":["eq","eq","cast"]}
+{"congrKinds":["CongrReplay","asyncThenSync","congr_simp"],"kinds":["eq","eq","cast"]}
+{"congrKinds":["CongrReplay","syncThenAsync","congr_simp"],"kinds":["eq","eq","cast"]}
