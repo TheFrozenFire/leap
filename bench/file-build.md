@@ -28,94 +28,94 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` builds every module of the three projects and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). A failed module is stood in for by stock's export so that importers can be measured; those measurements cannot count as own-import builds. The shared diagnostic board below covers 943 modules at integrated `origin/main` revision `bb93349410a346537ccbabfd30aea6d5d52ace43` (`shared-validation/batch09`). Release compilation and the matching Lean meta-image build succeeded at that exact SHA; one copied binary and image served all phases serially. Term declarations retain 978/991 passes and verification retains 1014/1032, with unchanged pass sets and no process crashes against batch08. Verification costs 492.12 G instructions overall and 488.56 G on passing declarations, against 492.26 G stock instructions on the same passing population, with a 9.5× geometric mean speedup.
+`bench/file-build/board.sh OUT` builds every module of the three projects and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). A failed module is stood in for by stock's export so that importers can be measured; those measurements cannot count as own-import builds. The shared diagnostic board below covers 943 modules at integrated `origin/main` revision `e6209bdbed1c224bb90640af410816d202fdfe65` (`shared-validation/batch10`). Release compilation and the matching Lean meta-image build succeeded at that exact SHA; one copied binary and image served all phases serially. Term declarations retain 978/991 passes and verification retains 1014/1032, with unchanged pass sets and zero process crashes against batch09. Verification costs 492.14 G instructions overall and 488.57 G on passing declarations, against 492.26 G stock instructions on the same passing population, with a 9.5× geometric mean speedup.
 
 | verification population | passing / recorded | ours, all (G instructions) | ours, passing | stock, same passing | geometric mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Aeneas | 351/363 | 435.58 | 432.06 | 90.68 | 9.3× |
-| CompPoly | 390/390 | 34.89 | 34.89 | 174.23 | 9.2× |
+| Aeneas | 351/363 | 435.62 | 432.09 | 90.68 | 9.3× |
+| CompPoly | 390/390 | 34.87 | 34.87 | 174.23 | 9.2× |
 | CompStark | 273/279 | 21.65 | 21.61 | 227.35 | 10.1× |
 | term declarations | 502/505 | 0.85 | 0.85 | 15.80 | 12.4× |
-| tactic declarations | 512/527 | 491.27 | 487.71 | 476.46 | 7.3× |
+| tactic declarations | 512/527 | 491.29 | 487.72 | 476.46 | 7.3× |
 
-The 367 built outputs include 69 own-import builds and 167 differentially equivalent outputs. Aeneas contributes 33/8/29, CompPoly 281/48/117 and CompStark 53/13/21. Every batch08 built, own-import and equivalence pass is retained. Plonky3.Prover gains equivalence when its public `specBackend_chunks` type agrees with stock; its public-interface and declaration-content checks also recover. All retained `fbb16` built, own-import and equivalence passes hold. Source-build counts remain separate from compatibility: existing Native32Field (242 constants/166 original proofs) and Univariate.ManyEval.Basic/Correctness (30/16 and 44/40) use stock stand-ins and do not certify complete own-import chains.
+The 372 built outputs include 73 own-import builds and 167 differentially equivalent outputs. Aeneas contributes 34/9/29, CompPoly 284/51/117 and CompStark 54/13/21. Every batch09 and retained `fbb16` built, own-import and equivalence pass holds. Five modules add complete builds: Aeneas ScalarTac.Core and CompPoly Raw.Core on own imports, plus CompPoly Multivariate.Unlawful/Rename and CompStark Sound.Range on stock stand-ins. Raw.Ops and Raw.Division retain their complete builds and become own-import builds. Equivalence counts are unchanged.
 
-Unrolled remains an own-import build at 91 constants/two original theorem proofs/zero axioms. Array remains checked at 68/55, together with List at 37/34. All 67 `fbb16` own-import builds remain retained alongside these two gains. Correctness retains its public functional-induction/equation type, computational-content and captured-record differences. Both the original opaque-have substitution regression (`1bb80eda`, command 13→9) and its correction (`776a6eb1`) remain in the retained focused evidence; successful stand-in elaboration does not waive those diagnostics.
+The original-source List/Array/Raw.Core/Raw.Ops/Raw.Division chain checks 271 constants and 146 original theorem proofs with zero original axioms or stand-ins. Raw.Division passes its local differential, public-interface, content, record and parser checks; earlier modules retain their differences, and import access and extension coverage remain unchecked. ScalarTac.Core adds an own-import build checking 22 constants/20 original proofs/zero axioms. Unlawful checks 77/46, Rename 27/26 and Sound.Range 26/21 on stock stand-ins. Successful stand-in elaboration does not certify complete own-import chains. Lawful remains unbuilt at command 36 (`Eq.noConfusion`); Raw.Proofs remains unbuilt at command 27 (`clear`).
 
-Every compatibility-component pass is retained against batch08. Across all built outputs, public-interface passes are 230, declaration-content 208, captured-record 306 and parser 365. Only Plonky3.Prover adds public-interface and declaration-content passes; all own-import component pass sets are unchanged. The public `congr_simp` forms in Deriv and InterpolateCosetPacked remain `Axiom`→`AsIs` differences. Restrict's congruence-kind difference and NTT.BabyBear/KoalaBear's extra congruence registrations remain diagnostic. No module loses a built or equivalent status to an unchecked compatibility assumption.
+Every compatibility-component pass is retained against batch09. Across all built outputs, public-interface passes are 232, declaration-content 209, captured-record 307 and parser 370. ScalarTac.Core adds public-interface/content/parser passes, Sound.Range public-interface/parser passes, and Rename captured-record/parser passes; Raw.Core and Unlawful also add parser passes. Public `congr_simp` forms in Unlawful, Deriv and InterpolateCosetPacked remain `Axiom`→`AsIs` differences. Restrict's congruence-kind difference and NTT.BabyBear/KoalaBear's extra congruence registrations remain diagnostic.
 
-The 69 own-import certificates record 1,313 original theorem proofs checked, including 709 exported as axiom views, and zero original axiom declarations. Across all 367 outputs, including stand-in measurements, 8,480 original theorem proofs were checked and zero original axioms were added. The driver submits original declarations to the kernel and writes their original theorem bodies into module binaries; axiom export views are separate visibility data. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. No full compatibility chain passes: 45 have detected differences and 24 have unchecked evidence. Source import access and extension coverage remain unchecked throughout.
+The 73 own-import certificates record 1,390 original theorem proofs checked, including 760 exported as axiom views, and zero original axiom declarations. Across all 372 outputs, including stand-in measurements, 8,639 original theorem proofs were checked and zero original axioms were added. The driver submits original declarations to the kernel and writes their original theorem bodies into module binaries; axiom export views are separate visibility data. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. No full compatibility chain passes: 49 have detected differences and 24 have unchecked evidence.
 
-All 25 fixture scripts pass, including optimized native re-entry options, the complete stock declaration oracle for projected expected result types, corrected opaque-have substitution and source reducibility. The options fixture kernel-checks 51 constants/29 original proofs/zero axioms and matches all five stock FunInd metadata records, clearing the retained batch07/batch08 release-only failure. File builds have zero recovered panic diagnostics. Exact old/new diagnostics, retained-pass sets, original-proof certificates and panic diagnostics remain independent checks; no auxiliary class or source-build gain waives a regression.
+The fixture suite passes 27/28 scripts, retaining every batch09 fixture pass and adding tactic-sequence and conv-tag controls. The sole failure is the unchanged strict ground-pattern fixture: 45 constants/38 original proofs/zero axioms, kernel and metadata checks passed, but `LeapZeroFixture.C.congr_simp` is `AsIs` instead of stock's `Axiom`. Its full public-form assertion and component evidence remain recorded. File builds have zero recovered panic diagnostics. Exact old/new diagnostics, retained-pass sets, original-proof certificates and panic diagnostics remain independent checks; no auxiliary class or source-build gain waives a regression.
 
-Full diagnostics retain 330 paired comparisons against `fbb16` (100 unchanged, 230 changed) and 367 against batch08 (254 unchanged, 112 hygienic-map-only changes and one substantive change: Plonky3.Prover's public type recovery). Full declaration and record differences remain preserved without a collective alias classification. The original blocked BatchSimulate status and its current non-equivalent stand-in result remain in the retained comparison. BatchSimulate checks 18 constants/15 original proofs/zero axioms and passes its local public-interface check while retaining the `injNodeWith_map._f` computational difference; its own-import chain is unchecked. StarkSimulate's source still fails `simp` at line 179.
+Full diagnostics retain 330 paired comparisons against `fbb16` (100 unchanged, 230 changed) and 367 against batch09 (147 unchanged, 218 hygienic-map-only changes and two captured-record changes). The two exact record changes retain missing `sizeOf_spec` registrations in Packed.Unrolled and Poseidon2.Unrolled with newly captured `grind.ground_pat` metadata; their full differences remain in the reports. The original blocked BatchSimulate status and its current non-equivalent stand-in result remain an explicit comparison case. Its own-import chain remains unchecked.
 
-Batch09 uses the immutable metadata overlay exported at `ff8c38d10399da8e792ff90164ff9a1a69822e29`. Its manifest verifies identical module indexing and preservation of every existing record with multiplicity, adding `congrKinds` and `funIndInfo`: CompPoly adds 2,442/188 records, CompStark 2,890/183, and Aeneas 1,193/188. Original snapshots and earlier comparisons remain unchanged. Macro-built tactic sequences (`2cef589a`), typed ground-pattern metadata (`674b3fb1`) and fresh metavariable tags (`966c8ad4`) are outside the tested pin. The ground-pattern fixture separately checks 45 constants/38 original proofs/zero axioms and stock pattern equality, but its strict public-form assertion fails solely on `LeapZeroFixture.C.congr_simp`; it is not a full fixture pass. Native conv goal tags and `_lhsGoal` annotations (`1e93582a`, with bridge tag preservation at `966c8ad4`) have a focused five-constant/four-original-proof fixture whose complete declarations and public forms match stock, including nested conversion. A separate original-source List/Array/Raw.Core/Raw.Ops/Raw.Division closure checks 271 constants and 146 original theorem proofs with zero axioms or stand-ins. Raw.Division passes its local differential and captured compatibility components; import access and extension coverage remain unchecked, and earlier modules retain their differences. These focused results do not promote the pinned board's outputs.
+Batch10 uses the immutable metadata overlay exported at `674b3fb1af90e7f76d66873430e8c8fdce24b648`, with parent snapshot `ff8c38d10399da8e792ff90164ff9a1a69822e29`. The refresh preserves module indexing and every existing record with multiplicity after projecting away only newly captured expression metadata for migration validation: CompPoly 301,749 records, CompStark 346,774 and Aeneas 281,860. Full compatibility retains the metadata. Both input revisions and manifest hashes are recorded separately from code changes; original snapshots and earlier comparisons remain unchanged.
+
+Clear-have dependency handling (`f0b392ef`), conversion instance goals (`41bfdd07`) and the grind-attribute realization guard (`b9c29f76`) are outside this pin. Their focused fixtures respectively check nine/nine, six/six and 45/38 constants/original proofs with zero axioms and exact stock public forms; the guard clears the same strict C fixture without changing its oracle. These later checks do not promote batch10's outputs or waive its fixture failure.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built | 8 | 48 | 13 |
+| built | 9 | 51 | 13 |
 | built and equal to stock exactly | 5 | 2 | 1 |
-| failed | 15 | 17 | 9 |
-| measured on stand-ins (not ours) | 247 | 401 | 182 |
-| built and equal to stock up to hygienic names | 1 | 17 | 0 |
+| failed | 14 | 17 | 9 |
+| measured on stand-ins (not ours) | 247 | 398 | 182 |
+| built and equal to stock up to hygienic names | 1 | 18 | 0 |
 | blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
 | **kernel evidence (own-import builds)** | | | |
-| chain checked | 8 | 48 | 13 |
+| chain checked | 9 | 51 | 13 |
 | empty local constant set (vacuous local check) | 0 | 1 | 0 |
 | **proof-check provenance (own-import builds)** | | | |
 | vacuous | 5 | 5 | 1 |
-| original theorem proofs checked | 11 | 1118 | 184 |
+| original theorem proofs checked | 31 | 1175 | 184 |
 | original axiom declarations (assumptions) | 0 | 0 | 0 |
-| passed | 3 | 43 | 12 |
+| passed | 4 | 46 | 12 |
 | **milestone evidence (own-import builds)** | | | |
 | kernel and compatibility chain: passed | 0 | 0 | 0 |
-| kernel and compatibility chain: different | 2 | 31 | 12 |
+| kernel and compatibility chain: different | 3 | 34 | 12 |
 | kernel and compatibility chain: unchecked | 6 | 17 | 1 |
 | **compatibility evidence (own-import builds)** | | | |
-| public interface: passed | 6 | 27 | 5 |
-| public interface: different | 2 | 21 | 8 |
+| public interface: passed | 7 | 29 | 5 |
+| public interface: different | 2 | 22 | 8 |
 | public interface: unchecked | 0 | 0 | 0 |
-| declaration content: passed | 6 | 26 | 4 |
-| declaration content: different | 2 | 22 | 9 |
+| declaration content: passed | 7 | 27 | 4 |
+| declaration content: different | 2 | 24 | 9 |
 | declaration content: unchecked | 0 | 0 | 0 |
-| captured elaboration records: passed | 6 | 43 | 8 |
-| captured elaboration records: different | 2 | 5 | 5 |
+| captured elaboration records: passed | 6 | 44 | 8 |
+| captured elaboration records: different | 3 | 7 | 5 |
 | captured elaboration records: unchecked | 0 | 0 | 0 |
-| parser entries: passed | 8 | 47 | 12 |
+| parser entries: passed | 9 | 50 | 12 |
 | parser entries: different | 0 | 1 | 1 |
 | parser entries: unchecked | 0 | 0 | 0 |
 | source import access: passed | 0 | 0 | 0 |
 | source import access: different | 0 | 0 | 0 |
-| source import access: unchecked | 8 | 48 | 13 |
+| source import access: unchecked | 9 | 51 | 13 |
 | extension coverage: passed | 0 | 0 | 0 |
 | extension coverage: different | 0 | 0 | 0 |
-| extension coverage: unchecked | 8 | 48 | 13 |
+| extension coverage: unchecked | 9 | 51 | 13 |
 | **classified declaration differences (own-import builds)** | | | |
-| public-declaration | 2 | 123 | 65 |
-| private-proof-only-in-captured-exports | 0 | 197 | 36 |
-| private-computational-declaration | 0 | 15 | 21 |
+| private-proof-only-in-captured-exports | 1 | 199 | 36 |
+| public-declaration | 2 | 127 | 65 |
+| private-computational-declaration | 0 | 20 | 21 |
 | private-proof-with-observable-or-unchecked-references | 0 | 1 | 0 |
 | **first blockers** | | | |
-| command elaboration | 14 | 17 | 9 |
+| command elaboration | 13 | 17 | 9 |
 | parse | 1 | 0 | 0 |
 | **failures by stage** | | | |
-| elaborate | 14 | 17 | 9 |
+| elaborate | 13 | 17 | 9 |
 | parse | 1 | 0 | 0 |
 | **on stand-ins** | | | |
-| built | 25 | 233 | 40 |
+| built | 25 | 233 | 41 |
 | blocked | 171 | 55 | 95 |
-| failed | 51 | 113 | 47 |
+| failed | 51 | 110 | 46 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
 | tactic not supported: Tactic.tacticPratt | 0 | 10 | 0 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
 | unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 5 | 0 |
 | the elab's elab_rules: not ported yet | 4 | 0 | 0 |
-| tactic not supported: null | 1 | 2 | 1 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| `grind` failed | 0 | 4 | 0 |
 | attribute not supported: command_elab | 3 | 0 | 0 |
 | inductive families not supported yet | 2 | 1 | 0 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
@@ -134,20 +134,22 @@ Batch09 uses the immutable metadata overlay exported at `ff8c38d10399da8e792ff90
 | auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
 | Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
 | intro: insufficient number of binders | 0 | 2 | 0 |
+| type mismatch: (Eq Nat (Array.size (CompPoly.CPolynomial F (MulZeroClass.toZero F (instMulZeroClassO | 0 | 2 | 0 |
+| CompPoly.PolynomialMatrix.MatrixWidth.eq_1 differs from the one another module realized | 0 | 2 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.99 | 1.05 | 0.08 |
-| parse | 1.43 | 0.51 | 0.04 |
-| elaborate | 0.03 | 0.89 | 0.01 |
-| check | 0.02 | 0.13 | 0.00 |
-| write | 0.00 | 0.01 | 0.00 |
-| stock | 8.63 | 43.00 | 4.37 |
+| load | 3.97 | 1.12 | 0.08 |
+| parse | 1.43 | 0.56 | 0.04 |
+| elaborate | 0.03 | 1.00 | 0.01 |
+| check | 0.02 | 0.15 | 0.00 |
+| write | 0.00 | 0.02 | 0.00 |
+| stock | 8.63 | 47.43 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.5x | 33.1x |
+| geomean of stock over ours | 10.4x | 16.6x | 33.2x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 89 | 21 |
-| runs | 28 | 244 | 105 |
-| instructions (G) | 0.39 | 30.94 | 1.41 |
-| share of elaboration (%) | 12.2 | 7.2 | 2.7 |
+| runs | 28 | 272 | 105 |
+| instructions (G) | 0.40 | 34.90 | 1.42 |
+| share of elaboration (%) | 11.9 | 8.0 | 2.7 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
@@ -190,6 +192,8 @@ The only declaration differences classified as `private-proof-only-in-captured-e
 The board displays kernel evidence and each compatibility component independently of exact/hygienic equivalence and retains instruction comparisons over the same equivalent-module population. Compatibility-chain aggregation propagates differences and missing evidence through imports. `python3 -m unittest discover -s bench/file-build` checks that missing certificates, unchecked kernel chains and stand-in measurements cannot be counted as milestone passes; Rust tests in `build::compat` cover public generated declarations, proof references from types/computation/registrations, visibility, metadata multiplicity and parser ordering. `elab/realizations-regress.sh BIN CORPUS OUT` checks a four-module own-import diamond, every fixture public name and export form against the separately compiled Lean 4.35 oracle in `elab/realizations-regress/stock-forms.jsonl`, private absence, original theorem-proof provenance and explicit unchecked coverage. The fixture exercises imported and local equations, asynchronous theorem proofs, synchronous proposition-valued definitions and `Elab.async=false`; `StockForms.lean` reads the public forms of the stock-compiled fixture modules. Name/form agreement alone does not establish type, value or metadata compatibility. Ownership unit tests check ordinary and `import all` views and the merge of independently realized forms. `elab/exposure-regress.sh BIN CORPUS OUT` checks a six-module own-import chain against a complete independent stock public-name/form snapshot: a privately imported exposed definition receives a private equation name, while the public path retains a public equation name. The fixture preserves the stock source import graph and retains original private theorem proofs; import-access and extension coverage remain unchecked. `elab/nested-realizations-regress.sh BIN CORPUS OUT` checks the matcher equations and splitter created inside a well-founded argument-pusher realization against the complete independent stock public-name/form snapshot, including absent argument pushers and hidden-definition equation proofs. Its source snapshot and certificates retain original theorem proofs; it does not certify complete compatibility.
 
 `elab/congr-realizations-regress.sh BIN CORPUS OUT` checks congruence theorem export forms through a two-module own-import chain against a complete independent Lean 4.35 public-name/form snapshot. Reserved congruence names require their parent to exist in the public environment: an axiom view counts, an absent private definition does not, and a raw private inductive constructor exported as `AsIs` does. Synchronous and asynchronous proof contexts retain their distinct export forms. Original congruence and source theorem bodies are kernel-checked; complete compatibility remains unchecked.
+
+`elab/congr-replay-regress.sh BIN CORPUS OUT` checks asynchronous-only, asynchronous-then-synchronous and synchronous-then-asynchronous congruence realizations against all public names/forms and congr-kind records from independent stock Lean 4.35 compilation. Synchronous reuse replays the current module's public theorem view without duplicating its original proof or changing another realizing module's view. Original theorem proofs are kernel-checked; complete compatibility remains unchecked.
 
 `elab/equation-realizations-regress.sh BIN CORPUS OUT` checks matcher equations and splitters realized while constructing equation statements and proofs through a two-module own-import chain. All public names and forms are compared with an independent stock snapshot, including synchronous outer equations exported as axiom views and their nested matcher helpers exported as original constants. Original theorem proofs are kernel-checked; source import access and extension coverage remain unchecked.
 

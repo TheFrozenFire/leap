@@ -949,9 +949,18 @@ impl<C: Core> Elab<C> {
                 let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
                 let is_prop = self.m.is_prop(d);
                 let is_dec = {
-                    let h = self.m.whnf_r(d);
+                    // Lean's `isDecInst` opens all binders: predicate and relation decisions
+                    // are functions returning `Decidable`, which can be resynthesized too.
+                    let lctx = self.m.lctx();
+                    let transparency = self.m.transparency().max(T::Default);
+                    let h = self.m.with_transparency(transparency, |m| {
+                        let (_, body) = m.forall_telescope_reducing(d);
+                        m.whnf(body)
+                    });
                     let hf = self.m.st_ref().app_fn(h);
-                    self.m.st_ref().const_name(hf).is_some_and(|c| self.m.st_ref().names.display(c) == "Decidable")
+                    let is_dec = self.m.st_ref().const_name(hf).is_some_and(|c| self.m.st_ref().names.display(c) == "Decidable");
+                    self.m.set_lctx(lctx);
+                    is_dec
                 };
                 let back: Vec<usize> = (0..xs.len()).filter(|&j| {
                     let xj = self.m.fvar_id(xs[j]);
@@ -1383,16 +1392,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let lam = self.abstract_arg(f, &a, k)?;
-                let d = self.m.infer(dv)?;
-                let u = self.m.get_level(d)?;
-                let ss = self.m.n("instSubsingletonDecidable");
-                let prop = {
-                    let dw = self.m.whnf_r(d);
-                    self.m.st_ref().app_arg(dw, 0)
-                };
-                let ssi = self.m.st().cnst(ss, &[]);
-                let ssi = self.m.st().app(ssi, prop);
-                let el = self.mk_const_app("Subsingleton.elim", &[u], &[d, ssi, a[k], dv]);
+                let el = self.mk_app_m("Subsingleton.elim", &[a[k], dv])?;
                 let step = self.mk_congr_arg(lam, el)?;
                 p = Some(match p {
                     None => step,
