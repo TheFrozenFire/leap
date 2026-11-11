@@ -1051,6 +1051,29 @@ impl<C: Core> Elab<C> {
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
+    /// Lean's own `grind_pattern` command (`elabGrindPattern`) on the meta layer, as a run of a Lean tactic
+    /// (`coreTactics`): the records of the E-matching theorems it adds.
+    pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
+        let Some(f) = meta.rt.find(lean_rt::images::mk_name("Lean.Elab.Tactic.elabGrindPattern")) else {
+            return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
+        };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let out = meta.core_run(true, "grind_pattern", |meta| {
+            let inp = mk_string("");
+            let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
+            dec(inp);
+            meta.run_command(f, l)
+        });
+        meta.rt.host.elab = saved;
+        match out {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("unexpected syntax grind_pattern"),
+            Err(msg) => err(msg),
+        }
+    }
+
     /// The records a dependency's command or attribute made, taken up with the command's other records when it ends;
     /// a namespace as the native elaborator registers its own.
     fn take_records(&mut self, recs: Vec<String>) -> R<()> {

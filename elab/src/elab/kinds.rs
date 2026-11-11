@@ -178,6 +178,7 @@ kinds! {
     termination_by_q = "Lean.Parser.Termination.terminationBy?",
     open = "Lean.Parser.Command.open",
     export = "Lean.Parser.Command.export",
+    grind_pattern = "Lean.Parser.Command.grindPattern",
     open_simple = "Lean.Parser.Command.openSimple",
     open_scoped = "Lean.Parser.Command.openScoped",
     open_only = "Lean.Parser.Command.openOnly",

@@ -118,6 +118,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.initialize {
             return self.elab_initialize(&c);
         }
+        if c.kind() == self.k.grind_pattern {
+            return self.lean_meta_grind_pattern(stx);
+        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
