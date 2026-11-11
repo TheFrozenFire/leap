@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# expected-type-regress.sh BIN CORPUS OUT: check deferred indexing predicates and explicit proof rejection.
+# expected-type-regress.sh BIN CORPUS OUT: check indexing predicates, monadic result inference and explicit proof rejection.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(realpath "$1")
