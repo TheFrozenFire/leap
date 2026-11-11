@@ -54,6 +54,7 @@ pub struct Elaborated {
 /// An entry of the elaboration data an auxiliary declaration replaced.
 pub enum AuxRestore {
     Matcher(Name, Option<crate::info::MatcherInfo>),
+    Sparse(Name, Option<crate::info::SparseCasesOnInfo>),
     Red(Name, Option<crate::info::Red>),
 }
 

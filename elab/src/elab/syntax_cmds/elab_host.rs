@@ -101,7 +101,7 @@ impl<C: Core> Elab<C> {
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations the elaboration
     /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
     /// Term macros expand after quotation compilation, as in an ordinary definition. The elaboration's terms
-    /// are discarded by the next elaboration unless persisted; matcher information stays as the command commits it.
+    /// are discarded by the next elaboration unless persisted; auxiliary metadata stays as the command commits it.
     pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
         self.reset();
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
@@ -137,7 +137,7 @@ impl<C: Core> Elab<C> {
             };
             out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }
-        self.aux_restore.clear();
+        self.commit_aux_info();
         if self.m.st_ref().ex.has_any_mvar(x) {
             return Err("elaboration: the value has metavariables left".into());
         }
