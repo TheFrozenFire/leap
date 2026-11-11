@@ -254,7 +254,7 @@ fn env_epoch(env: O) -> usize {
 }
 
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
-fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
+pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
     rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > env_epoch(env))
 }
 
@@ -717,6 +717,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
+    // Source modules have no image ModuleIdx. Declaration-map extensions look them up in their state;
+    // their addImportedFn intentionally leaves that state empty for image imports.
+    let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt");
+    let mut source_entries = Vec::new();
     if super::file_build() && decoded(rt, &name)? {
         let current = rt.host.elab().m.st_ref().names.display(module);
         let mut held = 0;
@@ -729,6 +733,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             if std::env::var_os("LEAP_TRACE_META").is_some() && unsafe { array_size(es) } > 0 {
                 eprintln!("[ext] {name}: {} entries of {m}'s records", unsafe { array_size(es) });
             }
+            if source_map { source_entries.push(es); }
             per_module.push(es);
         }
         inc(p);
@@ -743,7 +748,16 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     inc(add);
     inc(entries);
     let out = rt.apply(add, &[entries, ctx, bx(0)])?;
-    let st = est_value(rt, out, &format!("the state of {name}"))?;
+    let mut st = est_value(rt, out, &format!("the state of {name}"))?;
+    let add_entry = unsafe { ctor_get(p, 3) };
+    for es in source_entries {
+        for k in 0..unsafe { array_size(es) } {
+            let e = unsafe { array_get(es, k) };
+            inc(e);
+            inc(add_entry);
+            st = rt.apply(add_entry, &[st, e])?;
+        }
+    }
     Ok(mk(0, &[entries, st], 0))
 }
 

@@ -44,7 +44,19 @@ impl<C: Core> Elab<C> {
         let r = self.mk_congr_simp(fc, &backs, &kinds);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
-        self.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })
+        self.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
+        if self.in_file {
+            let kinds: Vec<&str> = kinds.iter().map(|k| match k {
+                Kind::Fixed => "fixed",
+                Kind::Eq => "eq",
+                Kind::Cast => "cast",
+                Kind::Subsingleton => "subsingletonInst",
+            }).collect();
+            let rec = serde_json::json!({ "congrKinds": crate::run::name_json(&self.m.st_ref().names, name), "kinds": kinds });
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
+        Ok(())
     }
 
     /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and

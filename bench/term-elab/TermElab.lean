@@ -986,6 +986,22 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
     let (scope, e) := scopeOf e
     o.emit [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
       ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)]
+  for (n, kinds) in Meta.congrKindsExt.getModuleEntries env i do
+    let kinds := kinds.map fun k => match k with
+      | .fixed => "fixed"
+      | .fixedNoParam => "fixedNoParam"
+      | .eq => "eq"
+      | .cast => "cast"
+      | .heq => "heq"
+      | .subsingletonInst => "subsingletonInst"
+    o.emit [("congrKinds", nameToJson n), ("kinds", toJson kinds)]
+  for (n, info) in Meta.funIndInfoExt.getModuleEntries env i do
+    let params := info.params.map fun k => match k with
+      | .dropped => "dropped"
+      | .param => "param"
+      | .target => "target"
+    o.emit [("funIndInfo", nameToJson n), ("funName", nameToJson info.funName),
+      ("levelMask", toJson info.levelMask), ("params", toJson params)]
   for e in Meta.Rfl.reflExt.ext.getModuleEntries env i do
     let (scope, (decl, keys)) := scopeOf e
     o.emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]

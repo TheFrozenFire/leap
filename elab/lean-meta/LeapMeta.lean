@@ -550,10 +550,46 @@ def simpEntryOfJson (env : Environment) (j : Json) : Except String (ScopedEnvExt
         rfl := ← j.getObjValAs? Bool "rfl" }
   scopedOf j e
 
-/-- The extensions `recordEntriesUnsafe` decodes records for: every simp set's, every `grind` attribute's and `grind`'s
-symbol priorities'. -/
+/-- The argument kinds of a generated congruence theorem. -/
+def congrKindToString : CongrArgKind → String
+  | .fixed => "fixed"
+  | .fixedNoParam => "fixedNoParam"
+  | .eq => "eq"
+  | .cast => "cast"
+  | .heq => "heq"
+  | .subsingletonInst => "subsingletonInst"
+
+def congrKindOfString : String → Except String CongrArgKind
+  | "fixed" => pure .fixed
+  | "fixedNoParam" => pure .fixedNoParam
+  | "eq" => pure .eq
+  | "cast" => pure .cast
+  | "heq" => pure .heq
+  | "subsingletonInst" => pure .subsingletonInst
+  | s => throw s!"a congruence argument kind {s}"
+
+def congrKindsRecord (n : Name) (kinds : Array CongrArgKind) : String :=
+  record [("congrKinds", nameToJson n), ("kinds", toJson (kinds.map congrKindToString))]
+
+def funIndParamToString : FunIndParamKind → String
+  | .dropped => "dropped"
+  | .param => "param"
+  | .target => "target"
+
+def funIndParamOfString : String → Except String FunIndParamKind
+  | "dropped" => pure .dropped
+  | "param" => pure .param
+  | "target" => pure .target
+  | s => throw s!"a functional induction parameter kind {s}"
+
+def funIndInfoRecord (v : FunIndInfo) : String :=
+  record [("funIndInfo", nameToJson v.funIndName), ("funName", nameToJson v.funName),
+    ("levelMask", toJson v.levelMask), ("params", toJson (v.params.map funIndParamToString))]
+
+/-- The extensions whose source records the bridge decodes. -/
 def decodedExtensions : IO (Array Name) := do
-  return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++ #[grindSymbolPrioExtName]
+  return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
+    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -584,6 +620,18 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ext == grindSymbolPrioExtName then
         let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }
         out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
+    else if let some n := attr "congrKinds" then
+      if ext == congrKindsExt.name && env.contains n then
+        let kinds ← IO.ofExcept do
+          (← j.getObjValAs? (Array String) "kinds").mapM congrKindOfString
+        out := out.push (unsafeCast (n, kinds))
+    else if let some n := attr "funIndInfo" then
+      if ext == funIndInfoExt.name && env.contains n then
+        let info ← IO.ofExcept do
+          pure (⟨← nameOfJson (← j.getObjVal? "funName"), n,
+            ← j.getObjValAs? (Array Bool) "levelMask",
+            ← (← j.getObjValAs? (Array String) "params").mapM funIndParamOfString⟩ : FunIndInfo)
+        out := out.push (unsafeCast (n, info))
   return out
 
 
@@ -596,7 +644,8 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName] ++ (← grindExtensions).map (·.2.ext.name)
+      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name] ++
+      (← grindExtensions).map (·.2.ext.name)
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -666,6 +715,16 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for n in (protectedExt.getState env).toList do
       unless old.contains n do
         out := out.push <| record [("protected", nameToJson n)]
+  if changed.contains congrKindsExt.name then
+    let old := congrKindsExt.getState env₀
+    for (n, kinds) in (congrKindsExt.getState env).toList do
+      unless old.find? n == some kinds do
+        out := out.push (congrKindsRecord n kinds)
+  if changed.contains funIndInfoExt.name then
+    let old := funIndInfoExt.getState env₀
+    for (n, info) in (funIndInfoExt.getState env).toList do
+      unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
+        out := out.push (funIndInfoRecord info)
   return out
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
