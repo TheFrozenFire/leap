@@ -734,8 +734,10 @@ impl<C: Core> Elab<C> {
         if local {
             self.scope.local_red.push((decl, red));
         } else if red != crate::info::Red::Semireducible {
+            // In force at once (`setReducibilityStatus`), for the attributes after it.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, decl), "status": status, "scope": null });
-            self.new_entries.push(rec);
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
         Ok(())
     }
