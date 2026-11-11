@@ -378,6 +378,13 @@ impl Meta {
                 let b2 = self.elim(xs, b, cache)?;
                 self.st.mk(E::Let(x, t2, v2, b2, nd))
             }
+            E::App(f, a) if !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
+                // Only a metavariable head needs its arguments together for reversion. Visit the other
+                // spines as shared subterms, so their prefixes use the traversal cache too.
+                let f2 = self.elim(xs, f, cache)?;
+                let a2 = self.elim(xs, a, cache)?;
+                if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
+            }
             E::App(..) | E::MVar(_) => {
                 let (f, args) = self.st.app_args(e);
                 self.elim_app(xs, f, &args, cache)?
