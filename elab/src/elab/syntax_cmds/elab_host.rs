@@ -97,8 +97,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
 impl<C: Core> Elab<C> {
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations the elaboration
     /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
-    /// They are the elaboration's terms, which the next elaboration discards unless persisted; the matchers'
-    /// information stays, as the command commits them.
+    /// Term macros expand after quotation compilation, as in an ordinary definition. The elaboration's terms
+    /// are discarded by the next elaboration unless persisted; matcher information stays as the command commits it.
     pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
         self.reset();
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
@@ -110,8 +110,9 @@ impl<C: Core> Elab<C> {
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
         self.exporting = !private && self.scope.expose;
         let ty = self.m.st().cnst(ty, &[]);
+        let value = self.expand_term_macros(value)?;
         let r = (|| {
-            let x = self.elab(value, Some(ty))?;
+            let x = self.elab(&value, Some(ty))?;
             self.synthesize_with_defaults()?;
             Ok(x)
         })();
