@@ -924,9 +924,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Expected-result propagation uses Lean's default unification, before the remaining arguments constrain
-    /// metavariables. Approximate assignment can commit an out-parameter predicate before its instance is known.
+    /// Match unresolved expected type families without approximate assignment before arguments constrain them.
+    /// Concrete expected types retain constructor inference and argument coercions.
     fn propagate_type(&mut self, expected: Expr, actual: Expr) -> bool {
+        let expected = self.m.instantiate_mvars(expected);
+        if !matches!(self.m.st_ref().get(self.m.st_ref().app_fn(expected)), E::MVar(_)) {
+            return self.m.is_def_eq(expected, actual).unwrap_or(false);
+        }
         let old = *self.m.cfg_mut();
         let cfg = self.m.cfg_mut();
         cfg.fo_approx = false;
@@ -1000,7 +1004,9 @@ impl<C: Core> Elab<C> {
         }
         if let Some(ex) = s.expected {
             self.try_synth_app_inst_mvars(s)?;
-            self.propagate_type(ex, et);
+            // Every argument is elaborated here; ordinary type matching can resolve constructor
+            // metavariables such as `?m Bool = MetaM Bool` before synthesizing `Pure ?m`.
+            let _ = self.m.is_def_eq(ex, et);
         }
         self.synth_app_inst_mvars(s)?;
         Ok(e)

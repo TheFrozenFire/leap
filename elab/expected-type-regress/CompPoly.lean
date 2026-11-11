@@ -37,5 +37,15 @@ theorem index_eq {α : Type u} (xs : Array α) (limit i : Nat)
     (bound : limit ≤ xs.size) (h : i < limit) :
     getElem xs i (Nat.lt_of_lt_of_le h bound) = xs[i]'(Nat.lt_of_lt_of_le h bound) := rfl
 
+def monadic_result (n : Nat) : Option Nat :=
+  (fun f : Nat → Option Nat => f n) (fun k => pure k)
+
+theorem monadic_result_eq (n : Nat) : monadic_result n = some n := rfl
+
+def monadic_predicate (n : Nat) : Option Bool := pure (n = 0)
+
+theorem monadic_predicate_eq (n : Nat) :
+    monadic_predicate n = some (decide (n = 0)) := rfl
+
 end LeapExpectedType
 end
