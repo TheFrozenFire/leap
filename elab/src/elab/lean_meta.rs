@@ -57,9 +57,10 @@ pub struct HostFns {
     exception_to_string: u32,
 }
 
-/// Persistent extensions whose entries do not bear on elaboration (documentation, source ranges, alias
-/// information), which a dependency's command may change.
-const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt"];
+/// Persistent extensions a dependency's command may change whose entries the elaboration data of a module does not
+/// carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information, `backward_defeq`
+/// tags (read by `dsimp` only under `backward.defeqAttrib.useBackward`) and the lemmas `@[simps]` generated.
+const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "Lean.backwardDefeqAttr", "simpsAttr"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {

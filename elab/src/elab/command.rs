@@ -624,7 +624,9 @@ impl<C: Core> Elab<C> {
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
-            | "never_extract" | "csimp" => return Ok(()),
+            | "never_extract" | "csimp" | "extern" => return Ok(()),
+            // Documentation, which no record carries.
+            "inherit_doc" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
