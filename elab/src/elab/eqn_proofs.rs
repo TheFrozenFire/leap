@@ -50,6 +50,7 @@ impl<C: Core> Elab<C> {
 
     /// Nested realizations merge their public constant views. Private reserved names escaping a realization,
     /// and reserved names escaping an asynchronous theorem proof, use original info through `allRealizations`.
+    /// Non-reserved realizations made in an asynchronous proof stay on that proof branch.
     fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
@@ -63,7 +64,9 @@ impl<C: Core> Elab<C> {
                 && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = if private { self.async_branch } else { self.async_proof };
-        if original_view && reserved {
+        if self.async_proof && !reserved {
+            Exported::Absent
+        } else if original_view && reserved {
             Exported::AsIs
         } else if private {
             Exported::Absent

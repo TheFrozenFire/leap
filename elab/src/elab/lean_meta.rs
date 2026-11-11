@@ -7,6 +7,7 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod env;
+mod fun_ind;
 mod handles;
 pub mod parser;
 mod phm;
@@ -330,6 +331,7 @@ impl<C: Core> Meta<C> {
             boundary::register(rt);
             simp::register(rt);
             env::register(rt);
+            fun_ind::register(rt);
             parser::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));

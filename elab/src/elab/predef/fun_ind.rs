@@ -22,6 +22,15 @@ pub enum RecEqnInfo {
     Wf { decl_names: Vec<Name>, non_rec: Name, ap: ArgsPacker, perms: FixedParamPerms },
 }
 
+/// The argument and universe correspondence Lean's functional induction tactics read.
+#[derive(Clone, Debug)]
+pub struct FunIndInfo {
+    pub fun_name: Name,
+    pub induct_name: Name,
+    pub level_mask: Vec<bool>,
+    pub params: Vec<&'static str>,
+}
+
 /// The induction hypotheses collected so far (Lean's `FunInd.M`) and the cases made (`M2`).
 #[derive(Default)]
 struct St {
@@ -972,6 +981,22 @@ impl<C: Core> Elab<C> {
         Ok(mask)
     }
 
+    /// Register the correspondence of a realized principle, retaining it with the module's metadata.
+    fn set_fun_ind_info(&mut self, info: FunIndInfo) {
+        let names = &self.m.st_ref().names;
+        let record = serde_json::json!({
+            "funIndInfo": crate::run::name_json(names, info.induct_name),
+            "funName": crate::run::name_json(names, info.fun_name),
+            "levelMask": info.level_mask,
+            "params": info.params,
+        });
+        self.fun_ind_infos.insert(info.induct_name, info);
+        if self.in_file {
+            self.m.add_entry(&record);
+            self.effects.entries.push(record);
+        }
+    }
+
     /// A fresh local named `n`.
     fn local_named(&mut self, n: &str, ty: Expr) -> Expr {
         let n = self.m.n(n);
@@ -999,7 +1024,7 @@ impl<C: Core> Elab<C> {
         let Some(value) = info.value() else { return err("deriveUnaryInduction: not a definition") };
         let us = self.lparams_of(&info);
         let st = Cell::default();
-        let r = self.fun_ind_realization_value(|me| {
+        let (r, param_mask) = self.fun_ind_realization_value(|me| {
             let var_names: Vec<Name> = {
                 let (xs, _) = me.m.forall_telescope(info.ty);
                 xs.iter().map(|&x| me.m.fdecl(me.m.fvar_id(x)).name).collect()
@@ -1097,10 +1122,13 @@ impl<C: Core> Elab<C> {
             let cases = std::mem::take(&mut st.borrow_mut().cases);
             let e2 = at("cases", me.abstract_independent_mvars(&cases, motive, e2))?;
             let e2 = me.m.mk_lambda(&[motive], e2)?;
-            let (_mask, e2) = me.mk_lambda_masked(&fixed, e2)?;
-            Ok(me.m.instantiate_mvars(e2))
+            let (mask, e2) = me.mk_lambda_masked(&fixed, e2)?;
+            Ok((me.m.instantiate_mvars(e2), mask))
         })?;
-        at("statement", self.add_fun_ind_thm(induct, &info.lparams, r))?;
+        let level_mask = at("statement", self.add_fun_ind_thm(induct, &info.lparams, r))?;
+        let mut params: Vec<_> = param_mask.into_iter().map(|used| if used { "param" } else { "dropped" }).collect();
+        params.push("target");
+        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: induct, level_mask, params });
         Ok(induct)
     }
 
@@ -1158,7 +1186,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `unpackMutualInduction`: the unary function's principle over packed arguments made n-ary and joint;
     /// `f.induct` for a single function, `f.mutual_induct` for a clique.
     fn unpack_mutual_induction(&mut self, unfolding: bool, info: &RecEqnInfo) -> R<Name> {
-        let RecEqnInfo::Wf { decl_names, non_rec, ap, .. } = info else { unreachable!() };
+        let RecEqnInfo::Wf { decl_names, non_rec, ap, perms } = info else { unreachable!() };
         let induct = if decl_names.len() > 1 { self.fun_ind_name(decl_names[0], "mutual_induct", unfolding) } else { self.fun_ind_name(decl_names[0], "induct", unfolding) };
         if self.m.find(induct).is_some() {
             return Ok(induct);
@@ -1210,6 +1238,23 @@ impl<C: Core> Elab<C> {
         let t = self.elim_opt_param(t);
         let t = self.let_to_have(t)?;
         self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
+        if decl_names.len() == 1 {
+            let unary_info = self.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::Error("unary induction principle has no argument metadata".into()))?;
+            let mut j = 0;
+            let params = perms.perms[0].iter().map(|p| {
+                if p.is_some() {
+                    let kind = unary_info.params[j];
+                    j += 1;
+                    kind
+                } else {
+                    "target"
+                }
+            }).collect();
+            if j + 1 != unary_info.params.len() {
+                return err("unary induction principle argument metadata has the wrong arity");
+            }
+            self.set_fun_ind_info(FunIndInfo { fun_name: decl_names[0], induct_name: induct, level_mask: unary_info.level_mask, params });
+        }
         Ok(induct)
     }
 
@@ -1355,7 +1400,7 @@ impl<C: Core> Elab<C> {
             infos.push(c);
         }
         let st = Cell::default();
-        let e = self.fun_ind_realization_value(|me| {
+        let (e, param_mask) = self.fun_ind_realization_value(|me| {
             let xs = me.fixed_forall_telescope(&perms.perms[0], infos[0].ty)?;
             let body = me.fixed_instantiate_lambda(&perms.perms[0], infos[0].value().unwrap(), &xs)?;
             let body = me.eta_fi(body);
@@ -1583,10 +1628,18 @@ impl<C: Core> Elab<C> {
             let cases = std::mem::take(&mut st.borrow_mut().cases);
             let e = me.abstract_independent_mvars(&cases, *motives.last().unwrap(), e)?;
             let e = me.m.mk_lambda(&motives, e)?;
-            let (_mask, e) = me.mk_lambda_masked(&xs, e)?;
-            Ok(me.m.instantiate_mvars(e))
+            let (mask, e) = me.mk_lambda_masked(&xs, e)?;
+            Ok((me.m.instantiate_mvars(e), mask))
         })?;
-        self.add_fun_ind_thm(induct, &infos[0].lparams, e)?;
+        let level_mask = self.add_fun_ind_thm(induct, &infos[0].lparams, e)?;
+        if names.len() == 1 {
+            let params = perms.perms[0].iter().map(|p| match p {
+                Some(i) if param_mask[*i] => "param",
+                Some(_) => "dropped",
+                None => "target",
+            }).collect();
+            self.set_fun_ind_info(FunIndInfo { fun_name: names[0], induct_name: induct, level_mask, params });
+        }
         Ok(induct)
     }
 
@@ -1664,7 +1717,7 @@ impl<C: Core> Elab<C> {
         let target_mask = self.refined_arguments(value)?;
         let us = self.lparams_of(&info);
         let st = Cell::default();
-        let e = self.fun_ind_realization_value(|me| {
+        let (e, param_mask) = self.fun_ind_realization_value(|me| {
             let (xs, _) = me.lambda_telescope(value);
             let params: Vec<Expr> = xs.iter().zip(&target_mask).filter(|(_, m)| !**m).map(|(x, _)| *x).collect();
             let targets: Vec<Expr> = xs.iter().zip(&target_mask).filter(|(_, m)| **m).map(|(x, _)| *x).collect();
@@ -1718,10 +1771,19 @@ impl<C: Core> Elab<C> {
             let cs = std::mem::take(&mut st.borrow_mut().cases);
             let e = me.abstract_independent_mvars(&cs, motive, e)?;
             let e = me.m.mk_lambda(&[motive], e)?;
-            let (_mask, e) = me.mk_lambda_masked(&params, e)?;
-            Ok(me.m.instantiate_mvars(e))
+            let (mask, e) = me.mk_lambda_masked(&params, e)?;
+            Ok((me.m.instantiate_mvars(e), mask))
         })?;
-        self.add_fun_ind_thm(cases, &info.lparams, e)?;
+        let level_mask = self.add_fun_ind_thm(cases, &info.lparams, e)?;
+        let mut j = 0;
+        let params = target_mask.into_iter().map(|target| {
+            if target { "target" } else {
+                let used = param_mask[j];
+                j += 1;
+                if used { "param" } else { "dropped" }
+            }
+        }).collect();
+        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: cases, level_mask, params });
         Ok(cases)
     }
 }
