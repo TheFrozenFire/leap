@@ -337,8 +337,23 @@ impl Names {
         let r = self.strip_prefix(p, pre)?;
         Some(self.mk(r, part))
     }
-    /// `n` with its last string component extended by `suffix`.
+    /// Lean's `Name.appendAfter`: `n`'s last string component extended by `suffix`, in the name before its macro
+    /// scopes when it has some (`modifyBase`).
     pub fn append_after(&mut self, n: Name, suffix: &str) -> Name {
+        let base = self.erase_macro_scopes(n);
+        if base != n {
+            let mut scopes = Vec::new();
+            let mut m = n;
+            while m != base {
+                scopes.push(self.part(m));
+                m = self.prefix(m);
+            }
+            let mut r = self.append_after(base, suffix);
+            for p in scopes.into_iter().rev() {
+                r = self.mk(r, p);
+            }
+            return r;
+        }
         match self.part(n) {
             Part::Str(s) if !n.is_anon() => {
                 let s = format!("{}{}", self.sym_str(s), suffix);

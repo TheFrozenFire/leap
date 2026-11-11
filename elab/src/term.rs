@@ -684,23 +684,9 @@ impl Store {
     pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         let mut i = 0;
         while i < args.len() {
-            if let E::Lam(..) = self.get(f) {
-                // Consume as many lambdas as possible at once.
-                let mut body = f;
-                let mut k = 0;
-                while i + k < args.len() {
-                    if let E::Lam(_, _, _, b) = self.get(body) {
-                        body = b;
-                        k += 1;
-                    } else {
-                        break;
-                    }
-                }
-                f = self.instantiate_rev(body, &args[i..i + k]);
-                i += k;
-            } else {
-                break;
-            }
+            let E::Lam(_, _, _, body) = self.get(f) else { break };
+            f = self.instantiate1(body, args[i]);
+            i += 1;
         }
         self.apps(f, &args[i..])
     }
@@ -874,6 +860,36 @@ mod tests {
         let (x, f) = (st.nat_lit(1), st.cnst(k1, &[]));
         let m = st.mdata(kv, x);
         assert_eq!(st.app(f, m), p);
+    }
+
+    #[test]
+    fn beta_preserves_open_arguments_through_partial_applications() {
+        let mut st = store();
+        let (x, y, z, pair) = (st.names.of("x"), st.names.of("y"), st.names.of("z"), st.names.of("pair"));
+        let pair = st.cnst(pair, &[]);
+        let ty = st.prop();
+        let (zero, one, two, three) = (st.bvar(0), st.bvar(1), st.bvar(2), st.bvar(3));
+        let yz = st.apps(pair, &[one, zero]);
+        let body = st.apps(pair, &[two, yz]);
+        let zlam = st.lam(z, BI::Default, ty, body);
+        let ylam = st.lam(y, BI::Default, ty, zlam);
+        let f = st.lam(x, BI::Default, ty, ylam);
+        let yz = st.apps(pair, &[two, zero]);
+        let body = st.apps(pair, &[one, yz]);
+        let partial = st.lam(z, BI::Default, ty, body);
+        assert_eq!(st.beta(f, &[zero, one]), partial);
+        let yz = st.apps(pair, &[one, three]);
+        let result = st.apps(pair, &[zero, yz]);
+        assert_eq!(st.beta(partial, &[three]), result);
+        assert_eq!(st.beta(f, &[zero, one, three]), result);
+        let extra = st.app(result, two);
+        assert_eq!(st.beta(f, &[zero, one, three, two]), extra);
+        // An argument substituted into a binder's type remains free in the resulting abstraction.
+        let identity = st.lam(y, BI::Default, zero, zero);
+        let dependent = st.lam(x, BI::Default, ty, identity);
+        let free = st.fvar(7);
+        let expected = st.lam(y, BI::Default, free, zero);
+        assert_eq!(st.beta(dependent, &[free]), expected);
     }
 
     #[test]

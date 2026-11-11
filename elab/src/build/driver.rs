@@ -66,7 +66,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     crate::elab::lean_meta::set_imports(&roots);
     let snap = deps.join("snap");
-    deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
     let i0 = crate::instr::raw();
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
@@ -80,13 +80,20 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
-    let parser_source = std::fs::read_to_string(parse).expect("parser export");
-    let mut pexport = crate::parse::state::Export::from_jsonl(&parser_source, &mut m.st.names);
-    let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
-    let parser_prefixes: Vec<Vec<String>> = (layout.deps..layout.names.len()).filter(|&k| selected[k])
-        .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
-        pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
-    }).collect();
+    let first_export_name = m.st.names.len();
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
+    let export_key = super::cache::parser_plan(parse, &plan);
+    let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
+    let (mut pexport, parser_prefixes) = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
+        let pexport = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
+        let prefixes = (layout.deps..layout.names.len()).filter(|&k| selected[k])
+            .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
+            pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
+        }).collect();
+        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
+        crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
+    });
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -101,8 +108,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
-    let parser_key = super::cache::parsers(parser_source.as_bytes(), &plan, &runtime);
-    drop(parser_source);
+    let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
     let cached = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
     let restored = cached.is_some();
@@ -134,11 +140,13 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
+    let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in layout.deps..layout.names.len() {
         if !selected[k] {
             continue;
         }
         let m = &layout.names[k];
+        if profiling { profile_module(m, true); }
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
@@ -191,6 +199,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         writeln!(status, "{line}").expect("write status");
+        if profiling { profile_module(m, false); }
     }
     status.flush().expect("write status");
     let teardown = crate::instr::count_with_threads();
@@ -199,18 +208,22 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
 }
 
+/// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
+fn profile_module(module: &str, entering: bool) {
+    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+}
+
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
-pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) {
+pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
     let key = super::cache::dependencies(&[export, meta]);
-    let keyfile = snap.join("inputs.key");
-    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) { return; }
-    let cache = source.parent().expect("the export's directory").join(".leap-build");
-    std::fs::create_dir_all(&cache).expect("create dependency cache");
-    let saved = cache.join(&key);
+    let mut lease = super::cache::Lease::acquire(source, &key);
+    let saved = &lease.path;
     if !saved.exists() {
-        let temp = cache.join(format!("{key}.{}.tmp", std::process::id()));
+        let temp = saved.with_file_name(format!("{key}.{}.tmp", std::process::id()));
         std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
         let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
         let env_names = st.names.len() as u32;
@@ -225,10 +238,17 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
             Err(e) => panic!("publish dependency snapshot: {e}"),
         }
     }
+    let target = std::fs::canonicalize(saved).expect("dependency cache path");
+    if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
+        lease.published();
+        return lease;
+    }
     let link = snap.with_extension(format!("{}.tmp", std::process::id()));
-    std::os::unix::fs::symlink(std::fs::canonicalize(&saved).expect("dependency cache path"), &link).expect("link dependency snapshot");
+    std::os::unix::fs::symlink(target, &link).expect("link dependency snapshot");
     if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
     std::fs::rename(link, snap).expect("publish dependency snapshot link");
+    lease.published();
+    lease
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
@@ -484,8 +504,8 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
 
 /// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
 /// constants of every module it accepted.
-/// The kernel's worker threads, as the gate's.
-const KERNEL_THREADS: usize = 4;
+/// One checker retains the shared evaluation state across consecutive declarations.
+const KERNEL_THREADS: usize = 1;
 
 /// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
 /// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every

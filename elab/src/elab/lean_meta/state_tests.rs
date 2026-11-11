@@ -161,3 +161,29 @@ fn check_binding_context() {
     rt.host.hs.end_declaration();
     rt.host.elab = std::ptr::null_mut();
 }
+
+#[test]
+fn skipped_ranges_share_words_and_restore_membership() {
+    let mut bitmap = Skipped::default();
+    let mut expected = FxHashSet::default();
+    for (start, end) in [(0, 0), (0, 63), (63, 64), (64, 65), (127, 257), (1023, 5000)] {
+        bitmap.insert_range(start, end);
+        expected.extend(start..end);
+        let saved = bitmap.clone();
+        for id in (0..5100).step_by(3) {
+            bitmap.remove(&id);
+        }
+        for id in 0..5100 {
+            assert_eq!(bitmap.contains(&id), expected.contains(&id) && id % 3 != 0);
+            assert_eq!(saved.contains(&id), expected.contains(&id));
+        }
+        bitmap = saved;
+    }
+    let saved = bitmap.clone();
+    bitmap.insert_range(0, 65537);
+    for id in [0, 63, 64, 4095, 4096, 65535, 65536] {
+        assert!(bitmap.contains(&id));
+        assert_eq!(saved.contains(&id), expected.contains(&id));
+    }
+    assert!(!bitmap.contains(&65537));
+}

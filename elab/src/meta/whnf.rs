@@ -635,14 +635,14 @@ impl Meta {
         let (rf, rargs) = self.st.app_args(r);
         let Some(j) = hs.iter().position(|&h| rf == h) else { return (None, false) };
         let first = self.fvar_id(hs[0]);
-        let local = rargs.iter().any(|&a| self.st.has_fvar(a) && self.mentions_fvar_from(a, first));
+        let local = self.mentions_fvar_from(&rargs, first);
         (Some((j, rargs.to_vec())), local)
     }
 
-    /// Whether `e` mentions a free variable numbered `first` or later.
-    fn mentions_fvar_from(&mut self, e: Expr, first: u32) -> bool {
+    /// Whether the arguments mention a free variable numbered `first` or later, sharing one traversal memo.
+    fn mentions_fvar_from(&mut self, args: &[Expr], first: u32) -> bool {
         let mut seen = self.st.pool.take();
-        let r = self.mff_go(e, first, &mut seen);
+        let r = args.iter().any(|&e| self.mff_go(e, first, &mut seen));
         self.st.pool.give(seen);
         r
     }

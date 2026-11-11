@@ -1021,13 +1021,31 @@ impl<C: Core> Elab<C> {
                 hs.push(h[0]);
                 eg
             } else {
-                let (_, eg) = self.intro_n(else_g, 1, &[], false, false)?;
-                eg
+                self.intro1_(else_g)?
             };
             g = else_g;
         }
         out.push((g, FVarSubst::default()));
         Ok(out)
+    }
+
+    /// Lean's `MVarId.intro1_`: the goal `β → α` as `fun h => ?g` with `?g : α` in the goal's context, `h` not
+    /// introduced into it.
+    fn intro1_(&mut self, g: u32) -> R<u32> {
+        let t = self.goal_type(g);
+        let t = self.m.whnf(t);
+        let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("intro1_: expected arrow type") };
+        if self.m.st_ref().has_loose_bvar(b, 0) {
+            return err("intro1_: expected arrow type");
+        }
+        let lctx = self.m.lctx();
+        self.m.set_lctx(self.m.mdecl(g).lctx);
+        let body = self.m.st().lower_loose(b, 0, 1);
+        let ng = self.m.new_mvar(body, MKind::SyntheticOpaque);
+        self.m.set_lctx(lctx);
+        let v = self.m.st().lam(n, bi, d, ng);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
     }
 
     /// Lean's `caseValue`: `dite (x = v) (fun h => ?then) (fun h => ?else)`.

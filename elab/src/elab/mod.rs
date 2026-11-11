@@ -54,6 +54,7 @@ pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
 pub mod unsafe_partial;
+mod wrap_instance;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};
@@ -202,6 +203,11 @@ pub struct Elab<C: Core> {
     run_tactics: bool,
     /// `convert` elaborates with `ignoreTCFailures` and `ignoreStuckTC`, collecting unresolved instances as goals.
     collecting_tc_goals: bool,
+    /// `synthesizeSyntheticMVars (ignoreStuckTC := true)`: stuck instance problems are dropped, not reported.
+    ignore_stuck_tc: bool,
+    /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
+    /// than in a declaration's own elaboration.
+    pub(crate) realizing_async: bool,
     pub trace_simp: bool,
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
@@ -308,6 +314,8 @@ impl<C: Core> Elab<C> {
             heed_elab_as_elim: true,
             run_tactics: false,
             collecting_tc_goals: false,
+            ignore_stuck_tc: false,
+            realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
             rw_occs: tactic::Occs::All,
@@ -763,6 +771,13 @@ impl<C: Core> Elab<C> {
         self.pending.extend(new);
         r
     }
+    /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
+    pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
+        let old = std::mem::replace(&mut self.ignore_stuck_tc, ignore_stuck_tc);
+        let r = self.synthesize(postpone);
+        self.ignore_stuck_tc = old;
+        r
+    }
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
         loop {
             if self.pending.is_empty() {
@@ -798,7 +813,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if postpone == Postpone::No {
-                if self.collecting_tc_goals {
+                if self.collecting_tc_goals || self.ignore_stuck_tc {
                     // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
                     // from pending synthesis; their remaining metavariables are tactic goals.
                     for id in std::mem::take(&mut self.pending) {

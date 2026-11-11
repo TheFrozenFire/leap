@@ -731,8 +731,9 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
-        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`: only one async branch consumes a name index.
-        if self.m.opts().elab_async {
+        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`: one async branch fewer than a definition's,
+        // but in a realization, whose `addDecl` forks once more.
+        if self.m.opts().elab_async && !self.realizing_async {
             self.aux_name_idx -= 1;
         }
         let si = crate::info::SparseCasesOnInfo {
