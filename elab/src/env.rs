@@ -92,7 +92,7 @@ impl MapPool {
     }
 }
 
-const TCACHE_BITS: u32 = 14;
+const TCACHE_BITS: u32 = 18;
 
 /// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
 /// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
