@@ -201,7 +201,13 @@ impl<C: Core> Elab<C> {
                 break;
             }
             let ht = self.m.infer(h)?;
-            let a = if self.m.is_def_eq(d, ht)? { h } else { self.refl_of(d)? };
+            let a = if self.m.is_def_eq(d, ht)? {
+                h
+            } else if let Some(hh) = self.heq_of_eq_if(d, h, ht)? {
+                hh
+            } else {
+                self.refl_of(d)?
+            };
             e = self.m.st().app(e, a);
             t = self.m.st().instantiate1(b, a);
         }
@@ -227,6 +233,27 @@ impl<C: Core> Elab<C> {
         let (eq, heq) = (self.m.n("Eq"), self.m.n("HEq"));
         let st = self.m.st_ref();
         st.is_app_of(t, eq, 3) || st.is_app_of(t, heq, 4)
+    }
+
+    /// `heq_of_eq h` when `d` is the heterogeneous form of `h`'s equation `ht` (an indexed family's constructor
+    /// equation).
+    fn heq_of_eq_if(&mut self, d: Expr, h: Expr, ht: Expr) -> R<Option<Expr>> {
+        let (eq, heq) = (self.m.n("Eq"), self.m.n("HEq"));
+        let ht = self.m.whnf(ht);
+        let (f, args) = self.m.st().app_args(ht);
+        if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 {
+            return Ok(None);
+        }
+        let dw = self.m.whnf(d);
+        let (g, _) = self.m.st().app_args(dw);
+        if self.m.st_ref().const_name(g) != Some(heq) {
+            return Ok(None);
+        }
+        let E::Const(_, us) = self.m.st_ref().get(f) else { return Ok(None) };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let p = self.mk_const_app("heq_of_eq", &us, &[args[0], args[1], args[2], h]);
+        let pt = self.m.infer(p)?;
+        Ok(if self.m.is_def_eq(d, pt)? { Some(p) } else { None })
     }
 
     /// `Eq.refl a` or `HEq.refl a` for the statement `t` whose sides are equal.

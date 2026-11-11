@@ -97,9 +97,10 @@ impl<C: Core> Elab<C> {
             discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), Syntax::ident(x)]));
         }
         let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let alts = self.clear_in_match_alts(alts, &xs);
         let mut body = Syntax::node(
             self.k.match_,
-            vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts.clone()],
+            vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts],
         );
         if where_opt.nargs() > 0 {
             body = self.expand_where_decls(&where_opt.arg(0), body);
@@ -110,6 +111,44 @@ impl<C: Core> Elab<C> {
             body = if explicit { Syntax::node(self.k.explicit, vec![Syntax::atom("@"), f]) } else { f };
         }
         body
+    }
+
+    /// Lean's `clearInMatch`: each alternative's right-hand side as `clear% xₙ; …; clear% x₁; rhs`.
+    fn clear_in_match_alts(&self, alts: &Syntax, xs: &[Name]) -> Syntax {
+        let cleared: Vec<Syntax> = (alts.arg(0).args().iter())
+            .map(|alt| {
+                let mut args = alt.args().to_vec();
+                for &x in xs {
+                    args[3] = Syntax::node(self.k.term_clear, vec![Syntax::atom("clear%"), Syntax::ident(x), Syntax::atom(";"), args[3].clone()]);
+                }
+                Syntax::node(alt.kind(), args)
+            })
+            .collect();
+        let mut args = alts.args().to_vec();
+        args[0] = Syntax::node(self.k.null, cleared);
+        Syntax::node(alts.kind(), args)
+    }
+
+    /// Lean's `elabClear`, `clear% x; e`: `e` without the local `x` when neither the expected type nor another local
+    /// depends on it.
+    pub(super) fn elab_clear(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let x = stx.arg(1).ident_name().and_then(|n| self.resolve_local(n)).filter(|(_, ps)| ps.is_empty());
+        let Some(E::FVar(x)) = x.map(|(e, _)| self.m.st_ref().get(e)) else { return err("not in scope") };
+        let body = stx.arg(3);
+        let lctx = self.m.lctx();
+        let expected_free = expected.is_none_or(|t| {
+            let t = self.m.instantiate_mvars(t);
+            !self.depends_on(t, x)
+        });
+        let can_clear = expected_free && !self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && self.decl_depends_on(y, x));
+        if !can_clear {
+            return self.elab_term(&body, expected, true, true);
+        }
+        let c = self.m.ctx_erase(lctx, &[x]);
+        self.m.set_lctx(c);
+        let r = self.elab_term(&body, expected, true, true);
+        self.m.set_lctx(lctx);
+        r
     }
 
     /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's

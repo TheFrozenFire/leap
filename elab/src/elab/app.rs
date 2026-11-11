@@ -273,13 +273,15 @@ impl<C: Core> Elab<C> {
         }
         if k == self.k.explicit_univ {
             let id = f.arg(0);
+            // Right to left, as Lean's `elabExplicitUnivs` (`foldrM`): auto-bound universes are bound in that order.
             let mut us = Vec::new();
-            for l in f.arg(2).args() {
+            for l in f.arg(2).args().iter().rev() {
                 if l.atom_val().is_some() {
                     continue;
                 }
                 us.push(self.elab_level(l)?);
             }
+            us.reverse();
             return self.elab_app_fn_id(&id, &us, lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
         if f.is_ident() {

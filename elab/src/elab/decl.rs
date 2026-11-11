@@ -835,10 +835,7 @@ impl<C: Core> Elab<C> {
             names.dedup();
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
-        if !recursive {
-            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len(), hints: None });
-        }
-        // The pre-definition added (structural or well-founded recursion).
+        // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: Syntax::missing(),
             kind,
@@ -907,7 +904,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Bind each unassigned metavariable of `t`, after those of its type, to a new implicit local.
-    fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
+    pub(super) fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
         for m in self.m.collect_mvars(t) {
             if self.m.is_assigned(m) {
                 continue;

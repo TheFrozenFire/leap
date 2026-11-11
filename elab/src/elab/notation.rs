@@ -214,6 +214,9 @@ impl<C: Core> Elab<C> {
             self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
             return r;
         }
+        if k == kk.term_clear {
+            return self.elab_clear(stx, expected);
+        }
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
         }

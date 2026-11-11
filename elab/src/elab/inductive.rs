@@ -106,9 +106,6 @@ impl<C: Core> Elab<C> {
         let E::Sort(_) = self.m.st_ref().get(result) else {
             return err("invalid inductive type, resultant type is not a sort");
         };
-        if nindices > 0 {
-            return err("inductive families not supported yet");
-        }
         let header = self.m.mk_forall(&params, ty)?;
         // The type as an auxiliary declaration under its short name (`withInductiveLocalDecls`), its type over the
         // parameters.
@@ -157,11 +154,24 @@ impl<C: Core> Elab<C> {
                         me.synthesize(Postpone::Yes)?;
                         t
                     }
+                    None if nindices > 0 => {
+                        return err(format!(
+                            "Missing resulting type for constructor `{}`: Its resulting type must be specified because it is part of an inductive family declaration",
+                            me.m.st_ref().names.display(cname)
+                        ));
+                    }
                     None => ind_params,
                 };
+                let t = me.m.instantiate_mvars(t);
+                let t = if cty_stx.is_some() { me.check_param_occs(t, ind, &params)? } else { t };
+                me.synthesize(Postpone::No)?;
                 Ok((xs, t))
             })?;
             let xs = self.add_auto_bound(cautos, xs)?;
+            // `extraCtorParams`: the type's unassigned metavariables become the first fields.
+            let mut extra = Vec::new();
+            self.bind_unassigned_mvars(t, &mut extra);
+            let xs: Vec<Expr> = extra.into_iter().chain(xs).collect();
             let t = self.m.instantiate_mvars(t);
             let mut r = t;
             while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
@@ -172,6 +182,7 @@ impl<C: Core> Elab<C> {
                 return err(format!("unexpected constructor resulting type for '{}'", self.m.st_ref().names.display(cname)));
             }
             let cty = self.m.mk_forall(&xs, t)?;
+            let cty = self.reorder_ctor_args(cty, ind)?;
             self.m.set_lctx(lctx);
             ctors.push((cname, cty));
         }
@@ -180,7 +191,11 @@ impl<C: Core> Elab<C> {
         for c in ctors.iter_mut() {
             c.1 = self.m.instantiate_mvars(c.1);
         }
-        self.infer_resulting_universe(ty, ind_id, &ctors)?;
+        // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters.
+        let promoted = self.fixed_indices_to_params(ty, ind, &ctors)?;
+        let nindices = nindices - promoted as u32;
+        self.infer_resulting_universe(ty, ind_id, &ctors, promoted)?;
+        self.propagate_universes_to_ctors(ty, &ctors, promoted)?;
         let header = self.m.instantiate_mvars(header);
         let header = self.level_mvar_to_param(header, true);
         let mut ctor_tys = Vec::new();
@@ -204,7 +219,7 @@ impl<C: Core> Elab<C> {
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
         let k = self.m.st().cnst(name, &us);
         let k = self.m.st().apps(k, &used_fvars);
-        let nparams = (used.len() + params.len()) as u32;
+        let nparams = (used.len() + params.len() + promoted) as u32;
         let param_ids: Vec<u32> = params.iter().map(|&x| self.m.fvar_id(x)).collect();
         let ty_full = self.m.mk_binding(false, &used, header, false)?;
         // The binders' types from the context take the universe assignments too.
@@ -552,7 +567,7 @@ impl<C: Core> Elab<C> {
     /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
     /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
     /// already meets.
-    fn infer_resulting_universe(&mut self, ty: Expr, ind: u32, ctors: &[(Name, Expr)]) -> R<()> {
+    fn infer_resulting_universe(&mut self, ty: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
         let mut r = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
             r = b;
@@ -561,7 +576,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.instantiate_level(u);
         let un = self.m.normalize_level(u);
         if let LNode::MVar(m) = self.m.st_ref().lv.get(un)
-            && self.is_prop_candidate(ind, ctors)?
+            && self.is_prop_candidate(ind, ctors, promoted)?
         {
             self.m.lassign_set(m, LevelStore::ZERO);
             return Ok(());
@@ -583,14 +598,19 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         for (_, t) in ctors {
             let mut t = *t;
+            let mut i = 0;
             while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
                 let d = self.m.instantiate_mvars(d);
+                let h = self.m.push_local(x, d, None, bi, false);
+                t = self.m.st().instantiate1(b, h);
+                i += 1;
+                if i <= promoted {
+                    continue;
+                }
                 let l = self.m.get_level(d)?;
                 let l = self.m.instantiate_level(l);
                 let l = self.m.normalize_level(l);
                 self.acc_level(l, m, k, &type_lmvars, &mut acc)?;
-                let h = self.m.push_local(x, d, None, bi, false);
-                t = self.m.st().instantiate1(b, h);
             }
         }
         self.m.set_lctx(lctx);
@@ -610,6 +630,172 @@ impl<C: Core> Elab<C> {
         let inferred = self.m.normalize_level(inferred);
         self.m.lassign_set(m, inferred);
         Ok(())
+    }
+
+    /// Lean's `propagateUniversesToConstructors`: with the resulting universe simplified to `r + k`
+    /// (`simplifyResultingUniverse`), each level metavariable `?v` of a field with the sole constraint `?v ≤ r + k'`
+    /// is `r + k'` when that is the unique solution: `k' = 0`, or `k' = 1` for a field that must not be a proof.
+    fn propagate_universes_to_ctors(&mut self, ty: Expr, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
+        let mut res = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(res) {
+            res = b;
+        }
+        let E::Sort(u) = self.m.st_ref().get(res) else { unreachable!("the header ends in a sort") };
+        let u = self.m.instantiate_level(u);
+        let u = self.m.normalize_level(u);
+        if u == LevelStore::ZERO {
+            return Ok(());
+        }
+        let u = self.simplify_resulting_universe(u);
+        let (mut r, mut k) = (u, 0i64);
+        while let LNode::Succ(l) = self.m.st_ref().lv.get(r) {
+            r = l;
+            k += 1;
+        }
+        if !matches!(self.m.st_ref().lv.get(r), LNode::Param(_) | LNode::MVar(_) | LNode::Zero) {
+            return Ok(());
+        }
+        let mut levels: Vec<(u32, i64)> = Vec::new();
+        let mut lo: Vec<u32> = Vec::new();
+        let lctx = self.m.lctx();
+        for (_, t) in ctors {
+            let mut t = *t;
+            let mut i = 0;
+            while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+                let d = self.m.instantiate_mvars(d);
+                let h = self.m.push_local(x, d, None, bi, false);
+                t = self.m.st().instantiate1(b, h);
+                i += 1;
+                if i <= promoted {
+                    continue;
+                }
+                let v = self.m.get_level(d)?;
+                let v = self.m.instantiate_level(v);
+                let v = self.m.normalize_level(v);
+                self.extract_level_constraints(v, r, k, 1, &mut levels, &mut lo);
+            }
+        }
+        self.m.set_lctx(lctx);
+        for (v, k2) in levels {
+            if k2 == if lo.contains(&v) { 1 } else { 0 } {
+                let l = self.m.st().lv.add_offset(r, k2 as u64);
+                self.m.lassign_set(v, l);
+            }
+        }
+        Ok(())
+    }
+
+    /// `extractConstraints`: the constraints `v ≤ r + k` gives on the level metavariables of `v`.
+    fn extract_level_constraints(&mut self, v: Level, r: Level, k: i64, lo: u32, levels: &mut Vec<(u32, i64)>, los: &mut Vec<u32>) {
+        if !self.m.st_ref().lv.has_mvar(v) {
+            return;
+        }
+        match self.m.st_ref().lv.get(v) {
+            LNode::Zero | LNode::Param(_) => {}
+            LNode::Succ(_) => {
+                let (mut b, mut off) = (v, 0i64);
+                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
+                    b = l;
+                    off += 1;
+                }
+                self.extract_level_constraints(b, r, k - off, 0, levels, los);
+            }
+            LNode::Max(a, b) => {
+                self.extract_level_constraints(a, r, k, lo, levels, los);
+                self.extract_level_constraints(b, r, k, lo, levels, los);
+            }
+            LNode::IMax(a, b) => {
+                if lo > 0 {
+                    self.extract_level_constraints(a, r, k, lo, levels, los);
+                }
+                self.extract_level_constraints(b, r, k, lo, levels, los);
+            }
+            LNode::MVar(m) => {
+                if v != r {
+                    match levels.iter_mut().find(|(x, _)| *x == m) {
+                        Some(e) => e.1 = e.1.min(k),
+                        None => levels.push((m, k)),
+                    }
+                    if lo > 0 && !los.contains(&m) {
+                        los.push(m);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lean's `simplifyResultingUniverse`: a level equal to `u` at infinity, the `max` of its varying parts
+    /// (metavariables and parameters) with their largest offsets, or of its constants when none varies.
+    fn simplify_resulting_universe(&mut self, u: Level) -> Level {
+        let mut acc: Vec<(Level, u64)> = Vec::new();
+        self.simplify_universe_acc(u, 0, &mut acc);
+        self.germ_max(acc)
+    }
+
+    fn simplify_universe_acc(&mut self, u: Level, offset: u64, acc: &mut Vec<(Level, u64)>) {
+        let insert = |acc: &mut Vec<(Level, u64)>, l: Level, o: u64| match acc.iter_mut().find(|(x, _)| *x == l) {
+            Some(e) => e.1 = e.1.max(o),
+            None => acc.push((l, o)),
+        };
+        match self.m.st_ref().lv.get(u) {
+            LNode::Zero | LNode::MVar(_) | LNode::Param(_) => insert(acc, u, offset),
+            LNode::Succ(_) => {
+                let (mut b, mut off) = (u, 0u64);
+                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
+                    b = l;
+                    off += 1;
+                }
+                self.simplify_universe_acc(b, offset + off, acc);
+            }
+            LNode::Max(a, b) => {
+                self.simplify_universe_acc(a, offset, acc);
+                self.simplify_universe_acc(b, offset, acc);
+            }
+            LNode::IMax(a, b) => {
+                if b == LevelStore::ZERO {
+                    insert(acc, LevelStore::ZERO, offset);
+                } else if a == LevelStore::ZERO || self.m.st_ref().lv.is_never_zero(b) {
+                    self.simplify_universe_acc(a, offset, acc);
+                    self.simplify_universe_acc(b, offset, acc);
+                } else {
+                    let (mut acca, mut accb) = (Vec::new(), Vec::new());
+                    self.simplify_universe_acc(a, 0, &mut acca);
+                    self.simplify_universe_acc(b, 0, &mut accb);
+                    let mut accab = accb.clone();
+                    for &(l, o) in &acca {
+                        insert(&mut accab, l, o);
+                    }
+                    let accab = self.simp_acc(accab);
+                    if accab.iter().all(|(l, n)| accb.iter().any(|(m, k)| m == l && n <= k)) {
+                        for (l, n) in accb {
+                            insert(acc, l, n + offset);
+                        }
+                    } else {
+                        let (ga, gb) = (self.germ_max(acca), self.germ_max(accb));
+                        let im = self.m.st().lv.mk(LNode::IMax(ga, gb));
+                        insert(acc, im, offset);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `simpAcc`: the varying levels alone when there are any.
+    fn simp_acc(&self, acc: Vec<(Level, u64)>) -> Vec<(Level, u64)> {
+        let lv = &self.m.st_ref().lv;
+        let varies = |l: Level| lv.has_mvar(l) || lv.has_param(l);
+        if acc.iter().any(|&(l, _)| varies(l)) { acc.into_iter().filter(|&(l, _)| varies(l)).collect() } else { acc }
+    }
+
+    /// `germMax`: the `max` of the accumulated levels with their offsets.
+    fn germ_max(&mut self, acc: Vec<(Level, u64)>) -> Level {
+        let acc = self.simp_acc(acc);
+        let mut r = LevelStore::ZERO;
+        for (l, o) in acc {
+            let l = self.m.st().lv.add_offset(l, o);
+            r = if r == LevelStore::ZERO { l } else { self.m.st().lv.max(r, l) };
+        }
+        r
     }
 
     /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
@@ -645,8 +831,256 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `checkParamOccs`: in a constructor's resulting type, each occurrence of the type `ind` applied to its
+    /// parameters, each argument in a parameter's place unified with the parameter and replaced by it.
+    fn check_param_occs(&mut self, t: Expr, ind: Expr, params: &[Expr]) -> R<Expr> {
+        let mut cache = rustc_hash::FxHashMap::default();
+        self.check_param_occs_go(t, ind, params, &mut cache)
+    }
+
+    fn check_param_occs_go(&mut self, e: Expr, ind: Expr, params: &[Expr], cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let Some(&r) = cache.get(&e) {
+            return Ok(r);
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let r = if f == ind {
+            let mut args = args.to_vec();
+            for (i, &p) in params.iter().enumerate().take(args.len()) {
+                if args[i] != p && (self.m.st_ref().ex.lbr(args[i]) > 0 || !self.m.is_def_eq(p, args[i])?) {
+                    return err(format!("Mismatched inductive type parameter in {}", self.show(e)));
+                }
+                args[i] = p;
+            }
+            if args.len() < params.len() {
+                return err(format!("Missing parameter(s) in occurrence of inductive type: found {}", self.show(e)));
+            }
+            self.m.st().apps(f, &args)
+        } else {
+            match self.m.st_ref().get(e) {
+                E::App(a, b) => {
+                    let a = self.check_param_occs_go(a, ind, params, cache)?;
+                    let b = self.check_param_occs_go(b, ind, params, cache)?;
+                    self.m.st().app(a, b)
+                }
+                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                    let d = self.check_param_occs_go(d, ind, params, cache)?;
+                    let b = self.check_param_occs_go(b, ind, params, cache)?;
+                    if matches!(self.m.st_ref().get(e), E::Lam(..)) { self.m.st().lam(x, bi, d, b) } else { self.m.st().pi(x, bi, d, b) }
+                }
+                E::Let(x, t, v, b, nd) => {
+                    let t = self.check_param_occs_go(t, ind, params, cache)?;
+                    let v = self.check_param_occs_go(v, ind, params, cache)?;
+                    let b = self.check_param_occs_go(b, ind, params, cache)?;
+                    self.m.st().mk(E::Let(x, t, v, b, nd))
+                }
+                E::MData(kv, b) => {
+                    let b = self.check_param_occs_go(b, ind, params, cache)?;
+                    self.m.st().mdata(kv, b)
+                }
+                E::Proj(s, i, b) => {
+                    let b = self.check_param_occs_go(b, ind, params, cache)?;
+                    self.m.st().mk(E::Proj(s, i, b))
+                }
+                _ => e,
+            }
+        };
+        cache.insert(e, r);
+        Ok(r)
+    }
+
+    /// Lean's `reorderCtorArgs`: the leading arguments of a constructor's resulting type that are its own implicit,
+    /// inaccessible, independent binders move to the front, named after the type former's binders.
+    fn reorder_ctor_args(&mut self, cty: Expr, ind: Expr) -> R<Expr> {
+        let lctx = self.m.lctx();
+        let mut as_ = Vec::new();
+        let mut t = cty;
+        loop {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                let w = self.m.whnf(t);
+                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                    break;
+                }
+                t = w;
+            }
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!() };
+            let d = self.m.st().instantiate_rev(d, &as_);
+            as_.push(self.m.push_local(x, d, None, bi, false));
+            t = b;
+        }
+        let ty = self.m.st().instantiate_rev(t, &as_);
+        let (_, bs) = self.m.st().app_args(ty);
+        let mut prefix: Vec<Expr> = Vec::new();
+        for &b in bs.iter() {
+            let Some(pos) = as_.iter().position(|&a| a == b) else { break };
+            let id = self.m.fvar_id(b);
+            let d = self.m.fdecl(id).clone();
+            if d.bi == BI::Default || !self.m.st_ref().names.has_macro_scopes(d.name) {
+                break;
+            }
+            let ids: Vec<u32> = as_.iter().map(|&a| self.m.fvar_id(a)).collect();
+            if self.fvars_of(d.ty).iter().any(|y| ids.contains(y)) {
+                break;
+            }
+            prefix.push(b);
+            as_.remove(pos);
+        }
+        if prefix.is_empty() {
+            self.m.set_lctx(lctx);
+            return Ok(cty);
+        }
+        let n = prefix.len();
+        prefix.extend(as_);
+        let r = self.m.mk_forall(&prefix, ty)?;
+        self.m.set_lctx(lctx);
+        // `replaceArrowBinderNames`: the first binders named as the type former's.
+        let ind_ty = self.m.infer(ind)?;
+        let mut names = Vec::new();
+        let mut it = self.m.instantiate_mvars(ind_ty);
+        while let E::Pi(x, _, _, b) = self.m.st_ref().get(it) {
+            names.push(x);
+            it = b;
+        }
+        Ok(self.rename_arrow_binders(r, &names[..n.min(names.len())]))
+    }
+
+    fn rename_arrow_binders(&mut self, t: Expr, names: &[Name]) -> Expr {
+        let Some((&n, rest)) = names.split_first() else { return t };
+        let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.rename_arrow_binders(b, rest);
+        self.m.st().pi(n, bi, d, b)
+    }
+
+    /// Lean's `fixedIndicesToParams` for one type: how many of the leading indices of `ty` (the type former's type
+    /// after its parameters) every constructor keeps fixed, as its leading fields of the same types
+    /// (`computeFixedIndexBitMask`, `isDomainDefEq`).
+    fn fixed_indices_to_params(&mut self, ty: Expr, ind: Expr, ctors: &[(Name, Expr)]) -> R<usize> {
+        let nparams = {
+            let t = self.m.infer(ind)?;
+            let mut t = self.m.instantiate_mvars(t);
+            let mut n = 0;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            let mut k = 0;
+            let mut t = ty;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                k += 1;
+                t = b;
+            }
+            n - k
+        };
+        let nindices = {
+            let mut k = 0;
+            let mut t = ty;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                k += 1;
+                t = b;
+            }
+            k
+        };
+        if nindices == 0 {
+            return Ok(0);
+        }
+        let arity = nparams + nindices;
+        let lctx = self.m.lctx();
+        let mut mask = vec![true; nindices];
+        for (_, cty) in ctors {
+            let mut fields = Vec::new();
+            let mut t = self.m.instantiate_mvars(*cty);
+            loop {
+                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                    let w = self.m.whnf(t);
+                    if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                        break;
+                    }
+                    t = w;
+                }
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!() };
+                let h = self.m.push_local(x, d, None, bi, false);
+                fields.push(h);
+                t = self.m.st().instantiate1(b, h);
+            }
+            let (_, targs) = self.m.st().app_args(t);
+            for j in 0..nindices {
+                if !(j < fields.len() && targs.get(nparams + j) == Some(&fields[j])) {
+                    mask[j] = false;
+                }
+            }
+            for &x in &fields {
+                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
+                let xt = self.m.instantiate_mvars(xt);
+                let mut occs = Vec::new();
+                self.ind_occurrences(xt, ind, &mut occs, &mut rustc_hash::FxHashSet::default());
+                for e in occs {
+                    let (_, eargs) = self.m.st().app_args(e);
+                    for i in nparams..arity {
+                        if i >= eargs.len() || i >= targs.len() || eargs[i] != targs[i] {
+                            mask[i - nparams] = false;
+                        }
+                    }
+                }
+            }
+        }
+        self.m.set_lctx(lctx);
+        if !mask.contains(&true) {
+            return Ok(0);
+        }
+        let mut types: Vec<Expr> = Vec::new();
+        for (_, cty) in ctors {
+            let t = self.m.instantiate_mvars(*cty);
+            types.push(self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t)));
+        }
+        let mut t = ty;
+        let mut i = 0;
+        'go: while i < nindices && mask[i] {
+            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { break };
+            for &tt in &types {
+                let E::Pi(_, _, d2, _) = self.m.st_ref().get(tt) else { break 'go };
+                if !self.m.is_def_eq(d2, d)? {
+                    break 'go;
+                }
+            }
+            let a = self.m.push_local(x, d, None, BI::Default, false);
+            t = self.m.st().instantiate1(b, a);
+            for tt in types.iter_mut() {
+                let E::Pi(_, _, _, body) = self.m.st_ref().get(*tt) else { unreachable!() };
+                let body = self.m.st().instantiate1(body, a);
+                *tt = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(body));
+            }
+            i += 1;
+        }
+        self.m.set_lctx(lctx);
+        Ok(i)
+    }
+
+    /// The subterms of `e` headed by `ind`, outermost ones only (`forEachWhere (stopWhenVisited := true)`).
+    fn ind_occurrences(&mut self, e: Expr, ind: Expr, out: &mut Vec<Expr>, seen: &mut rustc_hash::FxHashSet<Expr>) {
+        if !seen.insert(e) {
+            return;
+        }
+        let (f, _) = self.m.st_ref().app_args(e);
+        if f == ind {
+            out.push(e);
+            return;
+        }
+        match self.m.st_ref().get(e) {
+            E::App(a, b) | E::Lam(_, _, a, b) | E::Pi(_, _, a, b) => {
+                self.ind_occurrences(a, ind, out, seen);
+                self.ind_occurrences(b, ind, out, seen);
+            }
+            E::Let(_, t, v, b, _) => {
+                self.ind_occurrences(t, ind, out, seen);
+                self.ind_occurrences(v, ind, out, seen);
+                self.ind_occurrences(b, ind, out, seen);
+            }
+            E::MData(_, b) | E::Proj(_, _, b) => self.ind_occurrences(b, ind, out, seen),
+            _ => {}
+        }
+    }
+
     /// Lean's `isPropCandidate`: one constructor, with fields, all of them proofs that do not mention the type.
-    fn is_prop_candidate(&mut self, ind: u32, ctors: &[(Name, Expr)]) -> R<bool> {
+    fn is_prop_candidate(&mut self, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<bool> {
         if ctors.len() != 1 {
             return Ok(false);
         }
@@ -654,14 +1088,19 @@ impl<C: Core> Elab<C> {
         let mut t = ctors[0].1;
         let mut fields = 0;
         let mut all = true;
+        let mut i = 0;
         while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
             let d = self.m.instantiate_mvars(d);
+            let h = self.m.push_local(x, d, None, bi, false);
+            t = self.m.st().instantiate1(b, h);
+            i += 1;
+            if i <= promoted {
+                continue;
+            }
             if !self.m.is_prop(d) || self.fvars_of(d).contains(&ind) {
                 all = false;
             }
             fields += 1;
-            let h = self.m.push_local(x, d, None, bi, false);
-            t = self.m.st().instantiate1(b, h);
         }
         self.m.set_lctx(lctx);
         Ok(all && fields > 0)
