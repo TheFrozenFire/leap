@@ -6,12 +6,14 @@
 //! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
-//! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module that fails
+//! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's (`M.diff.json`: the
+//! differences, and both export forms of the constants). A module that fails
 //! is stood in by stock's export of it, for its importers, as a measurement of them: a module built on such a stand-in
 //! (one in its import closure) is not ours. A module whose import has no stand-in either (stock's export of it failed
 //! the kernel check) is blocked by it. `OUT/status.jsonl` has a line per project module: its status, the stage and
 //! command it stopped at and why, whether stock's export stood in for it, whether its import closure holds a
-//! stand-in, the import that blocked it, and the user instructions of each stage.
+//! stand-in, the import that blocked it, whether a built module equals stock's and whether its public interface is
+//! compatible with stock's (`equiv::compatible`), and the user instructions of each stage.
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
 use serde_json::json;
@@ -20,7 +22,7 @@ use std::path::Path;
 
 /// How far a module got.
 enum Status {
-    Built { equivalent: bool, renamed: usize, first_difference: Option<String>, constants: usize, kernel_loaded: bool, compatibility: super::compat::Evidence, checks: serde_json::Value },
+    Built { equivalent: bool, renamed: usize, first_difference: Option<String>, compatible: bool },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -87,9 +89,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
-    let mut kernel_chains = vec![false; layout.names.len()];
-    let mut own_outputs = vec![false; layout.names.len()];
-    let mut compatibility_chains = vec![super::compat::Outcome::Unchecked; layout.names.len()];
     for k in layout.deps..layout.names.len() {
         if !selected[k] {
             continue;
@@ -108,7 +107,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             }
         };
         present[k] = matches!(s, Status::Built { .. });
-        own_outputs[k] = present[k];
         let mut stood_in = None;
         if let Status::Failed { .. } = s {
             let parse = cx.stock_parse.remove(m).unwrap_or_default();
@@ -118,29 +116,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             stood_in = Some(r.err());
         }
         let line = match s {
-            Status::Built { equivalent, renamed, first_difference, constants, kernel_loaded, compatibility, mut checks } => {
-                kernel_chains[k] = kernel_loaded && !upstream && project_imports().all(|j| kernel_chains[j]);
-                compatibility_chains[k] = if upstream { super::compat::Outcome::Unchecked } else {
-                    project_imports().fold(compatibility.status, |s, j| s.combine(compatibility_chains[j]))
-                };
-                let imports: Vec<serde_json::Value> = layout.imports[k].iter().map(|(j, _)| {
-                    if *j < layout.deps {
-                        json!({"module": layout.names[*j], "source": "trusted-stock-dependency"})
-                    } else {
-                        json!({"module": layout.names[*j], "source": if own_outputs[*j] { "own-output" } else { "stock-stand-in" },
-                            "kernelOwnImports": kernel_chains[*j]})
-                    }
-                }).collect();
-                checks["kernelImports"] = json!(imports);
-                checks["kernelOwnImports"] = json!(kernel_chains[k]);
-                let proof_checks = json!({"status": checks["proofChecks"]["status"],
-                    "theorems": checks["proofChecks"]["theorems"].as_array().expect("proof provenance").len(),
-                    "originalAxioms": checks["proofChecks"]["originalAxiomDeclarations"].as_array().expect("axiom provenance").len()});
-                std::fs::write(cx.out.join(format!("{m}.checks.json")), format!("{checks}\n")).expect("write the module's checks");
+            Status::Built { equivalent, renamed, first_difference, compatible } => {
                 json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference,
-                    "kernelCheck": {"status": if !kernel_loaded { "unchecked" } else if constants == 0 { "vacuous" } else { "passed" }, "constants": constants},
-                    "kernelOwnImports": kernel_chains[k], "kernelImports": imports, "proofChecks": proof_checks,
-                    "compatibility": compatibility, "compatibilityChain": compatibility_chains[k]})
+                    "compatible": compatible})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -487,15 +465,19 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &[]);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
-    let stock_visibility = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");
-    let our_visibility = super::compat::visibility(&cx.e.m, consts);
-    let stock_parser = cx.stock_parse.get(m).map(|p| super::compat::parser_entries(&cx.e.m.st.names, p));
-    let our_parser = super::compat::parser_entries(&cx.e.m.st.names, parser);
-    let compatibility = super::compat::compare(&st, &stock_consts, &our_consts, &r, &stock_visibility, &our_visibility,
-        &stock_jsonl, &jsonl, stock_parser.as_ref(), Some(&our_parser));
-    let proof_checks = super::provenance::report(&cx.e.m.st, consts, &our_visibility, cx.e.m.kernel.is_some());
-    let checks = json!({"differential": super::compat::differential(&st, &r), "compatibility": compatibility, "proofChecks": proof_checks,
-        "stockVisibility": stock_visibility, "visibility": our_visibility, "parserEntries": our_parser});
+    let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");
+    let our_visibility = super::equiv::visibility(&cx.e.m, consts);
+    let names = &cx.e.m.st.names;
+    let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
+    let our_parser = super::equiv::parser_entries(names, parser);
+    let compatible = super::equiv::compatible(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
+    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
+        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
+        "missingRecords": r.missing_records, "extraRecords": r.extra_records,
+        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
+        "stockVisibility": stock_visibility, "visibility": our_visibility});
+    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
     let first_difference = if let Some(n) = r.missing.first() {
         Some(format!("missing {}", st.names.display(*n)))
     } else if let Some(n) = r.extra.first() {
@@ -507,6 +489,5 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     } else {
         r.extra_records.first().map(|x| format!("extra record {x}"))
     };
-    Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference,
-        constants: consts.len(), kernel_loaded: cx.e.m.kernel.is_some(), compatibility, checks }
+    Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference, compatible }
 }
