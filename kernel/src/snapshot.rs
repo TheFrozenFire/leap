@@ -1,7 +1,7 @@
 //! Kernel-owned producer and loader for trusted stock-export bases.
 //!
 //! `create` ingests stock's export once and atomically replaces its base.
-//! `load` validates and bulk-copies it, leaving all export-index maps and value
+//! `load` validates and maps it, decoding records on demand and leaving export-index maps and value
 //! stores fresh. Snapshots are trusted local state, not an untrusted input format.
 use crate::{
     arena::{Arena, Interner},
@@ -24,7 +24,7 @@ use std::{
 
 pub fn path(export: &Path) -> PathBuf {
     let mut path = export.as_os_str().to_os_string();
-    path.push(".kernelbase");
+    path.push(format!(".kernelbase-{}", flat::binary().to_hex()));
     PathBuf::from(path)
 }
 
@@ -40,15 +40,19 @@ pub fn create(export: &Path) -> io::Result<PathBuf> {
     if flat::identity(export)? != source {
         return Err(io::Error::other("export changed while reading"));
     }
-    write(&input, export)?;
+    write_source(&input, export, source)?;
     Ok(path(export))
 }
 
 /// Write a quiescent reader's state as a trusted base. Export indices and all
 /// evaluation/substitution caches are excluded from the format.
 pub fn write(input: &Input, export: &Path) -> io::Result<()> {
-    input.ensure_quiescent()?;
     let source = flat::identity(export)?;
+    write_source(input, export, source)
+}
+
+fn write_source(input: &Input, export: &Path, source: (u64, [u8; 32])) -> io::Result<()> {
+    input.ensure_quiescent()?;
     let image = encode(input);
     let destination = path(export);
     let mut temp = destination.as_os_str().to_os_string();
@@ -77,7 +81,7 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
 }
 
 /// Load an existing base with fresh NDJSON indices (only anonymous name and
-/// zero universe are predefined). This never reads or parses the export body.
+/// zero universe are predefined). The export body is hashed for identity, without parsing it.
 pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     let image = Image::read(&path(export), flat::identity(export)?)?;
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
@@ -729,7 +733,7 @@ mod tests {
         write(&fixture(), &f.0).unwrap();
         let good = fs::read(path(&f.0)).unwrap();
         // Magic, version, hash, ABI, source identity, section id/width/count/offset.
-        for offset in [0, 8, 16, 40, 48, 88, 96, 104, 112] {
+        for offset in [0, 8, 16, 40, 48, 56, 80, 96, 104, 112, 120, 128, 136] {
             let mut damaged = good.clone();
             damaged[offset] ^= 0x80;
             fs::write(path(&f.0), &damaged).unwrap();
@@ -741,6 +745,23 @@ mod tests {
         appended.push(0);
         fs::write(path(&f.0), appended).unwrap();
         assert!(load(&f.0, NonZeroUsize::MIN).is_err());
+    }
+    #[test]
+    fn source_identity_rejects_same_length_rewrite_with_preserved_timestamp() {
+        let f = Fixture::new();
+        write(&fixture(), &f.0).unwrap();
+        let time = f.0.metadata().unwrap().modified().unwrap();
+        fs::write(&f.0, b"changed").unwrap();
+        File::options().write(true).open(&f.0).unwrap().set_modified(time).unwrap();
+        assert!(load(&f.0, NonZeroUsize::MIN).is_err());
+    }
+    #[test]
+    fn writer_rejects_export_replacement_after_ingestion() {
+        let f = Fixture::new();
+        let source = flat::identity(&f.0).unwrap();
+        fs::write(&f.0, b"changed").unwrap();
+        assert!(write_source(&fixture(), &f.0, source).is_err());
+        assert!(!path(&f.0).exists());
     }
     #[test]
     fn fresh_export_indices_and_checked_extension_survive_loading() {
