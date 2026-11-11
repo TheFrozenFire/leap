@@ -949,7 +949,10 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let exported = rt.host.elab().aux_export(name, kind);
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_: false });
     }
-    if let Some(attr) = rt.host.adds_native.clone() {
+    // Attributes use the native declaration's equations, while realizations for an already visible
+    // declaration run in the attribute's context and keep their original proofs and export metadata.
+    let older = rt.host.realizing.last().copied().flatten();
+    if let Some(attr) = rt.host.adds_native.clone().filter(|_| older.is_none()) {
         let names: Vec<String> = aux.iter().map(|x| rt.host.elab().m.st_ref().names.display(x.name).to_string()).collect();
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
@@ -974,7 +977,6 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
-    let older = rt.host.realizing.last().copied().flatten();
     let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
     for x in aux {
         if let Some(parent) = older {
@@ -1111,3 +1113,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, *f, b);
     }
 }
+
+#[cfg(test)]
+#[path = "env_tests.rs"]
+mod tests;

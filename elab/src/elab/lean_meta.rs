@@ -104,7 +104,7 @@ pub struct MetaHost<C: Core> {
     command: bool,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
-    /// The Lean attribute running whose constants must be the native elaborator's: `addDecl` from it is an error.
+    /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
     adds_native: Option<String>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began.
