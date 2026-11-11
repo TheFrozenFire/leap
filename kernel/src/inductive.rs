@@ -32,8 +32,8 @@ struct Rec {
     all: Vec<Name>,
 }
 /// Literal expansions mention global constants even when their syntax is a leaf.
-fn literal_has_occ(env: &Environment, node: &Node, names: &[Name]) -> bool {
-    for text in literal_names(node) {
+fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
+    for text in literals {
         if let Some(n) = env.name_map.get(*text) {
             if names.contains(n) {
                 return true;
@@ -51,8 +51,8 @@ fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
         }
         match t.nodes[e as usize] {
             Node::Const(n, _) | Node::Proj(n, _, _) if names.contains(&n) => return true,
-            Node::Nat(_) | Node::Str(_)
-                if literal_has_occ(env, &t.nodes[e as usize], names) => return true,
+            Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => return true,
+            Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => return true,
             Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                 todo.push(a);
                 todo.push(b);
@@ -162,7 +162,10 @@ fn uniform(
         return Ok(());
     }
     match t.nodes[e as usize] {
-        Node::Nat(_) | Node::Str(_) if literal_has_occ(env, &t.nodes[e as usize], names) => {
+        Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => {
+            return Err("inductive occurrence in literal expansion".into());
+        }
+        Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => {
             return Err("inductive occurrence in literal expansion".into());
         }
         Node::Proj(n, _, _) if names.contains(&n) => {
@@ -2489,8 +2492,11 @@ mod tests {
         let natural = input.t.node(Node::Nat(std::sync::Arc::new(0u32.into())));
         let string = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
         let prop = input.t.node(Node::Sort(0));
-        for literal in [natural, string] {
-            for text in literal_names(&input.t.nodes[literal as usize]) {
+        let literals: [(Expr, &[&str]); 2] = [
+            (natural, &NAT_LITERAL_NAMES), (string, &STRING_LITERAL_NAMES),
+        ];
+        for (literal, support) in literals {
+            for text in support {
                 let nm = input.env.name(text);
                 let mut ind = Ind {
                     d: Decl {

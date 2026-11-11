@@ -774,9 +774,8 @@ impl Input {
                     self.env.get(*name)?;
                     todo.push(*argument);
                 }
-                Node::Nat(_) | Node::Str(_) => {
-                    self.literal_dependencies(literal_names(&self.t.nodes[expr as usize]))?;
-                }
+                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
                 Node::Bound(_) | Node::Free(_) => {}
             }
         }
@@ -889,9 +888,8 @@ impl Input {
                 Node::Const(n, _) => {
                     self.env.get(n)?;
                 }
-                Node::Nat(_) | Node::Str(_) => {
-                    self.literal_dependencies(literal_names(&self.t.nodes[e as usize]))?;
-                }
+                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
                 _ => {}
             }
         }
