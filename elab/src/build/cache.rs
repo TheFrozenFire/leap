@@ -44,6 +44,14 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
     key.finish()
 }
 
+/// Parsed stock parser entries and their visible dependency prefixes, before project entries are replaced.
+pub(super) fn parser_plan(export: &Path, plan: &[u8]) -> String {
+    let mut key = Key::new(b"parser import plan");
+    key.bytes(&lean_rt::region::file_identity(&std::fs::metadata(export).expect("parser export")));
+    key.bytes(plan);
+    key.finish()
+}
+
 pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> String {
     let mut key = Key::new(b"dependency parsers");
     key.bytes(blake3::hash(export).as_bytes());
@@ -70,6 +78,8 @@ mod tests {
         std::fs::write(&plan, b"Dependency\n").unwrap();
         assert_eq!(before, dependencies(&[&dirs[0]]), "regenerated import plans keep their identity");
         let time = source.metadata().unwrap().modified().unwrap();
+        // The filesystem's change timestamp advances on clock ticks, even though it has nanosecond fields.
+        std::thread::sleep(std::time::Duration::from_millis(10));
         std::fs::write(&source, b"other").unwrap();
         std::fs::File::options().write(true).open(&source).unwrap().set_modified(time).unwrap();
         assert_ne!(before, dependencies(&[&dirs[0]]));
@@ -83,6 +93,12 @@ mod tests {
         assert_ne!(first, parsers(b"other", b"module A", &[[1; 32]]));
         assert_ne!(first, parsers(b"first", b"module B", &[[1; 32]]));
         assert_ne!(first, parsers(b"first", b"module A", &[[2; 32]]));
+        let prepared = parser_plan(&source, b"module A");
+        assert_ne!(prepared, parser_plan(&source, b"module B"));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::fs::write(&source, b"four!").unwrap();
+        std::fs::File::options().write(true).open(&source).unwrap().set_modified(time).unwrap();
+        assert_ne!(prepared, parser_plan(&source, b"module A"), "rewritten parser exports invalidate their import plan");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

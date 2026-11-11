@@ -80,13 +80,20 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
-    let parser_source = std::fs::read_to_string(parse).expect("parser export");
-    let mut pexport = crate::parse::state::Export::from_jsonl(&parser_source, &mut m.st.names);
-    let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
-    let parser_prefixes: Vec<Vec<String>> = (layout.deps..layout.names.len()).filter(|&k| selected[k])
-        .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
-        pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
-    }).collect();
+    let first_export_name = m.st.names.len();
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
+    let export_key = super::cache::parser_plan(parse, &plan);
+    let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
+    let (mut pexport, parser_prefixes) = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
+        let pexport = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
+        let prefixes = (layout.deps..layout.names.len()).filter(|&k| selected[k])
+            .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
+            pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
+        }).collect();
+        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
+        crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
+    });
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -101,8 +108,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
-    let parser_key = super::cache::parsers(parser_source.as_bytes(), &plan, &runtime);
-    drop(parser_source);
+    let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
     let cached = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
     let restored = cached.is_some();
@@ -134,11 +140,13 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
+    let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in layout.deps..layout.names.len() {
         if !selected[k] {
             continue;
         }
         let m = &layout.names[k];
+        if profiling { profile_module(m, true); }
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
@@ -191,12 +199,20 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         writeln!(status, "{line}").expect("write status");
+        if profiling { profile_module(m, false); }
     }
     status.flush().expect("write status");
     let teardown = crate::instr::count_with_threads();
     drop(cx);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_threads() - teardown) as f64 / 1e9);
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
+}
+
+/// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
+fn profile_module(module: &str, entering: bool) {
+    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
