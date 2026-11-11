@@ -2956,47 +2956,16 @@ impl<C: Core> Elab<C> {
                     ctx.listed_simprocs.insert(sp);
                     continue;
                 }
-                if let Some(c) = c {
-                    match self.m.find(c).map(|ci| ci.kind.clone()) {
-                        Some(crate::env::Kind::Def { .. }) => {
-                            // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
-                            // by pattern matching or recursion (unfolded too with smart unfolding),
-                            // else unfolding.
-                            let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets_all().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
-                            // `getEqnsFor?` unless `Simp.ignoreEquations` (a projection or reducible): it
-                            // realizes the equation lemmas, used here for a recursive definition.
-                            let ignore = self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible;
-                            let realized = if in_sets.is_none() && !ignore { self.eqns_for(c)? } else { None };
-                            let eqns = in_sets.or_else(|| realized.filter(|_| self.is_recursive_definition(c)));
-                            match eqns {
-                                Some(thms) if !inv => {
-                                    for t in thms {
-                                        self.add_local_thm(&mut ctx, t, false, !post, Some(c), DEFAULT_PRIO)?;
-                                    }
-                                    let sunfold = self.m.st().names.str(c, "_sunfold");
-                                    if self.m.find(sunfold).is_some() {
-                                        ctx.unfold.insert(c);
-                                    }
-                                }
-                                _ => {
-                                    ctx.unfold.insert(c);
-                                    // Lean also rewrites with `f.eq_1`, which matters where unfolding
-                                    // does not apply: at an irreducible definition.
-                                    if !inv && self.m.info().red(c) == crate::info::Red::Irreducible && !self.m.info().matchers.contains_key(&c) {
-                                        self.add_eqn1_thm(&mut ctx, c, !post)?;
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        Some(_) => {
-                            self.add_local_thm(&mut ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
-                            continue;
-                        }
-                        _ => {}
-                    }
+                if let Some(c) = c
+                    && self.add_simp_const_arg(&mut ctx, c, inv, post)?
+                {
+                    continue;
                 }
+            }
+            if let Some(c) = self.cdot_function_alias(&term)
+                && self.add_simp_const_arg(&mut ctx, c, inv, post)?
+            {
+                continue;
             }
             // A term: a proof of an equation or proposition, its tactic blocks run (Lean's
             // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
@@ -3007,6 +2976,86 @@ impl<C: Core> Elab<C> {
         }
         let _ = goal;
         Ok(ctx)
+    }
+
+    /// A constant simp argument (Lean's `.expr (const c)` from `resolveSimpIdTheorem?`): a definition's equation
+    /// lemmas or its unfolding, else the constant as a theorem; whether it was taken.
+    fn add_simp_const_arg(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, post: bool) -> R<bool> {
+        match self.m.find(c).map(|ci| ci.kind.clone()) {
+            Some(crate::env::Kind::Def { .. }) => {
+                // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
+                // by pattern matching or recursion (unfolded too with smart unfolding),
+                // else unfolding.
+                let in_sets = self.m.info().eqns.get(&c).cloned()
+                    .or_else(|| self.m.info().simp_sets_all().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
+                // `getEqnsFor?` unless `Simp.ignoreEquations` (a projection or reducible): it
+                // realizes the equation lemmas, used here for a recursive definition.
+                let ignore = self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible;
+                let realized = if in_sets.is_none() && !ignore { self.eqns_for(c)? } else { None };
+                let eqns = in_sets.or_else(|| realized.filter(|_| self.is_recursive_definition(c)));
+                match eqns {
+                    Some(thms) if !inv => {
+                        for t in thms {
+                            self.add_local_thm(ctx, t, false, !post, Some(c), DEFAULT_PRIO)?;
+                        }
+                        let sunfold = self.m.st().names.str(c, "_sunfold");
+                        if self.m.find(sunfold).is_some() {
+                            ctx.unfold.insert(c);
+                        }
+                    }
+                    _ => {
+                        ctx.unfold.insert(c);
+                        // Lean also rewrites with `f.eq_1`, which matters where unfolding
+                        // does not apply: at an irreducible definition.
+                        if !inv && self.m.info().red(c) == crate::info::Red::Irreducible && !self.m.info().matchers.contains_key(&c) {
+                            self.add_eqn1_thm(ctx, c, !post)?;
+                        }
+                    }
+                }
+                return Ok(true);
+            }
+            Some(_) => {
+                self.add_local_thm(ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    /// Lean's `elabCDotFunctionAlias?` on a `·` function the expansion made `fun xs => f args`: the constant `f` when
+    /// the arguments are the binders in some order (or `f`'s operands of `binop%`, `binrel%` and their kin, `unop%`).
+    fn cdot_function_alias(&mut self, stx: &Syntax) -> Option<Name> {
+        if stx.kind() != self.k.fun_ || stx.arg(1).kind() != self.k.basic_fun {
+            return None;
+        }
+        let bf = stx.arg(1);
+        let binders: Vec<Name> = bf.arg(0).args().iter().filter_map(|b| b.ident_name()).collect();
+        if binders.len() != bf.arg(0).nargs() || bf.arg(1).nargs() > 0 {
+            return None;
+        }
+        let body = bf.arg(3);
+        let k = body.kind();
+        let kk = &self.k;
+        let (f, args): (Syntax, Vec<Syntax>) = if k == kk.app {
+            (body.arg(0), body.arg(1).args().to_vec())
+        } else if [kk.binop, kk.binop_lazy, kk.binrel, kk.binrel_no_prop].contains(&k) || ["Lean.Parser.Term.leftact", "Lean.Parser.Term.rightact"].contains(&self.m.st_ref().names.display(k).as_str()) {
+            (body.arg(1), vec![body.arg(2), body.arg(3)])
+        } else if k == kk.unop {
+            (body.arg(1), vec![body.arg(2)])
+        } else {
+            return None;
+        };
+        let arg_names: Vec<Name> = args.iter().filter_map(|a| a.ident_name()).collect();
+        if arg_names.len() != args.len() || arg_names.len() != binders.len() || !binders.iter().all(|b| arg_names.contains(b)) {
+            return None;
+        }
+        let n = f.ident_name()?;
+        let cs = self.resolve_name(n, f.pre(), &[]).ok()?;
+        match cs.as_slice() {
+            [(e, fs)] if fs.is_empty() => self.m.st_ref().const_name(*e),
+            _ => None,
+        }
     }
 
     /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
