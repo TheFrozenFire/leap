@@ -28,62 +28,66 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The diagnostic board at code revision `218b45936eb466fa830b98bd6a467c7d4a0b59e6` (943 modules, `fbb16`) follows. A release compile succeeded at that exact integrated `origin/main` revision, including proposition-valued instance and grind-record loading fixes. The run retains all 67 own-import builds and all 141 equivalent outputs from `fbb15` (`79b8c66e`), with 12 additional equivalent outputs, two on own-import chains (`CompPoly.Data.Bytes.Codec` and `CompPoly.Fields.Extension.Cardinality`). Full retained-output differential reports compare 322 pairs: 87 unchanged and 235 changed, with every removed and added diagnostic retained under `fbb16/diagnostic-changes`. One formerly built, non-equivalent stand-in measurement, `CompStark.Fs.BatchSimulate`, is now blocked: `StarkSimulate` still fails `simp` at line 179, and its stock stand-in cannot resolve `CompStark.Fri.reduceQuery.match_12` referenced by `reduceQuery.eq_1`. This loses no equivalent result or own-import build.
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The shared diagnostic board at code revision `bd2a4f70e26b4f6165121aa522eee3192521a0ee` (943 modules, `shared-validation/batch01`) follows. A release compile and matching Lean meta-image build succeeded at that exact integrated `origin/main` revision; one copied binary served the term, verification, file-build and focused construction/macro checks serially. Term declarations retain 978/991 passes and verification retains 1013/1032, with zero lost passes or crashes. Verification costs 494.87 G instructions overall (485.20 G on passing declarations), with a 9.6× geometric mean over stock; Aeneas accounts for 434.58 G. Both focused fixtures pass with original theorem proofs checked and zero original axioms.
 
-Across the 67 own-import builds, certificates record 1,255 original theorem proofs checked, including 675 theorems exported as axiom views, and zero original axiom declarations. Across all 330 outputs, including stand-in measurements, 7,393 original theorem proofs were checked and zero original axioms were added. Direct-import certificates retain the distinction between checked own outputs, stock stand-ins and the trusted dependency base. Full milestone compatibility has no passed chains: 43 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked for every own-import build. Instruction figures use the equivalent-module population of this run, which differs from `fbb15`.
+All 67 `fbb16` own-import builds and 153 equivalent outputs are retained, with one additional own-import build, `CompPoly.Univariate.NTTFast.Packed.Unrolled` (91 constants, two original theorem proofs, zero original axioms). It remains non-equivalent: `leafStage.match_7` is missing and 174 hygienic names are renamed. All 330 prior built outputs remain built; retained differential reports compare 330 pairs, 163 unchanged and 167 changed, with full old/new diagnostics preserved under `shared-validation/batch01/diagnostic-changes`. `CompStark.Fs.BatchSimulate` remains blocked by `StarkSimulate`: the root fails `simp` at line 179, and its stock stand-in lacks `CompStark.Fri.reduceQuery.match_12` referenced by `reduceQuery.eq_1`. No newer commits are included in this pinned measurement.
+
+Across the 68 own-import builds, certificates record 1,257 original theorem proofs checked, including 746 theorems exported as axiom views, and zero original axiom declarations. Across all 331 outputs, including stand-in measurements, 7,387 original theorem proofs were checked and zero original axioms were added. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. Full milestone compatibility has no passed chains: 44 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked throughout.
+
+The realization patch clears seven retained CompPoly visibility differences and reduces retained CompStark visibility differences from 29 to 24, but its imported/local split introduces additional reserved-realization mismatches. Four previously matching public interfaces (`Native64x4`, `Native64x4Mul`, `Native64x8`, `Native64x8Mul`) regress while exact equivalence and declaration-content checks retain their pass sets. CompPoly has 121 visibility differences, including 48 syntax forms in the newly built `Packed.Unrolled`; these are explicit differences, not compatibility passes. Correcting imported reserved-name export lookup is the next driver task. The 17 syntax/private-inductive forms and `remainder_is_canonical` declaration-kind issue remain separate elaborator generation work.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built | 8 | 46 | 13 |
+| built | 8 | 47 | 13 |
 | built and equal to stock exactly | 5 | 2 | 1 |
-| failed | 15 | 18 | 9 |
+| failed | 15 | 17 | 9 |
 | measured on stand-ins (not ours) | 247 | 402 | 182 |
 | built and equal to stock up to hygienic names | 1 | 17 | 0 |
 | blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
 | **kernel evidence (own-import builds)** | | | |
-| chain checked | 8 | 46 | 13 |
+| chain checked | 8 | 47 | 13 |
 | empty local constant set (vacuous local check) | 0 | 1 | 0 |
 | **proof-check provenance (own-import builds)** | | | |
 | vacuous | 5 | 5 | 1 |
-| original theorem proofs checked | 11 | 1060 | 184 |
+| original theorem proofs checked | 11 | 1062 | 184 |
 | original axiom declarations (assumptions) | 0 | 0 | 0 |
-| passed | 3 | 41 | 12 |
+| passed | 3 | 42 | 12 |
 | **milestone evidence (own-import builds)** | | | |
 | kernel and compatibility chain: passed | 0 | 0 | 0 |
-| kernel and compatibility chain: different | 2 | 29 | 12 |
+| kernel and compatibility chain: different | 2 | 30 | 12 |
 | kernel and compatibility chain: unchecked | 6 | 17 | 1 |
 | **compatibility evidence (own-import builds)** | | | |
-| public interface: passed | 6 | 26 | 3 |
-| public interface: different | 2 | 20 | 10 |
+| public interface: passed | 6 | 22 | 4 |
+| public interface: different | 2 | 25 | 9 |
 | public interface: unchecked | 0 | 0 | 0 |
 | declaration content: passed | 6 | 26 | 4 |
-| declaration content: different | 2 | 20 | 9 |
+| declaration content: different | 2 | 21 | 9 |
 | declaration content: unchecked | 0 | 0 | 0 |
 | captured elaboration records: passed | 6 | 39 | 8 |
-| captured elaboration records: different | 2 | 7 | 5 |
+| captured elaboration records: different | 2 | 8 | 5 |
 | captured elaboration records: unchecked | 0 | 0 | 0 |
 | parser entries: passed | 8 | 46 | 12 |
-| parser entries: different | 0 | 0 | 1 |
+| parser entries: different | 0 | 1 | 1 |
 | parser entries: unchecked | 0 | 0 | 0 |
 | source import access: passed | 0 | 0 | 0 |
 | source import access: different | 0 | 0 | 0 |
-| source import access: unchecked | 8 | 46 | 13 |
+| source import access: unchecked | 8 | 47 | 13 |
 | extension coverage: passed | 0 | 0 | 0 |
 | extension coverage: different | 0 | 0 | 0 |
-| extension coverage: unchecked | 8 | 46 | 13 |
+| extension coverage: unchecked | 8 | 47 | 13 |
 | **classified declaration differences (own-import builds)** | | | |
-| public-declaration | 2 | 119 | 65 |
+| public-declaration | 2 | 121 | 65 |
 | private-proof-only-in-captured-exports | 0 | 192 | 36 |
-| export-visibility | 0 | 8 | 29 |
-| private-computational-declaration | 0 | 2 | 23 |
+| export-visibility | 0 | 121 | 24 |
+| private-computational-declaration | 0 | 20 | 23 |
 | private-proof-with-observable-or-unchecked-references | 0 | 1 | 0 |
 | **first blockers** | | | |
-| command elaboration | 14 | 18 | 9 |
+| command elaboration | 14 | 17 | 9 |
 | parse | 1 | 0 | 0 |
 | **failures by stage** | | | |
-| elaborate | 14 | 18 | 9 |
+| elaborate | 14 | 17 | 9 |
 | parse | 1 | 0 | 0 |
 | **on stand-ins** | | | |
 | built | 25 | 200 | 38 |
@@ -100,6 +104,7 @@ Across the 67 own-import builds, certificates record 1,255 original theorem proo
 | tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
 | tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 3 | 0 | 0 |
+| constructor: target is not an inductive type | 0 | 3 | 0 |
 | aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
 | rfl: the two sides are not definitionally equal | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
@@ -114,34 +119,34 @@ Across the 67 own-import builds, certificates record 1,255 original theorem proo
 | unsupported syntax choice | 2 | 0 | 0 |
 | attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
 | auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
-| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 3.99 | 1.05 | 0.08 |
+| load | 3.98 | 1.05 | 0.08 |
 | parse | 1.43 | 0.51 | 0.04 |
 | elaborate | 0.03 | 0.88 | 0.01 |
-| check | 0.02 | 0.16 | 0.00 |
+| check | 0.02 | 0.15 | 0.00 |
 | write | 0.00 | 0.01 | 0.00 |
 | stock | 8.63 | 43.00 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.4x | 33.2x |
+| geomean of stock over ours | 10.4x | 16.4x | 33.3x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 83 | 21 |
 | runs | 28 | 191 | 105 |
-| instructions (G) | 0.39 | 14.98 | 1.41 |
-| share of elaboration (%) | 13.1 | 3.9 | 2.7 |
+| instructions (G) | 0.39 | 14.93 | 1.41 |
+| share of elaboration (%) | 12.2 | 3.9 | 2.7 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
-The `fbb16` stand-in failure classification counts each failed root and its blocked descendants; these are diagnostic populations, not predicted gains in own-import builds:
+The pinned board's stand-in failure classification counts each failed root and its blocked descendants; these are diagnostic populations, not predicted gains in own-import builds:
 
 | construct | failed roots | roots and blocked descendants |
 | --- | ---: | ---: |
 | Aeneas CoInd application type mismatch | 1 | 172 |
 | nested `_proof_N` references | 10 | 118 |
 | CompStark ProgWords application type mismatch | 1 | 33 |
-| inductive construction (`below`, `brecOn`) | 1 | 30 |
+| sparse cases construction | 2 | 32 |
 | matcher (`match_N`) | 1 | 5 |
-| sparse cases construction | 1 | 2 |
+
+The `below`/`brecOn` missing-constant blocker advances to `SubproductTree.buildFromTrees._sparseCasesOn_2`; the sparse-cases class has two roots with 32 weighted modules. Source-defined macro execution remains a deferred compiler/evaluation gap, independently of the imported-core macro definition fix and the successful `Packed.Unrolled` source build.
 
 The `fbb16` own-import outputs contain 37 visibility differences (8 CompPoly, 29 CompStark): 19 realization or auxiliary-context forms, 17 syntax/private-inductive forms in `CompStark.Poseidon2.Unrolled`, and the `CanonicalEuclideanDomain.remainder_is_canonical` projection form. The realization class includes public equation lemmas expected as axiom views and private argument pushers expected absent. Syntax and inductive generation require their own export rules. Public computational `SubproductTree.below` and `brecOn` declarations account for a separate construction gap behind 30 modules in this board. The nested-proof class includes both private proofs and public generated declarations: `CompStark.Fri.foldRange._proof_1`, for example, is public and exported as an axiom. A suffix alone cannot justify accepting a difference.
 
@@ -151,7 +156,7 @@ The `fbb16` own-import outputs contain 37 visibility differences (8 CompPoly, 29
 
 `proofChecks` records the original theorem declarations whose proof bodies the kernel accepted and lists original `Kind::Axiom` declarations separately as assumptions. The full per-theorem names and export forms are in `M.checks.json`; the status line carries their counts. Exporting a theorem as an axiom changes only the importer's visibility view: the driver submits the original `Kind::Thm` and value to the kernel, and `M.bin` retains that original proof. Identical kernel redeclarations require identical source proof bodies; a changed proof cannot reuse the earlier verdict. `kernelImports` identifies each direct import as an own output, a stock stand-in or an external dependency in the trusted stock base, with each project import's own-chain verdict. External dependencies are a declared trusted base, not proofs rechecked by this run. Missing proof-check provenance cannot count as a milestone pass.
 
-Realization records carry the declaration they are generated for and the exported form of their creation context. Imported equation and congruence proofs use `addDeclCore`'s axiom view, and their private helpers remain absent; a locally reserved name can expose its original info through Lean's `allRealizations` lookup. Pending auxiliaries retain this form until the file commits them. Lookup merges visible ownership paths, including independent realizations, rather than letting the first owner's absent or weaker view mask another import. All forms share the original constant and proof submitted to the kernel.
+Realization records carry the declaration they are generated for and the exported form of their creation context. The exported view combines `addDeclCore`'s creation context with reserved-name lookup through Lean's `allRealizations`, which can expose original constant info. Private helpers and theorem axiom views require the context of that lookup. Pending auxiliaries retain this form until the file commits them. Lookup merges visible ownership paths, including independent realizations, rather than letting the first owner's absent or weaker view mask another import. All forms share the original constant and proof submitted to the kernel.
 
 `M.checks.json` retains the full differential result (all missing, extra and differing declarations, metadata records and hygienic renamings), the compatibility checks, actual output visibility and ordered parser entries. `publicInterface` compares all exported declaration names and forms (`AsIs`, `Axiom`, `Absent`), universe parameters, types, safety and exposed content, under the same hygienic renaming. A declaration exported as an axiom is compared in that form, while `declarationContent` also checks the full non-theorem bodies, recursor rules and private computational declarations. These checks use structural equality: `different` identifies a difference requiring investigation, not a proof that two terms are definitionally unequal.
 
