@@ -613,7 +613,7 @@ impl<C: Core> Elab<C> {
 
     /// `decide (+kernel)?` (Lean's `evalDecideCore`): a closed target `p` by
     /// `of_decide_eq_true (rfl : decide p = true)`, once `decide p` reduces to `true` at default
-    /// transparency; with `+kernel`, the kernel alone checks the reduction.
+    /// transparency; with `+kernel`, the kernel alone checks the reduction, of the proof as an auxiliary lemma.
     pub(super) fn tac_decide(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let kernel = match stx.arg(1).arg(0).args() {
             [] => false,
@@ -648,7 +648,17 @@ impl<C: Core> Elab<C> {
         let eq = self.mk_const_app("Eq", &[one], &[boolc, d, tru]);
         let refl = self.mk_const_app("Eq.refl", &[one], &[boolc, tru]);
         let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, refl]);
-        let v = self.mk_const_app("of_decide_eq_true", &[], &[p, inst, hint]);
+        let mut v = self.mk_const_app("of_decide_eq_true", &[], &[p, inst, hint]);
+        if kernel {
+            // `doKernel`: the proof as an auxiliary lemma (`mkAuxLemma`, cached by its statement), over the
+            // universe parameters of `p` in the ambient order.
+            let mut ps = Vec::new();
+            self.collect_lparams_pub(p, &mut ps);
+            let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
+            let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false);
+            let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
+            v = self.m.st().cnst(n, &us);
+        }
         self.m.assign(g, v);
         goals.remove(0);
         Ok(())

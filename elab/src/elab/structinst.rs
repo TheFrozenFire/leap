@@ -15,6 +15,9 @@ struct Field {
 
 impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if let Some(e) = self.expand_non_atomic_sources(stx)? {
+            return self.elab(&e, expected);
+        }
         // Sources: `{ s₁, s₂ with ... }`.
         let mut srcs: Vec<Expr> = Vec::new();
         let with = stx.arg(1);
@@ -78,7 +81,7 @@ impl<C: Core> Elab<C> {
         }
         let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
         // `addParentInstanceFields`: missing fields from instances of parent classes.
-        for (n, e) in self.parent_instance_fields(sname, wt, &fields)? {
+        for (n, e) in self.parent_instance_fields(sname, wt, &fields, &srcs)? {
             let val = self.expr_syntax(e);
             fields.push(Field { name: n, val });
         }
@@ -98,6 +101,49 @@ impl<C: Core> Elab<C> {
             return Ok(Some(self.mk_inst_mvar(d)?));
         }
         self.m.synth_instance(d)
+    }
+
+    /// Lean's `expandNonAtomicExplicitSources`: a source that is not a local (or is a function) bound first,
+    /// `let __src := s; { __src, … with … }`, so that the fields taken from it project a local.
+    fn expand_non_atomic_sources(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let with = stx.arg(1);
+        if with.nargs() == 0 {
+            return Ok(None);
+        }
+        let sources = with.arg(0);
+        for (i, src) in sources.args().iter().enumerate() {
+            if src.atom_val().is_some() || self.is_suitable_local_source(src)? {
+                continue;
+            }
+            let x = Syntax::ident(self.m.fresh_name("__src._@._hyg"));
+            let mut srcs = sources.args().to_vec();
+            srcs[i] = x.clone();
+            let mut with_args = with.args().to_vec();
+            with_args[0] = Syntax::node(sources.kind(), srcs);
+            let mut args = stx.args().to_vec();
+            args[1] = Syntax::node(with.kind(), with_args);
+            let body = Syntax::node(stx.kind(), args);
+            let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+            let id_decl = Syntax::node(
+                self.k.let_id_decl,
+                vec![Syntax::node(self.k.let_id, vec![x]), null(self, vec![]), null(self, vec![]), Syntax::atom(":="), src.clone()],
+            );
+            let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
+            return Ok(Some(Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), body])));
+        }
+        Ok(None)
+    }
+
+    /// `isSuitableLocalIdent`: a local variable that is not a function.
+    fn is_suitable_local_source(&mut self, src: &Syntax) -> R<bool> {
+        let Some(n) = src.ident_name() else { return Ok(false) };
+        let Some((x, fs)) = self.resolve_local(n) else { return Ok(false) };
+        if !fs.is_empty() {
+            return Ok(false);
+        }
+        let t = self.m.infer(x)?;
+        let t = self.m.whnf(t);
+        Ok(!matches!(self.m.st_ref().get(t), E::Pi(..)))
     }
 
     /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
@@ -180,9 +226,12 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
     /// one of them still unfilled, the fields of a synthesized instance of it.
-    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field]) -> R<Vec<(Name, Expr)>> {
-        let given: Vec<Name> = fields.iter().map(|f| f.name).collect();
+    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field], srcs: &[Expr]) -> R<Vec<(Name, Expr)>> {
         let all = self.flat_fields(s);
+        // The fields given, explicitly or by a source (Lean adds the sources' fields first, `addSourceFields`).
+        let given: Vec<Name> = all.iter().copied()
+            .filter(|&f| fields.iter().any(|g| g.name == f) || self.sources_provide(srcs, f))
+            .collect();
         if all.iter().all(|f| given.contains(f)) {
             return Ok(Vec::new());
         }
@@ -267,17 +316,29 @@ impl<C: Core> Elab<C> {
                 self.ensure_has_type(Some(d), v)?
             } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {
                 let wanted = fields.iter().any(|f| self.struct_has_field(parent, f.name));
+                // The whole parent from a source of its type, when that source is the first to provide each of its
+                // fields (Lean's `addSourceFields` takes every missing field from the first source providing it).
                 let from_src = srcs.iter().copied().find(|&s| self.source_struct(s) == Some(parent));
+                let from_src = match from_src {
+                    Some(s) => {
+                        let firsts: Vec<Option<Expr>> = self.flat_fields(parent).into_iter().map(|f| {
+                            srcs.iter().copied().find(|&t| self.source_struct(t).is_some_and(|tn| self.struct_has_field(tn, f)))
+                        }).collect();
+                        firsts.iter().all(|t| *t == Some(s)).then_some(s)
+                    }
+                    None => None,
+                };
                 if !wanted && let Some(s) = from_src {
                     s
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
                     self.ensure_has_type(Some(d), v)?
                 } else if !wanted
                     && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
+                    && !self.flat_fields(parent).into_iter().any(|f| self.sources_provide(srcs, f))
                     && let Some(v) = self.parent_instance(d)?
                 {
-                    // A class parent none of whose fields are given is its instance, when there is one; otherwise its
-                    // fields take their defaults (Lean's flat constructor).
+                    // A class parent none of whose fields are given, explicitly or by a source, is its instance, when
+                    // there is one; otherwise its fields take their defaults (Lean's flat constructor).
                     v
                 } else {
                     let dt = self.m.whnf(d);
@@ -311,6 +372,11 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(s).ok()?;
         let t = self.m.whnf(t);
         self.m.st().head_const(t)
+    }
+
+    /// Whether one of the sources provides field `f`.
+    fn sources_provide(&mut self, srcs: &[Expr], f: Name) -> bool {
+        srcs.iter().any(|&s| self.source_struct(s).is_some_and(|sn| self.struct_has_field(sn, f)))
     }
 
     fn field_from_sources(&mut self, srcs: &[Expr], f: Name) -> R<Option<Expr>> {

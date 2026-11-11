@@ -271,6 +271,40 @@ impl LevelStore {
         }
         self.max_raw(u, v)
     }
+    /// `max` as the C++ `mk_max` builds it, which `instantiateMVars` rebuilds levels with: unlike `mkLevelMax'`, it
+    /// keeps `max 1 (u+1)` (an explicit level is dropped only beside another explicit one), and drops `u` only into a
+    /// `max` on the right that has it.
+    pub fn max_core(&mut self, u: Level, v: Level) -> Level {
+        if let (Some(a), Some(b)) = (self.to_nat(u), self.to_nat(v)) {
+            return if a >= b { u } else { v };
+        }
+        if u == v || self.is_zero(v) {
+            return u;
+        }
+        if self.is_zero(u) {
+            return v;
+        }
+        if matches!(self.get(v), LNode::Max(a, b) if a == u || b == u) {
+            return v;
+        }
+        let ((ub, uk), (vb, vk)) = (self.offset(u), self.offset(v));
+        if ub == vb {
+            return if uk > vk { u } else { v };
+        }
+        self.max_raw(u, v)
+    }
+    /// `imax` as the C++ `mk_imax` builds it (with `max_core`).
+    pub fn imax_core(&mut self, u: Level, v: Level) -> Level {
+        if self.is_never_zero(v) {
+            self.max_core(u, v)
+        } else if self.is_zero(v) || self.is_zero(u) {
+            v
+        } else if u == v {
+            u
+        } else {
+            self.imax_raw(u, v)
+        }
+    }
     pub fn imax(&mut self, u: Level, v: Level) -> Level {
         if self.is_never_zero(v) {
             self.max(u, v)
