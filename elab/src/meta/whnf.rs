@@ -408,7 +408,7 @@ impl Meta {
         let (_, args) = self.st.app_args(e);
         if c == self.k.nat_succ && args.len() == 1 {
             let (a, k) = self.is_nat_offset(args[0]).unwrap_or((args[0], 0));
-            return Some((a, k + 1));
+            return Some((a, k.checked_add(1)?));
         }
         let (a, b) = if c == self.k.nat_add && args.len() == 2 {
             (args[0], args[1])
@@ -422,7 +422,7 @@ impl Meta {
         };
         let k = self.nat_lit_value(b)?;
         let (a2, k2) = self.is_nat_offset(a).unwrap_or((a, 0));
-        Some((a2, k2 + k))
+        Some((a2, k2.checked_add(k)?))
     }
     /// A raw literal or `OfNat.ofNat Nat k _`.
     pub fn nat_lit_value(&self, e: Expr) -> Option<u64> {
@@ -1234,5 +1234,49 @@ impl Meta {
             return false;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::expr::BI;
+
+    fn nat_variable() -> (Meta, Expr) {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let n = m.n("n");
+        let n = m.push_local(n, nat, None, BI::Default, false);
+        (m, n)
+    }
+
+    fn add(m: &mut Meta, base: Expr, offset: u64) -> Expr {
+        let f = m.st.cnst(m.k.nat_add, &[]);
+        let k = m.st.nat_lit(offset);
+        m.st.apps(f, &[base, k])
+    }
+
+    #[test]
+    fn nat_succ_offset_respects_u64_boundary() {
+        let (mut m, n) = nat_variable();
+        let succ = m.st.cnst(m.k.nat_succ, &[]);
+        let near = add(&mut m, n, u64::MAX - 1);
+        let last = m.st.app(succ, near);
+        assert_eq!(m.is_nat_offset(last), Some((n, u64::MAX)));
+        let overflow = m.st.app(succ, last);
+        assert_eq!(m.is_nat_offset(overflow), None);
+        assert_eq!(m.cleanup_nat_offset(overflow), overflow);
+    }
+
+    #[test]
+    fn nested_nat_add_offset_respects_u64_boundary() {
+        let (mut m, n) = nat_variable();
+        let near = add(&mut m, n, u64::MAX - 1);
+        let last = add(&mut m, near, 1);
+        assert_eq!(m.is_nat_offset(last), Some((n, u64::MAX)));
+        let overflow = add(&mut m, last, 1);
+        assert_eq!(m.is_nat_offset(overflow), None);
+        assert_eq!(m.cleanup_nat_offset(overflow), overflow);
     }
 }
