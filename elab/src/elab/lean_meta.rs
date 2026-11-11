@@ -106,6 +106,8 @@ pub struct MetaHost<C: Core> {
     record_exts: Option<Vec<String>>,
     /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
     adds_native: Option<String>,
+    /// The constants `realizeConst` must not realize for (`Elab::realizations_off`) while an attribute runs.
+    realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began.
     tasks: Vec<(usize, usize, usize, Vec<usize>)>,
@@ -322,6 +324,7 @@ impl<C: Core> Meta<C> {
             command: false,
             record_exts: None,
             adds_native: None,
+            realizations_off: Default::default(),
             tasks: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
@@ -1064,9 +1067,11 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         meta.rt.host.adds_native = Some(name.to_string());
+        meta.rt.host.realizations_off = self.realizations_off.remove(&decl).unwrap_or_default();
         let n = self.m.n(name);
         let out = meta.core_run(true, "@[grind]", |meta| self.run_attribute(meta, decl, n, inst));
         meta.rt.host.adds_native = None;
+        meta.rt.host.realizations_off = Default::default();
         meta.rt.host.elab = saved;
         let recs = match out {
             Ok(Some(recs)) => recs,

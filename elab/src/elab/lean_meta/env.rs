@@ -1032,6 +1032,10 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let for_const = native_name(&mut rt.host, a[0] as O);
+    if rt.host.realizations_off.contains(&for_const) {
+        let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
+        return super::boundary::meta_error(rt, &s);
+    }
     let older = !rt.host.elab().m.is_hidden(for_const);
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
     inc(env0);
