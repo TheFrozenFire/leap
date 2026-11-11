@@ -836,10 +836,28 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r))
 }
 
+/// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
+/// (`attribute [local reducible] n`), which Lean keeps in `reducibilityExtraExt`'s state and the engine in the scope.
+fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = super::syntax::native_name(&mut rt.host, a[1] as O);
+    if let Some(&(_, r)) = rt.host.elab().scope.local_red.iter().rev().find(|(m, _)| *m == n) {
+        return Ok(r as u8 as u64);
+    }
+    let f = rt.current();
+    let owned: Vec<bool> = rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().map(|p| !p.borrow && p.ty.is_obj()).collect();
+    for (&x, owned) in a.iter().zip(owned) {
+        if owned {
+            inc(x as O);
+        }
+    }
+    rt.call_ir(f, a)
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Lean.Meta.whnf", whnf),
+        ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Leap.initHeartbeats", init_heartbeats),
         ("Lean.Meta.inferType", infer_type),
         ("Lean.Meta.isExprDefEqAux", is_def_eq),

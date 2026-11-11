@@ -103,6 +103,36 @@ pub struct Scope {
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
 /// the elaboration state is cheap (Lean's `pendingMVars` and `syntheticMVars`).
+/// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
+#[derive(Default)]
+pub struct LocalAttrs {
+    instances: Vec<(Name, u32)>,
+    erased_instances: Vec<Name>,
+    erased_simp: Vec<Name>,
+    red: Vec<(Name, crate::info::Red)>,
+}
+
+impl Scope {
+    fn local_attrs_len(&self) -> [usize; 4] {
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+    }
+    /// The local attribute entries added since the lengths `local_attrs_len` gave.
+    fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
+        LocalAttrs {
+            instances: self.local_instances[a..].to_vec(),
+            erased_instances: self.erased_instances[b..].to_vec(),
+            erased_simp: self.erased_simp[c..].to_vec(),
+            red: self.local_red[d..].to_vec(),
+        }
+    }
+    fn add_local_attrs(&mut self, l: LocalAttrs) {
+        self.local_instances.extend(l.instances);
+        self.erased_instances.extend(l.erased_instances);
+        self.erased_simp.extend(l.erased_simp);
+        self.local_red.extend(l.red);
+    }
+}
+
 pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
