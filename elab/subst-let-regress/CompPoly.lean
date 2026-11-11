@@ -55,6 +55,11 @@ theorem equation (n m : Nat) (h : n = m) : m = n := by
   subst n
   rfl
 
+theorem have_equation (n m : Nat) (h : n = m) : m = n := by
+  have heq : n = m := h
+  subst heq
+  rfl
+
 theorem intro_named (n : Nat) : (have x := n; x = n) := by
   intro x
   subst x

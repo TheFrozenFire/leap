@@ -1,5 +1,6 @@
 {"form":"axiom","module":"CompPoly","name":"LeapSubstLet.proof"}
 {"form":"axiom","module":"CompPoly","name":"LeapSubstLet.target"}
+{"form":"axiom","module":"CompPoly","name":"LeapSubstLet.have_equation"}
 {"form":"axiom","module":"CompPoly","name":"LeapSubstLet.intro_anonymous"}
 {"form":"axiom","module":"CompPoly","name":"LeapSubstLet.intro_named"}
 {"form":"axiom","module":"CompPoly","name":"LeapSubstLet.dependent_type"}

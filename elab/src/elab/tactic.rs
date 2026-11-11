@@ -459,7 +459,8 @@ impl<C: Core> Elab<C> {
                 let Some(n) = h.ident_name() else { return err("subst: hypothesis expected") };
                 let Some((x, _)) = self.resolve_local(n) else { return err("subst: unknown hypothesis") };
                 let x = self.m.fvar_id(x);
-                goals[0] = if self.m.fdecl(x).val.is_some() { self.subst_let(g, x)? } else { self.subst(g, x)? };
+                let d = self.m.fdecl(x);
+                goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
             return Ok(());
         }

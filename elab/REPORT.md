@@ -53,7 +53,7 @@ Private-name resolution checks the current module before its effective `import a
 
 Expected-result propagation uses non-approximate unification before later arguments constrain higher-order out-parameters; argument type checks retain approximate matching. `expected-type-regress.sh` checks array notation, direct indexing and a custom class against stock public forms, kernel-checks indexed witnesses and reflexivity proofs, and requires rejection of an invalid explicit index proof.
 
-The `subst` tactic zeta-delta reduces local definitions and rebuilds dependent hypotheses and lets, preserving their names and values; equation substitution uses the separate metavariable API. `subst-let-regress.sh` kernel-checks chained, dependent, proof-valued and unused local definitions against stock public forms and requires rejection of an invalid proof after substitution.
+The `subst` tactic zeta-delta reduces visible local definitions and rebuilds dependent hypotheses and lets, preserving their names and values; opaque `have` equalities use equation substitution through the separate metavariable API. `subst-let-regress.sh` kernel-checks chained, dependent, proof-valued and unused local definitions and `have` equalities against stock public forms and requires rejection of an invalid proof after substitution.
 
 `induction` and `cases` accept eliminator expressions in `using` clauses, including applied and named parameters, local eliminators and lambdas. These terms elaborate without expected-type eliminator inference; remaining expression metavariables become parameters after eta contraction, and universe metavariables stay available for inference. `induction-using-regress.sh` kernel-checks the resulting proofs and compares exported names and forms with stock.
 
