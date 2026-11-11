@@ -1138,26 +1138,32 @@ impl<C: Core> Elab<C> {
             return err(format!("constant `{}` is not structurally or well-founded recursive", self.m.st_ref().names.display(name)));
         };
         let induct = self.fun_ind_name(name, "induct", unfolding);
-        match &*info {
+        self.realize_const(induct, |me| me.derive_induction_realize(unfolding, &info))?;
+        Ok(induct)
+    }
+
+    /// `deriveInduction`'s realization of the induction principle of the function with equation info `info`.
+    fn derive_induction_realize(&mut self, unfolding: bool, info: &RecEqnInfo) -> R<()> {
+        match info {
             RecEqnInfo::Wf { decl_names, non_rec, ap, .. } => {
                 if decl_names.len() > 1 {
-                    let mutual = self.unpack_mutual_induction(unfolding, &info)?;
+                    let mutual = self.unpack_mutual_induction(unfolding, info)?;
                     self.project_mutual_induct(unfolding, decl_names, mutual)?;
                 } else if *non_rec == decl_names[0] {
                     self.derive_unary_induction(unfolding, *non_rec)?;
                 } else {
                     let _ = ap;
-                    self.unpack_mutual_induction(unfolding, &info)?;
+                    self.unpack_mutual_induction(unfolding, info)?;
                 }
             }
             RecEqnInfo::Structural { decl_names, .. } => {
-                let mutual = self.derive_induction_structural(unfolding, &info)?;
+                let mutual = self.derive_induction_structural(unfolding, info)?;
                 if decl_names.len() > 1 {
                     self.project_mutual_induct(unfolding, decl_names, mutual)?;
                 }
             }
         }
-        Ok(induct)
+        Ok(())
     }
 
     /// Lean's `projectMutualInduct`: each function's `induct` as a projection of `mutual`.

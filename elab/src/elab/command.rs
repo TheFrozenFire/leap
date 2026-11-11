@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         self.decl_attrs = true;
-        let applied = attrs.iter().filter(|a| a.atom_val().is_none()).try_for_each(|a| self.apply_attr(name, a));
+        let applied = self.apply_decl_attrs(name, &attrs);
         self.decl_attrs = false;
         applied?;
         if el.kind == super::decl::DeclKind::Abbrev {
@@ -652,6 +652,47 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// The name of the attribute of the `attrInstance` `inst`: Lean's `elabAttr` reads a simple attribute's name
+    /// without macro scopes (a quotation's `irreducible`).
+    fn attr_inst_name(&mut self, inst: &Syntax) -> String {
+        let attr = inst.arg(1);
+        match attr.arg(0).ident_name() {
+            Some(n) => {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }
+            None => attr.head_token(&self.m.st().names),
+        }
+    }
+
+    /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): simp sets, simprocs,
+    /// grind's, `elab_as_elim` and documentation's do; the others apply after type checking.
+    fn attr_after_compilation(&mut self, inst: &Syntax) -> bool {
+        let name = self.attr_inst_name(inst);
+        if matches!(name.as_str(), "simp" | "simproc" | "elab_as_elim" | "inherit_doc" | "builtin_doc"
+            | "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?")
+        {
+            return true;
+        }
+        let n = self.m.st().names.str(Name::ANON, &name);
+        matches!(self.dependency_attribute(n), Some(super::lean_meta::AttrKind::Simp))
+    }
+
+    /// Lean's `applyAttributesAt` for a declaration: the attributes `attrs` applied after type checking, then the
+    /// ones applied after compilation, each in order.
+    pub(super) fn apply_decl_attrs(&mut self, decl: Name, attrs: &[Syntax]) -> R<()> {
+        let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
+        let late: Vec<bool> = attrs.iter().map(|a| self.attr_after_compilation(a)).collect();
+        for pass in [false, true] {
+            for (a, &l) in attrs.iter().zip(&late) {
+                if l == pass {
+                    self.apply_attr(decl, a)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
     /// elaboration data records queued for the end of the command. Code generation hints leave no record;
     /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
@@ -659,14 +700,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let attr = inst.arg(1);
-        // Lean's `elabAttr`: a simple attribute's name without macro scopes (a quotation's `irreducible`).
-        let name = match attr.arg(0).ident_name() {
-            Some(n) => {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st_ref().names.display(n)
-            }
-            None => attr.head_token(&self.m.st().names),
-        };
+        let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
@@ -701,8 +735,10 @@ impl<C: Core> Elab<C> {
         if local {
             self.scope.local_red.push((decl, red));
         } else if red != crate::info::Red::Semireducible {
+            // In force at once (`setReducibilityStatus`), for the attributes after it.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, decl), "status": status, "scope": null });
-            self.new_entries.push(rec);
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
         Ok(())
     }

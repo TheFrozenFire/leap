@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
         // escape through `allRealizations`, including when the enclosing definition is synchronous.
         let saved = self.async_branch;
         self.async_branch = true;
-        let r = self.mk_match_arg_pusher_core(m, name);
+        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(m, name));
         self.async_branch = saved;
         r
     }

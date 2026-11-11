@@ -52,7 +52,7 @@ impl<C: Core> Elab<C> {
         let r = self.mk_congr_simp(fc, &backs, &kinds);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
-        self.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
+        self.realize_const(name, |me| me.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false }))?;
         if self.in_file {
             let kinds: Vec<&str> = kinds.iter().map(|k| match k {
                 Kind::Fixed => "fixed",

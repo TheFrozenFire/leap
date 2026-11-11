@@ -155,7 +155,10 @@ impl<C: Core> Elab<C> {
     pub fn match_eqns(&mut self, m: Name) -> R<MatchEqns> {
         let old = self.m.transparency();
         self.m.set_transparency(Transparency::Default);
-        let r = self.match_eqns_core(m);
+        // `realizeConst` keyed on the splitter makes the equations and the splitter.
+        let base = self.mk_private_name(m);
+        let splitter = self.m.st().names.str(base, "splitter");
+        let r = self.realize_const(splitter, |me| me.match_eqns_core(m));
         self.m.set_transparency(old);
         r
     }
@@ -300,6 +303,12 @@ impl<C: Core> Elab<C> {
         if self.m.find(names[0]).is_some() {
             return Ok(names);
         }
+        self.realize_const(names[0], |me| me.match_congr_eqns_realize(m, mi, names))
+    }
+
+    /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.
+    fn match_congr_eqns_realize(&mut self, m: Name, mi: MatcherInfo, names: Vec<Name>) -> R<Vec<Name>> {
+        let n_alts = mi.alt_num_params.len();
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
