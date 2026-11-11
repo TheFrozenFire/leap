@@ -66,7 +66,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     crate::elab::lean_meta::set_imports(&roots);
     let snap = deps.join("snap");
-    deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
     let i0 = crate::instr::raw();
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
@@ -218,15 +218,12 @@ fn profile_module(module: &str, entering: bool) {
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
-pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) {
+pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
     let key = super::cache::dependencies(&[export, meta]);
-    let keyfile = snap.join("inputs.key");
-    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) { return; }
-    let cache = source.parent().expect("the export's directory").join(".leap-build");
-    std::fs::create_dir_all(&cache).expect("create dependency cache");
-    let saved = cache.join(&key);
+    let mut lease = super::cache::Lease::acquire(source, &key);
+    let saved = &lease.path;
     if !saved.exists() {
-        let temp = cache.join(format!("{key}.{}.tmp", std::process::id()));
+        let temp = saved.with_file_name(format!("{key}.{}.tmp", std::process::id()));
         std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
         let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
         let env_names = st.names.len() as u32;
@@ -241,10 +238,17 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
             Err(e) => panic!("publish dependency snapshot: {e}"),
         }
     }
+    let target = std::fs::canonicalize(saved).expect("dependency cache path");
+    if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
+        lease.published();
+        return lease;
+    }
     let link = snap.with_extension(format!("{}.tmp", std::process::id()));
-    std::os::unix::fs::symlink(std::fs::canonicalize(&saved).expect("dependency cache path"), &link).expect("link dependency snapshot");
+    std::os::unix::fs::symlink(target, &link).expect("link dependency snapshot");
     if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
     std::fs::rename(link, snap).expect("publish dependency snapshot link");
+    lease.published();
+    lease
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules

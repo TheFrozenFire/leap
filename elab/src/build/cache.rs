@@ -1,5 +1,160 @@
 //! Build artifacts are keyed by the compiler build and immutable input-file identities.
-use std::path::Path;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// A shared lease lasts for the entire file build, including accesses after the initial mapping.
+pub(crate) struct Lease {
+    pub path: PathBuf,
+    file: File,
+    project: Option<File>,
+}
+
+fn lock(file: &File, operation: i32) -> std::io::Result<()> {
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 { return Ok(()); }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted { return Err(error); }
+    }
+}
+
+fn open_lock(path: &Path) -> std::io::Result<File> {
+    File::options().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+fn process_gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+fn project_cache(source: &Path) -> PathBuf {
+    let source = std::fs::canonicalize(source).expect("export path");
+    let identity = blake3::hash(source.as_os_str().as_encoded_bytes());
+    let name = source.parent().and_then(Path::file_name).expect("export directory").to_string_lossy();
+    PathBuf::from(std::env::var_os("HOME").expect("home directory"))
+        .join("code/leap-scratch/build-cache").join(format!("{name}-{}", &identity.to_hex()[..16]))
+}
+
+impl Lease {
+    pub fn acquire(source: &Path, key: &str) -> Self {
+        Self::in_project(&project_cache(source), key)
+    }
+
+    fn in_project(root: &Path, key: &str) -> Self {
+        std::fs::create_dir_all(root).expect("create project cache");
+        let project = open_lock(&root.join(".lock")).expect("project cache lock");
+        lock(&project, libc::LOCK_EX).expect("lock project cache");
+        let file = open_lock(&root.join(format!("{key}.lease"))).expect("cache lease");
+        lock(&file, libc::LOCK_SH).expect("lease cache");
+        file.set_modified(SystemTime::now()).expect("touch cache lease");
+        // Reserve space for this set before constructing a potentially large snapshot.
+        prune(root, key, SystemTime::now()).expect("prune project cache");
+        Self { path: root.join(key), file, project: Some(project) }
+    }
+
+    pub fn published(&mut self) {
+        self.file.set_modified(SystemTime::now()).expect("touch cache lease");
+        // The project lock covers publication; subsequent runs can share the snapshot while this lease lives.
+        self.project.take();
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // Retention is measured from the end of use, including runs longer than the idle timeout.
+        let _ = self.file.set_modified(SystemTime::now());
+    }
+}
+
+/// Mappings and open files also protect consumers that do not acquire a lease.
+fn process_holds(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::ffi::OsStrExt;
+    let prefix = path.as_os_str().as_bytes();
+    for entry in std::fs::read_dir("/proc")? {
+        let entry = entry?;
+        if !entry.file_name().as_bytes().iter().all(u8::is_ascii_digit) { continue; }
+        let process = entry.path();
+        // The cache belongs to this user's compiler processes; other users' proc entries are not readable.
+        match process.metadata() {
+            Ok(metadata) if metadata.uid() != unsafe { libc::geteuid() } => continue,
+            Ok(_) => {},
+            Err(e) if process_gone(&e) => continue,
+            Err(e) => return Err(e),
+        }
+        match std::fs::read(process.join("maps")) {
+            Ok(maps) => {
+                if maps.split(|b| *b == b'\n').any(|line| line.windows(prefix.len()).enumerate().any(|(i, w)|
+                    w == prefix && line.get(i + prefix.len()).is_some_and(|b| *b == b'/' || *b == b'\n'))) { return Ok(true); }
+            }
+            Err(e) if process_gone(&e) || e.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            // Leases protect compiler runs even when ptrace restrictions hide their proc entries.
+            Err(e) => return Err(e),
+        }
+        let fds = match std::fs::read_dir(process.join("fd")) {
+            Ok(fds) => fds,
+            Err(e) if process_gone(&e) || e.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(e) => return Err(e),
+        };
+        for fd in fds {
+            match std::fs::read_link(fd?.path()) {
+                Ok(target) if target.starts_with(path) => return Ok(true),
+                Ok(_) => {},
+                Err(e) if process_gone(&e) || e.kind() == std::io::ErrorKind::PermissionDenied => {},
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Keep at most two sets per project, plus any excess held by running processes; idle sets expire after an hour.
+fn prune(root: &Path, current: &str, now: SystemTime) -> std::io::Result<()> {
+    let mut sets = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() { continue; }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let key = name.split('.').next().unwrap();
+        if key == current {
+            // Publication is serialized by the project lock, so another transaction cannot be writing here.
+            if name.ends_with(".tmp") && process_holds(&entry.path()).is_ok_and(|held| !held) {
+                std::fs::remove_dir_all(entry.path())?;
+            }
+            continue;
+        }
+        let lease_path = root.join(format!("{key}.lease"));
+        let lease = open_lock(&lease_path)?;
+        let used = lease.metadata()?.modified()?;
+        sets.push((used, name, lease_path, lease));
+    }
+    sets.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut idle = Vec::new();
+    // Count protected sets first, so an older active set takes precedence over a newer idle set.
+    let mut retained: usize = 1;
+    for (used, name, lease_path, lease) in sets {
+        let path = root.join(&name);
+        if lock(&lease, libc::LOCK_EX | libc::LOCK_NB).is_err() {
+            retained += 1;
+            continue;
+        }
+        match process_holds(&path) {
+            Ok(false) => idle.push((used, name, lease_path, lease)),
+            Ok(true) | Err(_) => retained += 1,
+        }
+    }
+    for (used, name, lease_path, _lease) in idle {
+        let expired = now.duration_since(used).unwrap_or_default() >= Duration::from_secs(3600);
+        if expired || retained >= 2 || name.ends_with(".tmp") {
+            std::fs::remove_dir_all(root.join(&name))?;
+            // A transaction may share its key with the published set.
+            if !name.ends_with(".tmp") { std::fs::remove_file(lease_path)?; }
+            continue;
+        }
+        retained += 1;
+    }
+    Ok(())
+}
 
 struct Key(blake3::Hasher);
 
@@ -63,6 +218,99 @@ pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Project(PathBuf);
+    impl Project {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!("leap-retention-{}-{}", std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn set(&self, key: &str, age: u64) {
+            std::fs::create_dir(self.0.join(key)).unwrap();
+            open_lock(&self.0.join(format!("{}.lease", key.split('.').next().unwrap()))).unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        fn acquire(&self, key: &str) -> Lease {
+            let mut lease = Lease::in_project(&self.0, key);
+            std::fs::create_dir_all(&lease.path).unwrap();
+            lease.published();
+            lease
+        }
+    }
+    impl Drop for Project {
+        fn drop(&mut self) { std::fs::remove_dir_all(&self.0).unwrap(); }
+    }
+
+    #[test]
+    fn retention_expires_idle_sets_and_caps_recent_sets() {
+        let project = Project::new();
+        project.set("expired", 3601);
+        project.set("older", 20);
+        project.set("newer", 10);
+        let current = project.acquire("current");
+        assert!(!project.0.join("expired").exists());
+        assert!(!project.0.join("older").exists());
+        assert!(project.0.join("newer").is_dir());
+        assert!(current.path.is_dir());
+        drop(current);
+        // Hits renew last use, and dropping the lease records when the run actually finished.
+        let lease = project.acquire("current");
+        lease.file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
+        drop(lease);
+        assert!(project.0.join("current.lease").metadata().unwrap().modified().unwrap().elapsed().unwrap() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn retention_protects_active_leases_before_retaining_idle_sets() {
+        let project = Project::new();
+        let active = project.acquire("active");
+        active.file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
+        project.set("recent", 1);
+        let current = project.acquire("current");
+        assert!(active.path.is_dir());
+        assert!(!project.0.join("recent").exists());
+        drop(current);
+        drop(active);
+    }
+
+    #[test]
+    fn retention_protects_open_files_and_mappings_without_leases() {
+        let project = Project::new();
+        project.set("open", 7200);
+        project.set("mapped", 7200);
+        let open = File::create(project.0.join("open/data")).unwrap();
+        let mapped_path = project.0.join("mapped/data");
+        std::fs::write(&mapped_path, b"snapshot").unwrap();
+        let file = File::open(&mapped_path).unwrap();
+        let map = unsafe { memmap2::Mmap::map(&file).unwrap() };
+        drop(file);
+        assert!(process_holds(&project.0.join("open")).unwrap());
+        assert!(process_holds(&project.0.join("mapped")).unwrap());
+        let current = project.acquire("current");
+        assert!(project.0.join("open").exists());
+        assert!(project.0.join("mapped").exists());
+        drop(open);
+        drop(map);
+        drop(current);
+        let current = project.acquire("current");
+        assert!(!project.0.join("open").exists());
+        assert!(!project.0.join("mapped").exists());
+        drop(current);
+    }
+
+    #[test]
+    fn retention_cleans_abandoned_snapshot_transactions() {
+        let project = Project::new();
+        project.set("aborted.123.tmp", 0);
+        project.set("current.456.tmp", 0);
+        let current = project.acquire("current");
+        assert!(!project.0.join("aborted.123.tmp").exists());
+        assert!(!project.0.join("current.456.tmp").exists());
+        drop(current);
+    }
 
     #[test]
     fn input_identity_covers_rewrites_links_parser_plan_and_runtime_images() {
