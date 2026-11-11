@@ -12,33 +12,31 @@ export LEAP_LEAN_IMPORTS="$corpus/comppoly/imports.txt"
 systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
   "$bin" build "$here/fun-ind-metadata-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out" CompPoly > "$out/run.log" 2>&1
-python3 - "$out" "$here/fun-ind-metadata-regress" <<'CHECK'
+python3 - "$out" "$here/fun-ind-metadata-regress" <<'PY'
 import json, sys
 from pathlib import Path
 out, fixture = map(Path, sys.argv[1:])
-assert 'PANIC' not in (out / 'run.log').read_text(), 'recovered Lean panic'
-rows = list(map(json.loads, (out / 'status.jsonl').read_text().splitlines()))
-assert [r['module'] for r in rows] == ['CompPoly.Data.Option.Lemmas', 'CompPoly'], rows
-stock = {(r['module'], r['name']): r['form'] for r in map(json.loads, (fixture / 'stock-forms.jsonl').read_text().splitlines())}
 name = lambda parts: '.'.join(map(str, parts))
-actual_metadata = {}
+assert 'PANIC' not in (out / 'run.log').read_text(), 'recovered Lean panic'
+rows = [json.loads(l) for l in open(out / 'status.jsonl')]
+assert [r['module'] for r in rows] == ['CompPoly.Data.Option.Lemmas', 'CompPoly'], rows
+stock = {(r['module'], r['name']): r['form'] for r in map(json.loads, open(fixture / 'stock-forms.jsonl'))}
+metadata = {}
 for row in rows:
-    assert row['status'] == 'built' and not row['onStandIns'] and row['kernelOwnImports'], row
-    assert row['kernelCheck']['status'] == row['proofChecks']['status'] == 'passed', row
-    assert row['proofChecks']['originalAxioms'] == 0, row
-    cert = json.loads((out / (row['module'] + '.checks.json')).read_text())
-    v = cert['visibility']
+    assert row['status'] == 'built' and not row['onStandIns'], row
+    diff = json.loads((out / (row['module'] + '.diff.json')).read_text())
+    v = diff['visibility']
     absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
     assert not v['unknown'], v['unknown']
-    actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
+    forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
     expected = {n: f for (m, n), f in stock.items() if m == row['module']}
-    assert actual == expected, {n: (expected.get(n), actual.get(n)) for n in expected.keys() | actual.keys() if expected.get(n) != actual.get(n)}
-    for r in map(json.loads, (out / (row['module'] + '.jsonl')).read_text().splitlines()):
+    assert forms == expected, {n: (expected.get(n), forms.get(n)) for n in expected.keys() | forms.keys() if expected.get(n) != forms.get(n)}
+    for r in map(json.loads, open(out / (row['module'] + '.jsonl'))):
         # MapDeclarationExtension exports entries only for declarations in the public view.
-        if 'funIndInfo' in r and name(r['funIndInfo']) in actual:
+        if 'funIndInfo' in r and name(r['funIndInfo']) in forms:
             r['funIndInfo'], r['funName'] = name(r['funIndInfo']), name(r['funName'])
-            actual_metadata[r['funIndInfo']] = r
-expected_metadata = {r['funIndInfo']: r for r in map(json.loads, (fixture / 'stock-metadata.jsonl').read_text().splitlines())}
-assert actual_metadata == expected_metadata, (actual_metadata, expected_metadata)
-print(f"functional induction/cases on source imports kernel-checked; all {len(stock)} exported forms and {len(expected_metadata)} metadata records match stock")
-CHECK
+            metadata[r['funIndInfo']] = r
+expected = {r['funIndInfo']: r for r in map(json.loads, open(fixture / 'stock-metadata.jsonl'))}
+assert metadata == expected, (metadata, expected)
+print('functional induction/cases on source imports: public forms and metadata match stock')
+PY

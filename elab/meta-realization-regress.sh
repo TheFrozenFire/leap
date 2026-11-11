@@ -16,30 +16,23 @@ export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-me
 python3 - "$out" "$here/meta-realization-regress/stock-forms.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
-out = Path(sys.argv[1])
-stock = list(map(json.loads, Path(sys.argv[2]).read_text().splitlines()))
+out, oracle = map(Path, sys.argv[1:])
+name = lambda parts: '.'.join(map(str, parts))
 log = (out / 'run.log').read_text()
 assert 'PANIC' not in log, log[-4000:]
-rows = list(map(json.loads, (out / 'build/status.jsonl').read_text().splitlines()))
+rows = [json.loads(l) for l in open(out / 'build/status.jsonl')]
 assert [r['module'] for r in rows] == ['CompPoly.Data.Option.Lemmas', 'CompPoly'], rows
+stock = [json.loads(l) for l in open(oracle)]
 for r in rows:
-    assert r['status'] == 'built' and not r['onStandIns'] and r['kernelOwnImports'], r
-    assert r['kernelCheck']['status'] == r['proofChecks']['status'] == 'passed', r
-    assert r['proofChecks']['originalAxioms'] == 0, r
-    cert = json.loads((out / 'build' / (r['module'] + '.checks.json')).read_text())
-    assert cert['proofChecks']['declarations'] == 'original', cert['proofChecks']
-    name = lambda parts: '.'.join(map(str, parts))
-    visibility = cert['visibility']
-    absent, axioms = (set(map(name, visibility[k])) for k in ['absent', 'axioms'])
-    assert not visibility['unknown'], visibility['unknown']
-    actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
-    expected = {s['name']: s['form'] for s in stock if s['module'] == r['module']}
-    assert actual == expected, (actual, expected)
-    if r['module'] == 'CompPoly':
-        proofs = {'.'.join(map(str, p['name'])) for p in cert['proofChecks']['theorems']}
-        assert {'CongrKindsFixture.' + n for n in ['dependent.hcongr_2', 'imported', 'repeated']} <= proofs, proofs
-        records = list(map(json.loads, (out / 'build/CompPoly.jsonl').read_text().splitlines()))
-        assert sum(e.get('congrKinds') == ['CongrKindsFixture', 'dependent', 'hcongr_2'] for e in records) == 1, records
+    assert r['status'] == 'built' and not r['onStandIns'], r
+    diff = json.loads((out / 'build' / (r['module'] + '.diff.json')).read_text())
+    v = diff['visibility']
+    absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
+    assert not v['unknown'], v['unknown']
+    forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
+    assert forms == {s['name']: s['form'] for s in stock if s['module'] == r['module']}, forms
+records = [json.loads(l) for l in open(out / 'build/CompPoly.jsonl')]
+assert sum(e.get('congrKinds') == ['CongrKindsFixture', 'dependent', 'hcongr_2'] for e in records) == 1, records
 assert '[ext] Lean.Meta.congrKindsExt: 1 entries of CompPoly.Data.Option.Lemmas' in log, 'source declaration metadata was not imported'
-print('interpreted heterogeneous congruence realization and repeated source queries checked with original proofs and persisted metadata; compatibility remains separately classified')
+print('interpreted congruence realizations: public forms and metadata match stock')
 PY

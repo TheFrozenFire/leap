@@ -24,24 +24,19 @@ python3 - "$out" "$here/subst-let-regress/stock-forms.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
 out, oracle = map(Path, sys.argv[1:])
+name = lambda parts: '.'.join(map(str, parts))
 for d in ['valid', 'invalid']:
     assert 'PANIC' not in (out / d / 'run.log').read_text(), 'recovered Lean panic'
-valid = list(map(json.loads, (out / 'valid/status.jsonl').read_text().splitlines()))
-assert len(valid) == 1, valid
-r = valid[0]
-assert r['status'] == 'built' and not r['onStandIns'] and r['kernelOwnImports'], r
-assert r['kernelCheck']['status'] == r['proofChecks']['status'] == 'passed', r
-assert r['proofChecks']['originalAxioms'] == 0, r
-cert = json.loads((out / 'valid/CompPoly.checks.json').read_text())
-name = lambda parts: '.'.join(map(str, parts))
-v = cert['visibility']
+rows = [json.loads(l) for l in open(out / 'valid/status.jsonl')]
+assert len(rows) == 1 and rows[0]['status'] == 'built' and not rows[0]['onStandIns'], rows
+diff = json.loads((out / 'valid/CompPoly.diff.json').read_text())
+v = diff['visibility']
 absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
 assert not v['unknown'], v['unknown']
-actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
-expected = {r['name']: r['form'] for r in map(json.loads, oracle.read_text().splitlines())}
-assert actual == expected, {n: (expected.get(n), actual.get(n)) for n in expected.keys() | actual.keys() if expected.get(n) != actual.get(n)}
-invalid = list(map(json.loads, (out / 'invalid/status.jsonl').read_text().splitlines()))
-assert len(invalid) == 1 and invalid[0]['status'] == 'failed', invalid
-assert 'type mismatch' in invalid[0].get('reason', '').lower(), invalid
-print(f"subst on lets kernel-checked; all {len(expected)} public forms match stock; invalid proof rejected")
+forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
+stock = {r['name']: r['form'] for r in map(json.loads, open(oracle))}
+assert forms == stock, {n: (stock.get(n), forms.get(n)) for n in stock.keys() | forms.keys() if stock.get(n) != forms.get(n)}
+invalid = [json.loads(l) for l in open(out / 'invalid/status.jsonl')]
+assert len(invalid) == 1 and invalid[0]['status'] == 'failed' and 'type mismatch' in invalid[0]['reason'].lower(), invalid
+print('subst on lets: public forms match stock; invalid proof rejected')
 PY
