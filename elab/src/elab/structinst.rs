@@ -116,6 +116,8 @@ impl<C: Core> Elab<C> {
             let d = self.m.consume_type_annotations(raw);
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
+                let d = self.m.instantiate_mvars(d);
+                let d = self.reduce_field_projs(d, &si.resolution_order);
                 let v = self.elab(&f.val, Some(d))?;
                 self.ensure_has_type(Some(d), v)?
             } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {

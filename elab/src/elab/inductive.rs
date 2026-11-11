@@ -858,7 +858,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
     /// constructors reduced to the field, bottom-up, each result visited again.
-    fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
+    pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
         let mut cache = rustc_hash::FxHashMap::default();
         self.reduce_field_projs_go(e, ancestors, &mut cache)
     }
