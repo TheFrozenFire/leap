@@ -231,6 +231,15 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_def_eq(et, expected)? {
                     return err("rcases: type mismatch of the scrutinee");
                 }
+                if let E::FVar(x) = self.m.st_ref().get(e) {
+                    let expected = self.m.instantiate_mvars(expected);
+                    if self.m.fdecl(x).ty != expected {
+                        let (subst, g) = self.replace_local_defeq(g, x, expected)?;
+                        let mut fs = fs;
+                        fs.extend(subst);
+                        return self.rc_core(g, fs, clears, e, *p, rest);
+                    }
+                }
                 self.rc_core(g, fs, clears, e, *p, rest)
             }
             Pat::Paren(p) => self.rc_core(g, fs, clears, e, *p, rest),

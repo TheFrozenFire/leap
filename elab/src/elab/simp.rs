@@ -3612,7 +3612,7 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            g = self.replace_local_defeq(g, x, t2)?;
+            g = self.replace_local_defeq(g, x, t2)?.1;
         }
         goals[0] = g;
         if target {
