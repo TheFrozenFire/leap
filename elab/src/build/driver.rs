@@ -47,7 +47,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     crate::elab::lean_meta::set_imports(&roots);
     let snap = deps.join("snap");
-    deps_snapshot(&dexport, &dmeta, &snap);
+    deps_snapshot(&dexport, &dmeta, &snap, export);
     let i0 = crate::instr::count();
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
@@ -59,7 +59,13 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         modules.add_module(name, &imports, true);
     }
     m.modules = Some(modules);
+    m.info.cache_views(&snap);
     let mut pexport = crate::parse::state::Export::load(parse.to_str().expect("a path in UTF-8"), &mut m.st.names);
+    let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
+    let parser_prefixes: Vec<Vec<String>> = (layout.deps..layout.names.len()).filter(|&k| selected[k])
+        .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
+        pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
+    }).collect();
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -70,19 +76,39 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
         .map(String::from)
         .collect();
-    let st = &mut m.st;
-    let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &m.env };
-    let ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
-    let load = crate::instr::count() - i0;
-    eprintln!("dependencies loaded: {} constants, {:.2} G instructions", m.env.len(), load as f64 / 1e9);
-    let unloaded = start_kernel(&mut m, kernel);
+    let mut e = crate::elab::Elab::new(m);
+    let first_parser_name = e.m.st.names.len();
+    use std::hash::{Hash, Hasher};
+    let mut hash = rustc_hash::FxHasher::default();
+    let stat = std::fs::metadata(parse).expect("parser export");
+    (parse, stat.len(), stat.modified().expect("parser export modification time")).hash(&mut hash);
+    let parser_cache = snap.join(format!("parsers-{:016x}.bin", hash.finish()));
+    let cached = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
+    let restored = cached.is_some();
+    let ps = cached.unwrap_or_else(|| {
+        let st = &mut e.m.st;
+        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env };
+        let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
+        ps.dependencies(&pexport);
+        ps
+    });
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
-    m.project_opts.set("Elab.async", "true");
-    let e = crate::elab::Elab::new(m);
-    let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
+    e.m.project_opts.set("Elab.async", "true");
+    let mut cx = Cx { e, ps, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
+    if restored {
+        crate::parse::cache::bind(&mut cx.ps);
+    } else {
+        let st = &mut cx.e.m.st;
+        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env };
+        cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
+        cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
+    }
+    let load = crate::instr::count() - i0;
+    eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
+    cx.unloaded = start_kernel(&mut cx.e.m, kernel);
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
@@ -167,19 +193,32 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
-pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) {
     let key = inputs_key(&[export, meta]);
     let keyfile = snap.join("inputs.key");
-    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) {
-        return;
+    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) { return; }
+    let cache = source.parent().expect("the export's directory").join(".leap-build");
+    std::fs::create_dir_all(&cache).expect("create dependency cache");
+    let saved = cache.join(&key);
+    if !saved.exists() {
+        let temp = cache.join(format!("{key}.{}.tmp", std::process::id()));
+        std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
+        let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
+        let env_names = st.names.len() as u32;
+        let info = crate::info::Info::load(&mut st.names, meta);
+        let stamp = crate::env::save(&temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
+        info.save(&temp, stamp).expect("save the dependencies' elaboration data");
+        crate::env::replace(&temp.join("inputs.key"), key.as_bytes()).expect("write inputs.key");
+        match std::fs::rename(&temp, &saved) {
+            Ok(()) => {},
+            Err(_) if saved.join("inputs.key").is_file() => { std::fs::remove_dir_all(&temp).expect("remove duplicate snapshot"); },
+            Err(e) => panic!("publish dependency snapshot: {e}"),
+        }
     }
-    let _ = std::fs::remove_file(&keyfile);
-    let (mut st, env, modules, table, dups) = crate::ingest::build(export, snap);
-    let env_names = st.names.len() as u32;
-    let info = crate::info::Info::load(&mut st.names, meta);
-    let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
-    info.save(snap, stamp).expect("save the dependencies' elaboration data");
-    crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
+    let link = snap.with_extension(format!("{}.tmp", std::process::id()));
+    std::os::unix::fs::symlink(std::fs::canonicalize(&saved).expect("dependency cache path"), &link).expect("link dependency snapshot");
+    if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
+    std::fs::rename(link, snap).expect("publish dependency snapshot link");
 }
 
 /// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
@@ -188,7 +227,7 @@ fn inputs_key(dirs: &[&Path]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
-    stamp(std::fs::metadata(std::env::current_exe().expect("this program")).expect("this program")).hash(&mut h);
+    stamp(std::fs::metadata("/proc/self/exe").expect("this program")).hash(&mut h);
     for d in dirs {
         let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
         names.sort();

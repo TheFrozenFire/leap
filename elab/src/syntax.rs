@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Pre {
     Namespace(Name),
     Decl(Name, Vec<Rc<str>>),

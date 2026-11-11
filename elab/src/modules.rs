@@ -25,6 +25,62 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
+        use crate::info::{Info, ALWAYS};
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let a = modules.add_module(st.names.of("A"), &[], true);
+        let b = modules.add_module(st.names.of("B"), &[(a, true, false)], true);
+        let c = modules.add_module(st.names.of("C"), &[(a, false, true), (b, true, false)], true);
+        let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));
+        let public = st.names.of("inst");
+        let mut info = Info::default();
+        let mut records = vec![
+            (ALWAYS, serde_json::json!({"namespace": ["Builtin"]})),
+            (a, serde_json::json!({"alias": ["x"], "target": ["a"]})),
+            (a, serde_json::json!({"instance": ["_private", "A", 0, "inst"], "class": ["Cls"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
+            (a, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 900, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
+            (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
+            (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
+        ];
+        for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+        let cache = std::env::temp_dir().join(format!("leap-view-layers-{}", std::process::id()));
+        for run in 0..2 {
+            if run > 0 {
+                info = Info::default();
+                for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+            }
+            info.cache_views(&cache);
+            for m in [b, c, a, b, c] {
+                let visible = modules.visible(m);
+                info.module_view(&st.names, &modules, &visible);
+                let mut replay = Info::default();
+                for (m, v) in &records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+                replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
+                assert_eq!(info.aliases, replay.aliases);
+                assert_eq!(info.inst_index, replay.inst_index);
+                assert_eq!(info.namespaces, replay.namespaces);
+                for &i in info.inst_index.values() {
+                    assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                }
+                assert_eq!(info.inst_index.contains_key(&private), m != b);
+                assert!(info.inst_index.contains_key(&public));
+            }
+        }
+        // A replacement is appended after its importer: record order still decides equal-name overrides.
+        let replacement = modules.stand_in(a);
+        records.push((replacement, serde_json::json!({"alias": ["x"], "target": ["replacement"]})));
+        let (m, v) = records.last().unwrap();
+        info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+        let visible = modules.visible(b);
+        info.module_view(&st.names, &modules, &visible);
+        let x = st.names.of("x");
+        assert_eq!(info.aliases[&x][0], st.names.of("replacement"));
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
     fn realized_ownership_merges_visible_forms_across_import_paths() {
         let mut st = Store::empty();
         let origin = st.names.of("Origin");
@@ -34,7 +90,7 @@ mod tests {
         let all_origin = st.names.of("AllOrigin");
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop() }, unsafe_: false };
-        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let a = modules.add_module(origin, &[], true);
         let b = modules.add_module(realizing, &[(a, true, false)], true);
@@ -63,7 +119,7 @@ mod tests {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop() }, unsafe_: false };
-        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
@@ -90,7 +146,7 @@ mod tests {
         let ty = st.cnst(nat, &[]);
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
             kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev }, unsafe_: false };
-        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
@@ -121,7 +177,7 @@ mod tests {
 }
 
 fn has(s: &[u64], m: u32) -> bool {
-    s[m as usize / 64] >> (m % 64) & 1 != 0
+    s.get(m as usize / 64).is_some_and(|w| w >> (m % 64) & 1 != 0)
 }
 
 fn set(s: &mut [u64], m: u32) {
@@ -163,6 +219,7 @@ pub enum Exported {
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
+    closures: std::cell::RefCell<FxHashMap<(u32, bool, bool), ModuleSet>>,
     names: Vec<Name>,
     by_name: FxHashMap<Name, u32>,
     imports: Vec<Vec<Import>>,
@@ -232,7 +289,7 @@ impl Modules {
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
-        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted }
+        Modules { current: None, closures: Default::default(), names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted }
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all), and whether it is a `module` file. Its index is returned.
@@ -247,6 +304,7 @@ impl Modules {
     /// A module standing in for module `m`, of its name, imports and kind, which every import of `m` names from here
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
+        self.closures.get_mut().clear();
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
         self.names.push(name);
@@ -373,29 +431,24 @@ impl Modules {
     /// What a build of module `m` sees: `importModulesCore` at the exported level from `import all m`, with a module
     /// reached again visited again when it is reached with more.
     pub fn visible(&self, m: u32) -> ModuleSet {
+        self.import_closure(m, true, true)
+    }
+    fn import_closure(&self, m: u32, all: bool, exported: bool) -> ModuleSet {
+        let key = (m, all, exported);
+        if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
         let n = self.imports.len().div_ceil(64);
         let mut s = ModuleSet { data: vec![0; n], private: vec![0; n], exported: vec![0; n] };
-        let mut todo = vec![(m, true, true)];
-        while let Some((x, all, exported)) = todo.pop() {
-            let new_data = !has(&s.data, x);
-            let new_private = all && !has(&s.private, x);
-            let new_exported = exported && !has(&s.exported, x);
-            if !new_data && !new_private && !new_exported {
-                continue;
-            }
-            set(&mut s.data, x);
-            if all {
-                set(&mut s.private, x);
-            }
-            if exported {
-                set(&mut s.exported, x);
-            }
-            for i in &self.imports[x as usize] {
-                if i.public || all {
-                    todo.push((i.module, all && i.all, exported && i.public));
-                }
+        set(&mut s.data, m);
+        if all { set(&mut s.private, m); }
+        if exported { set(&mut s.exported, m); }
+        for i in &self.imports[m as usize] {
+            if !i.public && !all { continue; }
+            let child = self.import_closure(i.module, all && i.all, exported && i.public);
+            for (dest, src) in [(&mut s.data, &child.data), (&mut s.private, &child.private), (&mut s.exported, &child.exported)] {
+                for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
             }
         }
+        self.closures.borrow_mut().insert(key, s.clone());
         s
     }
 }

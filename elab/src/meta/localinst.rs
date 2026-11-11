@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 #[derive(Default)]
 pub struct LocalInsts {
     /// The number of the environment's instances: the entries after them are the scope's.
-    base: usize,
+    pub(super) base: usize,
     /// The keys of each of the scope's entries.
     entries: Vec<Vec<Key>>,
     /// The instance entries of each constant among the environment's.
@@ -25,12 +25,10 @@ pub struct LocalInsts {
 
 impl Meta {
     pub(super) fn prepare_local_instances(&mut self) {
-        let mut by_name: FxHashMap<Name, Vec<u32>> = FxHashMap::default();
-        for (i, e) in self.info.instances.iter().enumerate() {
-            by_name.entry(e.name).or_default().push(i as u32);
+        for (i, e) in self.info.instances.iter().enumerate().skip(self.local.base) {
+            self.local.by_name.entry(e.name).or_default().push(i as u32);
         }
         self.local.base = self.info.instances.len();
-        self.local.by_name = by_name;
     }
 
     /// Replace the scope's local instances by `local`, with their priorities, in order.

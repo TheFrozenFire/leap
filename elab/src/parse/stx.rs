@@ -6,6 +6,7 @@ use std::rc::Rc;
 /// Lean's `SourceInfo`: `Orig` spans `pos..end` with leading whitespace from `lead` and trailing whitespace to
 /// `trail`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Info {
     None,
     Orig { lead: u32, pos: u32, trail: u32, end: u32 },
@@ -22,6 +23,7 @@ impl Info {
 }
 
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Stx {
     Missing,
     Atom(Info, Rc<str>),

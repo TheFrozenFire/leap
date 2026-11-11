@@ -2,6 +2,7 @@
 //! positions as stock records them, syntax categories, the Pratt-style leading and trailing parsers, the builtin
 //! parsers and the syntax that imported modules and the file itself declare. Its output is the `Syntax` the
 //! elaborator consumes, the same trees stock Lean's parser makes.
+pub mod cache;
 pub mod chars;
 pub mod diff;
 pub mod engine;

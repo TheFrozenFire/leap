@@ -75,7 +75,7 @@ impl Info {
         self.build_instance_trie(&visible);
     }
     /// Take up an entry a module added into the maps a declaration seeing it consults.
-    fn apply(&mut self, a: Added) {
+    pub(super) fn apply(&mut self, a: Added) {
         match a {
             Added::Red(n, r) => {
                 self.red.insert(n, r);
@@ -84,14 +84,14 @@ impl Info {
             Added::CustomEliminator { induction, types, elim } => {
                 self.custom_eliminators.insert((induction, types), elim);
             }
-            Added::Ext(e) => self.ext_theorems.push(e),
+            Added::Ext(e) => self.ext_theorems.push_back(e),
             Added::Congr { fun, thm } => {
                 // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
                 let es = self.congr_thms.entry(fun).or_default();
                 let at = es.iter().position(|e| thm.prio >= e.prio).unwrap_or(es.len());
                 es.insert(at, thm);
             }
-            Added::Refl(n, keys) => self.refl_lemmas.push((n, keys)),
+            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys)),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
@@ -184,6 +184,9 @@ impl Info {
         self.instances.len() > instances
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
+        if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
+            self.source_order.push(module);
+        }
         let o = v.as_object().unwrap();
         let (k, x) = o.iter().next().unwrap();
         match *k {

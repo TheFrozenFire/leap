@@ -20,6 +20,38 @@ pub const K_CONSTS: usize = 10;
 pub const K_EXTS: usize = 11;
 pub const K_OPAQUE: usize = 12;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ImportSource {
+    Image(usize, bool),
+    Project(String, bool, usize),
+}
+
+#[derive(Default)]
+struct ImportLayers {
+    edges: FxHashMap<(usize, ImportSource), usize>,
+    nodes: Vec<(usize, ImportSource)>,
+}
+
+impl ImportLayers {
+    fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
+        let next = self.nodes.len() + 1;
+        *self.edges.entry((parent, source.clone())).or_insert_with(|| {
+            self.nodes.push((parent, source));
+            next
+        })
+    }
+    fn node(&self, layer: usize) -> &(usize, ImportSource) { &self.nodes[layer - 1] }
+}
+
+/// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
+/// accumulator makes sharing valid even for extensions whose finalization changes the state.
+struct ScopedImports {
+    descr: O,
+    template: O,
+    insert: u32,
+    states: FxHashMap<usize, (O, O)>,
+}
+
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
@@ -35,12 +67,25 @@ pub struct Exts {
     pub added_at: FxHashMap<u32, usize>,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
+    /// Constant versions in the native environment, separately for original and axiom export forms.
+    imported_consts: FxHashMap<(usize, bool), O>,
+    module_indices: FxHashMap<String, usize>,
+    imports: ImportLayers,
+    dependency_layer: usize,
+    import_layer: usize,
+    layers_ready: bool,
+    scoped_imports: FxHashMap<usize, ScopedImports>,
+    scoped_descrs: Option<FxHashMap<usize, O>>,
+    dependency_states: FxHashMap<(usize, usize), O>,
+    dependency_entries: FxHashMap<(usize, usize), O>,
+    source_entries: FxHashMap<(usize, String, bool, usize), O>,
+    module_maps: FxHashMap<usize, im::HashMap<NameKey, usize>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
     /// Each imported constant's first visible module (its image index, as `importedEntries` are), built on first use in a module view.
-    pub module_of: Option<FxHashMap<NameKey, usize>>,
+    pub module_of: Option<im::HashMap<NameKey, usize>>,
     /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
     /// modules' environments.
@@ -141,8 +186,19 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let c = h.elab().m.find(n)?.clone();
-    if let Some(&o) = h.exts.consts.get(&n.0) {
+    let m = &h.elab().m;
+    let c = m.find(n)?;
+    let imported = m.env().get_indexed(n).and_then(|(i, original)| {
+        (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
+            && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
+            .then_some((i, matches!(c.kind, Kind::Axiom)))
+    });
+    let c = c.clone();
+    let cached = match imported {
+        Some(key) => h.exts.imported_consts.get(&key),
+        None => h.exts.consts.get(&n.0),
+    };
+    if let Some(&o) = cached {
         return Some(o);
     }
     let name = lean_name(h, c.name);
@@ -210,8 +266,12 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         }
     };
     let o = mk(tag, &[val], 0);
-    // The cache holds a reference; a module change drops it, since a constant's form depends on the module.
-    h.exts.consts.insert(n.0, o);
+    // A native constant's index identifies its immutable version. Temporary declaration constants stay in
+    // the module's cache, since their handles may be reused after the declaration ends.
+    match imported {
+        Some(key) => { h.exts.imported_consts.insert(key, o); }
+        None => { h.exts.consts.insert(n.0, o); }
+    }
     Some(o)
 }
 
@@ -471,21 +531,51 @@ pub fn module_of_const<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
 
 /// Each imported constant's first visible owner, in image import order. The selected module part is the
 /// same one used for extension entries, so a lookup cannot select an owner's unloaded metadata.
-fn module_map<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<NameKey, usize>> {
-    let mut m = FxHashMap::default();
-    for i in 0..rt.host.im.modules.len() {
-        let part = match rt.host.exts.visible.as_ref() {
-            None => Some(2),
-            Some(v) => v.get(&i).map(|&private| if private { 2 } else { 0 }),
-        };
-        let Some(part) = part else { continue };
-        let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let names = unsafe { ctor_get(parts[part].root, lean_rt::region::module_data::CONST_NAMES) };
-        for k in 0..unsafe { array_size(names) } {
-            m.entry(NameKey(unsafe { array_get(names, k) })).or_insert(i);
-        }
+fn module_map<C: Core>(rt: &mut Rt<H<C>>) -> R<im::HashMap<NameKey, usize>> {
+    ensure_import_layers(rt);
+    let target = rt.host.exts.dependency_layer;
+    let mut layer = target;
+    let mut pending = Vec::new();
+    while layer != 0 && !rt.host.exts.module_maps.contains_key(&layer) {
+        pending.push(layer);
+        layer = rt.host.exts.imports.node(layer).0;
     }
-    Ok(m)
+    let mut map = rt.host.exts.module_maps.get(&layer).cloned().unwrap_or_default();
+    for layer in pending.into_iter().rev() {
+        let ImportSource::Image(i, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("dependency image") };
+        let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+        let names = unsafe { ctor_get(parts[if private { 2 } else { 0 }].root, lean_rt::region::module_data::CONST_NAMES) };
+        for k in 0..unsafe { array_size(names) } {
+            map.entry(NameKey(unsafe { array_get(names, k) })).or_insert(i);
+        }
+        rt.host.exts.module_maps.insert(layer, map.clone());
+    }
+    Ok(map)
+}
+
+fn record_count(module: &str) -> usize {
+    super::RECORDS.with(|records| records.borrow().get(module).map_or(0, Vec::len))
+}
+
+fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
+    if !rt.host.exts.layers_ready {
+        let mut layer = 0;
+        for i in 0..rt.host.im.modules.len() {
+            let private = match &rt.host.exts.visible {
+                Some(v) => match v.get(&i) { Some(&p) => p, None => continue },
+                None => true,
+            };
+            layer = rt.host.exts.imports.extend(layer, ImportSource::Image(i, private));
+        }
+        rt.host.exts.dependency_layer = layer;
+        rt.host.exts.layers_ready = true;
+    }
+    let mut layer = rt.host.exts.dependency_layer;
+    for (module, private) in rt.host.exts.project.clone() {
+        let count = record_count(&module);
+        if count > 0 { layer = rt.host.exts.imports.extend(layer, ImportSource::Project(module, private, count)); }
+    }
+    rt.host.exts.import_layer = layer;
 }
 /// `false`: kernel diagnostics are off, and realizations (`realizeValue`, `realizeConst`) compute directly.
 fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
@@ -676,6 +766,120 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     Ok(s)
 }
 
+/// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
+fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
+    let arity = rt.arity(f).expect("Lean helper arity");
+    let mut args = vec![bx(0) as u64; arity.checked_sub(values.len()).expect("Lean helper parameters")];
+    args.extend(values.iter().map(|&v| v as u64));
+    let borrowed: Vec<_> = rt.fns[f as usize].head.as_ref().expect("Lean helper signature").params.iter()
+        .map(|p| p.borrow && p.ty.is_obj()).collect();
+    let out = rt.call(f, &args);
+    for (&arg, borrowed) in args.iter().zip(borrowed) { if borrowed { dec(arg as O); } }
+    out.map(|o| o as O)
+}
+
+fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
+    if rt.host.exts.scoped_descrs.is_none() {
+        let f = rt.find(lean_rt::images::mk_name("Lean.scopedEnvExtensionsRef")).expect("scoped extension registry");
+        let r = rt.call(f, &[])? as O;
+        let registered = unsafe { *cell_val(r) };
+        let mut descrs = FxHashMap::default();
+        for k in 0..unsafe { array_size(registered) } {
+            let scoped = unsafe { array_get(registered, k) };
+            let descr = unsafe { ctor_get(scoped, 0) };
+            let ext = unsafe { ctor_get(scoped, 1) };
+            inc(descr);
+            descrs.insert(ext_idx(unsafe { ctor_get(ext, 0) }), descr);
+        }
+        rt.host.exts.scoped_descrs = Some(descrs);
+    }
+    Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).copied())
+}
+
+fn source_entries<C: Core>(rt: &mut Rt<H<C>>, p: O, env: O, module: &str, private: bool, count: usize) -> R<O> {
+    let key = (ext_idx(unsafe { ctor_get(p, 0) }), module.to_string(), private, count);
+    if let Some(&entries) = rt.host.exts.source_entries.get(&key) { return Ok(entries); }
+    let mut records = super::records_of(module, 0);
+    records.truncate(count);
+    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, &records)?;
+    rt.host.exts.source_entries.insert(key, entries);
+    Ok(entries)
+}
+
+/// Lean's `ScopedEnvExtension.addImportedFn`: decode each entry against the accumulated state, add global
+/// entries, retain scoped entries, and finalize only the completed import view. Both α and β may differ.
+fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, dependency_entries: O, include_sources: bool) -> R<O> {
+    let i = ext_idx(unsafe { ctor_get(p, 0) });
+    let target = if include_sources { rt.host.exts.import_layer } else { rt.host.exts.dependency_layer };
+    if let Some(&state) = rt.host.exts.dependency_states.get(&(target, i)) {
+        inc(state);
+        return Ok(state);
+    }
+    if !rt.host.exts.scoped_imports.contains_key(&i) {
+        let f = rt.find(lean_rt::images::mk_name("Lean.ScopedEnvExtension.mkInitial")).expect("scoped extension initialization");
+        inc(descr);
+        let out = helper(rt, f, &[descr, bx(0)])?;
+        let template = est_value(rt, out, "scoped extension initial state")?;
+        let (state, scoped) = unsafe { (ctor_get(ctor_get(ctor_get(template, 0), 0), 0), ctor_get(template, 1)) };
+        inc(state);
+        inc(scoped);
+        inc(descr);
+        let insert = rt.find(lean_rt::images::mk_name("Lean.ScopedEnvExtension.ScopedEntries.insert")).expect("scoped entry insertion");
+        let mut states = FxHashMap::default();
+        states.insert(0, (state, scoped));
+        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states });
+    }
+    let mut layer = target;
+    let mut pending = Vec::new();
+    while !rt.host.exts.scoped_imports[&i].states.contains_key(&layer) {
+        pending.push(layer);
+        layer = rt.host.exts.imports.node(layer).0;
+    }
+    for layer in pending.into_iter().rev() {
+        let (parent, source) = rt.host.exts.imports.node(layer).clone();
+        let imports = &rt.host.exts.scoped_imports[&i];
+        let (mut state, mut scoped) = imports.states[&parent];
+        let (descr, insert) = (imports.descr, imports.insert);
+        inc(state);
+        inc(scoped);
+        let entries = match source {
+            ImportSource::Image(m, _) => unsafe { array_get(dependency_entries, m) },
+            ImportSource::Project(m, private, count) => source_entries(rt, p, env, &m, private, count)?,
+        };
+        for k in 0..unsafe { array_size(entries) } {
+            let entry = unsafe { array_get(entries, k) };
+            let global = unsafe { tag(entry) == 0 };
+            let alpha = unsafe { ctor_get(entry, if global { 0 } else { 1 }) };
+            let decode = unsafe { ctor_get(descr, 2) };
+            for o in [decode, state, alpha, ctx] { inc(o); }
+            let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
+            let beta = est_value(rt, out, "scoped imported entry")?;
+            if global {
+                let add = unsafe { ctor_get(descr, 4) };
+                inc(add);
+                state = rt.apply(add, &[state, beta])?;
+            } else {
+                let ns = unsafe { ctor_get(entry, 0) };
+                inc(ns);
+                scoped = helper(rt, insert, &[scoped, ns, beta])?;
+            }
+        }
+        rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(layer, (state, scoped));
+    }
+    let imports = &rt.host.exts.scoped_imports[&i];
+    let (state, scoped) = imports.states[&target];
+    let finalize = unsafe { ctor_get(imports.descr, 5) };
+    let active = unsafe { ctor_get(ctor_get(ctor_get(imports.template, 0), 0), 1) };
+    for o in [state, scoped, finalize, active] { inc(o); }
+    let state = rt.apply(finalize, &[state])?;
+    let state = mk(0, &[state, active], 1);
+    unsafe { *ctor_scalar(state, 2, 0) = 1 };
+    let state = mk(0, &[mk(1, &[state, bx(0)], 0), scoped, bx(0)], 0);
+    inc(state);
+    rt.host.exts.dependency_states.insert((target, i), state);
+    Ok(state)
+}
+
 /// The state extension `ext` has in the environment, as Lean's import makes it: for a persistent extension
 /// (one in `persistentEnvExtensionsRef`), its `addImportedFn` on the entries of every imported module; for
 /// another, its initial state.
@@ -702,74 +906,112 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     if std::env::var_os("LEAP_TRACE_META").is_some() {
         eprintln!("[ext] building {name} (extension {i})");
     }
-    let n = rt.host.im.modules.len();
-    let mut per_module = Vec::with_capacity(n);
-    for m in 0..n {
-        let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let part = match rt.host.exts.visible.as_ref() {
-            None => Some(2),
-            Some(v) => v.get(&m).map(|&private| if private { 2 } else { 0 }),
-        };
-        per_module.push(match part.and_then(|p| lean_rt::images::Images::entries(parts[p].root, &name)) {
-            Some(es) => es,
-            None => lean_rt::prims::array::mk_array(&[]),
-        });
-    }
+    ensure_import_layers(rt);
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
-    // Source modules have no image ModuleIdx. Declaration-map extensions look them up in their state;
-    // their addImportedFn intentionally leaves that state empty for image imports.
+    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    inc(env);
+    let ctx = mk(0, &[env, opts], 0);
+    let from_records = super::file_build() && decoded(rt, &name)?;
     let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore");
-    let mut source_entries = Vec::new();
-    if super::file_build() && decoded(rt, &name)? {
+    let key = (rt.host.exts.dependency_layer, i);
+    let imported = if let Some(&entries) = rt.host.exts.dependency_entries.get(&key) {
+        entries
+    } else {
+        let mut per_module = Vec::with_capacity(rt.host.im.modules.len());
+        for m in 0..rt.host.im.modules.len() {
+            let part = match rt.host.exts.visible.as_ref() {
+                None => Some(2),
+                Some(v) => v.get(&m).map(|&private| if private { 2 } else { 0 }),
+            };
+            let entries = if let Some(part) = part {
+                let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+                lean_rt::images::Images::entries(parts[part].root, &name)
+            } else { None };
+            per_module.push(match entries {
+                Some(es) => { inc(es); es },
+                None => lean_rt::prims::array::mk_array(&[]),
+            });
+        }
+        let entries = lean_rt::prims::array::mk_array(&per_module);
+        rt.host.exts.dependency_entries.insert(key, entries);
+        entries
+    };
+    let mut source_arrays = Vec::new();
+    if from_records {
         let current = rt.host.elab().m.st_ref().names.display(module);
         let mut held = 0;
         for (m, private) in rt.host.exts.project.clone() {
-            let recs = super::records_of(&m, 0);
-            if m == current {
-                held = recs.len();
-            }
-            let es = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, &recs)?;
-            if std::env::var_os("LEAP_TRACE_META").is_some() && unsafe { array_size(es) } > 0 {
-                eprintln!("[ext] {name}: {} entries of {m}'s records", unsafe { array_size(es) });
-            }
-            if source_map { source_entries.push(es); }
-            per_module.push(es);
+            let count = record_count(&m);
+            if m == current { held = count; }
+            source_arrays.push(source_entries(rt, p, env, &m, private, count)?);
         }
         inc(p);
-        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) {
-            dec(old);
-        }
+        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) { dec(old); }
     }
-    let entries = lean_rt::prims::array::mk_array(&per_module);
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
-    let ctx = mk(0, &[env, opts], 0);
-    let add = unsafe { ctor_get(p, 2) };
-    inc(add);
-    inc(entries);
-    let out = rt.apply(add, &[entries, ctx, bx(0)])?;
-    let mut st = est_value(rt, out, &format!("the state of {name}"))?;
-    let add_entry = unsafe { ctor_get(p, 3) };
-    for es in source_entries {
-        for k in 0..unsafe { array_size(es) } {
-            let e = unsafe { array_get(es, k) };
-            inc(e);
-            inc(add_entry);
-            st = rt.apply(add_entry, &[st, e])?;
+    let entries = if source_arrays.is_empty() {
+        inc(imported);
+        imported
+    } else {
+        let mut per_module = Vec::with_capacity(unsafe { array_size(imported) } + source_arrays.len());
+        for k in 0..unsafe { array_size(imported) } {
+            let es = unsafe { array_get(imported, k) };
+            inc(es);
+            per_module.push(es);
         }
-    }
+        for &es in &source_arrays { inc(es); per_module.push(es); }
+        lean_rt::prims::array::mk_array(&per_module)
+    };
+    let st = if let Some(descr) = scoped_descr(rt, i)? {
+        scoped_state(rt, p, descr, env, ctx, imported, from_records)?
+    } else {
+        if from_records && !source_map { return trap(format!("source extension {name} has no import layering mechanism")); }
+        if !rt.host.exts.dependency_states.contains_key(&key) {
+            let add = unsafe { ctor_get(p, 2) };
+            for o in [add, imported, ctx] { inc(o); }
+            let out = rt.apply(add, &[imported, ctx, bx(0)])?;
+            let st = est_value(rt, out, &format!("the state of {name}"))?;
+            rt.host.exts.dependency_states.insert(key, st);
+        }
+        let mut target = if from_records { rt.host.exts.import_layer } else { rt.host.exts.dependency_layer };
+        let mut pending = Vec::new();
+        while !rt.host.exts.dependency_states.contains_key(&(target, i)) {
+            pending.push(target);
+            target = rt.host.exts.imports.node(target).0;
+        }
+        let mut st = rt.host.exts.dependency_states[&(target, i)];
+        inc(st);
+        for layer in pending.into_iter().rev() {
+            let ImportSource::Project(module, private, count) = rt.host.exts.imports.node(layer).1.clone() else { unreachable!("source entries") };
+            let es = source_entries(rt, p, env, &module, private, count)?;
+            let add_entry = unsafe { ctor_get(p, 3) };
+            for k in 0..unsafe { array_size(es) } {
+                let e = unsafe { array_get(es, k) };
+                inc(e);
+                inc(add_entry);
+                st = rt.apply(add_entry, &[st, e])?;
+            }
+            inc(st);
+            rt.host.exts.dependency_states.insert((layer, i), st);
+        }
+        st
+    };
+    dec(ctx);
     Ok(mk(0, &[entries, st], 0))
 }
 
 /// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
-/// engine's `module_view`, Lean's import rules): extension states and constants are made again on first access.
+/// engine's `module_view`, Lean's import rules). Imported extension states and constants share their import
+/// layers; declaration-local extension versions and temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
-    let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    if rt.host.exts.module_indices.is_empty() {
+        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    }
     let mut visible = FxHashMap::default();
     let mut missing = None;
     let mut project = Vec::new();
     for (n, private) in view {
-        let Some(&i) = index.get(n) else {
+        let Some(&i) = rt.host.exts.module_indices.get(n) else {
             project.push((n.clone(), *private));
             if !super::file_build() && missing.is_none() {
                 missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
@@ -785,6 +1027,8 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     rt.host.exts.module_of = None;
     rt.host.exts.visible = Some(visible);
     rt.host.exts.project = project;
+    rt.host.exts.layers_ready = false;
+    ensure_import_layers(rt);
     rt.host.exts.found.clear();
     for (_, s) in rt.host.exts.base.drain() {
         dec(s);
@@ -1117,3 +1361,86 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 #[path = "env_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    fn same(a: O, b: O) -> bool {
+        let mut todo = vec![(a, b)];
+        while let Some((a, b)) = todo.pop() {
+            if a == b { continue; }
+            if is_scalar(a) || is_scalar(b) { return false; }
+            unsafe {
+                if tag(a) != tag(b) { return false; }
+                match tag(a) {
+                    0..=MAX_CTOR_TAG => {
+                        let n = ctor_num_objs(a);
+                        if n != ctor_num_objs(b) || (*a).cs_sz != (*b).cs_sz { return false; }
+                        let len = (*a).cs_sz as usize - 8 - 8 * n;
+                        if std::slice::from_raw_parts(ctor_scalar(a, n, 0), len) != std::slice::from_raw_parts(ctor_scalar(b, n, 0), len) { return false; }
+                        for i in 0..n { todo.push((ctor_get(a, i), ctor_get(b, i))); }
+                    }
+                    ARRAY => {
+                        if array_size(a) != array_size(b) { return false; }
+                        for i in 0..array_size(a) { todo.push((array_get(a, i), array_get(b, i))); }
+                    }
+                    STRING => if str_ref(a) != str_ref(b) { return false; },
+                    MPZ => if mpz_value(a) != mpz_value(b) { return false; },
+                    t => panic!("unexpected extension data tag {t}"),
+                }
+            }
+        }
+        true
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn scoped_import_prefixes_equal_lean_import_callback() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut e;
+            let rt = &mut layer.rt;
+            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
+            let registered = unsafe { *cell_val(r) };
+            for extension in [".Lean.Meta.Grind.symbolPrioExt", "reducibilityExtra"] {
+                let p = (0..unsafe { array_size(registered) }).map(|k| unsafe { array_get(registered, k) })
+                    .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }).ends_with(extension)).expect("test extension");
+                let i = ext_idx(unsafe { ctor_get(p, 0) });
+                let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
+                let env = environment(rt, Name::ANON).unwrap();
+                let opts = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+                inc(env);
+                let ctx = mk(0, &[env, opts], 0);
+                let symbol = lean_rt::images::mk_name("ImportTest.symbol");
+                let ns = lean_rt::images::mk_name("ImportTest.scoped");
+                let a = lean_rt::prims::array::mk_array(&[
+                    mk(0, &[mk(0, &[symbol, bx(0)], 0)], 0),
+                    mk(1, &[ns, mk(0, &[symbol, bx(2)], 0)], 0),
+                ]);
+                let b = lean_rt::prims::array::mk_array(&[mk(0, &[mk(0, &[symbol, bx(1)], 0)], 0)]);
+                inc(a);
+                inc(b);
+                let entries = lean_rt::prims::array::mk_array(&[a, b]);
+                let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
+                let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
+                for (target, expected_entries) in [(first, lean_rt::prims::array::mk_array(&[a])), (second, entries)] {
+                    rt.host.exts.dependency_layer = target;
+                    let got = scoped_state(rt, p, descr, env, ctx, entries, false).unwrap();
+                    let add = unsafe { ctor_get(p, 2) };
+                    for o in [add, expected_entries, ctx] { inc(o); }
+                    let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
+                    let expected = est_value(rt, out, "reference import").unwrap();
+                    assert!(same(got, expected));
+                    dec(got);
+                    dec(expected);
+                }
+                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 3);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+}

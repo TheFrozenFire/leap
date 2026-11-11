@@ -363,7 +363,7 @@ pub fn main(args: &[String]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export, namespaces: &FxHashSet<Name>, module: &str, lo: usize, hi: usize, text: &str, lines: &[Value], rel: &str, st: &mut Stats) {
+fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export, namespaces: &im::HashSet<Name>, module: &str, lo: usize, hi: usize, text: &str, lines: &[Value], rel: &str, st: &mut Stats) {
     st.files += 1;
     e.module = e.m.st.names.of(module);
     // The environment and the meta layer's entries as the module sees them.

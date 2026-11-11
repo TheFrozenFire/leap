@@ -75,15 +75,13 @@ impl Meta {
     /// The indexes of the environment's instances that sharing across declarations consults; built with the
     /// environment, as they depend only on it.
     pub fn prepare_instance_indexes(&mut self) {
-        let mut set = rustc_hash::FxHashSet::default();
-        for i in &self.info.instances {
+        for i in self.info.instances.iter().skip(self.local.base) {
             let mut n = i.name;
-            while n != Name::ANON && set.insert(n) {
+            while n != Name::ANON && self.xcache.inst_prefixes.insert(n) {
                 n = self.st.names.prefix(n);
             }
+            if let Some(ns) = i.scope { self.xcache.scoped.insert(ns); }
         }
-        self.xcache.inst_prefixes = set;
-        self.xcache.scoped = self.info.instances.iter().filter_map(|i| i.scope).collect();
         self.prepare_instance_lparams();
         self.prepare_local_instances();
     }

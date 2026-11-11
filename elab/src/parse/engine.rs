@@ -16,6 +16,7 @@ pub const MAX_PREC: u32 = 1024;
 
 /// Lean's `OrElseOnAntiquotBehavior`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Antiquot {
     AcceptLhs,
     TakeLongest,
@@ -24,6 +25,7 @@ pub enum Antiquot {
 
 /// The primitive parsers and combinators, each the `Parser` of the Lean declaration it is named after.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum P {
     /// A parser declaration whose definition is being evaluated (`eval.rs`); afterwards an [`P::Alias`].
     Hole(Name),
@@ -124,6 +126,7 @@ pub enum P {
 /// A symbol parser's arguments as written: the symbol, the ASCII one of a unicode symbol, and whether the
 /// pretty printer keeps the one the syntax has (`preserveForPP`).
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Written {
     pub sym: Rc<str>,
     pub ascii: Option<Rc<str>>,
@@ -132,6 +135,7 @@ pub struct Written {
 
 /// The pretty-printing combinators of `Lean.Parser.Extra`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum PpOp {
     HardSpace,
     Space,
@@ -173,6 +177,7 @@ pub enum Arg<'s> {
 
 /// Lean's `FirstTokens`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum First {
     Epsilon,
     Unknown,
@@ -214,6 +219,7 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
 
 /// Lean's `ParserInfo`, without the kinds: the first tokens and the tokens the parser uses.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {
     pub first: First,
     pub tokens: Vec<Rc<str>>,
@@ -232,6 +238,7 @@ impl PInfo {
 }
 
 /// Node kinds the engine itself builds.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Kinds {
     pub null: Name,
     pub choice: Name,
@@ -289,16 +296,19 @@ impl Kinds {
 
 /// The parsers: nodes, and their infos once computed.
 #[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Graph {
     pub nodes: Vec<P>,
     infos: Vec<Option<Rc<PInfo>>>,
     /// The Lean functions parsers take as arguments.
+    #[serde(skip)]
     pub closures: Vec<V>,
     /// The parser of each declaration read.
     pub decls: FxHashMap<Name, Pid>,
     /// The parser of each constant parser alias (`register_parser_alias`).
     pub aliases: FxHashMap<Name, Pid>,
     /// What runs the parsers written in Lean; without it they are unsupported.
+    #[serde(skip)]
     pub lean: Option<Rc<dyn LeanParsers>>,
     /// The parsers written in Lean, by declaration and arguments.
     pub lean_apps: FxHashMap<(Name, Vec<Pid>), Pid>,
@@ -379,6 +389,7 @@ impl Graph {
 
 /// Lean's `LeadingIdentBehavior`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Behavior {
     Default,
     Symbol,
@@ -387,14 +398,16 @@ pub enum Behavior {
 
 /// Lean's `PrattParsingTables`, keyed by token: identifiers are `ident`, literals their kind's name.
 #[derive(Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: FxHashMap<Rc<str>, Vec<(Pid, u32)>>,
+    pub leading_table: im::HashMap<Rc<str>, Vec<(Pid, u32)>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: FxHashMap<Rc<str>, Vec<(Pid, u32)>>,
+    pub trailing_table: im::HashMap<Rc<str>, Vec<(Pid, u32)>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
 }
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Category {
     pub decl: Name,
     pub behavior: Behavior,
@@ -402,23 +415,25 @@ pub struct Category {
     /// The category's antiquotation parser (`mkCategoryAntiquotParser`).
     pub antiquot: Pid,
     /// The parser of each declaration added to the category.
-    pub decls: FxHashMap<Name, Pid>,
+    pub decls: im::HashMap<Name, Pid>,
 }
 
 /// What parsing a command sees of the environment: the token table and the categories.
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub tokens: TokenTable,
-    pub cats: FxHashMap<Name, Category>,
+    pub cats: im::HashMap<Name, Category>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
-    pub scoped: Rc<FxHashMap<Name, Vec<Scoped>>>,
+    pub scoped: im::HashMap<Name, Vec<Scoped>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
-    pub kinds: Rc<FxHashSet<Name>>,
+    pub kinds: im::HashSet<Name>,
 }
 
 /// A parser-extension entry, its parser already read.
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Scoped {
     Token(Rc<str>),
     Kind(Name),
@@ -443,7 +458,7 @@ impl Scope {
             Scoped::Token(t) => self.tokens.insert(t),
             Scoped::Kind(k) => {
                 if !self.kinds.contains(k) {
-                    Rc::make_mut(&mut self.kinds).insert(*k);
+                    self.kinds.insert(*k);
                 }
             }
             Scoped::Category(c, ct) => {
@@ -1633,7 +1648,7 @@ impl<'a> Engine<'a> {
     }
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
-    fn indexed(&mut self, map: &FxHashMap<Rc<str>, Vec<(Pid, u32)>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
+    fn indexed(&mut self, map: &im::HashMap<Rc<str>, Vec<(Pid, u32)>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
         let tk = if s.tk_cache.start == s.pos {
             s.tk_cache.token.clone()
         } else {

@@ -43,6 +43,7 @@ pub enum V {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Head {
     Ctor(Name),
     Rec(Name),
@@ -52,6 +53,7 @@ pub enum Head {
 /// The primitives: Lean's parser combinators (`P...`), the `ParserFn`s parsers are made of (`F...`), and the
 /// operations on data whose definitions are implemented natively in Lean too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Prim {
     AndThen,
     OrElse,

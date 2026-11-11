@@ -40,7 +40,7 @@ pub struct OuterScope {
 /// that the parser can intern names meanwhile.
 pub struct NsView<'a> {
     pub scope: &'a Scope,
-    pub namespaces: &'a rustc_hash::FxHashSet<Name>,
+    pub namespaces: &'a im::HashSet<Name>,
     /// The namespaces the file's `namespace` and `section` commands registered.
     pub file: &'a rustc_hash::FxHashSet<Name>,
 }
