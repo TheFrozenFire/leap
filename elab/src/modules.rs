@@ -25,6 +25,42 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn stand_in_retains_unaffected_closures_across_bitset_growth() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let dependency = modules.add_module(st.names.of("Dependency"), &[], true);
+        let source = modules.add_module(st.names.of("Source"), &[(dependency, true, true)], true);
+        let importer = modules.add_module(st.names.of("Importer"), &[(source, true, false)], true);
+        let unrelated = modules.add_module(st.names.of("Unrelated"), &[(dependency, false, true)], true);
+        for i in 4..64 {
+            modules.add_module(st.names.of(&format!("Padding{i}")), &[], true);
+        }
+        let dependency_view = modules.visible(dependency);
+        let unrelated_view = modules.visible(unrelated);
+        assert!(modules.visible(importer).contains(source));
+        let replacement = modules.stand_in(source);
+        assert_eq!(replacement, 64);
+        {
+            let cached = modules.closures.borrow();
+            assert_eq!(cached.get(&(dependency, true, true)), Some(&dependency_view));
+            assert_eq!(cached.get(&(unrelated, true, true)), Some(&unrelated_view));
+            assert!(!cached.contains_key(&(importer, true, true)));
+        }
+        let actual = [dependency, importer, unrelated, replacement].map(|m| modules.visible(m));
+        assert!(actual[1].contains(replacement));
+        assert!(!actual[1].contains(source));
+        modules.closures.get_mut().clear();
+        for (m, actual) in [dependency, importer, unrelated, replacement].into_iter().zip(actual) {
+            let rebuilt = modules.visible(m);
+            for i in 0..=replacement {
+                assert_eq!((actual.contains(i), actual.private(i), has(&actual.exported, i)),
+                    (rebuilt.contains(i), rebuilt.private(i), has(&rebuilt.exported, i)));
+            }
+        }
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
@@ -304,7 +340,7 @@ impl Modules {
     /// A module standing in for module `m`, of its name, imports and kind, which every import of `m` names from here
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
-        self.closures.get_mut().clear();
+        self.closures.get_mut().retain(|_, closure| !closure.contains(m));
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
         self.names.push(name);
