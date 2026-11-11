@@ -350,7 +350,9 @@ impl<C: Core> Elab<C> {
             }
             if self.in_file {
                 for &t in &targets {
+                    // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
                     for (n, _) in self.resolve_global(t) {
+                        self.realize_reserved(n)?;
                         self.apply_attr(n, a)?;
                     }
                 }
