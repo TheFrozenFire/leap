@@ -256,6 +256,14 @@ def reducibilityToString : ReducibilityStatus → String
   | .implicitReducible => "implicitReducible"
   | .instanceReducible => "instanceReducible"
 
+def reducibilityOfString : String → Except String ReducibilityStatus
+  | "reducible" => pure .reducible
+  | "semireducible" => pure .semireducible
+  | "irreducible" => pure .irreducible
+  | "implicitReducible" => pure .implicitReducible
+  | "instanceReducible" => pure .instanceReducible
+  | s => throw s!"a reducibility status {s}"
+
 def record (fields : List (String × Json)) : String :=
   "{" ++ ",".intercalate (fields.map fun (k, v) => s!"{(Json.str k).compress}:{v.compress}") ++ "}"
 
@@ -617,7 +625,8 @@ def funIndInfoRecord (v : FunIndInfo) : String :=
 /-- The extensions whose source records the bridge decodes. -/
 def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
-    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name]
+    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name,
+      reducibilityCoreExt.name, reducibilityExtraExt.ext.name]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -648,6 +657,14 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ext == grindSymbolPrioExtName then
         let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }
         out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
+    else if let some n := attr "reducibility" then
+      if (ext == reducibilityCoreExt.name || ext == reducibilityExtraExt.ext.name) && env.contains n then
+        let status ← IO.ofExcept (reducibilityOfString (← IO.ofExcept (j.getObjValAs? String "status")))
+        let core := j.getObjValD "scope" == Json.null && (env.getModuleIdxFor? n).isNone
+        if ext == reducibilityCoreExt.name && core then
+          out := out.push (unsafeCast (n, status))
+        else if ext == reducibilityExtraExt.ext.name && !core then
+          out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
     else if let some n := attr "congrKinds" then
       if ext == congrKindsExt.name && env.contains n then
         let kinds ← IO.ofExcept do
