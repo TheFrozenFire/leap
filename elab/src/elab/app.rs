@@ -924,6 +924,20 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Expected-result propagation uses Lean's default unification, before the remaining arguments constrain
+    /// metavariables. Approximate assignment can commit an out-parameter predicate before its instance is known.
+    fn propagate_type(&mut self, expected: Expr, actual: Expr) -> bool {
+        let old = *self.m.cfg_mut();
+        let cfg = self.m.cfg_mut();
+        cfg.fo_approx = false;
+        cfg.ctx_approx = false;
+        cfg.quasi_pattern_approx = false;
+        cfg.const_approx = false;
+        let result = self.m.is_def_eq(expected, actual).unwrap_or(false);
+        *self.m.cfg_mut() = old;
+        result
+    }
+
     fn propagate_expected(&mut self, s: &mut AppState, a: &Arg) -> R<()> {
         if !self.should_propagate_for(a) || !s.eta_args.is_empty() || !s.propagate_expected {
             return Ok(());
@@ -936,7 +950,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(rt) = self.resulting_type(s)? {
             self.try_synth_app_inst_mvars(s)?;
-            if self.m.is_def_eq(et, rt).unwrap_or(false) {
+            if self.propagate_type(et, rt) {
                 s.propagate_expected = false;
             }
         }
@@ -986,7 +1000,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(ex) = s.expected {
             self.try_synth_app_inst_mvars(s)?;
-            let _ = self.m.is_def_eq(ex, et);
+            self.propagate_type(ex, et);
         }
         self.synth_app_inst_mvars(s)?;
         Ok(e)
