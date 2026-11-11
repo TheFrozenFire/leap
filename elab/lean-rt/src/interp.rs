@@ -21,15 +21,27 @@ pub fn trap<T>(s: impl Into<String>) -> R<T> {
 }
 
 impl<H: Host> Rt<H> {
+    /// The innermost IR functions currently running, without changing the live call stack.
+    pub fn current_frames(&self) -> String {
+        self.frames.iter().rev().take(8).map(|&f| self.name_of(f)).collect::<Vec<_>>().join(" < ")
+    }
+
     /// The innermost IR functions of the last trap, and reset the record.
     pub fn trap_frames(&mut self) -> String {
-        let mut fs: Vec<String> = self.frames.iter().rev().map(|&f| self.name_of(f)).collect();
-        self.frames.clear();
+        let frames = std::mem::take(&mut self.trapped_frames);
+        let mut fs: Vec<String> = frames.iter().rev().map(|&f| self.name_of(f)).collect();
         if self.trace_frames {
             eprintln!("[frames] {}", fs.join(" < "));
         }
         fs.truncate(8);
         fs.join(" < ")
+    }
+
+    fn unwind_frames(&mut self, base: usize, failed: bool) {
+        if failed && self.trapped_frames.is_empty() {
+            self.trapped_frames.clone_from(&self.frames);
+        }
+        self.frames.truncate(base);
     }
 }
 
@@ -341,6 +353,8 @@ pub struct Rt<H: Host> {
     pub profile: Option<Profile>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
+    /// The live stack at a trap's origin, retained while calls unwind.
+    trapped_frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
     pub initializing: u32,
     /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
@@ -352,7 +366,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -488,17 +502,20 @@ impl<H: Host> Rt<H> {
 
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
     pub fn call(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        let base = self.frames.len();
         #[cfg(feature = "rc-check")]
-        {
+        let r = {
             self.check_borrowed(f, args, "a borrowed argument at the call");
             let r = self.call_checked(f, args);
             if r.is_ok() {
                 self.check_borrowed(f, args, "a borrowed argument after the call");
             }
             r
-        }
+        };
         #[cfg(not(feature = "rc-check"))]
-        self.call_checked(f, args)
+        let r = self.call_checked(f, args);
+        self.unwind_frames(base, r.is_err());
+        r
     }
 
     #[cfg(feature = "rc-check")]
@@ -642,6 +659,7 @@ impl<H: Host> Rt<H> {
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
+        let base = self.frames.len();
         let fp = self.stack.frame(code, 0)?;
         for (i, &a) in args.iter().enumerate() {
             unsafe { *fp.add(i) = a };
@@ -649,9 +667,7 @@ impl<H: Host> Rt<H> {
         self.frames.push(f);
         let r = self.run(f, code, fp);
         self.stack.pop(fp);
-        if r.is_ok() {
-            self.frames.pop();
-        }
+        self.unwind_frames(base, r.is_err());
         r
     }
 
@@ -666,7 +682,7 @@ impl<H: Host> Rt<H> {
         for f in std::mem::take(&mut self.init_order) {
             if self.inits.contains_key(&f) {
                 if let Err(Trap(t)) = self.constant(f) {
-                    self.frames.clear();
+                    self.trapped_frames.clear();
                     failed.push(format!("{}: {t}", self.name_of(f)));
                 }
                 continue;
@@ -681,7 +697,7 @@ impl<H: Host> Rt<H> {
                     failed.push(self.name_of(f));
                 }
                 Err(Trap(t)) => {
-                    self.frames.clear();
+                    self.trapped_frames.clear();
                     failed.push(format!("{}: {t}", self.name_of(f)));
                 }
             }
@@ -713,10 +729,7 @@ impl<H: Host> Rt<H> {
             }
         } else {
             let code = self.code(f);
-            let fp = self.stack.frame(code, 0)?;
-            let r = self.run(f, code, fp);
-            self.stack.pop(fp);
-            r?
+            self.enter(f, code, &[])?
         };
         let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
         if ret_obj {
@@ -743,12 +756,11 @@ impl<H: Host> Rt<H> {
                 for (i, &y) in a.iter().enumerate() {
                     unsafe { *nfp.add(i) = val(fp, y) };
                 }
+                let base = self.frames.len();
                 self.frames.push(g);
                 let r = self.run(g, p, nfp);
                 self.stack.pop(nfp);
-                if r.is_ok() {
-                    self.frames.pop();
-                }
+                self.unwind_frames(base, r.is_err());
                 return r;
             }
             Entry::Prim(pf, owned) if !self.trace && self.profile.is_none() => {
@@ -898,7 +910,7 @@ impl<H: Host> Rt<H> {
                     self.stack.pop(r);
                     self.frames.pop();
                     // The caller is the innermost frame again.
-                    f = unsafe { *self.frames.last().unwrap_unchecked() };
+                    f = *self.frames.last().expect("IR caller frame");
                     (p, fp, pc) = (q, cfp, w as u32 as usize);
                     (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                     wr!((w >> 32) as u32, v);
@@ -1191,5 +1203,86 @@ impl<H: Host> Rt<H> {
             SEGV_NAMES = Some(names::<H>);
             libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestHost;
+    impl Host for TestHost {
+        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    fn named(rt: &mut Rt<TestHost>, s: &str) -> u32 {
+        rt.fun_id(crate::name::mk_name_str(bx(0), s))
+    }
+
+    fn ir(rt: &mut Rt<TestHost>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
+        let f = named(rt, name);
+        let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars: 2, np, erased: false }));
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(),
+            ret: Ty::U64, ext: None, body: bx(0),
+        });
+        rt.fns[f as usize].kind = Kind::Ir;
+        rt.fns[f as usize].code = Some(p);
+        if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
+        f
+    }
+
+    #[test]
+    fn constant_nested_call_keeps_caller_frame() {
+        let mut rt = Rt::new(TestHost);
+        let id = ir(&mut rt, "identity", 1, vec![Op::Ret { y: 0 }], vec![]);
+        let root = ir(&mut rt, "constant", 0, vec![
+            Op::Val { x: 0, v: 42 }, Op::Fap { x: 1, f: id, a: 0, n: 1 }, Op::Ret { y: 1 },
+        ], vec![0]);
+        assert_eq!(rt.call(root, &[]).unwrap(), 42);
+        assert_eq!(rt.call(root, &[]).unwrap(), 42);
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn caught_reentrant_traps_preserve_live_frames() {
+        fn recover(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            let current = rt.current();
+            assert!(rt.current_frames().contains("recover"));
+            let missing = named(rt, "missing");
+            assert!(rt.call(missing, &[]).is_err());
+            assert!(rt.trap_frames().contains("recover"));
+            assert_eq!(rt.current(), current);
+            rt.init_order.push(missing);
+            assert_eq!(rt.run_inits().len(), 1);
+            assert_eq!(rt.current(), current);
+            Ok(42)
+        }
+        let mut rt = Rt::new(TestHost);
+        let recover_id = named(&mut rt, "recover");
+        rt.fns[recover_id as usize].kind = Kind::Prim(recover, Own::Borrow);
+        let root = ir(&mut rt, "root", 0, vec![Op::Fap { x: 0, f: recover_id, a: 0, n: 0 }, Op::Ret { y: 0 }], vec![]);
+        assert_eq!(rt.call(root, &[]).unwrap(), 42);
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn propagated_trap_retains_origin_after_unwinding() {
+        let mut rt = Rt::new(TestHost);
+        let missing = named(&mut rt, "missing");
+        let callee = ir(&mut rt, "callee", 1, vec![Op::Fap { x: 1, f: missing, a: 0, n: 0 }, Op::Ret { y: 1 }], vec![]);
+        let root = ir(&mut rt, "root", 0, vec![Op::Val { x: 0, v: 42 }, Op::Fap { x: 1, f: callee, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
+        assert!(rt.call(root, &[]).is_err());
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
+        let trace = rt.trap_frames();
+        assert!(trace.contains("callee"), "{trace}");
+        assert!(trace.contains("root"), "{trace}");
+        assert!(rt.trap_frames().is_empty());
     }
 }
