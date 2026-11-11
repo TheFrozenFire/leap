@@ -118,6 +118,33 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `evalTactic` on a tactic or a tactic sequence.
+    /// The equation lemmas of the recursive definitions among `grind`'s parameters, realized as the native elaborator
+    /// makes them before Lean's `grind` asks for them (`getEqnsFor?`), as for the `grind` attribute.
+    fn realize_grind_param_eqns(&mut self, params: &Syntax) -> R<()> {
+        let mut ids = Vec::new();
+        let mut stack = vec![params.clone()];
+        while let Some(s) = stack.pop() {
+            if s.is_ident() {
+                ids.push(s);
+            } else {
+                stack.extend(s.args().iter().cloned());
+            }
+        }
+        for id in ids {
+            let Some(n) = id.ident_name() else { continue };
+            let Ok(cs) = self.resolve_name(n, id.pre(), &[]) else { continue };
+            for (f, fs) in cs {
+                if let (true, Some(c)) = (fs.is_empty(), self.m.st_ref().const_name(f))
+                    && matches!(self.m.find(c).map(|k| &k.kind), Some(crate::env::Kind::Def { .. }))
+                    && self.is_recursive_definition(c)
+                {
+                    self.eqns_for(c)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         // Each tactic starts in the main goal's context (`withMainContext`).
         if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
@@ -396,6 +423,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_rename_i {
             return self.tac_rename_i(stx, goals);
         }
+        if k == kk.tactic_rename {
+            return self.tac_rename(stx, goals);
+        }
         if k == kk.tactic_case || k == kk.tactic_case_prime {
             return self.tac_case(stx, goals, k == kk.tactic_case);
         }
@@ -653,6 +683,9 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
+        }
+        if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
+            self.realize_grind_param_eqns(&stx.arg(3))?;
         }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;

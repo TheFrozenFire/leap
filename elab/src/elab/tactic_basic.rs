@@ -54,6 +54,40 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `evalRename`, `rename e => h`: the last hypothesis whose type unifies with `e` (elaborated in a new
+    /// metavariable context, its holes free) named `h`.
+    pub(super) fn tac_rename(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let Some(h) = stx.arg(3).ident_name() else { return err("rename: identifier expected") };
+        let lctx = self.m.lctx();
+        let fvars = self.m.ctx_fvars(lctx);
+        let saved = self.m.save();
+        self.m.enter_depth();
+        let found = (|| {
+            let t = self.elab_term(&stx.arg(1), None, true, true)?;
+            self.synthesize(super::Postpone::Yes)?;
+            for &x in fvars.iter().rev() {
+                if self.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+                    continue;
+                }
+                let xt = self.m.fdecl(x).ty;
+                let s = self.m.save();
+                if self.m.is_def_eq(t, xt)? {
+                    return Ok(Some(x));
+                }
+                self.m.restore(s);
+            }
+            Ok(None)
+        })();
+        self.m.exit_depth();
+        self.m.restore(saved);
+        self.m.set_lctx(lctx);
+        let Some(x) = found? else { return err("rename: failed to find a hypothesis with the given type") };
+        goals[0] = self.rename_hyps(g, &fvars, &[(x, h)])?;
+        Ok(())
+    }
+
     /// Lean's `renameInaccessibles`: the last inaccessible hypotheses of `g` named `names` (`_` keeps one).
     fn rename_inaccessibles(&mut self, g: u32, mut names: Vec<Name>) -> R<u32> {
         self.goal_type(g);
