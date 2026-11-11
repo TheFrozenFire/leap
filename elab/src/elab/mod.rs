@@ -218,7 +218,7 @@ pub struct Elab<C: Core> {
     pub unknown_dotted: Option<String>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The entries their matcher infos and reducibility replaced in the elaboration data, restored at `reset`.
+    /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
@@ -319,11 +319,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Undoes an auxiliary declaration's change to the matcher or reducibility info.
+    /// Undoes an auxiliary declaration's matcher, sparse-case or reducibility registration.
     fn undo_aux(&mut self, r: decl::AuxRestore) {
         match r {
             decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
             decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
+            decl::AuxRestore::Sparse(n, Some(si)) => drop(self.m.info_mut().sparse_cases_on.insert(n, si)),
+            decl::AuxRestore::Sparse(n, None) => drop(self.m.info_mut().sparse_cases_on.remove(&n)),
             decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
             decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
         }

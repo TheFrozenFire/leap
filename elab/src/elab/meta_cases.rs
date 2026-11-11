@@ -731,8 +731,24 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
+        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`: only one async branch consumes a name index.
+        if self.m.opts().elab_async {
+            self.aux_name_idx -= 1;
+        }
+        let si = crate::info::SparseCasesOnInfo {
+            ind, major_pos: (nparams + 1 + nindices) as u32,
+            arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
+        };
+        let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
+        self.aux_restore.push(super::decl::AuxRestore::Sparse(name, prev));
         self.module_matchers.push(name);
         Ok(name)
+    }
+
+    pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> serde_json::Value {
+        let names = &self.m.st_ref().names;
+        serde_json::json!({ "sparseCasesOn": crate::run::name_json(names, name), "indName": crate::run::name_json(names, si.ind),
+            "majorPos": si.major_pos, "arity": si.arity, "ctors": si.ctors.iter().map(|c| crate::run::name_json(names, *c)).collect::<Vec<_>>() })
     }
 
     /// The module's sparse `casesOn` of `ind` with arms for `ctors`: one whose minor premises, but the last, end
@@ -740,6 +756,9 @@ impl<C: Core> Elab<C> {
     fn find_sparse_cases_on(&mut self, ind: Name, ctors: &[Name]) -> R<Option<Name>> {
         for n in self.module_matchers.clone() {
             let names = &self.m.st_ref().names;
+            if names.is_private(n) != (self.module_file && !self.exporting) {
+                continue;
+            }
             let crate::name::Part::Str(s) = names.part(n) else { continue };
             if !names.sym_str(s).starts_with("_sparseCasesOn_") {
                 continue;

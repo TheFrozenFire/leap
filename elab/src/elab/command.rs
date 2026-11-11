@@ -215,24 +215,7 @@ impl<C: Core> Elab<C> {
         if el.aux_before >= aux.len() {
             consts.push(main);
         }
-        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now, as
-        // their records (`Match.Extension`'s entries, `setReducibilityStatus`).
-        for r in std::mem::take(&mut self.aux_restore) {
-            let rec = match r {
-                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
-                    Some(mi) => self.matcher_record(n, &mi),
-                    None => continue,
-                },
-                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
-                    Some(r) => match red_status(r) {
-                        Some(status) => serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, n), "status": status, "scope": null }),
-                        None => continue,
-                    },
-                    None => continue,
-                },
-            };
-            self.new_entries.push(rec);
-        }
+        self.commit_aux_info();
         for (c, e) in consts {
             let name = c.name;
             self.m.add_const(c, e);
@@ -736,6 +719,31 @@ impl<C: Core> Elab<C> {
             ([], _) => err(format!("failed to open: {}", errs.join("; "))),
             ([n], _) => Ok(*n),
             _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
+        }
+    }
+
+    /// Retain auxiliary registrations after a successful declaration elaboration.
+    pub(super) fn commit_aux_info(&mut self) {
+        // The auxiliary metadata stays in the module and is serialized with its declarations.
+        for r in std::mem::take(&mut self.aux_restore) {
+            let rec = match r {
+                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
+                    Some(mi) => self.matcher_record(n, &mi),
+                    None => continue,
+                },
+                super::decl::AuxRestore::Sparse(n, _) => match self.m.info().sparse_cases_on.get(&n) {
+                    Some(si) => self.sparse_cases_on_record(n, si),
+                    None => continue,
+                },
+                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
+                    Some(r) => match red_status(r) {
+                        Some(status) => serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, n), "status": status, "scope": null }),
+                        None => continue,
+                    },
+                    None => continue,
+                },
+            };
+            self.new_entries.push(rec);
         }
     }
 
