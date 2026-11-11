@@ -29,10 +29,17 @@ for i in owned:
     else:
         dest.symlink_to(project / rel)
 LINKS
-export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
+python3 "$here/../bench/file-build/kernel_base.py" "$corpus/comppoly-env/modules" "$out/source" "$out" \
+  CompPoly.Fields.KoalaBear.Ext5.QuinticIrreducible
+export LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt")"
+mapfile -t kernel_roots < "$out/kernel-roots.txt"
+"$s/heavy-run" timeout 600 systemd-run --user --scope -q -p MemoryMax=16G -E LEAN_PATH \
+  "$here/../bench/term-elab/export/.lake/build/bin/leapexport" --export-unsafe "${kernel_roots[@]}" \
+  > "$out/kernel.ndjson" 2> "$out/kernel-export.log"
+export LEAP_LEAN_PATH="$LEAN_PATH:$here/lean-meta/.lake/build/lib/lean"
 "$s/heavy-run" timeout 180 systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
   "$bin" build "$out/source" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
-  "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out/build" \
+  "$s/parse/stock/comppoly/export.jsonl" "$out/kernel.ndjson" "$out/build" \
   CompPoly.Fields.KoalaBear.Ext5.QuinticIrreducible > "$out/run.log" 2>&1
 python3 - "$out" "$here/meta-reducibility-regress/stock-standin-forms.jsonl" <<'PY'
 import json, sys
@@ -47,8 +54,13 @@ assert bad['standIn'] is True, bad
 assert result['status'] == 'built' and result['onStandIns'] and not result['kernelOwnImports'], result
 assert result['kernelCheck']['status'] == result['proofChecks']['status'] == 'passed', result
 assert result['proofChecks']['originalAxioms'] == 0, result
+assert result['compatibilityChain'] == 'unchecked', result
+basic_import = [r for r in result['kernelImports'] if r['module'] == bad['module']]
+assert len(basic_import) == 1 and basic_import[0]['source'] == 'stock-stand-in' and not basic_import[0]['kernelOwnImports'], basic_import
 c = json.loads((out / 'build' / (result['module'] + '.checks.json')).read_text())
 assert c['proofChecks']['declarations'] == 'original', c['proofChecks']
+assert c['proofChecks']['theoremBodies'] == 'retained-in-module-bin', c['proofChecks']
+assert c['proofChecks']['theorems'] == [{'name': ['LeapReducibilityFixture', 'standInFieldSize'], 'exportedAs': 'axiom'}], c['proofChecks']
 name = lambda ns: '.'.join(map(str, ns))
 v = c['visibility']
 absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
