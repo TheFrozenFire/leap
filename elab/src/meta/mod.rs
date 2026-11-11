@@ -16,6 +16,8 @@ pub mod xcands;
 pub mod lasting;
 pub mod localinst;
 mod visible;
+#[cfg(test)]
+mod assignment_tests;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -168,6 +170,7 @@ pub struct LMVarDecl {
 
 enum Undo {
     Assign(u32),
+    SetAssignment(u32, Expr),
     LAssign(u32),
     Delayed(u32),
     Kind(u32, MKind),
@@ -192,6 +195,7 @@ pub struct Snap {
 #[derive(Clone, Debug)]
 enum SnapEntry {
     Assign(u32, Expr),
+    SetAssignment(u32, Expr),
     LAssign(u32, Level),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
@@ -704,6 +708,20 @@ impl Meta {
         self.trail.push(Undo::Assign(m));
         self.mark_m(m);
     }
+    /// Set an assignment from Lean's metavariable context, preserving overwritten values on rollback.
+    pub fn set_assignment(&mut self, m: u32, v: Expr) {
+        match self.massign[m as usize] {
+            None => self.assign(m, v),
+            Some(old) if old == v => {},
+            Some(old) => {
+                self.assign_epoch += 1;
+                self.undo_epoch += 1;
+                self.massign[m as usize] = Some(v);
+                self.trail.push(Undo::SetAssignment(m, old));
+                self.mark_m(m);
+            }
+        }
+    }
     #[inline]
     fn mark_m(&mut self, m: u32) {
         if self.track {
@@ -799,7 +817,7 @@ impl Meta {
                     self.mvars[m as usize].kind = k;
                     self.mark_m(m);
                 }
-                Undo::Reassign(m, v) => {
+                Undo::Reassign(m, v) | Undo::SetAssignment(m, v) => {
                     self.massign[m as usize] = Some(v);
                     self.mark_m(m);
                 }
@@ -816,6 +834,7 @@ impl Meta {
         for u in &self.trail[from..] {
             entries.push(match *u {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
+                Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
                 Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
@@ -881,6 +900,7 @@ impl Meta {
                     self.assign(*m, *v)
                 }
             }
+            SnapEntry::SetAssignment(m, v) => self.set_assignment(*m, *v),
             SnapEntry::LAssign(m, l) => {
                 if self.lassign[*m as usize].is_none() {
                     self.lassign_set(*m, *l)

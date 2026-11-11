@@ -97,8 +97,6 @@ pub struct MetaHost<C: Core> {
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
-    /// The enclosing Lean call's options and the native scope length at its entry.
-    core_options: Option<(O, usize)>,
     /// Realizations in progress (`realizeConst`): the older declaration being realized for, or None for
     /// a declaration hidden by the current command.
     realizing: Vec<Option<crate::name::Name>>,
@@ -320,7 +318,6 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
-            core_options: None,
             realizing: Vec::new(),
             command: false,
             record_exts: None,
