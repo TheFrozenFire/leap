@@ -275,7 +275,7 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
-                exported.insert((name_string(unsafe { ctor_get(a, 0) }), name_string(unsafe { ctor_get(a, 1) })));
+                exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
         if let Some(es) = Images::entries(parts[2].root, ext) {
@@ -284,7 +284,7 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
                 let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
                 let f = rt.fun_id(decl);
-                let x = exported.contains(&(name_string(key), name_string(decl)));
+                let x = exported.contains(&(NameKey(key), NameKey(decl)));
                 t.entry(name_string(key)).or_default().push((f, ns, i, x));
             }
         }

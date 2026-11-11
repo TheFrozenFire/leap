@@ -56,6 +56,7 @@ impl Stages {
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
     let startup = crate::instr::count_with_threads();
+    let mut phase = crate::instr::raw();
     std::fs::create_dir_all(out).expect("create OUT");
     let layout = Layout::new(export, project);
     let selected = layout.closure(only);
@@ -65,12 +66,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     crate::elab::lean_meta::set_imports(&roots);
+    startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
     let i0 = crate::instr::raw();
+    phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
-    let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
+    startup_phase("native environment", &mut phase);
+    let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
         let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
             layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
@@ -80,6 +84,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
+    startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
@@ -104,9 +109,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
         .map(String::from)
         .collect();
+    startup_phase("parser import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
+    startup_phase("Lean runtime load", &mut phase);
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
@@ -119,6 +126,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         ps.dependencies(&pexport);
         ps
     });
+    startup_phase("parser tables", &mut phase);
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     e.m.project_opts.set("Elab.async", "true");
     let mut cx = Cx { e, ps, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
@@ -133,6 +141,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
+    startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     cx.unloaded = start_kernel(&mut cx.e.m, kernel);
@@ -208,6 +217,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
 }
 
+fn startup_phase(name: &str, start: &mut u64) {
+    let end = crate::instr::raw();
+    eprintln!("startup {name}: {:.3} G instructions", (end - *start) as f64 / 1e9);
+    *start = crate::instr::raw();
+}
+
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
 fn profile_module(module: &str, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -219,17 +234,23 @@ fn profile_module(module: &str, entering: bool) {
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
+    let mut phase = crate::instr::raw();
     let key = super::cache::dependencies(&[export, meta]);
+    startup_phase("cache input identities", &mut phase);
     let mut lease = super::cache::Lease::acquire(source, &key);
+    startup_phase("cache retention", &mut phase);
     let saved = &lease.path;
     if !saved.exists() {
         let temp = saved.with_file_name(format!("{key}.{}.tmp", std::process::id()));
         std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
         let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
+        startup_phase("cache export ingest", &mut phase);
         let env_names = st.names.len() as u32;
         let info = crate::info::Info::load(&mut st.names, meta);
+        startup_phase("cache metadata ingest", &mut phase);
         let stamp = crate::env::save(&temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(&temp, stamp).expect("save the dependencies' elaboration data");
+        startup_phase("cache snapshot write", &mut phase);
         assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
         crate::env::replace(&temp.join("inputs.key"), key.as_bytes()).expect("write inputs.key");
         match std::fs::rename(&temp, &saved) {

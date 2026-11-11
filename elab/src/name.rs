@@ -493,3 +493,29 @@ impl Names {
         }
     }
 }
+
+/// Interned names appended after a shared snapshot, in their allocation order.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct NameDelta(Vec<(Name, Component)>);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Component { Str(String), Num(u64) }
+
+impl NameDelta {
+    pub(crate) fn capture(names: &Names, first: usize) -> Self {
+        Self((first..names.len()).map(|i| {
+            let n = Name(i as u32);
+            (names.prefix(n), match names.part(n) {
+                Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
+            })
+        }).collect())
+    }
+
+    pub(crate) fn restore(self, names: &mut Names) {
+        let first = names.len();
+        for (i, (prefix, part)) in self.0.into_iter().enumerate() {
+            let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
+            assert_eq!(n.0 as usize, first + i, "cached name table");
+        }
+    }
+}
