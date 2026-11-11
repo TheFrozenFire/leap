@@ -43,10 +43,10 @@ impl Meta {
     pub fn wf_eqn_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> {
         self.env.wf.get(&n)
     }
-    /// Lean's `hasExposedBody`: whether the definition `n` has its value in its module's public view.
+    /// Lean's `hasExposedBody`: whether `n` has its value in the current environment's public view.
     pub fn has_exposed_body(&self, n: Name) -> bool {
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
-        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i)
+        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
     /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,

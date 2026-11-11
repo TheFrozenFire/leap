@@ -1,0 +1,4 @@
+{"form":"as-is","module":"CompStark.Poseidon2.Basic","name":"OwnershipFixture.publicBump"}
+{"form":"as-is","module":"CompStark.Poseidon2.Unrolled","name":"OwnershipFixture.privateBump"}
+{"form":"as-is","module":"CompStark.Merkle.Packed","name":"OwnershipFixture.publicBump.eq_1"}
+{"form":"as-is","module":"CompStark.Merkle.Packed","name":"_private.CompStark.Merkle.Packed.0.OwnershipFixture.privateBump.eq_1"}

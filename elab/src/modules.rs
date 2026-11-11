@@ -10,11 +10,13 @@ use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::path::Path;
 
-/// The modules a declaration sees: those whose data it sees, and among them those whose private part it sees.
+/// The modules a declaration sees, with private access and public re-export reachability tracked separately.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ModuleSet {
     data: Vec<u64>,
     private: Vec<u64>,
+    /// Modules reached entirely through public imports, including the current module.
+    exported: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -54,6 +56,36 @@ mod tests {
         modules.adopted.get_mut(&0).unwrap()[0].1 = Exported::AsIs;
         assert!(matches!(modules.as_seen(&modules.visible(d), 0, &c).unwrap().kind, Kind::Thm { .. }));
         assert!(matches!(c.kind, Kind::Thm { .. }));
+    }
+
+    #[test]
+    fn exposed_body_uses_public_paths_and_all_realizing_owners() {
+        let mut st = Store::empty();
+        let nat = st.names.of("Nat");
+        let ty = st.cnst(nat, &[]);
+        let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
+            kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev }, unsafe_: false };
+        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let origin = modules.add_module(st.names.of("Origin"), &[], true);
+        let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
+        let public = modules.add_module(st.names.of("Public"), &[(origin, true, false)], true);
+        let private = modules.add_module(st.names.of("Private"), &[(origin, false, false)], true);
+        let private_all = modules.add_module(st.names.of("PrivateAll"), &[(origin, false, true)], true);
+        let reexport = modules.add_module(st.names.of("Reexport"), &[(realizing, true, false)], true);
+        let diamond = modules.add_module(st.names.of("Diamond"), &[(public, true, false), (private, true, false)], true);
+        modules.push_const(origin, 0, &c, Exported::AsIs);
+        assert!(modules.exposed(0, Some(&modules.visible(public))));
+        assert!(!modules.exposed(0, Some(&modules.visible(private))));
+        assert!(!modules.exposed(0, Some(&modules.visible(private_all))));
+        // A later public route upgrades a module first visited along a private route.
+        assert!(modules.exposed(0, Some(&modules.visible(diamond))));
+        modules.form[0] = Exported::Absent;
+        modules.adopt(realizing, 0, &c, Exported::AsIs);
+        assert!(modules.exposed(0, Some(&modules.visible(reexport))));
+        assert!(!modules.exposed(0, Some(&modules.visible(public))));
+        modules.adopted.get_mut(&0).unwrap()[0].1 = Exported::Axiom;
+        assert!(!modules.exposed(0, Some(&modules.visible(reexport))));
     }
 }
 
@@ -236,10 +268,14 @@ impl Modules {
     pub fn sees_entry(&self, v: &ModuleSet, m: u32, private_only: impl FnOnce() -> bool) -> bool {
         v.contains(m) && (v.private(m) || !self.is_module[m as usize] || !private_only())
     }
-    /// Whether the `i`-th constant's module shows it as it is to importers that do not see its private part: in
-    /// a `module` file, neither left out nor turned into an axiom; outside the module system, always.
-    pub fn exposed(&self, i: usize) -> bool {
-        !self.is_module[self.of_const[i] as usize] || self.form[i] == Exported::AsIs
+    /// Whether the constant has its original form in the current public environment. An independently
+    /// realizing owner can expose it; private imports and `import all` do not re-export their declarations.
+    pub fn exposed(&self, i: usize, view: Option<&ModuleSet>) -> bool {
+        let public = |m: u32, f: Exported| {
+            view.is_none_or(|v| has(&v.exported, m)) && (!self.is_module[m as usize] || f == Exported::AsIs)
+        };
+        public(self.of_const[i], self.form[i])
+            || self.adopted.get(&(i as u32)).into_iter().flatten().any(|&(m, f)| public(m, f))
     }
     /// The module of the `i`-th constant.
     #[inline]
@@ -290,21 +326,25 @@ impl Modules {
     /// reached again visited again when it is reached with more.
     pub fn visible(&self, m: u32) -> ModuleSet {
         let n = self.imports.len().div_ceil(64);
-        let mut s = ModuleSet { data: vec![0; n], private: vec![0; n] };
-        let mut todo = vec![(m, true)];
-        while let Some((x, all)) = todo.pop() {
+        let mut s = ModuleSet { data: vec![0; n], private: vec![0; n], exported: vec![0; n] };
+        let mut todo = vec![(m, true, true)];
+        while let Some((x, all, exported)) = todo.pop() {
             let new_data = !has(&s.data, x);
             let new_private = all && !has(&s.private, x);
-            if !new_data && !new_private {
+            let new_exported = exported && !has(&s.exported, x);
+            if !new_data && !new_private && !new_exported {
                 continue;
             }
             set(&mut s.data, x);
             if all {
                 set(&mut s.private, x);
             }
+            if exported {
+                set(&mut s.exported, x);
+            }
             for i in &self.imports[x as usize] {
                 if i.public || all {
-                    todo.push((i.module, all && i.all));
+                    todo.push((i.module, all && i.all, exported && i.public));
                 }
             }
         }
