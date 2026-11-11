@@ -37,7 +37,9 @@ impl<C: Core> Elab<C> {
             self.aux_name_idx = idx;
             return Ok(());
         }
-        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) {
+        // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
+        // binder names (a measurement on stand-ins).
+        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
         if self.m.env().get(name).is_none() {
