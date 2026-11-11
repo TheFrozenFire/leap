@@ -22,9 +22,9 @@ pub const DECL_INDEX: usize = 13;
 const SECTIONS: usize = 13;
 const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 4;
+const VERSION: u64 = 3;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
-const HEADER: u64 = 8 + 8 * 6 + 24 + 32 + SECTIONS as u64 * 32;
+const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
 pub enum Data {
     U32(Arc<Vec<u32>>),
@@ -52,23 +52,16 @@ fn read_u64(r: &mut impl Read) -> io::Result<u64> {
     r.read_exact(&mut bytes)?;
     Ok(u64::from_le_bytes(bytes))
 }
-pub fn binary() -> &'static blake3::Hash {
-    static BINARY: std::sync::OnceLock<blake3::Hash> = std::sync::OnceLock::new();
-    BINARY.get_or_init(|| {
-        let mut h = blake3::Hasher::new();
-        h.update_reader(File::open("/proc/self/exe").expect("this program")).expect("hash this program");
-        h.finalize()
-    })
-}
-
-pub fn identity(path: &std::path::Path) -> io::Result<(u64, [u8; 32])> {
-    let binary = binary();
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let mut h = blake3::Hasher::new();
-    h.update(binary.as_bytes());
-    h.update_reader(&mut file)?;
-    Ok((len, *h.finalize().as_bytes()))
+pub fn identity(path: &std::path::Path) -> io::Result<(u64, u64)> {
+    let metadata = path.metadata()?;
+    let modified = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| bad("export timestamp predates epoch"))?;
+    Ok((
+        metadata.len(),
+        u64::try_from(modified.as_nanos()).map_err(|_| bad("export timestamp out of range"))?,
+    ))
 }
 fn fingerprint() -> u64 {
     u64::from_str_radix(env!("KERNEL_BASE_ABI"), 16).expect("kernel ABI fingerprint")
@@ -101,7 +94,7 @@ impl Image {
         };
         bytes / WIDTHS[id - 1] as usize
     }
-    pub fn read(path: &std::path::Path, source: (u64, [u8; 32])) -> io::Result<Arc<Self>> {
+    pub fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
@@ -117,10 +110,7 @@ impl Image {
         if &hash != HASH || read_u64(&mut f)? != fingerprint() {
             return Err(bad("kernel base hash or ABI mismatch"));
         }
-        let source_len = read_u64(&mut f)?;
-        let mut source_hash = [0; 32];
-        f.read_exact(&mut source_hash)?;
-        if (source_len, source_hash) != source {
+        if (read_u64(&mut f)?, read_u64(&mut f)?) != source {
             return Err(bad("kernel base export identity mismatch"));
         }
         let count =
@@ -203,7 +193,7 @@ impl Image {
         }
         Ok(Arc::new(Self { count, sections }))
     }
-    pub fn write(&self, mut w: impl Write, source: (u64, [u8; 32])) -> io::Result<()> {
+    pub fn write(&self, mut w: impl Write, source: (u64, u64)) -> io::Result<()> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
@@ -214,10 +204,14 @@ impl Image {
         w.write_all(MAGIC)?;
         w.write_all(&VERSION.to_le_bytes())?;
         w.write_all(HASH)?;
-        w.write_all(&fingerprint().to_le_bytes())?;
-        w.write_all(&source.0.to_le_bytes())?;
-        w.write_all(&source.1)?;
-        for n in [self.count as u64, SECTIONS as u64, end] {
+        for n in [
+            fingerprint(),
+            source.0,
+            source.1,
+            self.count as u64,
+            SECTIONS as u64,
+            end,
+        ] {
             w.write_all(&n.to_le_bytes())?;
         }
         let mut offset = HEADER;

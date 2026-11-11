@@ -24,7 +24,7 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 
 ## Trusted environment bases
 
-`leap-kernel snapshot EXPORT` reads a trusted stock lean4export stream and writes `EXPORT.kernelbase-BINARY_HASH` through a temporary file and an atomic rename. The producer preserves unsafe and partial declaration flags. This command constructs trusted state; it does not establish the correctness of the dependency export.
+`leap-kernel snapshot EXPORT` reads a trusted stock lean4export stream and writes `EXPORT.kernelbase` through a temporary file and an atomic rename. The producer preserves unsafe and partial declaration flags. This command constructs trusted state; it does not establish the correctness of the dependency export.
 
 Unsafe inductive packages contribute only their exported type, constructor and recursor signatures, all marked unsafe and stored as uninterpreted axioms. They have no inductive or constructor metadata and no computation rules. Safe checking rejects references to these constants; evaluation cannot use them for iota, structure eta or projections.
 
