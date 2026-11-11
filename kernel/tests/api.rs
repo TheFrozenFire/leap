@@ -349,3 +349,30 @@ fn an_occupied_elimination_universe_is_named_like_lean() {
     let names: Vec<&str> = params.iter().map(|&p| &*input.env.names[p as usize]).collect();
     assert_eq!(names, ["u_1", "u"]);
 }
+
+#[test]
+fn bases_are_keyed_by_kernel_build_and_old_ones_pruned() {
+    let dir = std::env::temp_dir().join(format!("leap-base-prune-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = dir.join("deps.ndjson");
+    std::fs::write(&export, b"typed environment fixture").unwrap();
+    let current = snapshot::path(&export);
+    assert!(current.to_string_lossy().contains(".kernelbase-"));
+    let stale = |abi: &str, age: u64| {
+        let path = dir.join(format!("deps.ndjson.kernelbase-{abi}"));
+        let file = std::fs::File::create(&path).unwrap();
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        file.set_modified(when).unwrap();
+        path
+    };
+    let oldest = stale("0000000000000001", 300);
+    let older = stale("0000000000000002", 200);
+    let newest = stale("0000000000000003", 100);
+    let input = Input::new(NonZeroUsize::MIN);
+    snapshot::write(&input, &export).unwrap();
+    assert!(current.exists());
+    assert!(newest.exists());
+    assert!(!older.exists());
+    assert!(!oldest.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

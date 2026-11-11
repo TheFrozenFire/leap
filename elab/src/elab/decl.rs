@@ -154,6 +154,18 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
+    /// (`withDeclNameForAuxNaming`); unless `key` is in the environment already, it runs on a branch
+    /// (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past one.
+    pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let fresh = self.m.find(key).is_none();
+        let r = self.with_aux_name_base(key, realize);
+        if fresh {
+            self.aux_name_idx += 1;
+        }
+        r
+    }
+
     /// Lean's `mkAuxDeclName (kind)`: `D.kind_p…_i` from the declaration name generator (its branches' indices `p…`,
     /// outermost first, then its own), whose index is shared by every kind and moves past existing names; private
     /// (`_private.M.0.D.kind_i`) in a `module` file outside an exporting context.
@@ -610,6 +622,26 @@ impl<C: Core> Elab<C> {
         Ok(h)
     }
 
+    /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.
+    fn cleanup_of_nat(&mut self, e: Expr) -> Expr {
+        let (of_nat, of_nat_of_nat, nat) = (self.m.n("OfNat"), self.m.n("OfNat.ofNat"), self.m.n("Nat"));
+        if !self.mentions_any(e, &[of_nat]) {
+            return e;
+        }
+        self.m.st().replace(e, &mut |st, x, _| {
+            let (h, args) = st.app_args(x);
+            if st.const_name(h) != Some(of_nat) || args.len() != 2 {
+                return None;
+            }
+            let (g, lit) = st.app_args(args[1]);
+            if st.const_name(g) != Some(of_nat_of_nat) || lit.len() != 3 || !st.is_const_of(lit[0], nat) {
+                return None;
+            }
+            let t = st.app(h, args[0]);
+            Some(st.app(t, lit[1]))
+        })
+    }
+
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
     fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
@@ -683,6 +715,9 @@ impl<C: Core> Elab<C> {
         }))?;
         let mut bfvars = self.add_auto_bound(autos, bfvars)?;
         let mut ty = self.m.instantiate_mvars(ty);
+        if kind == DeclKind::Instance {
+            ty = self.cleanup_of_nat(ty);
+        }
         let mut header = self.m.mk_forall(&bfvars, ty)?;
         let is_prop = {
             let t = self.m.infer(header)?;

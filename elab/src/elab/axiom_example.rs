@@ -44,7 +44,7 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         self.decl_attrs = true;
-        let applied = attrs.iter().filter(|a| a.atom_val().is_none()).try_for_each(|a| self.apply_attr(name, a));
+        let applied = self.apply_decl_attrs(name, &attrs);
         self.decl_attrs = false;
         applied?;
         Ok(())

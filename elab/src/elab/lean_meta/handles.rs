@@ -490,6 +490,11 @@ pub fn try_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Option<Expr>> {
 
 const UNKNOWN: &str = "unknown variable: ";
 
+/// Whether `t` is `to_expr`'s trap at a variable the engine does not know.
+pub fn is_unknown(t: &lean_rt::interp::Trap) -> bool {
+    t.0.starts_with(UNKNOWN)
+}
+
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
     unsafe {
         if tag(o) == EXTERNAL {

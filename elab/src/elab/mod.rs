@@ -295,6 +295,9 @@ pub struct Elab<C: Core> {
     /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
     /// declaration's name generator.
     pub decl_attrs: bool,
+    /// The declaration's auxiliary constants that are realizations (`realizeConst`), whose name prefixes do not
+    /// become namespaces.
+    pub(in crate::elab) realized_aux: rustc_hash::FxHashSet<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -373,6 +376,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             decl_attrs: false,
+            realized_aux: Default::default(),
             async_branch: false,
             async_proof: false,
             module_file: false,
@@ -412,6 +416,7 @@ impl<C: Core> Elab<C> {
             }
         }
         lean_meta::forget_terms::<C>();
+        self.realized_aux.clear();
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();

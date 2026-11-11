@@ -46,9 +46,10 @@ impl<C: Core> Elab<C> {
             };
             fields.push(Field { name: n, val });
         }
+        // `{ … : T }` (`expandStructInstExpectedType`'s `({ … } : T)`): the instance of type `T`.
         let ascr = stx.arg(4);
         let ty = if ascr.nargs() > 0 {
-            Some(self.elab_type(&ascr.arg(0).arg(1))?)
+            Some(self.elab_type(&ascr.arg(1))?)
         } else {
             expected
         };

@@ -166,11 +166,12 @@ impl<C: Core> Elab<C> {
             let u = self.fresh_level_param();
             return Ok(self.m.st().sort(u));
         }
-        if k == kk.type_ascription {
-            return self.elab_type_ascription(stx, expected);
+        // `expandParen`, `expandTuple` and `expandTypeAscription`: `·` functions (`expandCDot?`) and pairs.
+        if k == kk.tuple {
+            return self.elab_tuple(stx, expected);
         }
-        if k == kk.paren {
-            return self.elab_term(&stx.arg(1), expected, true, true);
+        if k == kk.paren || k == kk.type_ascription {
+            return self.elab_paren_or_ascription(stx, expected);
         }
         if k == kk.quoted_name {
             let lit = stx.arg(0).arg(0).atom_val().unwrap_or("`").to_string();
@@ -443,6 +444,142 @@ impl<C: Core> Elab<C> {
             }
         }
         err(format!("failed to synthesize Inhabited {}", self.show(t)))
+    }
+
+    /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
+    fn elab_paren_or_ascription(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let info = self.hygiene_info_of(&stx.arg(0));
+        let e = self.expand_cdot(&stx.arg(1), info)?.unwrap_or_else(|| stx.arg(1));
+        if stx.kind() == self.k.paren {
+            return self.elab_term(&e, expected, true, true);
+        }
+        let mut args = stx.args().to_vec();
+        args[1] = e;
+        self.elab_type_ascription(&Syntax::node(stx.kind(), args), expected)
+    }
+
+    /// The name of the `hygieneInfo` in `stx` (`hygienicLParen`'s or a `·`'s second argument).
+    pub(super) fn hygiene_info_of(&self, stx: &Syntax) -> Option<Name> {
+        let h = stx.arg(1);
+        (h.kind() == self.k.hygiene_info).then(|| h.arg(0).ident_name()).flatten()
+    }
+
+    /// Lean's `isCDotBinderKind`.
+    fn is_cdot_binder_kind(&self, k: Name) -> bool {
+        k == self.k.paren || k == self.k.type_ascription || k == self.k.tuple
+    }
+
+    /// Lean's `isCDotForInfo`: a `·` of the hygiene info `info` (of any, without one).
+    fn is_cdot_for_info(&self, s: &Syntax, info: Option<Name>) -> bool {
+        s.kind() == self.k.cdot && info.is_none_or(|i| self.hygiene_info_of(s) == Some(i))
+    }
+
+    /// Lean's `hasCDot`: a `·` for `info`, the search delimited by `·` binders.
+    fn has_cdot(&self, s: &Syntax, info: Option<Name>) -> bool {
+        if s.nargs() == 0 && s.atom_val().is_some() || s.ident_name().is_some() {
+            return false;
+        }
+        if self.is_cdot_binder_kind(s.kind()) {
+            return false;
+        }
+        if self.is_cdot_for_info(s, info) {
+            return true;
+        }
+        s.args().iter().any(|a| self.has_cdot(a, info))
+    }
+
+    /// Lean's `expandCDot?`: `fun x₁ … xₙ => e'` for the `·`s of `e` that are `info`'s, each a fresh variable under one
+    /// fresh macro scope (`x` when there is one).
+    pub(super) fn expand_cdot(&mut self, e: &Syntax, info: Option<Name>) -> R<Option<Syntax>> {
+        if !self.has_cdot(e, info) {
+            return Ok(None);
+        }
+        let scope = self.fresh_macro_scope();
+        let mut binders: Vec<Syntax> = Vec::new();
+        let mut body = self.cdot_go(e, info, scope, &mut binders)?;
+        if binders.len() == 1 {
+            let x1 = binders[0].ident_name();
+            let x = Syntax::ident(self.cdot_var("x", scope));
+            body = replace_ident(&body, x1, &x);
+            binders[0] = x;
+        }
+        let null = self.k.null;
+        let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, binders), Syntax::node(null, vec![]), Syntax::atom("=>"), body]);
+        Ok(Some(Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf])))
+    }
+
+    fn cdot_var(&mut self, s: &str, scope: u64) -> Name {
+        let n = self.m.st().names.of(s);
+        self.add_scope(n, scope)
+    }
+
+    /// `expandCDot?.go`: the `·`s replaced by fresh variables, collected in `binders`.
+    fn cdot_go(&mut self, stx: &Syntax, info: Option<Name>, scope: u64, binders: &mut Vec<Syntax>) -> R<Syntax> {
+        if stx.ident_name().is_some() || stx.atom_val().is_some() || stx.args().is_empty() && !self.is_cdot_for_info(stx, info) {
+            return Ok(stx.clone());
+        }
+        if self.is_cdot_for_info(stx, info) {
+            let id = Syntax::ident(self.cdot_var(&format!("x{}", binders.len() + 1), scope));
+            binders.push(id.clone());
+            return Ok(id);
+        }
+        let k = stx.kind();
+        if self.is_cdot_binder_kind(k) {
+            return Ok(stx.clone());
+        }
+        let args = if k == self.k.choice {
+            let mut alts = Vec::new();
+            let mut after: Option<Vec<Syntax>> = None;
+            for a in stx.args() {
+                let mut bs = binders.clone();
+                alts.push(self.cdot_go(a, info, scope, &mut bs)?);
+                match &after {
+                    Some(prev) if prev.len() != bs.len() => {
+                        return err("Ambiguous notation in cdot function has different numbers of '·' arguments in each alternative.");
+                    }
+                    Some(_) => {}
+                    None => after = Some(bs),
+                }
+            }
+            if let Some(bs) = after {
+                *binders = bs;
+            }
+            alts
+        } else {
+            stx.args().iter().map(|a| self.cdot_go(a, info, scope, binders)).collect::<R<Vec<_>>>()?
+        };
+        Ok(Syntax::node(k, args))
+    }
+
+    /// Lean's `expandTuple`: `()` is `Unit.unit`, `(a, b, c)` is `Prod.mk a (Prod.mk b c)` (`mkPairs`), a `·` function
+    /// of it when it has `·`s for its hygiene info.
+    fn elab_tuple(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let t = self.expand_tuple(stx)?;
+        self.elab_term(&t, expected, true, true)
+    }
+
+    /// Lean's `expandTuple` as syntax: `Unit.unit`, or the pairs (`mkPairs`), a `·` function of them when they have
+    /// `·`s for the tuple's hygiene info.
+    pub(super) fn expand_tuple(&mut self, stx: &Syntax) -> R<Syntax> {
+        let opt = stx.arg(1);
+        if opt.nargs() == 0 {
+            return Ok(self.quoted_global("Unit.unit"));
+        }
+        let mut elems = vec![opt.arg(0)];
+        elems.extend(opt.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned());
+        let mk = self.quoted_global("Prod.mk");
+        let mut acc = elems.pop().expect("a tuple element");
+        while let Some(e) = elems.pop() {
+            acc = Syntax::node(self.k.app, vec![mk.clone(), Syntax::node(self.k.null, vec![e, acc])]);
+        }
+        let info = self.hygiene_info_of(&stx.arg(0));
+        Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
+    }
+
+    /// The identifier a quotation makes for the global constant `n`: resolved to it whatever is in scope.
+    fn quoted_global(&mut self, n: &str) -> Syntax {
+        let n = self.m.n(n);
+        Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())])))
     }
 
     /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
@@ -1216,9 +1353,19 @@ impl<C: Core> Elab<C> {
             return Ok(Tree::UnOp(f, Box::new(a)));
         }
         if k == kk.paren {
+            // A `·` function in parentheses is a leaf.
+            let info = self.hygiene_info_of(&s.arg(0));
+            if self.has_cdot(&s.arg(1), info) {
+                return self.leaf(s);
+            }
             return self.to_tree_go(&s.arg(1));
         }
-        self.leaf(s)
+        // `toTree.go`: a macro's expansion is part of the tree.
+        match self.lean_meta_expand_macro(s) {
+            Some(Ok(x)) => self.to_tree_go(&x),
+            Some(Err(m)) => err(m),
+            None => self.leaf(s),
+        }
     }
     fn leaf(&mut self, s: &Syntax) -> R<Tree> {
         Ok(Tree::Term(self.elab(s, None)?))
@@ -1513,4 +1660,15 @@ fn decode_name_lit(s: &str) -> Vec<String> {
     }
     out.push(cur);
     out
+}
+
+/// `stx` with every identifier named `from` replaced by `to`.
+fn replace_ident(stx: &Syntax, from: Option<Name>, to: &Syntax) -> Syntax {
+    if stx.ident_name().is_some() {
+        return if stx.ident_name() == from { to.clone() } else { stx.clone() };
+    }
+    if stx.atom_val().is_some() || stx.args().is_empty() {
+        return stx.clone();
+    }
+    Syntax::node(stx.kind(), stx.args().iter().map(|a| replace_ident(a, from, to)).collect())
 }

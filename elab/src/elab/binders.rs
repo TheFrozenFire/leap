@@ -122,10 +122,29 @@ impl<C: Core> Elab<C> {
         Ok(xs)
     }
 
+    /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
+    /// `expandSimpleBinderWithType`).
     pub fn elab_forall(&mut self, stx: &Syntax) -> R<Expr> {
+        let mut bs: Vec<Syntax> = stx.arg(1).args().to_vec();
+        let opt_ty = stx.arg(2);
+        if opt_ty.nargs() > 0 {
+            let t = opt_ty.arg(0).arg(1);
+            let null = self.k.null;
+            for b in bs.iter_mut() {
+                if !(b.is_ident() || b.kind() == self.k.hole) {
+                    return err("unexpected type ascription");
+                }
+                *b = Syntax::node(self.k.explicit_binder, vec![
+                    Syntax::atom("("),
+                    Syntax::node(null, vec![b.clone()]),
+                    Syntax::node(null, vec![Syntax::atom(":"), t.clone()]),
+                    Syntax::node(null, vec![]),
+                    Syntax::atom(")"),
+                ]);
+            }
+        }
         let saved = self.m.lctx();
         let r = (|| {
-            let bs: Vec<Syntax> = stx.arg(1).args().to_vec();
             let xs = self.elab_binders(&bs)?;
             let body = self.elab_type(&stx.arg(4))?;
             self.m.mk_forall(&xs, body)
@@ -373,12 +392,16 @@ impl<C: Core> Elab<C> {
 
     /// `show T from e` / `show T by tac`.
     /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
-    /// structurally (as a `simp` or `rw` argument needs).
+    /// structurally (as a `simp` or `rw` argument needs); `show T by tac` is `show T from by tac`.
     pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
-        if from.kind() != self.k.from_term {
+        let val = if from.kind() == self.k.from_term {
+            from.arg(1)
+        } else if from.kind() == self.k.by_tactic_ {
+            Syntax::node(self.k.by_tactic, from.args().to_vec())
+        } else {
             return err("unsupported show");
-        }
+        };
         let ty = self.with_synthesize_as(super::Postpone::Yes, |el| {
             let t = el.elab_type(&stx.arg(1))?;
             if let Some(x) = expected {
@@ -386,7 +409,7 @@ impl<C: Core> Elab<C> {
             }
             Ok(t)
         })?;
-        let v = self.elab_ensuring(&from.arg(1), Some(ty))?;
+        let v = self.elab_ensuring(&val, Some(ty))?;
         let this = self.m.n("this");
         let b = self.m.st().bvar(0);
         Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))

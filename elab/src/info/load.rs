@@ -1,6 +1,7 @@
 //! Reading the elaboration data `TermElab.lean meta` wrote.
 use super::*;
 use crate::json::J;
+use crate::meta::discr::TrieRead;
 use std::io::BufRead;
 
 fn name(names: &mut Names, v: &J) -> Name {
@@ -438,6 +439,23 @@ impl Info {
 }
 
 impl SimpSet {
+    /// The local theorem at these exact keys and phase. Replacements of mapped theorems live
+    /// outside the local trees; the lowest index preserves insertion order in either case.
+    fn find_thm(&self, thm: &SimpThm) -> Option<usize> {
+        let trie = if thm.post { &self.post } else { &self.pre };
+        let mut node = Some(0);
+        for &key in &thm.keys {
+            node = node.and_then(|n| if key == Key::Star { trie.star(n) } else { trie.child(n, key) });
+            if node.is_none() { break; }
+        }
+        let tree = node.into_iter().flat_map(|n| trie.vals(n)).copied()
+            .filter(|&i| self.thms[i as usize].proof == thm.proof).map(|i| i as usize);
+        let replacements = self.replaced.values().copied().filter(|&i| {
+            let t = &self.thms[i as usize];
+            t.post == thm.post && t.proof == thm.proof && t.keys == thm.keys
+        }).map(|i| i as usize);
+        tree.chain(replacements).min()
+    }
     /// Lean's `addSimpTheorem`: the converse of `thm`'s declaration erased if the set has it, then `thm` added, in
     /// place of a theorem with the same proof at the same keys (`insertVal`), a later one of the run's or else a
     /// mapped one of `flat`.
@@ -447,7 +465,7 @@ impl SimpSet {
             self.erase_core(flat, converse);
         }
         self.lemma_names.insert((thm.origin, thm.inv));
-        if let Some(j) = self.thms.iter().position(|t| t.post == thm.post && t.proof == thm.proof && t.keys == thm.keys) {
+        if let Some(j) = self.find_thm(&thm) {
             self.thms[j] = thm;
         } else if let Some(i) = flat.and_then(|f| f.find(thm.post, &thm.keys, thm.proof)) {
             self.replaced.insert(i, self.thms.len() as u32);
@@ -481,5 +499,46 @@ impl SimpSet {
                 self.erase_core(flat, (t, false));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thm(keys: Vec<Key>, post: bool, prio: u32) -> SimpThm {
+        SimpThm { origin: Name(1), proof: Name(2), inv: false, prio, post, perm: false,
+            rfl: false, scope: None, keys, module: 0 }
+    }
+
+    #[test]
+    fn insertion_replaces_only_matching_proof_path_and_phase() {
+        let mut set = SimpSet::default();
+        let keys = vec![Key::Const(Name(3), 1), Key::Star];
+        set.add_thm(None, thm(keys.clone(), true, 10));
+        set.add_thm(None, thm(vec![Key::Other], true, 20));
+        set.add_thm(None, thm(keys.clone(), false, 30));
+        let mut other = thm(keys.clone(), true, 40);
+        other.proof = Name(4);
+        set.add_thm(None, other);
+        set.add_thm(None, thm(keys.clone(), true, 50));
+        assert_eq!(set.thms.len(), 4);
+        assert_eq!(set.thms.iter().map(|t| t.prio).collect::<Vec<_>>(), vec![50, 20, 30, 40]);
+        set.erase_core(None, (Name(1), false));
+        set.add_thm(None, thm(keys, true, 60));
+        assert_eq!(set.thms.len(), 4);
+        assert_eq!(set.thms[0].prio, 60);
+    }
+
+    #[test]
+    fn mapped_replacements_remain_replaceable_outside_local_tries() {
+        let mut set = SimpSet::default();
+        let keys = vec![Key::Star];
+        set.thms.push(thm(keys.clone(), true, 10));
+        set.replaced.insert(12, 0);
+        set.add_thm(None, thm(keys, true, 20));
+        assert_eq!(set.thms.len(), 1);
+        assert_eq!(set.thms[0].prio, 20);
+        assert_eq!(set.replaced[&12], 0);
     }
 }
