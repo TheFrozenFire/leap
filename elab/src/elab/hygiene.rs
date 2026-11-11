@@ -132,7 +132,8 @@ impl<C: Core> Elab<C> {
         self.add_scope(b, k)
     }
 
-    /// `Name.addMacroScope` of the current context: `n` with scope `k`.
+    /// `Name.addMacroScope` of the current context: `n` with scope `k`. A name with scopes of another context keeps
+    /// them, with that context, among its imported components.
     pub fn add_scope(&mut self, n: Name, k: u64) -> Name {
         let module = self.module;
         let idx = QUOT.with(|q| {
@@ -140,16 +141,104 @@ impl<C: Core> Elab<C> {
             if q.module == Some(module) { q.idx } else { None }
         });
         let names = &mut self.m.st().names;
-        if names.has_macro_scopes(n) {
+        let mut ctx = module;
+        if let Some(i) = idx {
+            ctx = names.num(ctx, i as u64);
+            ctx = names.str(ctx, "_hygCtx");
+        }
+        if !names.has_macro_scopes(n) {
+            return review(names, n, Name::ANON, ctx, &[k]);
+        }
+        let v = extract_macro_scopes(names, n);
+        if v.ctx == ctx {
             return names.num(n, k);
         }
-        let mut m = names.str(n, "_@");
-        m = names.append(m, module);
-        if let Some(i) = idx {
-            m = names.num(m, i as u64);
-            m = names.str(m, "_hygCtx");
+        let mut imported = names.append(v.imported, v.ctx);
+        for &s in &v.scopes {
+            imported = names.num(imported, s);
         }
-        m = names.str(m, "_hyg");
-        names.num(m, k)
+        review(names, v.name, imported, ctx, &[k])
+    }
+}
+
+/// Lean's `MacroScopesView`.
+struct MacroScopes {
+    name: Name,
+    imported: Name,
+    ctx: Name,
+    scopes: Vec<u64>,
+}
+
+/// Lean's `MacroScopesView.review`: `name._@.imported.ctx._hyg.scopes`.
+fn review(names: &mut Names, name: Name, imported: Name, ctx: Name, scopes: &[u64]) -> Name {
+    let mut m = names.str(name, "_@");
+    m = names.append(m, imported);
+    m = names.append(m, ctx);
+    m = names.str(m, "_hyg");
+    for &s in scopes {
+        m = names.num(m, s);
+    }
+    m
+}
+
+/// Lean's `extractMacroScopes` of a name with macro scopes: its scopes after `_hyg`, then its context up to `_@`, which
+/// ends at the last numeric component, before which the components are the imported ones.
+fn extract_macro_scopes(names: &mut Names, n: Name) -> MacroScopes {
+    let parts = names.parts(n);
+    let mut i = parts.len();
+    let mut scopes = Vec::new();
+    while i > 0 && let Part::Num(s) = parts[i - 1] {
+        scopes.push(s);
+        i -= 1;
+    }
+    scopes.reverse();
+    // `_hyg`.
+    i -= 1;
+    let is_at = |p: &Part, names: &Names| matches!(p, Part::Str(s) if names.sym_str(*s) == "_@");
+    let mut ctx_start = i;
+    while ctx_start > 0 && !is_at(&parts[ctx_start - 1], names) && !matches!(parts[ctx_start - 1], Part::Num(_)) {
+        ctx_start -= 1;
+    }
+    let mut imported_start = ctx_start;
+    if ctx_start > 0 && matches!(parts[ctx_start - 1], Part::Num(_)) {
+        while imported_start > 0 && !is_at(&parts[imported_start - 1], names) {
+            imported_start -= 1;
+        }
+    }
+    let assemble = |names: &mut Names, ps: &[Part]| ps.iter().fold(Name::ANON, |a, p| names.mk(a, *p));
+    let at = imported_start - 1;
+    MacroScopes {
+        name: assemble(names, &parts[..at]),
+        imported: assemble(names, &parts[imported_start..ctx_start]),
+        ctx: assemble(names, &parts[ctx_start..i]),
+        scopes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(names: &mut Names, parts: &[&str]) -> Name {
+        parts.iter().fold(Name::ANON, |a, p| match p.parse::<u64>() {
+            Ok(k) => names.num(a, k),
+            Err(_) => names.str(a, p),
+        })
+    }
+
+    #[test]
+    fn a_scope_of_another_context_nests() {
+        let mut names = Names::new();
+        let ctx = name(&mut names, &["M", "123", "_hygCtx"]);
+        let x = name(&mut names, &["x", "_@", "M", "123", "_hygCtx", "_hyg", "41"]);
+        let v = extract_macro_scopes(&mut names, x);
+        assert_eq!(names.display(v.name), "x");
+        assert_eq!(names.display(v.imported), "M.123");
+        assert_eq!(names.display(v.ctx), "_hygCtx");
+        assert_eq!(v.scopes, vec![41]);
+        let mut imported = names.append(v.imported, v.ctx);
+        imported = names.num(imported, 41);
+        let r = review(&mut names, v.name, imported, ctx, &[53]);
+        assert_eq!(names.display(r), "x._@.M.123._hygCtx.41.M.123._hygCtx._hyg.53");
     }
 }
