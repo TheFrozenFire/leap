@@ -220,6 +220,73 @@ fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
 }
+/// The native elaborator's declaration name generator as Lean's `DeclNameGenerator` (`namePrefix`, `idx`,
+/// `parentIdxs` innermost first).
+pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> O {
+    let (base, idx, parents) = { let e = h.elab(); (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone()) };
+    let parents = parents.iter().fold(bx(0), |l, &i| unsafe {
+        let c = alloc_ctor(1, 2, 0);
+        ctor_set(c, 0, bx(i));
+        ctor_set(c, 1, l);
+        c
+    });
+    unsafe {
+        let g = alloc_ctor(0, 3, 0);
+        ctor_set(g, 0, super::syntax::lean_name(h, base));
+        ctor_set(g, 1, bx(idx));
+        ctor_set(g, 2, parents);
+        g
+    }
+}
+/// Make Lean's `DeclNameGenerator` `g` (borrowed) the native elaborator's.
+pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: O) -> R<()> {
+    let base = super::syntax::native_name(h, unsafe { ctor_get(g, 0) });
+    let idx = nat(unsafe { ctor_get(g, 1) })?;
+    let mut parents = Vec::new();
+    let mut l = unsafe { ctor_get(g, 2) };
+    while !is_scalar(l) {
+        parents.push(nat(unsafe { ctor_get(l, 0) })?);
+        l = unsafe { ctor_get(l, 1) };
+    }
+    parents.reverse();
+    let e = h.elab();
+    e.aux_name_base = base;
+    e.aux_name_idx = idx;
+    e.aux_name_parents = parents;
+    Ok(())
+}
+/// The generator of the Core state `state` (an `ST.Ref`, borrowed) becomes the native elaborator's.
+pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<()> {
+    set_decl_ngen(h, unsafe { ctor_get(*cell_val(state), 3) })
+}
+/// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
+pub(super) fn decl_ngen_to_core<C: Core>(h: &mut MetaHost<C>, state: O) {
+    let g = decl_ngen(h);
+    set_core_decl_ngen(state, g);
+}
+/// Set the generator of the Core state `state` (an `ST.Ref`, borrowed) to `g` (consumed).
+pub(super) fn set_core_decl_ngen(state: O, g: O) {
+    unsafe {
+        let mut st = *cell_val(state);
+        if !is_exclusive(st) {
+            let c = copy_ctor(st);
+            dec(st);
+            st = c;
+        }
+        dec(ctor_get(st, 3));
+        ctor_set(st, 3, g);
+        *cell_val(state) = st;
+    }
+}
+// `auxDeclNGen : BaseIO DeclNameGenerator` (a `BaseIO` result is the value itself).
+fn aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(decl_ngen(&mut rt.host) as u64)
+}
+// `setAuxDeclNGen (g) : BaseIO Unit`.
+fn set_aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    set_decl_ngen(&mut rt.host, a[0] as O)?;
+    Ok(bx(0) as u64)
+}
 fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     handles::expr_data(rt, a[0] as O)
 }
@@ -817,6 +884,7 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     let names = state::renamed_locals(rt, unsafe { ctor_get(a[5] as O, MCTX_LCTX) })?;
+    decl_ngen_from_core(&mut rt.host, a[8] as O)?;
     let e = rt.host.elab();
     let base = e.aux_name_base;
     let before = e.aux_decls.len();
@@ -824,6 +892,7 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
     e.local_names.clear();
     let names: Vec<crate::name::Name> = rt.host.elab().aux_decls[before..].iter().map(|d| d.name).collect();
+    decl_ngen_to_core(&mut rt.host, a[8] as O);
     super::env::added_constants(rt, &names, a[8] as O);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -859,6 +928,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnf", whnf),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Leap.initHeartbeats", init_heartbeats),
+        ("Leap.auxDeclNGen", aux_decl_ngen),
+        ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Lean.Meta.inferType", infer_type),
         ("Lean.Meta.isExprDefEqAux", is_def_eq),
         ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),

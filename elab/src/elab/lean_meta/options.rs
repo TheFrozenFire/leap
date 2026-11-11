@@ -50,7 +50,10 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     inc(ctx);
     let opts = rt.call(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
+    // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
+    super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
     let result = with_inherited(rt, opts, |rt| f(rt.host.elab()));
+    super::boundary::decl_ngen_to_core(&mut rt.host, state);
     rt.host.core_state = outer;
     Ok(result)
 }

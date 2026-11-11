@@ -1462,7 +1462,9 @@ fn enable_realizations<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
 // in the caller's context when the constant is missing. Stock runs it in a fresh Core and Meta state, which a
-// single engine context cannot stand beside; what it adds (through `addDecl`) is the same.
+// single engine context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
+// auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
+// for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     if rt.host.elab().m.find(n).is_some() {
@@ -1480,9 +1482,28 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let older = !rt.host.elab().m.is_hidden(for_const);
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
     inc(env0);
+    let caller_gen = unsafe { ctor_get(*cell_val(a[6] as O), 3) };
+    inc(caller_gen);
+    let prefix = {
+        let e = rt.host.elab();
+        if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
+    };
+    let prefix = super::syntax::lean_name(&mut rt.host, prefix);
+    super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
+    let parent = unsafe {
+        let (p, idx, parents) = (ctor_get(caller_gen, 0), ctor_get(caller_gen, 1), ctor_get(caller_gen, 2));
+        inc(p);
+        inc(parents);
+        if !is_scalar(idx) {
+            return trap("a declaration name generator's index beyond a small number");
+        }
+        mk(0, &[p, bx(unbx(idx) + 1), parents], 0)
+    };
+    dec(caller_gen);
+    super::boundary::set_core_decl_ngen(a[6] as O, parent);
     let result = (|| {
         let r = r?;
         if unsafe { tag(r) } != 0 {

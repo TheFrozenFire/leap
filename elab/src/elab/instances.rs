@@ -399,8 +399,10 @@ impl<C: Core> Elab<C> {
         let reducibility = attrs.iter().any(|a| matches!(a.as_str(), "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"));
         let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name))))?;
         if !reducibility && !self.m.is_prop(ty) {
+            // In force for the declaration's attributes, which come after.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "instanceReducible", "scope": null });
-            self.new_entries.push(rec);
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
         let prio = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
         self.add_instance(name, AttrKind::of(&d.arg(0)), prio)

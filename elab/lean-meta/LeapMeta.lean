@@ -48,6 +48,14 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : Unit → Nat
 
+/-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
+continues. -/
+@[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
+
+/-- Give the native elaborator the declaration name generator a run leaves (`Core.SavedState.restore` keeps it, so a
+failed run's too). -/
+@[extern "leap_set_aux_decl_ngen"] opaque setAuxDeclNGen : DeclNameGenerator → BaseIO Unit
+
 /-- The error messages `s` logged. -/
 def loggedErrors (s : Core.State) (opts : Options) : IO (List String) :=
   s.messages.toList.filterMapM fun m =>
@@ -76,7 +84,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   -- An error the tactic throws is caught here, so that the traces it left are reported with it; internal
   -- exceptions (`unsupportedSyntax`) go on.
   -- Runtime exceptions (a heartbeat timeout) are caught too.
@@ -92,6 +100,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((gs?, ms), s) =>
+    setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let gs ← match gs? with
       | .ok gs => pure gs
@@ -127,7 +136,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
     tryCatchRuntimeEx (do
       let e ← elabFn stx expectedType?
@@ -142,6 +151,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((e?, ms), s) =>
+    setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
       | .ok (.inl e?) => pure e?
