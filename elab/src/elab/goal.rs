@@ -30,10 +30,11 @@ impl<C: Core> Elab<C> {
         self.fvars_of(e).contains(&x)
     }
 
-    /// Whether the declaration of `y` (its type or value) mentions `x`.
+    /// Lean's `localDeclDependsOn`: nondependent `have` values are generalized, while
+    /// ordinary `let` values and every declaration's type contribute dependencies.
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
-        let (t, v) = (d.ty, d.val);
+        let (t, v) = (d.ty, if d.nondep { None } else { d.val });
         self.depends_on(t, x) || v.is_some_and(|v| self.depends_on(v, x))
     }
 
