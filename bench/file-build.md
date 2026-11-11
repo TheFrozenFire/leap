@@ -28,13 +28,15 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The shared diagnostic board at code revision `bd2a4f70e26b4f6165121aa522eee3192521a0ee` (943 modules, `shared-validation/batch01`) follows. A release compile and matching Lean meta-image build succeeded at that exact integrated `origin/main` revision; one copied binary served the term, verification, file-build and focused construction/macro checks serially. Term declarations retain 978/991 passes and verification retains 1013/1032, with zero lost passes or crashes. Verification costs 494.87 G instructions overall (485.20 G on passing declarations), with a 9.6× geometric mean over stock; Aeneas accounts for 434.58 G. Both focused fixtures pass with original theorem proofs checked and zero original axioms.
+`bench/file-build/board.sh OUT` builds every module of the three projects and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). A failed module is stood in for by stock's export so that importers can be measured; those measurements cannot count as own-import builds. A stand-in fails when its constants reference a declaration our import does not provide, leaving descendants blocked. The shared diagnostic board below covers 943 modules at integrated `origin/main` revision `01f54d3a9687c3908a8cc7b1af8431179261247e` (`shared-validation/batch02`). Release compilation and the matching Lean meta-image build succeeded at that exact SHA; one copied binary served all phases serially. Term declarations retain 978/991 passes and verification retains 1013/1032, with zero lost or gained passes and zero crashes against both the retained baseline and batch01. Verification costs 490.09 G instructions overall and 484.27 G on passing declarations, against 491.71 G stock instructions on the same passing population, with a 9.6× geometric mean speedup.
 
-All 67 `fbb16` own-import builds and 153 equivalent outputs are retained, with one additional own-import build, `CompPoly.Univariate.NTTFast.Packed.Unrolled` (91 constants, two original theorem proofs, zero original axioms). It remains non-equivalent: `leafStage.match_7` is missing and 174 hygienic names are renamed. All 330 prior built outputs remain built; retained differential reports compare 330 pairs, 163 unchanged and 167 changed, with full old/new diagnostics preserved under `shared-validation/batch01/diagnostic-changes`. `CompStark.Fs.BatchSimulate` remains blocked by `StarkSimulate`: the root fails `simp` at line 179, and its stock stand-in lacks `CompStark.Fri.reduceQuery.match_12` referenced by `reduceQuery.eq_1`. No newer commits are included in this pinned measurement.
+All 67 `fbb16` own-import builds and 153 equivalent outputs are retained, together with the additional own-import `CompPoly.Univariate.NTTFast.Packed.Unrolled` build (91 constants, two original theorem proofs, zero original axioms). Its missing `leafStage.match_7` and hygienic-name differences remain diagnostic. The 331 built outputs, 68 own-import builds and 153 equivalent outputs have identical pass sets to batch01. Full exact/hygienic reports retain 330 comparisons against `fbb16` (116 unchanged, 214 changed) and 331 against batch01 (153 unchanged, 178 changed); both old/new diagnostic sets are preserved in batch02. `CompStark.Fs.BatchSimulate` remains blocked by `StarkSimulate`, whose stock stand-in references `CompStark.Fri.reduceQuery.match_12`; its retained source/stand-in blockage is not promoted by isolated target checks.
 
-Across the 68 own-import builds, certificates record 1,257 original theorem proofs checked, including 746 theorems exported as axiom views, and zero original axiom declarations. Across all 331 outputs, including stand-in measurements, 7,387 original theorem proofs were checked and zero original axioms were added. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. Full milestone compatibility has no passed chains: 44 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked throughout.
+The 68 own-import certificates record 1,258 original theorem proofs checked, including 679 exported as axiom views, and zero original axiom declarations. Across all 331 outputs, including stand-in measurements, 7,388 original theorem proofs were checked and zero original axioms were added. Direct-import certificates distinguish checked own outputs, stock stand-ins and the trusted dependency base. No full compatibility chain passes: 44 have detected differences and 24 have unchecked evidence; source import access and extension coverage remain unchecked throughout.
 
-The realization patch clears seven retained CompPoly visibility differences and reduces retained CompStark visibility differences from 29 to 24, but its imported/local split introduces additional reserved-realization mismatches. Four previously matching public interfaces (`Native64x4`, `Native64x4Mul`, `Native64x8`, `Native64x8Mul`) regress while exact equivalence and declaration-content checks retain their pass sets. CompPoly has 121 visibility differences, including 48 syntax forms in the newly built `Packed.Unrolled`; these are explicit differences, not compatibility passes. The 17 syntax/private-inductive forms and `remainder_is_canonical` declaration-kind issue remain separate elaborator generation work.
+Relative to batch01, public-interface evidence is restored for `Native64x4`, `Native64x4Mul`, `Native64x8` and `Native64x8Mul`, and also passes for both projects' `Unrolled` modules. `CompStark.Hash.Sponge` loses its local public-interface pass: its three nested matcher helpers are exported as absent instead of stock's original constant view. The same three forms in `CompPoly.Data.Fin.BigOperators` remain different. These six own-import visibility differences are explicit unresolved realization-scope diagnostics; declaration-content, elaboration-record and parser-entry pass sets are unchanged. The construction, imported-macro, realization, visibility and dependent-projection fixtures all pass with original theorem proofs checked and zero original axioms.
+
+Sparse-helper generation (`1851a94c`), native expression search (`40dbcda9`), public-import exposure (`e1bba6a5`, fixture follow-up `4a656f10`) and reused-metavariable write-back (`26f21208`) are outside this pinned revision. Independent sparse-helper target checks against trusted stock direct imports build `SubproductTree` (52 constants, seven original proofs, zero axioms; hygienic equivalence with 83 renames) and `Fri.Verifier` (118 constants, 20 original proofs, zero axioms). The latter contains `reduceQuery.match_12` with matching `reduceQuery` content and records, while private matcher naming/metadata and `foldArities` reducibility remain different. These are target-only results, not complete own-import project chains or batch02 gains.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
@@ -51,7 +53,7 @@ The realization patch clears seven retained CompPoly visibility differences and 
 | empty local constant set (vacuous local check) | 0 | 1 | 0 |
 | **proof-check provenance (own-import builds)** | | | |
 | vacuous | 5 | 5 | 1 |
-| original theorem proofs checked | 11 | 1062 | 184 |
+| original theorem proofs checked | 11 | 1063 | 184 |
 | original axiom declarations (assumptions) | 0 | 0 | 0 |
 | passed | 3 | 42 | 12 |
 | **milestone evidence (own-import builds)** | | | |
@@ -59,8 +61,8 @@ The realization patch clears seven retained CompPoly visibility differences and 
 | kernel and compatibility chain: different | 2 | 30 | 12 |
 | kernel and compatibility chain: unchecked | 6 | 17 | 1 |
 | **compatibility evidence (own-import builds)** | | | |
-| public interface: passed | 6 | 22 | 4 |
-| public interface: different | 2 | 25 | 9 |
+| public interface: passed | 6 | 27 | 4 |
+| public interface: different | 2 | 20 | 9 |
 | public interface: unchecked | 0 | 0 | 0 |
 | declaration content: passed | 6 | 26 | 4 |
 | declaration content: different | 2 | 21 | 9 |
@@ -78,9 +80,9 @@ The realization patch clears seven retained CompPoly visibility differences and 
 | extension coverage: different | 0 | 0 | 0 |
 | extension coverage: unchecked | 8 | 47 | 13 |
 | **classified declaration differences (own-import builds)** | | | |
-| public-declaration | 2 | 121 | 65 |
+| public-declaration | 2 | 120 | 65 |
 | private-proof-only-in-captured-exports | 0 | 192 | 36 |
-| export-visibility | 0 | 121 | 24 |
+| export-visibility | 0 | 3 | 3 |
 | private-computational-declaration | 0 | 20 | 23 |
 | private-proof-with-observable-or-unchecked-references | 0 | 1 | 0 |
 | **first blockers** | | | |
@@ -95,7 +97,7 @@ The realization patch clears seven retained CompPoly visibility differences and 
 | failed | 51 | 127 | 48 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
-| `grind` failed | 0 | 8 | 0 |
+| `grind` failed | 0 | 7 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
 | unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 5 | 0 |
 | the elab's elab_rules: not ported yet | 4 | 0 | 0 |
@@ -127,12 +129,12 @@ The realization patch clears seven retained CompPoly visibility differences and 
 | write | 0.00 | 0.01 | 0.00 |
 | stock | 8.63 | 43.00 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.4x | 33.3x |
+| geomean of stock over ours | 10.4x | 16.4x | 33.2x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 83 | 21 |
-| runs | 28 | 191 | 105 |
-| instructions (G) | 0.39 | 14.93 | 1.41 |
-| share of elaboration (%) | 12.2 | 3.9 | 2.7 |
+| runs | 28 | 193 | 105 |
+| instructions (G) | 0.39 | 10.73 | 1.41 |
+| share of elaboration (%) | 12.2 | 2.8 | 2.7 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 

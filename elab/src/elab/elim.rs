@@ -43,7 +43,7 @@ impl<C: Core> Elab<C> {
     /// `elabAsElim?`: the eliminator information when `f` applied to these arguments is elaborated as an eliminator
     /// (the motive is not given).
     pub fn elab_as_elim_info(&mut self, f: Expr, named: &[NamedArg], args: &[Arg], explicit: bool, ellipsis: bool) -> R<Option<ElimInfo>> {
-        if explicit || ellipsis {
+        if !self.heed_elab_as_elim || explicit || ellipsis {
             return Ok(None);
         }
         let E::Const(c, _) = self.m.st().get(f) else { return Ok(None) };
