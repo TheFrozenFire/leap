@@ -401,7 +401,17 @@ def originDecl : Meta.Grind.Origin → Json
 def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
   | .notDefEq lhs rhs => Json.mkObj [("notDefEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
       ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
-  | c => Json.mkObj [("unexported", toString (repr c))]
+  | .defEq lhs rhs => Json.mkObj [("defEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
+      ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
+  | .sizeLt lhs n => Json.mkObj [("sizeLt", Json.arr #[lhs, n])]
+  | .depthLt lhs n => Json.mkObj [("depthLt", Json.arr #[lhs, n])]
+  | .genLt n => Json.mkObj [("genLt", n)]
+  | .isGround i => Json.mkObj [("isGround", i)]
+  | .isValue i strict => Json.mkObj [("isValue", Json.arr #[i, toJson strict])]
+  | .notValue i strict => Json.mkObj [("notValue", Json.arr #[i, toJson strict])]
+  | .maxInsts n => Json.mkObj [("maxInsts", n)]
+  | .guard e => Json.mkObj [("guard", exprJson e)]
+  | .check e => Json.mkObj [("check", exprJson e)]
 
 /-- The record of an entry of the extension of `grind` attribute `attr`, as `TermElab.emitGrindEntries` writes it. -/
 def grindRecord (attr : Name) (scope : Json) : Grind.Entry → String
@@ -525,12 +535,31 @@ def ematchKindOfString : String → Except String Grind.EMatchTheoremKind
   | s => throw s!"an E-matching theorem kind {s}"
 
 def cnstrOfJson (j : Json) : Except String Grind.EMatchTheoremConstraint := do
-  let a ← (← j.getObjVal? "notDefEq").getArr?
-  let rhs := a[1]!
-  return .notDefEq (← a[0]!.getNat?) {
-    levelNames := ← (← (← rhs.getObjVal? "levelNames").getArr?).mapM nameOfJson
-    numMVars := ← rhs.getObjValAs? Nat "numMVars"
-    expr := ← exprOfJson (← rhs.getObjVal? "expr") }
+  let rhsOf (rhs : Json) : Except String Grind.CnstrRHS := do
+    return { levelNames := ← (← (← rhs.getObjVal? "levelNames").getArr?).mapM nameOfJson
+             numMVars := ← rhs.getObjValAs? Nat "numMVars"
+             expr := ← exprOfJson (← rhs.getObjVal? "expr") }
+  let pair (k : String) : Except String (Json × Json) := do
+    let a ← (← j.getObjVal? k).getArr?
+    return (a[0]!, a[1]!)
+  if let .ok _ := j.getObjVal? "notDefEq" then
+    let (l, r) ← pair "notDefEq"; return .notDefEq (← l.getNat?) (← rhsOf r)
+  if let .ok _ := j.getObjVal? "defEq" then
+    let (l, r) ← pair "defEq"; return .defEq (← l.getNat?) (← rhsOf r)
+  if let .ok _ := j.getObjVal? "sizeLt" then
+    let (l, n) ← pair "sizeLt"; return .sizeLt (← l.getNat?) (← n.getNat?)
+  if let .ok _ := j.getObjVal? "depthLt" then
+    let (l, n) ← pair "depthLt"; return .depthLt (← l.getNat?) (← n.getNat?)
+  if let .ok n := j.getObjVal? "genLt" then return .genLt (← n.getNat?)
+  if let .ok i := j.getObjVal? "isGround" then return .isGround (← i.getNat?)
+  if let .ok _ := j.getObjVal? "isValue" then
+    let (i, s) ← pair "isValue"; return .isValue (← i.getNat?) (← s.getBool?)
+  if let .ok _ := j.getObjVal? "notValue" then
+    let (i, s) ← pair "notValue"; return .notValue (← i.getNat?) (← s.getBool?)
+  if let .ok n := j.getObjVal? "maxInsts" then return .maxInsts (← n.getNat?)
+  if let .ok e := j.getObjVal? "guard" then return .guard (← exprOfJson e)
+  if let .ok e := j.getObjVal? "check" then return .check (← exprOfJson e)
+  throw s!"a grind constraint {j.compress}"
 
 /-- The proof a record names: the constant at its universe parameters. -/
 def proofOfJson (env : Environment) (j : Json) : Except String Expr := do

@@ -1106,7 +1106,17 @@ def originDecl : Meta.Grind.Origin → Json
 def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
   | .notDefEq lhs rhs => Json.mkObj [("notDefEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
       ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
-  | c => Json.mkObj [("unexported", toString (repr c))]
+  | .defEq lhs rhs => Json.mkObj [("defEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
+      ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
+  | .sizeLt lhs n => Json.mkObj [("sizeLt", Json.arr #[lhs, n])]
+  | .depthLt lhs n => Json.mkObj [("depthLt", Json.arr #[lhs, n])]
+  | .genLt n => Json.mkObj [("genLt", n)]
+  | .isGround i => Json.mkObj [("isGround", i)]
+  | .isValue i strict => Json.mkObj [("isValue", Json.arr #[i, toJson strict])]
+  | .notValue i strict => Json.mkObj [("notValue", Json.arr #[i, toJson strict])]
+  | .maxInsts n => Json.mkObj [("maxInsts", n)]
+  | .guard e => Json.mkObj [("guard", exprJson e)]
+  | .check e => Json.mkObj [("check", exprJson e)]
 
 /-- The symbol priority entries of module `i` (`@[grind symbol]`), from the private `symbolPrioExt` found by name. -/
 unsafe def grindSymbolPriosImpl (env : Environment) (i : ModuleIdx) : IO (Array (Json × Name × Nat)) := do
