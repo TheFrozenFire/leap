@@ -503,11 +503,6 @@ fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let e = super::handles::to_expr(&mut rt.host, a[2] as O)?;
         let xs = rt.host.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
-        for x in xs {
-            let d = rt.host.elab().m.fdecl(x).clone();
-            roots.push(d.ty);
-            roots.extend(d.val);
-        }
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(x) = roots.pop() {
             if !seen.insert(x) { continue }
@@ -518,6 +513,11 @@ fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
                 E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
                 E::Proj(_, _, x) | E::MData(_, x) => roots.push(x),
+                E::FVar(i) if xs.contains(&i) => {
+                    let d = rt.host.elab().m.fdecl(i).clone();
+                    roots.push(d.ty);
+                    roots.extend(d.val);
+                }
                 _ => {}
             }
         }

@@ -869,13 +869,9 @@ impl crate::meta::Meta {
     /// Check in the engine's current environment and local context, independently of its unifier.
     pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
         use crate::meta::{Ex, err};
-        let xs = self.ctx_fvars(self.lctx);
+        let mut xs = self.ctx_fvars(self.lctx);
+        let mut locals = rustc_hash::FxHashSet::default();
         let mut roots = vec![e];
-        for &x in &xs {
-            let d = &self.fvars[x as usize];
-            roots.push(d.ty);
-            roots.extend(d.val);
-        }
         let mut seen = rustc_hash::FxHashSet::default();
         let mut aux_names = rustc_hash::FxHashSet::default();
         let mut params = Vec::new();
@@ -901,7 +897,15 @@ impl crate::meta::Meta {
                 E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
                 E::Proj(n, _, a) => { name = Some(n); roots.push(a); }
                 E::MData(_, a) => roots.push(a),
-                E::FVar(i) if i as usize >= self.fvars.len() || !self.ctx_contains(self.lctx, i) => return err("kernel check: free variable outside the local context"),
+                E::FVar(i) => {
+                    if i as usize >= self.fvars.len() || !self.ctx_contains(self.lctx, i) {
+                        return err("kernel check: free variable outside the local context");
+                    }
+                    locals.insert(i);
+                    let d = &self.fvars[i as usize];
+                    roots.push(d.ty);
+                    roots.extend(d.val);
+                }
                 _ => {}
             }
             if let Some(n) = name {
@@ -926,6 +930,9 @@ impl crate::meta::Meta {
                 LNode::Zero => {}
             }
         }
+        // Only declarations reached from the expression, its type and their dependencies belong to the query.
+        // Other locals can contain unresolved metavariables, as Lean's kernel local context permits.
+        xs.retain(|x| locals.contains(x));
         // Keep let values rather than turning them into arbitrary assumptions.
         let ty = inferred.expect("inferred after validating the input");
         let closed = self.mk_binding_ext(true, &xs, e, false, false)?;
@@ -1029,6 +1036,28 @@ mod kernel_query_tests {
         let local = m.push_local_raw(Name::ANON, prop, None, BI::Default);
         m.lctx = Ctx(0);
         assert!(m.check_with_kernel(local).is_err());
+        assert!(m.check_with_kernel(prop).is_ok());
+    }
+
+    #[test]
+    fn kernel_query_closes_only_referenced_local_dependencies() {
+        let mut m = meta();
+        let prop = m.st.prop();
+        let unknown = m.new_mvar(prop, MKind::Natural);
+        let unused = m.push_local_raw(Name::ANON, unknown, None, BI::Default);
+        let unused_let = m.push_local_raw(Name::ANON, prop, Some(unknown), BI::Default);
+        let level = m.new_lmvar();
+        let sort = m.st.sort(level);
+        let unused_level = m.push_local_raw(Name::ANON, sort, None, BI::Default);
+        // The independent query must not check unrelated context entries.
+        assert!(m.check_with_kernel(prop).is_ok());
+        assert!(m.check_with_kernel(unknown).is_err());
+        assert!(m.check_with_kernel(unused).is_err());
+        assert!(m.check_with_kernel(unused_let).is_err());
+        assert!(m.check_with_kernel(unused_level).is_err());
+        // An indirect local dependency still has to be closed and checked.
+        let dependent = m.push_local_raw(Name::ANON, unused, None, BI::Default);
+        assert!(m.check_with_kernel(dependent).is_err());
         assert!(m.check_with_kernel(prop).is_ok());
     }
 
