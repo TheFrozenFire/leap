@@ -1158,7 +1158,13 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let reference = unsafe { ctor_get(reference, 0) };
-        let in_core = env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m));
+        // A private registering declaration (an `initialize`'s `initFn`) is in no module's public part: its name
+        // records its module, of the toolchain when its root is (`core_modules`).
+        let printed = lean_rt::name::name_string(reference);
+        let in_core = match printed.strip_prefix("_private.") {
+            Some(rest) => matches!(rest.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")),
+            None => env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m)),
+        };
         dec(r);
         if in_core {
             return None;
