@@ -45,7 +45,7 @@ done < "$here/meta-regress.txt"
 # nested patterns with polymorphic and dependent targets, and failed rewrites restore implicit-variable errors.
 # The imported fixture uses private grind annotations internally; command 24 uses its public registration.
 # Grind canonicalizes a project instance and its alias through native symbolic instance search (commands 25–30).
-# `@[extern]` (command 31) carries no record, and the module builds.
+# `@[extern]` (command 31) carries no record; grind identifies an equation lemma's instance with the goal's term (command 33).
 d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
@@ -67,5 +67,5 @@ private = [j for j in map(json.loads, metadata.read_text().splitlines())
            if j.get('proof', [])[-1:] == ['privateValue_eq']]
 assert any('simp' in j for j in private) and any('grind' in j for j in private), private
 EOF
-then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, native project instances in grind, lift/congr metavariables, instance retries, array patterns, rewrite rollback, extern attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
+then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, native project instances in grind, lift/congr metavariables, instance retries, array patterns, rewrite rollback, extern attribute, grind term sharing"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
 exit $fail

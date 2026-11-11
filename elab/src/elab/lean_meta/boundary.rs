@@ -410,10 +410,39 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
                     return false;
                 }
             }
-            _ => return false,
+            // A term or level of the lasting segment and an equal one of the declaration's have different ids.
+            (E::Const(n, us), E::Const(m, vs)) => {
+                let (us, vs) = (st.lv.list_get(us), st.lv.list_get(vs));
+                if n != m || us.len() != vs.len() || !us.iter().zip(vs).all(|(&u, &v)| same_level(&st.lv, u, v)) {
+                    return false;
+                }
+            }
+            (E::Sort(u), E::Sort(v)) => {
+                if !same_level(&st.lv, u, v) {
+                    return false;
+                }
+            }
+            (a, b) => {
+                if a != b {
+                    return false;
+                }
+            }
         }
     }
     true
+}
+
+/// Structural equality of levels.
+fn same_level(lv: &crate::level::LevelStore, a: crate::level::Level, b: crate::level::Level) -> bool {
+    use crate::level::LNode;
+    if a == b {
+        return true;
+    }
+    match (lv.get(a), lv.get(b)) {
+        (LNode::Succ(x), LNode::Succ(y)) => same_level(lv, x, y),
+        (LNode::Max(x, y), LNode::Max(u, v)) | (LNode::IMax(x, y), LNode::IMax(u, v)) => same_level(lv, x, u) && same_level(lv, y, v),
+        (x, y) => x == y,
+    }
 }
 fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     match known(rt, &[a[0] as O, a[1] as O])? {
