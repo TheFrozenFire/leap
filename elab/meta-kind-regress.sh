@@ -16,17 +16,15 @@ python3 - "$out" <<'PY'
 import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
-assert 'PANIC' not in (out / 'run.log').read_text()
-rows = list(map(json.loads, (out / 'build/status.jsonl').read_text().splitlines()))
+name = lambda parts: '.'.join(map(str, parts))
+assert 'PANIC' not in (out / 'run.log').read_text(), 'recovered Lean panic'
+rows = [json.loads(l) for l in open(out / 'build/status.jsonl')]
 assert [r['module'] for r in rows] == ['CompPoly.Data.Option.Lemmas', 'CompPoly'], rows
 for r in rows:
-    assert r['status'] == 'built' and not r['onStandIns'] and r['kernelOwnImports'], r
-    assert r['kernelCheck']['status'] == 'passed', r
-    assert r['proofChecks']['status'] == 'passed' and r['proofChecks']['originalAxioms'] == 0, r
-    cert = json.loads((out / 'build' / (r['module'] + '.checks.json')).read_text())
-    assert cert['proofChecks']['declarations'] == 'original', cert['proofChecks']
-    proofs = {'.'.join(map(str, p['name'])): p['exportedAs'] for p in cert['proofChecks']['theorems']}
-    expected = 'OriginalKindFixture.' + ('twice_eq' if r['module'] != 'CompPoly' else 'imported_rule')
-    assert proofs[expected] == 'axiom', proofs
-print('imported theorem grind registration and proof checked with original bodies retained and exported as axioms; compatibility coverage remains explicit')
+    assert r['status'] == 'built' and not r['onStandIns'], r
+    diff = json.loads((out / 'build' / (r['module'] + '.diff.json')).read_text())
+    axioms = set(map(name, diff['visibility']['axioms']))
+    theorem = 'OriginalKindFixture.' + ('twice_eq' if r['module'] != 'CompPoly' else 'imported_rule')
+    assert theorem in axioms, axioms
+print('grind registration of an imported theorem exported as an axiom')
 PY

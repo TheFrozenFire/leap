@@ -1,5 +1,4 @@
-/- Reads public export forms from fixture modules compiled separately by stock Lean 4.35.
-   The complete output is stock-forms.jsonl, including auxiliary declarations; the native fixture checks all public names/forms and original-proof provenance, and does not claim complete interface compatibility. -/
+/- Prints the export form of every constant of fixture modules compiled by stock Lean 4.35 (`stock-forms.jsonl`). -/
 import Lean
 open Lean
 unsafe def main (args : List String) : IO Unit := do

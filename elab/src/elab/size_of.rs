@@ -20,6 +20,8 @@ impl<C: Core> Elab<C> {
         let Some(k) = self.m.find(ty).cloned() else { return err("unknown inductive type") };
         let Kind::Induct { all, nnested, .. } = &k.kind else { return Ok(()) };
         let (all, nnested) = (all.clone(), *nnested);
+        // The command's constants so far: Lean enables realizations for them after `mkSizeOfInstances`.
+        let block: std::rc::Rc<Vec<Name>> = std::rc::Rc::new(self.effects.consts.iter().map(|c| c.name).collect());
         if k.unsafe_ || self.is_inductive_predicate_name(ty) || !self.is_large_eliminating(ty) {
             return Ok(());
         }
@@ -46,7 +48,7 @@ impl<C: Core> Elab<C> {
                 _ => Vec::new(),
             };
             for c in ctors {
-                self.mk_size_of_spec(t, c, nnested > 0)?;
+                self.mk_size_of_spec(t, c, nnested > 0, &block)?;
             }
         }
         Ok(())
@@ -343,8 +345,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkSizeOfSpecTheorem`: `C.sizeOf_spec : ∀ params insts fields, sizeOf (C params fields) = 1 + sizeOf f₁ + …`,
-    /// by reflexivity, with its simp entry and `grind =`.
-    fn mk_size_of_spec(&mut self, t: Name, c: Name, nested: bool) -> R<()> {
+    /// by reflexivity, with its simp entry and `grind =`, which Lean adds before it enables realizations for the
+    /// `block`'s constants.
+    fn mk_size_of_spec(&mut self, t: Name, c: Name, nested: bool, block: &std::rc::Rc<Vec<Name>>) -> R<()> {
         if nested {
             return err("sizeOf specification theorems of nested inductive types not supported yet");
         }
@@ -403,6 +406,7 @@ impl<C: Core> Elab<C> {
         if !private {
             let shown = self.m.st_ref().names.display(name);
             self.effects.commands.push(format!("attribute [grind =] _root_.{shown}"));
+            self.realizations_off.insert(name, block.clone());
         }
         Ok(())
     }

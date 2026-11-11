@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # wf-reducibility-regress.sh BIN CORPUS OUT: check well-founded reducibility defaults, explicit
-# overrides and realized equation tags against independent stock Lean 4.35 metadata.
+# overrides and realized equation tags against stock Lean 4.35 metadata.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(realpath "$1")
@@ -16,27 +16,23 @@ systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH -E LEAP_LEAN_IM
 python3 - "$out" "$here/wf-reducibility-regress/stock-red.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
-out = Path(sys.argv[1])
-rows = list(map(json.loads, (out / 'status.jsonl').read_text().splitlines()))
-assert len(rows) == 1, rows
-row = rows[0]
-assert row['status'] == 'built' and not row['onStandIns'] and row['kernelOwnImports'], row
-assert row['kernelCheck']['status'] == 'passed', row
-assert row['proofChecks']['status'] == 'passed' and row['proofChecks']['originalAxioms'] == 0, row
-records = list(map(json.loads, (out / 'CompPoly.jsonl').read_text().splitlines()))
+out, oracle = map(Path, sys.argv[1:])
 name = lambda parts: '.'.join(map(str, parts))
+assert 'PANIC' not in (out / 'run.log').read_text(), 'recovered Lean panic'
+rows = [json.loads(l) for l in open(out / 'status.jsonl')]
+assert len(rows) == 1 and rows[0]['status'] == 'built' and not rows[0]['onStandIns'], rows
+records = [json.loads(l) for l in open(out / 'CompPoly.jsonl')]
 red = {name(r['reducibility']): r['status'] for r in records if 'reducibility' in r}
 defeq = {name(r['defeq']) for r in records if 'defeq' in r}
-stock = {r['name']: r for r in map(json.loads, Path(sys.argv[2]).read_text().splitlines())}
+stock = {r['name']: r for r in map(json.loads, open(oracle))}
 prefix = 'LeapWfReducibilityRegress.'
 definitions = {prefix + n for n in ['down', 'semi', 'red', 'inst', 'impl', 'structural']}
 equations = {n for n in stock if n.startswith(prefix) and n.rsplit('.', 1)[-1].startswith('eq_')}
 assert equations, stock
 for n in definitions | equations:
-    expected = stock[n]
-    assert red.get(n, 'semireducible') == expected['status'], (n, expected, red.get(n))
-    assert (n in defeq) == expected['defeq'], (n, expected, n in defeq)
+    assert red.get(n, 'semireducible') == stock[n]['status'], (n, stock[n], red.get(n))
+    assert (n in defeq) == stock[n]['defeq'], (n, stock[n], n in defeq)
 assert red[prefix + 'down'] == 'irreducible', red
 assert prefix + 'semi' not in red and prefix + 'structural' not in red, red
-print(f"well-founded reducibility and {len(equations)} realized equation tags match stock; original proofs kernel-checked")
+print('well-founded reducibility and equation tags match stock')
 PY

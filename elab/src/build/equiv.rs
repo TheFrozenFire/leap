@@ -3,7 +3,8 @@
 //! auxiliary ones included, with the same universe parameters, kinds and fields, the same types, and the same values
 //! for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same set. Names compare
 //! exactly, except stock's hygienic names (those carrying macro scopes), which compare up to one injective renaming
-//! per module.
+//! per module. The compatibility check compares what importers read: the exported constants in their export forms,
+//! the elaboration-data records and the parser entries.
 use crate::env::{Const, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level, Levels};
@@ -334,6 +335,82 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
             r.extra_records.push(k.clone());
         }
     }
+}
+
+/// How a module exports its constants, as `visibility.jsonl` has it: `{"module": bool, "absent": [name…], "axioms":
+/// [name…]}`; every other constant is exported as it is. Our build adds `"unknown"`, constants whose form it has no
+/// record of.
+pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value {
+    use crate::modules::Exported;
+    let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    for c in consts {
+        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.get_indexed(c.name)?.0));
+        let n = crate::run::name_json(&m.st.names, c.name);
+        match form {
+            Some(Exported::Absent) => absent.push(n),
+            Some(Exported::Axiom) => axioms.push(n),
+            Some(Exported::AsIs) => {}
+            None => unknown.push(n),
+        }
+    }
+    serde_json::json!({"module": true, "absent": absent, "axioms": axioms, "unknown": unknown})
+}
+
+/// A module's parser-extension entries in order, as JSON.
+pub fn parser_entries(names: &crate::name::Names, module: &crate::parse::state::Module) -> serde_json::Value {
+    use crate::parse::{engine::Behavior, state::Entry};
+    use serde_json::json;
+    let n = |n| crate::run::name_json(names, n);
+    let entry = |(scope, e): &(Option<Name>, Entry)| {
+        let mut v = match e {
+            Entry::Token(t) => json!({"token": t.as_ref()}),
+            Entry::Kind(k) => json!({"kind": n(*k)}),
+            Entry::Category { cat, decl, behavior } => json!({"category": n(*cat), "decl": n(*decl), "behavior": match behavior {
+                Behavior::Default => "default", Behavior::Symbol => "symbol", Behavior::Both => "both",
+            }}),
+            Entry::Parser { cat, decl, prio } => json!({"parser": n(*decl), "cat": n(*cat), "prio": prio}),
+        };
+        if let Some(ns) = scope {
+            v["scoped"] = n(*ns);
+        }
+        v
+    };
+    serde_json::Value::Array(module.entries.iter().map(entry).collect())
+}
+
+/// Whether a module's public interface is stock's: what an importer sees of its constants (none of an absent one, a
+/// theorem exported as an axiom in that form, every other one with its value) is stock's up to the renaming of
+/// hygienic names `r` established, and so are its elaboration-data records and parser entries. `visibility` gives the
+/// export forms of stock's constants and of ours; a constant of ours of unknown form is not compatible.
+pub fn compatible(st: &Store, stock: &[Const], ours: &[Const], r: &Report, visibility: [&serde_json::Value; 2], parser: [&serde_json::Value; 2]) -> bool {
+    use crate::modules::Exported;
+    let seen = |cs: &[Const], v: &serde_json::Value| -> Option<Vec<Const>> {
+        let names = |k: &str| -> FxHashSet<String> { v[k].as_array().into_iter().flatten().map(canonical).collect() };
+        let (absent, axioms, unknown) = (names("absent"), names("axioms"), names("unknown"));
+        let module = v["module"].as_bool().expect("a visibility record");
+        let mut out = Vec::new();
+        for c in cs {
+            let n = canonical(&crate::run::name_json(&st.names, c.name));
+            let form = match () {
+                _ if unknown.contains(&n) => return None,
+                _ if !module => Exported::AsIs,
+                _ if absent.contains(&n) => Exported::Absent,
+                _ if axioms.contains(&n) => Exported::Axiom,
+                _ => Exported::AsIs,
+            };
+            match form {
+                Exported::Absent => {}
+                Exported::Axiom => out.push(Const { kind: Kind::Axiom, ..c.clone() }),
+                Exported::AsIs => out.push(c.clone()),
+            }
+        }
+        Some(out)
+    };
+    let (Some(s), Some(o)) = (seen(stock, visibility[0]), seen(ours, visibility[1])) else { return false };
+    declarations(st, &s, &o, &r.renamed).equivalent()
+        && r.missing_records.is_empty()
+        && r.extra_records.is_empty()
+        && ordered_records(&st.names, parser[0], parser[1], r)
 }
 
 /// The first pair of subterms where the values (else the types) of the constant `name` in the modules `stock` and

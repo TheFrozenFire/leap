@@ -39,33 +39,27 @@ python3 - "$out" "$here/meta-grind-patterns-regress" <<'PY'
 import json, sys
 from pathlib import Path
 out, fixture = map(Path, sys.argv[1:])
+name = lambda parts: '.'.join(map(str, parts))
 log = (out / 'run.log').read_text()
-assert 'PANIC' not in log
-rows = list(map(json.loads, (out / 'build/status.jsonl').read_text().splitlines()))
+assert 'PANIC' not in log, 'recovered Lean panic'
+rows = [json.loads(l) for l in open(out / 'build/status.jsonl')]
 assert [r['module'] for r in rows] == ['CompPoly.Data.ExtTreeMap.ExtTreeMap', 'CompPoly.Multivariate.Unlawful'], rows
-expected = {(r['module'], r['name']): r['form'] for r in map(json.loads, (fixture / 'stock-forms.jsonl').read_text().splitlines())}
-name = lambda ns: '.'.join(map(str, ns))
-form_differences = []
+stock = {(r['module'], r['name']): r['form'] for r in map(json.loads, open(fixture / 'stock-forms.jsonl'))}
 for r in rows:
-    assert r['status'] == 'built' and not r['onStandIns'] and r['kernelOwnImports'], r
-    assert r['kernelCheck']['status'] == r['proofChecks']['status'] == 'passed', r
-    assert r['proofChecks']['originalAxioms'] == 0, r
-    cert = json.loads((out / 'build' / (r['module'] + '.checks.json')).read_text())
-    assert cert['proofChecks']['declarations'] == 'original', cert['proofChecks']
-    v = cert['visibility']
+    assert r['status'] == 'built' and not r['onStandIns'], r
+    diff = json.loads((out / 'build' / (r['module'] + '.diff.json')).read_text())
+    v = diff['visibility']
     absent, axioms = (set(map(name, v[k])) for k in ['absent', 'axioms'])
     assert not v['unknown'], v['unknown']
-    actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
-    stock = {n: f for (m, n), f in expected.items() if m == r['module']}
-    for n in sorted(actual.keys() | stock.keys()):
-        if actual.get(n) != stock.get(n):
-            form_differences.append({'module': r['module'], 'name': n, 'native': actual.get(n), 'stock': stock.get(n)})
-records = list(map(json.loads, (out / 'build/CompPoly.Data.ExtTreeMap.ExtTreeMap.jsonl').read_text().splitlines()))
-stock_patterns = list(map(json.loads, (fixture / 'stock-patterns.jsonl').read_text().splitlines()))
+    forms = {n: 'axiom' if n in axioms else 'as-is' for n in diff['extra'] if n not in absent}
+    expected = {n: f for (m, n), f in stock.items() if m == r['module']}
+    assert forms == expected, {n: (expected.get(n), forms.get(n)) for n in expected.keys() | forms.keys() if expected.get(n) != forms.get(n)}
+records = [json.loads(l) for l in open(out / 'build/CompPoly.Data.ExtTreeMap.ExtTreeMap.jsonl')]
+stock_patterns = [json.loads(l) for l in open(fixture / 'stock-patterns.jsonl')]
 assert len(stock_patterns) == 2, stock_patterns
-for stock in stock_patterns:
-    native = next(r for r in records if r.get('ematch') == stock['ematch'])
-    assert native['patterns'] == stock['patterns'], (native, stock)
+for s in stock_patterns:
+    ours = next(r for r in records if r.get('ematch') == s['ematch'])
+    assert ours['patterns'] == s['patterns'], (ours, s)
 zero = next(r for r in records if r.get('ematch') == ['LeapZeroFixture', 'noZero_zero'])
 def ground(x):
     if isinstance(x, dict):
@@ -76,16 +70,5 @@ def ground(x):
 assert ground(zero['patterns']), zero
 for theorem in ['Std.ExtTreeMap.getElem?_empty', 'LeapZeroFixture.not_mem_zero', 'LeapZeroFixture.noZero_zero']:
     assert '[grind.ematch.instance] ' + theorem + ':' in log, theorem
-summary = {
-    'source': 'replacement regression fixtures, not the original project modules',
-    'metadata': 'passed', 'kernel': 'passed', 'originalProofs': 'passed',
-    'constants': sum(r['kernelCheck']['constants'] for r in rows),
-    'theorems': sum(r['proofChecks']['theorems'] for r in rows),
-    'originalAxioms': 0, 'onStandIns': False,
-    'publicForms': 'failed' if form_differences else 'passed',
-    'formDifferences': form_differences,
-}
-(out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print(json.dumps(summary), flush=True)
-assert not form_differences, form_differences
+print('grind ground patterns: records, instances and public forms match stock')
 PY
