@@ -800,7 +800,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
-fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
+pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {
             let e = ctor_get(out, 0);

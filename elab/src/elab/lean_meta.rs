@@ -9,6 +9,7 @@ mod boundary;
 mod env;
 mod fun_ind;
 mod handles;
+mod options;
 pub mod parser;
 mod phm;
 mod simp;
@@ -44,6 +45,9 @@ pub struct HostFns {
     mk_error: u32,
     mk_stuck_exception: u32,
     options_empty: u32,
+    scope_options: u32,
+    core_options: u32,
+    command_options: u32,
     phm_empty: u32,
     pexts_ref: u32,
     original_kind: u32,
@@ -93,6 +97,8 @@ pub struct MetaHost<C: Core> {
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
+    /// The enclosing Lean call's options and the native scope length at its entry.
+    core_options: Option<(O, usize)>,
     /// Realizations in progress (`realizeConst`): the older declaration being realized for, or None for
     /// a declaration hidden by the current command.
     realizing: Vec<Option<crate::name::Name>>,
@@ -314,6 +320,7 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
+            core_options: None,
             realizing: Vec::new(),
             command: false,
             record_exts: None,
@@ -373,7 +380,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -588,7 +595,7 @@ impl<C: Core> Meta<C> {
     fn run_lean_command(&mut self, run: u32, lead: &[u64], mid: &[u64]) -> Result<Option<Vec<String>>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
+        let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
         let module = syntax::lean_name(&mut rt.host, module_n);
@@ -680,7 +687,7 @@ impl<C: Core> Meta<C> {
         };
         let arity = rt.arity(f).unwrap_or(10);
         let elab_fn = unsafe { alloc_closure(f as usize, arity as u16, 0) };
-        let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
+        let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
         let module = syntax::lean_name(&mut rt.host, module_n);
@@ -741,7 +748,7 @@ impl<C: Core> Meta<C> {
         let gl = lean_goals(&mut rt.host, goals);
         let arity = rt.arity(f).unwrap_or(10);
         let tac = unsafe { alloc_closure(f as usize, arity as u16, 0) };
-        let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
+        let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let module = e.module;
         let ns = e.scope.ns;

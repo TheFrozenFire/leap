@@ -13,6 +13,34 @@ public section
 namespace Leap
 open Lean Elab Meta
 
+/-- Source option literals applied to the caller's option snapshot, in scope order. -/
+def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
+  let mut opts := base
+  for (key, literal) in entries do
+    let name := key.toName
+    let decl ← getOptionDecl name
+    let value ← match decl.defValue with
+      | .ofBool _ =>
+        if literal == "true" then pure (.ofBool true)
+        else if literal == "false" then pure (.ofBool false)
+        else throw <| IO.userError s!"option `{name}` expects a Boolean literal, got {literal}"
+      | .ofNat _ =>
+        match Syntax.decodeNatLitVal? literal with
+        | some n => pure (.ofNat n)
+        | none => throw <| IO.userError s!"option `{name}` expects a natural number literal, got {literal}"
+      | .ofString _ =>
+        match Syntax.decodeStrLit literal with
+        | some s => pure (.ofString s)
+        | none => throw <| IO.userError s!"option `{name}` expects a string literal, got {literal}"
+      | _ => throw <| IO.userError s!"option `{name}` cannot be configured with a source literal"
+    opts := opts.insert name value
+  return opts
+
+/-- The options inherited by native elaboration re-entered from Lean. -/
+def coreOptions (ctx : Core.Context) : Options := ctx.options
+
+def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
