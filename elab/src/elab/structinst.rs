@@ -77,12 +77,157 @@ impl<C: Core> Elab<C> {
             return err("invalid structure instance: not a structure");
         }
         let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
+        // `addParentInstanceFields`: missing fields from instances of parent classes.
+        for (n, e) in self.parent_instance_fields(sname, wt, &fields)? {
+            let val = self.expr_syntax(e);
+            fields.push(Field { name: n, val });
+        }
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
         let e = self.build_struct(sname, &us, &params, &fields, &srcs, &mut values, &mut holes)?;
-        self.resolve_defaults(&values, &holes)?;
+        self.resolve_defaults(sname, &values, &holes)?;
         let e = self.m.instantiate_mvars(e);
         self.ensure_has_type(Some(ty), e)
+    }
+
+    /// The instance of a class parent subobject of type `d`: synthesized now, or an instance metavariable when the
+    /// type is not known yet; `None` when there is none.
+    fn parent_instance(&mut self, d: Expr) -> R<Option<Expr>> {
+        let d = self.m.instantiate_mvars(d);
+        if self.m.st_ref().ex.has_any_mvar(d) {
+            return Ok(Some(self.mk_inst_mvar(d)?));
+        }
+        self.m.synth_instance(d)
+    }
+
+    /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
+    /// subobject parents in their place.
+    fn flat_fields(&self, s: Name) -> Vec<Name> {
+        let Some(si) = self.m.info().structures.get(&s) else { return Vec::new() };
+        let mut out = Vec::new();
+        for &f in &si.field_names {
+            match si.field(f).and_then(|fi| fi.subobject) {
+                Some(p) => out.extend(self.flat_fields(p)),
+                None => out.push(f),
+            }
+        }
+        out
+    }
+
+    /// The parent `p` of an instance of `ty` (the structure type `s params`), as Lean's `getParentStructType?` computes
+    /// it: the parent projections from `s` to `p` applied to a local of type `ty`; `None` when the type mentions the
+    /// local or unknowns.
+    fn parent_struct_type(&mut self, s: Name, p: Name, ty: Expr) -> R<Option<Expr>> {
+        // The path of parent projections, breadth first.
+        let mut paths: Vec<(Name, Vec<(Name, Name)>)> = vec![(s, Vec::new())];
+        let mut path = None;
+        let mut i = 0;
+        while i < paths.len() && path.is_none() {
+            let (cur, pth) = paths[i].clone();
+            i += 1;
+            let Some(si) = self.m.info().structures.get(&cur).cloned() else { continue };
+            for pi in &si.parents {
+                let mut q = pth.clone();
+                q.push((cur, pi.proj_fn));
+                if pi.struct_name == p {
+                    path = Some(q);
+                    break;
+                }
+                paths.push((pi.struct_name, q));
+            }
+        }
+        let Some(path) = path else { return Ok(None) };
+        let lctx = self.m.lctx();
+        let r = (|| {
+            let xn = self.m.n("self");
+            let x = self.m.push_local(xn, ty, None, BI::Default, false);
+            let xid = self.m.fvar_id(x);
+            let mut e = x;
+            for (owner, proj) in path {
+                let Some((_, nparams, _)) = self.m.is_structure_like(owner) else { return Ok(None) };
+                let Some((lps, pty)) = self.m.find(proj).map(|k| (k.lparams.clone(), k.ty)) else { return Ok(None) };
+                let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
+                let mut t = self.m.st().instantiate_lparams(pty, &lps, &us);
+                let mut f = self.m.st().cnst(proj, &us);
+                // The structure's parameters, then the structure itself.
+                for k in 0..=nparams {
+                    let tw = self.m.whnf(t);
+                    let E::Pi(_, _, d, b) = self.m.st_ref().get(tw) else { return Ok(None) };
+                    let a = if k < nparams {
+                        self.m.new_mvar(d, MKind::Natural)
+                    } else {
+                        let et = self.m.infer(e)?;
+                        if !self.m.is_def_eq(d, et)? {
+                            return Ok(None);
+                        }
+                        e
+                    };
+                    f = self.m.st().app(f, a);
+                    t = self.m.st().instantiate1(b, a);
+                }
+                e = f;
+            }
+            let pt = self.m.infer(e)?;
+            let pt = self.m.instantiate_mvars(pt);
+            if self.m.st_ref().ex.has_any_mvar(pt) || self.fvars_of(pt).contains(&xid) {
+                return Ok(None);
+            }
+            Ok(Some(pt))
+        })();
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
+    /// one of them still unfilled, the fields of a synthesized instance of it.
+    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field]) -> R<Vec<(Name, Expr)>> {
+        let given: Vec<Name> = fields.iter().map(|f| f.name).collect();
+        let all = self.flat_fields(s);
+        if all.iter().all(|f| given.contains(f)) {
+            return Ok(Vec::new());
+        }
+        let Some(si) = self.m.info().structures.get(&s).cloned() else { return Ok(Vec::new()) };
+        let parents: Vec<Name> = si.resolution_order.iter().copied().filter(|&p| p != s && self.m.info().classes.contains_key(&p)).collect();
+        let allowed: Vec<Name> = all.iter().copied().filter(|f| !given.contains(f)).collect();
+        let mut remaining = allowed.clone();
+        let mut out: Vec<(Name, Expr)> = Vec::new();
+        for p in parents {
+            let pfields = self.flat_fields(p);
+            if !(remaining.iter().any(|f| pfields.contains(f)) && pfields.iter().all(|f| allowed.contains(f))) {
+                continue;
+            }
+            let Some(pty) = self.parent_struct_type(s, p, ty)? else { continue };
+            let saved = self.m.save();
+            let Some(inst) = self.m.synth_instance(pty)? else {
+                self.m.restore(saved);
+                continue;
+            };
+            let r = (|| {
+                let mut got = Vec::new();
+                for &f in &pfields {
+                    let v = self.elab_app_lvals_pub(inst, vec![LVal::Field(f, Vec::new())])?;
+                    let v = self.m.instantiate_mvars(v);
+                    let v = self.m.st().head_beta(v);
+                    match out.iter().find(|(n, _)| *n == f).map(|(_, e)| *e) {
+                        Some(prev) => {
+                            if !self.m.is_def_eq(v, prev)? {
+                                return err("parent field not definitionally equal to the overlapping field");
+                            }
+                        }
+                        None => got.push((f, v)),
+                    }
+                }
+                Ok(got)
+            })();
+            match r {
+                Ok(got) => {
+                    out.extend(got);
+                    remaining.retain(|f| !pfields.contains(f));
+                }
+                Err(_) => self.m.restore(saved),
+            }
+        }
+        Ok(out)
     }
 
     /// Whether field `f` belongs to structure `s` or one of its subobject parents.
@@ -127,9 +272,13 @@ impl<C: Core> Elab<C> {
                     s
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
                     self.ensure_has_type(Some(d), v)?
-                } else if !wanted && fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
-                    // A class parent none of whose fields are given is an instance argument of the constructor.
-                    self.mk_inst_mvar(d)?
+                } else if !wanted
+                    && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
+                    && let Some(v) = self.parent_instance(d)?
+                {
+                    // A class parent none of whose fields are given is its instance, when there is one; otherwise its
+                    // fields take their defaults (Lean's flat constructor).
+                    v
                 } else {
                     let dt = self.m.whnf(d);
                     let (ph, pparams) = self.m.st().app_args(dt);
@@ -177,7 +326,7 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<()> {
+    fn resolve_defaults(&mut self, top: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<()> {
         let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
         loop {
             let mut progress = false;
@@ -188,7 +337,7 @@ impl<C: Core> Elab<C> {
                     progress = true;
                     continue;
                 }
-                match self.default_value(s, f, values)? {
+                match self.default_value(top, s, f, values)? {
                     Some(v) => {
                         if self.m.is_def_eq(mv, v)? {
                             progress = true;
@@ -210,14 +359,24 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn default_value(&mut self, s: Name, f: Name, values: &[(Name, Expr)]) -> R<Option<Expr>> {
-        // The default of the structure or, inherited, of an ancestor.
-        let mut order = vec![s];
-        if let Some(si) = self.m.info().structures.get(&s) {
-            order.extend(si.resolution_order.iter().skip(1).copied());
+    fn default_value(&mut self, top: Name, s: Name, f: Name, values: &[(Name, Expr)]) -> R<Option<Expr>> {
+        // Lean's `getDefaultFnForField?` along the resolution order of the structure being built (`P.f._default` of
+        // the first structure `P` that has one), then of the field's own structure.
+        let mut order = Vec::new();
+        for t in [top, s] {
+            order.push(t);
+            if let Some(si) = self.m.info().structures.get(&t) {
+                order.extend(si.resolution_order.iter().skip(1).copied());
+            }
         }
         let mut found = None;
         for sn in order {
+            let sf = self.m.st().names.append(sn, f);
+            let dfn = self.m.st().names.str(sf, "_default");
+            if self.m.find(dfn).is_some() {
+                found = Some(dfn);
+                break;
+            }
             let Some(si) = self.m.info().structures.get(&sn) else { continue };
             if let Some(fi) = si.field(f) {
                 if let Some(d) = fi.default.or(fi.inherited_default)
