@@ -65,6 +65,8 @@ pub struct AuxDecl {
     pub ty: Expr,
     pub value: Expr,
     pub kind: AuxKind,
+    /// The exported view fixed in the context that added the declaration, including reserved-name realizations.
+    pub exported: crate::modules::Exported,
     /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
     pub unsafe_: bool,
 }
@@ -81,6 +83,20 @@ pub enum AuxKind {
 }
 
 impl<C: Core> Elab<C> {
+    /// `addDeclCore`'s exported view for an auxiliary added in the current declaration context.
+    pub(crate) fn aux_export(&self, name: Name, kind: AuxKind) -> crate::modules::Exported {
+        use crate::modules::Exported;
+        if !self.module_file {
+            Exported::AsIs
+        } else if self.m.st_ref().names.is_private(name) {
+            Exported::Absent
+        } else if kind == AuxKind::Thm || (!self.exporting && kind != AuxKind::ExposedThm) {
+            Exported::Axiom
+        } else {
+            Exported::AsIs
+        }
+    }
+
     /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given, with the
     /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
     /// the gate checks it.

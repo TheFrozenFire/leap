@@ -44,7 +44,7 @@ impl<C: Core> Elab<C> {
         let r = self.mk_congr_simp(fc, &backs, &kinds);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
-        self.add_realized_const(Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })
+        self.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })
     }
 
     /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and

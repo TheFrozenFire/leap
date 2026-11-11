@@ -16,12 +16,13 @@ impl<C: Core> Elab<C> {
     /// is adopted, as Lean merges realizations on import; one that mentions the declaration's own auxiliary
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
-    pub(in crate::elab) fn add_realized_const(&mut self, c: Const) -> R<()> {
+    pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
         if !self.in_file {
             self.add_realized(c);
             return Ok(());
         }
         let name = c.name;
+        let exported = self.realized_export(for_const, &c);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
         let value = c.value();
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
@@ -32,24 +33,44 @@ impl<C: Core> Elab<C> {
             };
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, unsafe_: false }, None, None);
+            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: false }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }
-        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, Exported::AsIs) {
+        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
         if self.m.env().get(name).is_none() {
-            self.m.add_const(c, Exported::AsIs);
+            self.m.add_const(c, exported);
         }
         let added = self.m.env().get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
         Ok(())
     }
 
+    /// Imported realizations replay `addDeclCore`'s public view. Local reserved names can also be found through
+    /// `Environment.allRealizations`, which contains their original constant info even in an exporting lookup.
+    fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
+        if !self.module_file {
+            return Exported::AsIs;
+        }
+        let reserved = self.reserved_name(c.name).is_some()
+            || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
+                && self.m.st_ref().names.prefix(c.name) == for_const);
+        if self.m.module_of(for_const).is_none() && reserved {
+            Exported::AsIs
+        } else if self.m.st_ref().names.is_private(c.name) {
+            Exported::Absent
+        } else if matches!(c.kind, Kind::Thm { .. }) {
+            Exported::Axiom
+        } else {
+            Exported::AsIs
+        }
+    }
+
     /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
     /// `proveCondEqThm` proves it (`prove_by_cases`), otherwise realized as its statement.
-    pub(in crate::elab) fn add_match_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+    pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
@@ -58,7 +79,7 @@ impl<C: Core> Elab<C> {
         let r = self.prove_by_cases(ty, 0);
         self.m.set_lctx(saved);
         match r? {
-            Some(value) => self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
+            Some(value) => self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
             None => {
                 self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
                 Ok(())
@@ -262,7 +283,7 @@ impl<C: Core> Elab<C> {
             Ok(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
-        self.add_realized_const(r?)?;
+        self.add_realized_const(m, r?)?;
         Ok(Some(name))
     }
 

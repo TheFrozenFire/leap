@@ -1591,6 +1591,7 @@ impl<C: Core> Elab<C> {
             input.name = name;
             input.is_splitter = Some(mi.overlaps.clone());
             self.mk_matcher(input)?;
+            self.register_splitter(m)?;
             Ok(())
         })();
         self.m.set_lctx(saved);
@@ -1839,9 +1840,7 @@ impl<C: Core> Elab<C> {
         };
         let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
         self.m.is_def_eq(s1, s2)?;
-        if added && splitter {
-            self.register_splitter()?;
-        } else if added {
+        if added && !splitter {
             let mi = crate::info::MatcherInfo {
                 num_params: num_params as u32,
                 num_discrs: num_discrs as u32,
@@ -1944,7 +1943,7 @@ impl<C: Core> Elab<C> {
         if !splitter && let Some(n) = self.find_module_matcher(&c)? {
             return Ok((mk(self, n), false));
         }
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev) , unsafe_: false };
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         let private = self.m.st_ref().names.display(name).starts_with("_private.");
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
@@ -1956,9 +1955,9 @@ impl<C: Core> Elab<C> {
 
     /// Realizes the splitter `mk_matcher_aux_definition` prepared, without matcher info (Lean's `addMatcher` for a
     /// splitter).
-    fn register_splitter(&mut self) -> R<()> {
+    fn register_splitter(&mut self, for_const: Name) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no splitter to add") };
-        self.add_realized_const(crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        self.add_realized_const(for_const, crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));
