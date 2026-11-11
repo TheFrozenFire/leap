@@ -659,9 +659,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
             let v = to_expr_moved(rt, v, &moved)?;
-            if rt.host.elab().m.assignment(j) != Some(v) {
-                rt.host.elab().m.assign(j, v);
-            }
+            rt.host.elab().m.set_assignment(j, v);
             open.remove(&j);
         }
         // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable the engine has unassigned.
