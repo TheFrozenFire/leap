@@ -618,6 +618,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 && !retyped(rt, j, None, d, &moved)?
             {
                 rt.host.hs.retired.remove(&NameKey(k));
+                // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
+                mark_persistent(k);
                 rt.host.hs.mvar_of.insert(NameKey(k), j);
                 rt.host.hs.renamed.push((k, None, false));
                 continue;
