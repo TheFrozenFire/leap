@@ -243,6 +243,10 @@ impl<C: Core> Elab<C> {
             if self.in_file && rfl {
                 self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
             } else if self.in_file
+                && let Some(value) = self.prove_eqn_from_unfold(c, ty)?
+            {
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+            } else if self.in_file
                 && let Some(value) = self.prove_by_cases(ty, 0)?
             {
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
@@ -252,6 +256,37 @@ impl<C: Core> Elab<C> {
             names.push(n);
         }
         Ok(Some(names))
+    }
+
+    /// `mkEqnProof`'s `unfoldLHS`: specialize the unfolding theorem, then prove the resulting equation
+    /// by cases and compose the two equalities. Well-founded definitions need this instead of delta reduction.
+    fn prove_eqn_from_unfold(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
+        let Some(unfold) = self.unfold_eqn_for(c, false)? else { return Ok(None) };
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.m.forall_telescope(ty);
+            let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
+            let (f, args) = self.m.st_ref().app_args(lhs);
+            let E::Const(n, us) = self.m.st_ref().get(f) else { return Ok(None) };
+            if n != c {
+                return Ok(None);
+            }
+            let args = args.to_vec();
+            let h = self.m.st().cnst_l(unfold, us);
+            let h = self.m.st().apps(h, &args);
+            let ht = self.m.infer(h)?;
+            let Some((_, unfolded_lhs, unfolded)) = self.match_eq(ht) else { return Ok(None) };
+            if !self.m.is_def_eq(lhs, unfolded_lhs)? {
+                return Ok(None);
+            }
+            let target = self.mk_eq(unfolded, rhs)?;
+            let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
+            let u = self.m.get_level(alpha)?;
+            let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
+            Ok(Some(self.m.mk_lambda(&xs, proof)?))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
 }

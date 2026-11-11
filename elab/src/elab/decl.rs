@@ -557,7 +557,7 @@ impl<C: Core> Elab<C> {
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.has_atom("unsafe"),
             partial: mods.has_atom("partial"),
-            attrs: Vec::new(),
+            attrs,
         };
         let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination, modifiers);
         for (n, r) in undo {

@@ -3053,7 +3053,7 @@ impl<C: Core> Elab<C> {
 
     /// The unassigned metavariables of `e` as the binders of `fun xs => e`, each after those its type
     /// mentions; `e` itself when there are none.
-    fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
+    pub(super) fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
         let ms = self.mvars_no_delayed_pub(e);
         if ms.is_empty() {
             return Ok(e);

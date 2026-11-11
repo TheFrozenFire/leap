@@ -617,16 +617,36 @@ impl<C: Core> Elab<C> {
         Ok((es, g))
     }
 
-    /// The eliminator of `using e` (`getElimNameInfo`): the global constant `e`, at fresh levels.
+    /// `elabTermForElim`: resolve a bare identifier directly; elaborate other terms without an expected
+    /// motive, abstracting their remaining expression metavariables without generalizing universes.
     fn using_elim(&mut self, stx: &Syntax) -> R<Expr> {
-        let Some(n) = stx.arg(1).ident_name() else { return err("induction: `using` expects an identifier") };
-        let cs = self.resolve_global(n);
-        let [(c, fields)] = cs.as_slice() else { return err("induction: unknown or ambiguous eliminator") };
-        if !fields.is_empty() {
-            return err("induction: unknown eliminator");
+        let term = stx.arg(1);
+        if let Some(n) = term.ident_name()
+            && let Ok(cs) = self.resolve_name(n, term.pre(), &[])
+            && let [(e, fields)] = cs.as_slice()
+            && fields.is_empty()
+        {
+            return Ok(*e);
         }
-        let c = *c;
-        Ok(self.const_fresh(c))
+        let saved = std::mem::replace(&mut self.heed_elab_as_elim, false);
+        let r = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false));
+        self.heed_elab_as_elim = saved;
+        let e = self.m.instantiate_mvars(r?);
+        let e = self.eta_elim(e);
+        self.abstract_expr_mvars(e)
+    }
+
+    /// Lean's head-lambda `Expr.eta` before abstracting an eliminator's metavariables.
+    fn eta_elim(&mut self, e: Expr) -> Expr {
+        let E::Lam(n, bi, ty, body) = self.m.st_ref().get(e) else { return e };
+        let body = self.eta_elim(body);
+        if let E::App(f, a) = self.m.st_ref().get(body)
+            && self.m.st_ref().get(a) == E::BVar(0)
+            && !self.m.st_ref().has_loose_bvar(f, 0)
+        {
+            return self.m.st().lower_loose(f, 1, 1);
+        }
+        self.m.st().lam(n, bi, ty, body)
     }
 
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the

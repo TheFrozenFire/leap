@@ -39,7 +39,7 @@ pub struct Exts {
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
-    /// The module (its index in the images, as `importedEntries` are) of each constant, built on first use.
+    /// Each imported constant's first visible module (its image index, as `importedEntries` are), built on first use in a module view.
     pub module_of: Option<FxHashMap<NameKey, usize>>,
     /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
@@ -426,14 +426,20 @@ pub fn module_of_const<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     Ok(rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(n)).copied())
 }
 
-/// Each constant's module: the constant names of every module's `.olean` (its private part, which lists them all).
+/// Each imported constant's first visible owner, in image import order. The selected module part is the
+/// same one used for extension entries, so a lookup cannot select an owner's unloaded metadata.
 fn module_map<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<NameKey, usize>> {
     let mut m = FxHashMap::default();
     for i in 0..rt.host.im.modules.len() {
+        let part = match rt.host.exts.visible.as_ref() {
+            None => Some(2),
+            Some(v) => v.get(&i).map(|&private| if private { 2 } else { 0 }),
+        };
+        let Some(part) = part else { continue };
         let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let names = unsafe { ctor_get(parts[2].root, lean_rt::region::module_data::CONST_NAMES) };
+        let names = unsafe { ctor_get(parts[part].root, lean_rt::region::module_data::CONST_NAMES) };
         for k in 0..unsafe { array_size(names) } {
-            m.insert(NameKey(unsafe { array_get(names, k) }), i);
+            m.entry(NameKey(unsafe { array_get(names, k) })).or_insert(i);
         }
     }
     Ok(m)
@@ -674,6 +680,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project {
         return;
     }
+    rt.host.exts.module_of = None;
     rt.host.exts.visible = Some(visible);
     rt.host.exts.project = project;
     rt.host.exts.found.clear();
