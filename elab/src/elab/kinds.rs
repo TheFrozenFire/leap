@@ -217,7 +217,6 @@ kinds! {
     let_decl = "Lean.Parser.Term.letDecl",
     char_lit = "char",
     scientific = "scientific",
-    fast_instance = "Mathlib.Elab.FastInstance.fastInstance",
     tactic_assumption = "Lean.Parser.Tactic.assumption",
     by_tactic_ = "Lean.Parser.Term.byTactic'",
     tactic_seq = "Lean.Parser.Tactic.tacticSeq",

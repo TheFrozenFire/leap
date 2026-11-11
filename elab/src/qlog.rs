@@ -582,8 +582,7 @@ impl QLog {
             }
             self.scope = Some(scope);
         }
-        for k in self.n_aux..m.aux.len() {
-            let c = &m.aux[k];
+        for c in m.aux.iter().skip(self.n_aux) {
             let (value, kind) = match c.kind {
                 Kind::Def { value, hints: Hints::Opaque } => (value, 0),
                 Kind::Def { value, hints: Hints::Abbrev } => (value, 1),
