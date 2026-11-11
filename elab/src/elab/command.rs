@@ -163,7 +163,13 @@ impl<C: Core> Elab<C> {
         let k = d.kind();
         // The declaration's quotation context (`withInitQuotContext`): `elabMutualDef` hashes the array of its
         // `declId` names, `elabDeclaration` the declared name; `example`'s is `_example`.
-        let id = |d: &Syntax| { let i = d.arg(1); if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() } };
+        // An instance's `declId` follows its attribute kind, keyword and priority (the name `mkInstanceName` gives an
+        // anonymous one).
+        let instance = self.k.instance;
+        let id = |d: &Syntax| {
+            let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
+            if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
+        };
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -249,7 +255,9 @@ impl<C: Core> Elab<C> {
         for (c, e) in consts {
             let name = c.name;
             self.m.add_const(c, e);
-            self.register_name_prefixes(name)?;
+            if !self.realized_aux.remove(&name) {
+                self.register_name_prefixes(name)?;
+            }
             // The environment's copy, whose terms outlive this declaration's.
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
@@ -612,7 +620,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The record of the matcher `n` (`Match.Extension`'s entry).
-    fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
+    pub(crate) fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
         let names = &self.m.st_ref().names;
         let nj = |x: Name| crate::run::name_json(names, x);
         serde_json::json!({
@@ -662,8 +670,8 @@ impl<C: Core> Elab<C> {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
             | "never_extract" | "csimp" | "extern" => return Ok(()),
-            // Documentation, which no record carries.
-            "inherit_doc" => return Ok(()),
+            // Documentation and the deprecation linter's data, which no record carries.
+            "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),

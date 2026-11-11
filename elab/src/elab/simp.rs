@@ -2857,7 +2857,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, goal: u32) -> R<SimpCtx> {
+    pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
         let cfg = self.simp_config(config)?;
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
         ctx.simprocs = !only;
@@ -2957,13 +2957,13 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if let Some(c) = c
-                    && self.add_simp_const_arg(&mut ctx, c, inv, post)?
+                    && self.add_simp_const_arg(&mut ctx, c, inv, post, dsimp)?
                 {
                     continue;
                 }
             }
             if let Some(c) = self.cdot_function_alias(&term)
-                && self.add_simp_const_arg(&mut ctx, c, inv, post)?
+                && self.add_simp_const_arg(&mut ctx, c, inv, post, dsimp)?
             {
                 continue;
             }
@@ -2979,9 +2979,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// A constant simp argument (Lean's `.expr (const c)` from `resolveSimpIdTheorem?`): a definition's equation
-    /// lemmas or its unfolding, else the constant as a theorem; whether it was taken.
-    fn add_simp_const_arg(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, post: bool) -> R<bool> {
+    /// lemmas or its unfolding (`dsimp`'s only the unfolding), else the constant as a theorem; whether it was taken.
+    fn add_simp_const_arg(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, post: bool, dsimp: bool) -> R<bool> {
         match self.m.find(c).map(|ci| ci.kind.clone()) {
+            Some(crate::env::Kind::Def { .. }) if dsimp && !inv => {
+                ctx.unfold.insert(c);
+                return Ok(true);
+            }
             Some(crate::env::Kind::Def { .. }) => {
                 // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
                 // by pattern matching or recursion (unfolded too with smart unfolding),
@@ -3370,7 +3374,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         self.simp_location(&mut ctx, &loc, goals)
@@ -3526,7 +3530,7 @@ impl<C: Core> Elab<C> {
         }
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
@@ -3709,7 +3713,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let only = rest.arg(2).nargs() > 0;
         let args = if rest.arg(3).nargs() > 0 { rest.arg(3).arg(0) } else { Syntax::node(self.k.null, vec![]) };
-        let mut ctx = self.simp_ctx(only, &rest.arg(0), &args, g)?;
+        let mut ctx = self.simp_ctx(only, &rest.arg(0), &args, g, false)?;
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.fail_if_unchanged = false;
         let using = rest.arg(4);
@@ -3829,8 +3833,11 @@ impl<C: Core> Elab<C> {
         if t2 == t {
             return Ok(false);
         }
+        // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
         let ng = self.new_goal_of(g, t2);
-        self.m.assign(g, ng);
+        let u = self.m.get_level(t)?;
+        let v = self.mk_const_app("id", &[u], &[t, ng]);
+        self.m.assign(g, v);
         goals[0] = self.mvar_id(ng);
         Ok(true)
     }
@@ -3838,7 +3845,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, true)?;
         if stx.arg(5).nargs() > 0 {
             return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }

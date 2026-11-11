@@ -48,6 +48,14 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : Unit → Nat
 
+/-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
+continues. -/
+@[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
+
+/-- Give the native elaborator the declaration name generator a run leaves (`Core.SavedState.restore` keeps it, so a
+failed run's too). -/
+@[extern "leap_set_aux_decl_ngen"] opaque setAuxDeclNGen : DeclNameGenerator → BaseIO Unit
+
 /-- The error messages `s` logged. -/
 def loggedErrors (s : Core.State) (opts : Options) : IO (List String) :=
   s.messages.toList.filterMapM fun m =>
@@ -76,7 +84,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   -- An error the tactic throws is caught here, so that the traces it left are reported with it; internal
   -- exceptions (`unsupportedSyntax`) go on.
   -- Runtime exceptions (a heartbeat timeout) are caught too.
@@ -92,6 +100,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((gs?, ms), s) =>
+    setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let gs ← match gs? with
       | .ok gs => pure gs
@@ -127,7 +136,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
     tryCatchRuntimeEx (do
       let e ← elabFn stx expectedType?
@@ -142,6 +151,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((e?, ms), s) =>
+    setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
       | .ok (.inl e?) => pure e?
@@ -753,12 +763,39 @@ def structureInfoOfJson (env : Environment) (n : Name) (j : Json) : Except Strin
             projFn := ← nameOfJson (← p.getObjVal? "projFn") } : StructureParentInfo)
   return { structName := n, fieldNames, fieldInfo := fields.qsort StructureFieldInfo.lt, parentInfo := parents }
 
+/-- A `matcher` record (`TermElab.lean meta`'s) as its `MatcherInfo`; `overlaps` lists each alternative with the
+alternatives that may overlap it. -/
+def matcherInfoOfJson (j : Json) : Except String Meta.MatcherInfo := do
+  let altInfos ← (← (← j.getObjVal? "altInfos").getArr?).mapM fun a => do
+    pure ({ numFields := ← a.getObjValAs? Nat "numFields", numOverlaps := ← a.getObjValAs? Nat "numOverlaps",
+            hasUnitThunk := ← a.getObjValAs? Bool "hasUnitThunk" } : Meta.Match.AltParamInfo)
+  let uElimPos? ← match j.getObjValD "uElimPos" with
+    | .null => pure none
+    | v => some <$> fromJson? v
+  let discrInfos ← (← (← j.getObjVal? "discrInfos").getArr?).mapM fun d => do
+    match d.getObjValD "hName" with
+    | .null => pure ({} : Meta.Match.DiscrInfo)
+    | v => pure { hName? := some (← nameOfJson v) }
+  let mut overlaps : Meta.Match.Overlaps := {}
+  for o in ← (← j.getObjVal? "overlaps").getArr? do
+    let pair ← o.getArr?
+    let overlapped ← fromJson? (← pair[0]?.elim (throw "an overlap entry") pure)
+    for s in ← (← pair[1]?.elim (throw "an overlap entry") pure).getArr? do
+      overlaps := overlaps.insert (← fromJson? s) overlapped
+  return { numParams := ← j.getObjValAs? Nat "numParams", numDiscrs := ← j.getObjValAs? Nat "numDiscrs", altInfos,
+           uElimPos?, discrInfos, overlaps }
+
+/-- Lean's `MatchEqns` of the native elaborator's equations of a matcher: their names, the splitter and the splitter's
+matcher record. -/
+def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) : Except String Meta.Match.MatchEqns := do
+  return { eqnNames, splitterName, splitterMatchInfo := ← matcherInfoOfJson (← Json.parse record) }
+
 /-- The extensions whose source records the bridge decodes. -/
 def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name,
       reducibilityCoreExt.name, reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName,
-      projectionFnInfoExt.name]
+      projectionFnInfoExt.name, Meta.Match.Extension.extension.name]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -820,6 +857,11 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
     else if let some n := attr "structure" then
       if ext == structureExtName then
         out := out.push (unsafeCast (← IO.ofExcept (structureInfoOfJson env n j)))
+    else if let some n := attr "matcher" then
+      if ext == Meta.Match.Extension.extension.name then
+        if ← exported ["matcher"] then
+          let e : Meta.Match.Extension.Entry := { name := n, info := ← IO.ofExcept (matcherInfoOfJson j) }
+          out := out.push (unsafeCast e)
     else if let some n := attr "projection" then
       if ext == projectionFnInfoExt.name then
         let p ← IO.ofExcept do
