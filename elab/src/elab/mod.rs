@@ -231,6 +231,8 @@ pub struct Elab<C: Core> {
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    /// The argument correspondences of native functional principles.
+    pub(in crate::elab) fun_ind_infos: rustc_hash::FxHashMap<Name, predef::fun_ind::FunIndInfo>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
     /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
@@ -308,6 +310,7 @@ impl<C: Core> Elab<C> {
             module_matchers: Vec::new(),
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),
+            fun_ind_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,
