@@ -384,7 +384,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkAuxConstructions` for the inductive type `ind`: `casesOn`, `recOn`, `ctorIdx`, and `ctorElimType`,
-    /// `ctorElim` and the constructors' `elim`, with their records.
+    /// `ctorElim` and the constructors' `elim`, `below`/`brecOn` and `noConfusion`, with their records.
     fn add_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
         let c = self.mk_cases_on(ind)?;
         self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
@@ -403,6 +403,7 @@ impl<C: Core> Elab<C> {
             };
             self.add_derived(c, exported, tags)?;
         }
+        self.add_recursive_constructions(ind, exported)?;
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());

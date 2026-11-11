@@ -18,7 +18,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProd`.
-    fn mk_pprod(&mut self, a: Expr, b: Expr) -> R<Expr> {
+    pub(in crate::elab) fn mk_pprod(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let la = self.m.get_level(a)?;
         let lb = self.m.get_level(b)?;
         let f = if self.is_always_zero(la) && self.is_always_zero(lb) {
@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProdMk`.
-    fn mk_pprod_mk(&mut self, a: Expr, b: Expr) -> R<Expr> {
+    pub(in crate::elab) fn mk_pprod_mk(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let ta = self.m.infer(a)?;
         let tb = self.m.infer(b)?;
         let la = self.m.get_level(ta)?;
@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProdFstM`.
-    pub(super) fn mk_pprod_fst_m(&mut self, e: Expr) -> R<Expr> {
+    pub(in crate::elab) fn mk_pprod_fst_m(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t);
         let s = self.pprod_struct(t)?;
@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProdSndM`.
-    pub(super) fn mk_pprod_snd_m(&mut self, e: Expr) -> R<Expr> {
+    pub(in crate::elab) fn mk_pprod_snd_m(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t);
         let s = self.pprod_struct(t)?;
@@ -84,7 +84,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.pack`.
-    pub(super) fn pprod_pack(&mut self, lvl: Level, xs: &[Expr]) -> R<Expr> {
+    pub(in crate::elab) fn pprod_pack(&mut self, lvl: Level, xs: &[Expr]) -> R<Expr> {
         if xs.is_empty() {
             return Ok(if self.is_always_zero(lvl) {
                 let n = self.m.n("True");
@@ -98,7 +98,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.mk`.
-    pub(super) fn pprod_mk(&mut self, lvl: Level, xs: &[Expr]) -> R<Expr> {
+    pub(in crate::elab) fn pprod_mk(&mut self, lvl: Level, xs: &[Expr]) -> R<Expr> {
         if xs.is_empty() {
             return Ok(if self.is_always_zero(lvl) {
                 let n = self.m.n("True.intro");

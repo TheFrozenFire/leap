@@ -65,6 +65,8 @@ Functional induction and case splitting principles (`f.induct`, `f.mutual_induct
 
 In module files, proof-valued structure projections export as axioms. Instances whose types are propositions are theorem declarations. Kernel checking uses their full declarations.
 
+Recursive inductive types derive `below`, `brecOn.go`, `brecOn` and `brecOn.eq` from their recursors, following Lean's `Meta/Constructions/BRecOn`: recursive hypotheses are packed with their motives using `PProdN`, and the equation is proved by constructor cases. The constructions retain the inductive's export visibility and Lean's reducibility, protected-name and auxiliary-recursor registrations; theorem bodies remain available to the kernel.
+
 ### Performance
 
 Elaboration does what Lean does, so instructions are saved by doing each step with less work and by not repeating work, never by skipping steps that could change a decision:

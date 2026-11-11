@@ -2,7 +2,7 @@
 //! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
 //! `ctorIdx` (`mkCtorIdx`), `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`), and
 //! `noConfusionType` (`mkNoConfusionType`), `noConfusion` (`mkNoConfusionCoreImp`) and each constructor's
-//! `noConfusion` (`mkNoConfusionCtors`).
+//! `noConfusion` (`mkNoConfusionCtors`), and `below`/`brecOn` (`mkBelow`, `mkBRecOn`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -10,6 +10,8 @@ use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
+
+mod brec_on;
 
 impl<C: Core> Elab<C> {
     /// The binders of `t` as locals, with the body under them.
