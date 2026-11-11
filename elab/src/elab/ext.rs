@@ -1,6 +1,7 @@
 //! `ext` (Lean's `Elab/Tactic/Ext.lean`): `@[ext]` theorems applied as far as they go, with
 //! `rintro` patterns for the variables they introduce.
 use super::Elab;
+use super::rcases::Pat;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::E;
@@ -10,13 +11,7 @@ use crate::syntax::Syntax;
 impl<C: Core> Elab<C> {
     /// `ext pats* (: depth)?`, the depth 100 by default.
     pub(super) fn tac_ext(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let mut pats = Vec::new();
-        for rp in stx.arg(1).args() {
-            if self.last_kind(rp) != "one" {
-                return err("ext: binder patterns are not supported");
-            }
-            pats.push(rp.arg(0));
-        }
+        let pats = self.expand_rintro_patterns(stx.arg(1).args(), None)?;
         let depth = if stx.arg(2).nargs() > 0 {
             stx.arg(2).arg(1).arg(0).atom_val().and_then(|n| n.parse().ok()).ok_or_else(|| crate::meta::Ex::Error("ext: depth expected".into()))?
         } else {
@@ -29,7 +24,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `withExtN`: below the first level, a goal no theorem applies to is left as it is.
-    fn ext_n(&mut self, g: u32, pats: &[Syntax], depth: u32, fail_if_unchanged: bool) -> R<Goals> {
+    fn ext_n(&mut self, g: u32, pats: &[Pat], depth: u32, fail_if_unchanged: bool) -> R<Goals> {
         if depth == 0 {
             return Ok(vec![g]);
         }
@@ -44,7 +39,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `withExt1`: one theorem, then the patterns, then `ext_n` on each new goal.
-    fn ext_1(&mut self, g: u32, pats: &[Syntax], depth: u32) -> R<Goals> {
+    fn ext_1(&mut self, g: u32, pats: &[Pat], depth: u32) -> R<Goals> {
         let mut out = Vec::new();
         for g2 in self.apply_ext_theorem_at(g)? {
             out.extend(self.ext_intros(g2, pats, depth)?);
@@ -53,7 +48,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `tryIntros`: each pattern `rintro`s a binder of a `∀` target; without patterns, `intros`.
-    fn ext_intros(&mut self, g: u32, pats: &[Syntax], depth: u32) -> R<Goals> {
+    fn ext_intros(&mut self, g: u32, pats: &[Pat], depth: u32) -> R<Goals> {
         match pats.split_first() {
             None => {
                 let mut t = self.goal_type(g);
@@ -72,7 +67,7 @@ impl<C: Core> Elab<C> {
                     return self.ext_n(g, pats, depth, false);
                 }
                 let mut out = Vec::new();
-                for g2 in self.rintro_one(g, p)? {
+                for g2 in self.rintro_one(g, p.clone())? {
                     out.extend(self.ext_intros(g2, rest, depth)?);
                 }
                 Ok(out)
