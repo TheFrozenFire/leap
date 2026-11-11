@@ -43,7 +43,12 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let tgt = self.goal_type(g);
         let mark = self.m.num_mvars() as u32;
-        let e = self.with_synthesize(|el| el.elab_term(&stx.arg(4), None, true, true))?;
+        // Mathlib's `elabTermForConvert`: run term synthesis and tactic blocks, allowing
+        // unresolved instances to be determined by congruence or returned as goals.
+        let saved = std::mem::replace(&mut self.collecting_tc_goals, true);
+        let e = self.with_synthesize(|el| el.elab_term(&stx.arg(4), None, true, true));
+        self.collecting_tc_goals = saved;
+        let e = e?;
         let e = self.m.instantiate_mvars(e);
         let src = self.m.infer(e)?;
         let src = self.m.instantiate_mvars(src);

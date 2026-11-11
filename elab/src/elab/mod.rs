@@ -192,6 +192,8 @@ pub struct Elab<C: Core> {
     pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
+    /// `convert` elaborates with `ignoreTCFailures` and `ignoreStuckTC`, collecting unresolved instances as goals.
+    collecting_tc_goals: bool,
     pub trace_simp: bool,
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
@@ -290,6 +292,7 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             heed_elab_as_elim: true,
             run_tactics: false,
+            collecting_tc_goals: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
             rw_occs: tactic::Occs::All,
@@ -450,6 +453,7 @@ impl<C: Core> Elab<C> {
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
+            Ok(None) if self.collecting_tc_goals => Ok(false),
             Ok(None) => {
                 if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help
@@ -775,6 +779,20 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if postpone == Postpone::No {
+                if self.collecting_tc_goals {
+                    // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
+                    // from pending synthesis; their remaining metavariables are tactic goals.
+                    for id in std::mem::take(&mut self.pending) {
+                        if matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
+                            self.synth.remove(&id);
+                        } else {
+                            self.pending.push_back(id);
+                        }
+                    }
+                    if self.pending.is_empty() {
+                        break;
+                    }
+                }
                 if self.trace {
                     for &p in &self.pending.clone() {
                         let ty = self.m.mdecl(p).ty;
