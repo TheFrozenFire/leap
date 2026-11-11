@@ -1,6 +1,7 @@
 //! Tactics over hypotheses and the target (Lean's `BuiltinTactic.lean`, `Change.lean` and the
 //! `by_cases`, `exfalso`, `left`/`right` and `funext` macros).
 use super::Elab;
+use super::goal::FVarSubst;
 use super::tactic::{Goals, Rule};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -308,7 +309,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, ng);
                 goals[0] = self.mvar_id(ng);
             }
-            [h] => goals[0] = self.replace_local_defeq(g, *h, t)?,
+            [h] => goals[0] = self.replace_local_defeq(g, *h, t)?.1,
             _ => unreachable!(),
         }
         Ok(())
@@ -402,7 +403,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let ty2 = beta_reduce_all(self.m.st(), ty);
             if ty2 != ty {
-                g = self.replace_local_defeq(g, x, ty2)?;
+                g = self.replace_local_defeq(g, x, ty2)?.1;
             }
         }
         if target {
@@ -439,8 +440,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t`.
-    pub(super) fn replace_local_defeq(&mut self, g: u32, h: u32, t: Expr) -> R<u32> {
+    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t`,
+    /// and the substitution for the reverted locals rebuilt with that type.
+    pub(super) fn replace_local_defeq(&mut self, g: u32, h: u32, t: Expr) -> R<(FVarSubst, u32)> {
         let (reverted, g2) = self.revert(g, &[h], true)?;
         let gt = self.goal_type(g2);
         let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
@@ -449,7 +451,9 @@ impl<C: Core> Elab<C> {
         self.m.assign(g2, ng);
         let ng = self.mvar_id(ng);
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
-        Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
+        let (xs, g) = self.intro_n(ng, reverted.len(), &names, false, true)?;
+        let subst = reverted.into_iter().zip(xs).map(|(old, new)| (old, self.m.st().fvar(new))).collect();
+        Ok((subst, g))
     }
 
     /// `if (h :)? c then pos else neg` (Lean's `expandIfThenElse`): `open Classical in refine if h : c

@@ -1009,7 +1009,7 @@ impl<C: Core> Elab<C> {
         let subst = name == rfl;
         let g = self.main_goal(goals)?;
         let (xs, mut ng) = self.intro_n(g, 1, &[if subst { underscore } else { name }], false, false)?;
-        let x = xs[0];
+        let mut x = xs[0];
         if let Some(ty) = ty {
             let saved = self.m.num_mvars();
             self.enter_goal(g);
@@ -1023,7 +1023,9 @@ impl<C: Core> Elab<C> {
             if self.m.collect_mvars(t).iter().any(|&m| m as usize >= saved) {
                 return err("intro: the type annotation has unassigned metavariables");
             }
-            ng = self.replace_local_defeq(ng, x, t)?;
+            let (subst, g) = self.replace_local_defeq(ng, x, t)?;
+            x = self.m.fvar_id(subst[&x]);
+            ng = g;
         }
         if subst {
             self.enter_goal(ng);

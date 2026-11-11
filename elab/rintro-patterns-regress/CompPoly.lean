@@ -46,5 +46,20 @@ theorem extTyped (f g : Nat → Nat → Nat) (h : ∀ n m, f n m = g n m) : f = 
   ext (n m : Nat)
   exact h n m
 
+theorem finBounds {n i : Nat} (hi : i < n) :
+    ∀ j : Fin n, j > ⟨i, hi⟩ → j.val < i + 1 → False := by
+  rintro j (_ : j.val > i) (_ : j.val < i + 1)
+  omega
+
+theorem typedTupleBounds {n i : Nat} (hi : i < n) :
+    (∃ j : Fin n, j > ⟨i, hi⟩ ∧ j.val < i + 1) → False := by
+  rintro ⟨j, (lo : j.val > i), (hi : j.val < i + 1)⟩
+  omega
+
+theorem typedRcases {n i : Nat} (hi : i < n) (j : Fin n)
+    (lo : j > ⟨i, hi⟩) (upper : j.val < i + 1) : False := by
+  rcases lo with (lo : j.val > i)
+  omega
+
 end LeapRIntroPatternsRegress
 end
