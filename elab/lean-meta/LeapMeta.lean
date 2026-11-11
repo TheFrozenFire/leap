@@ -659,7 +659,7 @@ def funIndInfoRecord (v : FunIndInfo) : String :=
 def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name,
-      reducibilityCoreExt.name, reducibilityExtraExt.ext.name]
+      reducibilityCoreExt.name, reducibilityExtraExt.ext.name, Ext.extExtension.ext.name]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -686,6 +686,14 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
         if ← exported ["ematch", "inj", "cases", "ext", "funCC"] then
           out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
+    else if let some n := attr "ext" then
+      if ext == Ext.extExtension.ext.name then
+        if ← exported ["ext"] then
+          let keys ← IO.ofExcept do
+            (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
+          let priority ← IO.ofExcept (j.getObjValAs? Nat "priority")
+          let thm : Ext.ExtTheorem := { declName := n, keys, priority }
+          out := out.push (unsafeCast (← IO.ofExcept (scopedOf j thm)))
     else if let some n := attr "grindSymbolPrio" then
       if ext == grindSymbolPrioExtName then
         let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }

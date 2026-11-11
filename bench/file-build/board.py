@@ -44,7 +44,7 @@ def blocker(s):
         return 'parse'
     if s['stage'] == 'check':
         return 'kernel check'
-    if 'project IR' in s['reason']:
+    if 'compiler session' in s['reason']:
         return 'project code'
     return 'command elaboration'
 def reason(s):
