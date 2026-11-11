@@ -1121,7 +1121,11 @@ def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
 /-- The symbol priority entries of module `i` (`@[grind symbol]`), from the private `symbolPrioExt` found by name. -/
 unsafe def grindSymbolPriosImpl (env : Environment) (i : ModuleIdx) : IO (Array (Json × Name × Nat)) := do
   let exts ← persistentEnvExtensionsRef.get
-  let some ext := exts.find? (·.name == `Lean.Meta.Grind.symbolPrioExt) | return #[]
+  -- `symbolPrioExt` is private to `Lean.Meta.Tactic.Grind.EMatchTheorem`.
+  let name := Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr
+    (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Meta") "Tactic") "Grind") "EMatchTheorem") 0) "Lean") "Meta")
+    "Grind") "symbolPrioExt"
+  let some ext := exts.find? (·.name == name) | return #[]
   return (ext.getModuleEntries env i).map fun e =>
     let e : ScopedEnvExtension.Entry Meta.Grind.SymbolPriorityEntry := unsafeCast e
     let (scope, e) := scopeOf e

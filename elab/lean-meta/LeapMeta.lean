@@ -335,8 +335,10 @@ def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtens
   let es := moduleEntries env ext
   return es.extract (moduleEntries env₀ ext).size es.size
 
-/-- The name of `grind`'s private `symbolPrioExt`. -/
-def grindSymbolPrioExtName : Name := `Lean.Meta.Grind.symbolPrioExt
+/-- The name of `grind`'s private `symbolPrioExt` (in `Lean.Meta.Tactic.Grind.EMatchTheorem`). -/
+def grindSymbolPrioExtName : Name :=
+  Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr
+    (Name.mkStr .anonymous "_private") "Lean") "Meta") "Tactic") "Grind") "EMatchTheorem") 0) "Lean") "Meta") "Grind") "symbolPrioExt"
 
 unsafe def grindSymbolPrioUnsafe (e : EnvExtensionEntry) : Json × Name × Nat :=
   let e : ScopedEnvExtension.Entry Grind.SymbolPriorityEntry := unsafeCast e

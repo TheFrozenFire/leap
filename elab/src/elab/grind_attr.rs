@@ -63,7 +63,14 @@ impl<C: Core> Elab<C> {
             }
             ["symbol", prio @ ..] => {
                 only_grind("symbol priorities")?;
-                let p: u32 = prio.join(" ").parse().map_err(|_| Ex::Error("priority expected".into()))?;
+                // A numeral or one of `Init.Notation`'s named priorities.
+                let p: u32 = match prio.join(" ").as_str() {
+                    "default" => 1000,
+                    "low" => 100,
+                    "mid" => 500,
+                    "high" => 10000,
+                    s => s.parse().map_err(|_| Ex::Error("priority expected".into()))?,
+                };
                 serde_json::json!({ "grindSymbolPrio": declj, "prio": p, "scope": scope })
             }
             ["norm", rest @ ..] => {
