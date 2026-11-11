@@ -377,6 +377,49 @@ fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe { *ctor_scalar(o, 3, 0) = kind };
     Ok(some(o) as u64)
 }
+
+/// Lean's `ConstantKind` tags, independently of a constant's exported form.
+fn constant_kind(kind: &Kind) -> usize {
+    match kind {
+        Kind::Def { .. } => 0,
+        Kind::Thm { .. } => 1,
+        Kind::Axiom => 2,
+        Kind::Opaque { .. } => 3,
+        Kind::Quot(_) => 4,
+        Kind::Induct { .. } => 5,
+        Kind::Ctor { .. } => 6,
+        Kind::Rec { .. } => 7,
+    }
+}
+
+/// `getOriginalConstKind?`: source imports retain their original declarations in the engine, even when their
+/// visible form is an axiom. Other declarations use Lean's extension lookup and asynchronous-kind query.
+fn original_kind<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = a[0] as O;
+    check_env(env)?;
+    let n = native_name(&mut rt.host, a[1] as O);
+    if hidden(rt, env, n) {
+        return Ok(bx(0) as u64);
+    }
+    let m = &rt.host.elab().m;
+    let Some(visible) = m.find(n) else { return Ok(bx(0) as u64) };
+    let visible_kind = constant_kind(&visible.kind);
+    // A current auxiliary can shadow the hidden stock target; its kind comes only from the auxiliary.
+    if m.is_hidden(n) {
+        return Ok(some(bx(visible_kind)) as u64);
+    }
+    if matches!(visible.kind, Kind::Axiom)
+        && let Some(original) = m.env().get(n)
+    {
+        let kind = constant_kind(&original.kind);
+        if kind != visible_kind {
+            return Ok(some(bx(kind)) as u64);
+        }
+    }
+    inc(env);
+    inc(a[1] as O);
+    rt.call_ir(rt.host.fns.original_kind, a)
+}
 fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     contains(rt, a)
 }
@@ -952,6 +995,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.findConstVal?", find_const_val),
         ("Lean.Environment.findTask", find_task),
         ("Lean.Environment.findAsync?", find_async),
+        ("Lean.getOriginalConstKind?", original_kind),
         ("Lean.Environment.isImportedConst", is_imported),
         ("Lean.Environment.containsOnBranch", is_imported),
         ("Lean.Environment.getModuleIdxFor?", module_idx),
