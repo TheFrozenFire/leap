@@ -295,7 +295,15 @@ impl<C: Core> Elab<C> {
             // `suffices d` is `refine_lift suffices d; ?_`, and `suffices x : t rhs; b` is
             // `have x : t := b; rhs` (Lean's `expandSuffices`).
             let d = stx.arg(1);
-            let name = d.arg(0).arg(0).ident_name();
+            // Without a name, `this` with the hygiene of the declaration (`HygieneInfo.mkIdent`).
+            let name = match d.arg(0).arg(0).ident_name() {
+                Some(n) if d.arg(0).kind() == self.k.hygiene_info => {
+                    let (_, scopes) = self.split_macro_scopes(n);
+                    let this = self.m.n("this");
+                    Some(self.review(this, scopes))
+                }
+                n => n,
+            };
             let id = Syntax::node(self.k.null, vec![name.map(Syntax::ident).unwrap_or_else(|| Syntax::node(self.k.null, vec![]))]);
             let ty = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom(":"), d.arg(1)])]);
             let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);

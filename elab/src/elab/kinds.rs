@@ -35,6 +35,7 @@ kinds! {
     term_open = "Lean.Parser.Term.open",
     term_clear = "Lean.Parser.Term.clear",
     hygienic_paren = "Lean.Parser.Term.hygienicLParen",
+    hygiene_info = "hygieneInfo",
     tuple = "Lean.Parser.Term.tuple",
     type_ascription = "Lean.Parser.Term.typeAscription",
     anonymous_ctor = "Lean.Parser.Term.anonymousCtor",
