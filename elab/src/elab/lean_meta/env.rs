@@ -967,7 +967,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     inc(env);
     let ctx = mk(0, &[env, opts], 0);
     let from_records = super::file_build() && decoded(rt, &name)?;
-    let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore");
+    let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore"
+        | "Lean.projectionFnInfoExt" | "_private.Lean.Structure.0.Lean.structureExt");
     let key = (rt.host.exts.dependency_layer, i);
     let imported = if let Some(&entries) = rt.host.exts.dependency_entries.get(&key) {
         entries
