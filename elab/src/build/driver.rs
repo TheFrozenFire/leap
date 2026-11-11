@@ -492,8 +492,8 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
 
 /// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
 /// constants of every module it accepted.
-/// The kernel's worker threads, as the gate's.
-const KERNEL_THREADS: usize = 4;
+/// One checker retains the shared evaluation state across consecutive declarations.
+const KERNEL_THREADS: usize = 1;
 
 /// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
 /// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every
