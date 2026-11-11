@@ -230,6 +230,12 @@ impl<C: Core> Elab<C> {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
         }
+        // Lean's `addProtected` for a `protected` declaration: its short name does not resolve to it.
+        if mods.arg(3).has_atom("protected") {
+            let rec = serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, name) });
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
         self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
