@@ -34,7 +34,7 @@ pub fn main(args: &[String]) {
     let deps = out.join("deps");
     let (dexport, dmeta) = layout.deps_dirs(export, meta, &deps);
     let snap = deps.join("snap");
-    crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap);
+    crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {

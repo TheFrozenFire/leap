@@ -73,7 +73,7 @@ impl Meta {
     }
 
     pub(super) fn prepare_instance_lparams(&mut self) {
-        self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
+        self.xcands.lparams.extend(self.info.instances.iter().skip(self.xcands.lparams.len()).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
     }
 
     pub(super) fn push_instance_lparams(&mut self, n: Name) {
@@ -92,7 +92,7 @@ impl Meta {
 
     fn inst_unify_go(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
         let mut c = self.dt_get_unify(trie, body)?;
-        c.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        c.sort_by_key(|&i| self.info.instance_priority(i));
         Ok(c.into())
     }
 

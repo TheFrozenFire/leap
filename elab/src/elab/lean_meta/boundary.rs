@@ -783,10 +783,13 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             rt.host.elab().m.st_ref().names.display(n).to_string()
         }
     };
+    let names = state::renamed_locals(rt, unsafe { ctor_get(a[5] as O, MCTX_LCTX) })?;
     let e = rt.host.elab();
     let base = e.aux_name_base;
     let before = e.aux_decls.len();
+    e.local_names = names;
     let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+    e.local_names.clear();
     let names: Vec<crate::name::Name> = rt.host.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     super::env::added_constants(rt, &names, a[8] as O);
     let r = match engine_err(rt, r) {

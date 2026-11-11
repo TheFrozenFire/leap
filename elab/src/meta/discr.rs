@@ -81,13 +81,13 @@ impl Key {
     }
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
-    children: Vec<(Key, u32)>,
+    children: im::Vector<(Key, u32)>,
     /// `children` by key, kept for nodes with many children.
-    index: FxHashMap<Key, u32>,
+    index: im::HashMap<Key, u32>,
 }
 
 /// Nodes with at least this many children also index them by key.
@@ -231,9 +231,9 @@ impl TrieRead for FlatTrie<'_> {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Trie {
-    nodes: Vec<Node>,
+    nodes: im::Vector<Node>,
 }
 
 impl Default for Trie {
@@ -307,7 +307,7 @@ pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint
 
 impl Trie {
     pub fn new() -> Trie {
-        Trie { nodes: vec![Node::default()] }
+        Trie { nodes: std::iter::once(Node::default()).collect() }
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
@@ -330,7 +330,7 @@ impl Trie {
                 return c;
             }
             let c = self.nodes.len() as u32;
-            self.nodes.push(Node::default());
+            self.nodes.push_back(Node::default());
             self.nodes[n as usize].star = Some(c);
             return c;
         }
@@ -338,9 +338,9 @@ impl Trie {
             return c;
         }
         let c = self.nodes.len() as u32;
-        self.nodes.push(Node::default());
+        self.nodes.push_back(Node::default());
         let node = &mut self.nodes[n as usize];
-        node.children.push((k, c));
+        node.children.push_back((k, c));
         if node.children.len() == INDEX_MIN {
             node.index = node.children.iter().copied().collect();
         } else if node.children.len() > INDEX_MIN {

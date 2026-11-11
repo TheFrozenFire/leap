@@ -136,7 +136,7 @@ impl Meta {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.
                 match self.info.inst_index.get(&n) {
-                    Some(&j) => self.info.instances[j as usize].prio = self.info.instances[i].prio,
+                    Some(&j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
                     None => {
                         let keys = self.info.inst_keys(i).to_vec();
                         self.inst_trie.insert(&keys, i as u32);
@@ -167,7 +167,7 @@ impl Meta {
         let modules = self.modules.as_ref().expect("modules");
         self.import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
-        self.info.view(&self.st.names, |m, private_name| m == ALWAYS || modules.sees_entry(&visible, m, || private_name));
+        self.info.module_view(&self.st.names, modules, &visible);
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
         self.prepare_instance_indexes();
