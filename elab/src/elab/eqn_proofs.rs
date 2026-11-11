@@ -48,8 +48,8 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Imported realizations replay `addDeclCore`'s public view. Local reserved names can also be found through
-    /// `Environment.allRealizations`, which contains their original constant info even in an exporting lookup.
+    /// Realizations added on the main branch retain `addDeclCore`'s public view. Reserved names escaping an
+    /// asynchronous proof branch are found through `allRealizations`, which retains original constant info.
     fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
         let reserved = self.reserved_name(c.name).is_some()
             || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
                 && self.m.st_ref().names.prefix(c.name) == for_const);
-        if self.m.module_of(for_const).is_none() && reserved {
+        if self.async_proof && reserved {
             Exported::AsIs
         } else if self.m.st_ref().names.is_private(c.name) {
             Exported::Absent
