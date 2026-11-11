@@ -56,7 +56,8 @@ impl<C: Core> Elab<C> {
         }
         let reserved = self.reserved_name(c.name).is_some()
             || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
-                && self.m.st_ref().names.prefix(c.name) == for_const);
+                && self.m.st_ref().names.prefix(c.name) == for_const
+                && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = if private { self.async_branch } else { self.async_proof };
         if original_view && reserved {

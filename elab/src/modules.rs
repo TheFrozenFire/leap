@@ -76,16 +76,22 @@ mod tests {
         let diamond = modules.add_module(st.names.of("Diamond"), &[(public, true, false), (private, true, false)], true);
         modules.push_const(origin, 0, &c, Exported::AsIs);
         assert!(modules.exposed(0, Some(&modules.visible(public))));
+        assert!(modules.contains_public(0, Some(&modules.visible(public))));
         assert!(!modules.exposed(0, Some(&modules.visible(private))));
+        assert!(!modules.contains_public(0, Some(&modules.visible(private))));
         assert!(!modules.exposed(0, Some(&modules.visible(private_all))));
+        assert!(!modules.contains_public(0, Some(&modules.visible(private_all))));
         // A later public route upgrades a module first visited along a private route.
         assert!(modules.exposed(0, Some(&modules.visible(diamond))));
+        assert!(modules.contains_public(0, Some(&modules.visible(diamond))));
         modules.form[0] = Exported::Absent;
+        assert!(!modules.contains_public(0, Some(&modules.visible(public))));
         modules.adopt(realizing, 0, &c, Exported::AsIs);
         assert!(modules.exposed(0, Some(&modules.visible(reexport))));
         assert!(!modules.exposed(0, Some(&modules.visible(public))));
         modules.adopted.get_mut(&0).unwrap()[0].1 = Exported::Axiom;
         assert!(!modules.exposed(0, Some(&modules.visible(reexport))));
+        assert!(modules.contains_public(0, Some(&modules.visible(reexport))));
     }
 }
 
@@ -273,6 +279,14 @@ impl Modules {
     pub fn exposed(&self, i: usize, view: Option<&ModuleSet>) -> bool {
         let public = |m: u32, f: Exported| {
             view.is_none_or(|v| has(&v.exported, m)) && (!self.is_module[m as usize] || f == Exported::AsIs)
+        };
+        public(self.of_const[i], self.form[i])
+            || self.adopted.get(&(i as u32)).into_iter().flatten().any(|&(m, f)| public(m, f))
+    }
+    /// Whether the constant exists in the current public environment, including an axiom view.
+    pub fn contains_public(&self, i: usize, view: Option<&ModuleSet>) -> bool {
+        let public = |m: u32, f: Exported| {
+            view.is_none_or(|v| has(&v.exported, m)) && (!self.is_module[m as usize] || f != Exported::Absent)
         };
         public(self.of_const[i], self.form[i])
             || self.adopted.get(&(i as u32)).into_iter().flatten().any(|&(m, f)| public(m, f))

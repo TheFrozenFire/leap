@@ -48,6 +48,14 @@ impl Meta {
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
         c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
     }
+    /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body.
+    pub fn contains_public(&self, n: Name) -> bool {
+        if self.find(n).is_none() {
+            return false;
+        }
+        let Some((i, _)) = self.env.get_indexed(n) else { return false };
+        self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
+    }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
     /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,
     /// which importers not seeing that module's private part see as `export` says.
