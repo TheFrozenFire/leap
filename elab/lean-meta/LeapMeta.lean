@@ -48,6 +48,20 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : Unit → Nat
 
+/-- The error messages `s` logged. -/
+def loggedErrors (s : Core.State) (opts : Options) : IO (List String) :=
+  s.messages.toList.filterMapM fun m =>
+    if m.severity == .error then some <$> msgString s.env opts m.data else pure none
+
+/-- What a run that threw `ex` reports: an abort comes after its error is logged, which Lean's command elaborator
+reports (it drops the abort), so the logged errors; otherwise `ex`'s message. -/
+def runError (s : Core.State) (opts : Options) (ex : Exception) : IO String := do
+  if let .internal id _ := ex then
+    if Lean.Elab.isAbortExceptionId id then
+      let msgs ← loggedErrors s opts
+      unless msgs.isEmpty do return String.intercalate "\n" msgs
+  msgString s.env opts ex.toMessageData
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -70,7 +84,8 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
       tac stx
       return .ok (← Tactic.getUnsolvedGoals))
     fun ex => do
-      if let .internal .. := ex then throw ex
+      if let .internal id _ := ex then
+        unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
   let m : TermElabM (Except Exception (List MVarId)) := x.run { elaborator := .anonymous } |>.run' { goals }
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
@@ -80,7 +95,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     let gs ← match gs? with
       | .ok gs => pure gs
       | .error ex =>
-        let msg ← msgString s.env opts ex.toMessageData
+        let msg ← runError s opts ex
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
     -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
     -- anything else).
@@ -121,7 +136,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       if let .internal id _ := ex then
         if id == postponeExceptionId then return .ok (.inl none)
         if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
-        throw ex
+        unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
   let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
@@ -131,7 +146,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       | .ok (.inl e?) => pure e?
       | .ok (.inr ()) => return .ok .unsupported
       | .error ex =>
-        let msg ← msgString s.env opts ex.toMessageData
+        let msg ← runError s opts ex
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
@@ -221,7 +236,12 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
   let s : Command.State := { Command.mkState env {} opts with
     scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true }]
     nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  let r ← ((cmd stx).run ctx |>.run s).toBaseIO
+  -- Lean's command elaborator drops an abort, whose error is logged.
+  let run : Command.CommandElabM Unit := try cmd stx catch ex =>
+    if let .internal id _ := ex then
+      if Lean.Elab.isAbortExceptionId id then return
+    throw ex
+  let r ← (run.run ctx |>.run s).toBaseIO
   match r with
   | .ok ((), s) =>
     if s.messages.hasErrors then
