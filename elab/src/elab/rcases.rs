@@ -11,7 +11,7 @@ use crate::syntax::Syntax;
 
 /// Lean's `RCasesPatt`.
 #[derive(Clone, Debug)]
-enum Pat {
+pub(super) enum Pat {
     One(Name),
     Clear,
     Explicit(Box<Pat>),
@@ -393,18 +393,14 @@ impl<C: Core> Elab<C> {
 
     /// `rintro pats* (: ty)?`.
     pub(super) fn tac_rintro(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if stx.arg(2).nargs() > 0 {
-            return err("rintro: type ascriptions are not supported");
-        }
+        let ty = (stx.arg(2).nargs() > 0).then(|| stx.arg(2).arg(1));
+        let pats = self.expand_rintro_patterns(stx.arg(1).args(), ty.as_ref())?;
         let g = self.main_goal_pub(goals)?;
         let mut cur = vec![g];
-        for rp in stx.arg(1).args() {
-            if self.last_kind(rp) != "one" {
-                return err("rintro: binder patterns are not supported");
-            }
+        for p in pats {
             let mut next = Vec::new();
             for g in cur {
-                next.extend(self.rintro_one(g, &rp.arg(0))?);
+                next.extend(self.rintro_one(g, p.clone())?);
             }
             cur = next;
         }
@@ -412,9 +408,30 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `expandRIntroPats`: flatten grouped binders, applying the nearest enclosing type to each pattern.
+    pub(super) fn expand_rintro_patterns(&mut self, pats: &[Syntax], ty: Option<&Syntax>) -> R<Vec<Pat>> {
+        let mut out = Vec::new();
+        for p in pats {
+            match self.last_kind(p).as_str() {
+                "one" => {
+                    let pat = self.parse_pat(&p.arg(0))?;
+                    out.push(match ty {
+                        Some(ty) => Pat::Typed(Box::new(pat), ty.clone()),
+                        None => pat,
+                    });
+                }
+                "binder" => {
+                    let inner_ty = (p.arg(2).nargs() > 0).then(|| p.arg(2).arg(1));
+                    out.extend(self.expand_rintro_patterns(p.arg(1).args(), inner_ty.as_ref().or(ty))?);
+                }
+                _ => return err("rintro: unsupported binder pattern"),
+            }
+        }
+        Ok(out)
+    }
+
     /// `rintro p` for one binder of the target of `g`.
-    pub(super) fn rintro_one(&mut self, g: u32, p: &Syntax) -> R<Goals> {
-        let p = self.parse_pat(p)?;
+    pub(super) fn rintro_one(&mut self, g: u32, p: Pat) -> R<Goals> {
         let us = self.m.n("_");
         let rfl = self.m.n("rfl");
         let name = p.name(us, rfl).unwrap_or(us);
