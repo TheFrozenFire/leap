@@ -65,12 +65,6 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         e.m.set_hidden(&hidden);
         e.decl_name = target;
         e.aux_name_base = target;
-        // The replay names an anonymous instance `inst` (`stripForReplay`): its auxiliary declarations are `inst`'s.
-        let d = decl.arg(1);
-        if d.kind() == e.m.n("Lean.Parser.Command.instance") && d.arg(3).nargs() == 0 {
-            let ns = e.m.st_ref().names.prefix(target);
-            e.aux_name_base = e.m.st().names.str(ns, "inst");
-        }
         e.aux_name_idx = 1;
         // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
         e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";

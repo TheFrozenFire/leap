@@ -174,8 +174,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkInstanceName`: the binders and type elaborated on their own (with the section variables, as
     /// `runTermElabM` has them), named by `mkBaseNameWithSuffix "inst"`, and made unused in the current namespace
-    /// (`mkUnusedBaseName`). The elaboration leaves nothing behind.
+    /// (`mkUnusedBaseName`). The elaboration leaves nothing behind (`set savedState`), auxiliary declarations
+    /// included.
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
+        let saved = self.save_elab();
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
         let vars = self.scope.vars.clone();
@@ -198,6 +200,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.level_names = univs;
         self.reset();
+        self.restore_elab(&saved);
         self.unused_base_name(name?)
     }
 
