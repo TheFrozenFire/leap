@@ -87,13 +87,19 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.choice) {
             return self.elab_command_core(&stx.args()[0]);
         }
-        // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ cmd₂ end`.
+        // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ end_local_scope 1 cmd₂ end`: the local attribute entries
+        // `cmd₂` adds reach the enclosing scope too (`ScopedEnvExtension.addLocalEntry` past a non-delimiting scope).
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
-            let r = self.elab_command_core(&stx.args()[0]).and_then(|_| self.elab_command_core(&stx.args()[2]));
+            let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
+                let before = self.scope.local_attrs_len();
+                self.elab_command_core(&stx.args()[2])?;
+                Ok(self.scope.local_attrs_since(before))
+            });
             self.end_scopes(None)?;
-            return r;
+            self.scope.add_local_attrs(r?);
+            return Ok(());
         }
         if let Some(r) = self.syntax_command(stx) {
             return r;

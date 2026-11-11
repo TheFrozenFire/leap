@@ -1447,6 +1447,12 @@ fn compile_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
+// `hasCompileError (env) (constName)`: `false`: compiling nothing is no compile error, and `evalConst` then says
+// whose code is missing.
+fn has_compile_error<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(0)
+}
+
 // `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
 // in the caller's context for any constant.
 fn enable_realizations<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1540,6 +1546,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.addDecl", add_decl),
         ("Lean.compileDecl", compile_decl),
         ("Lean.compileDecls", compile_decl),
+        ("Lean.hasCompileError", has_compile_error),
         ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
