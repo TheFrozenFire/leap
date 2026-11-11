@@ -49,7 +49,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Realizations added on the main branch retain `addDeclCore`'s public view. Reserved names escaping an
-    /// asynchronous proof branch are found through `allRealizations`, which retains original constant info.
+    /// asynchronous proof or realization branch are found through `allRealizations`, which retains original constant info.
     fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
         let reserved = self.reserved_name(c.name).is_some()
             || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
                 && self.m.st_ref().names.prefix(c.name) == for_const);
-        if self.async_proof && reserved {
+        if self.async_branch && reserved {
             Exported::AsIs
         } else if self.m.st_ref().names.is_private(c.name) {
             Exported::Absent
@@ -135,6 +135,16 @@ impl<C: Core> Elab<C> {
         if self.m.info().matchers.get(&m).is_some_and(|mi| !mi.overlaps.is_empty()) {
             return Ok(None);
         }
+        // `realizeConst` gives the pusher its own branch. Matcher equations realized while proving it
+        // escape through `allRealizations`, including when the enclosing definition is synchronous.
+        let saved = self.async_branch;
+        self.async_branch = true;
+        let r = self.mk_match_arg_pusher_core(m, name);
+        self.async_branch = saved;
+        r
+    }
+
+    fn mk_match_arg_pusher_core(&mut self, m: Name, name: Name) -> R<Option<Name>> {
         let (mi, splitter) = self.split_info(m)?;
         let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
         let (np, nd, na) = (mi.num_params as usize, mi.num_discrs as usize, mi.alt_num_params.len());
@@ -727,6 +737,11 @@ impl<C: Core> Elab<C> {
         let user = self.private_to_user(p);
         for d in [p, user] {
             if self.m.info().matchers.contains_key(&d) {
+                // `isMatchEqName?` checks matcher info only after stripping the private prefix.
+                // A private matcher has no such public matcher; its helper names are not reserved.
+                if d != user {
+                    continue;
+                }
                 if s == "eq_def" {
                     return None;
                 }
