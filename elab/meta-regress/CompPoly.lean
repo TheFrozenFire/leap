@@ -1,5 +1,5 @@
 /-
-meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and command 31 reports an unsupported core attribute.
+meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and `@[extern]` (command 31) carries no record.
 Apply and rewrite retry instances after out-parameters resolve; array patterns split lengths and expose elements for nested, polymorphic and dependent matches; a failed rewrite restores implicit-variable errors.
 -/
 module

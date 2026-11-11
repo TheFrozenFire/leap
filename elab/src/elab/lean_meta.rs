@@ -57,8 +57,8 @@ pub struct HostFns {
     exception_to_string: u32,
 }
 
-/// Persistent extensions a dependency's command may change whose entries the elaboration data of a module does not
-/// carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information, `backward_defeq`
+/// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
+/// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information, `backward_defeq`
 /// tags (read by `dsimp` only under `backward.defeqAttrib.useBackward`) and the lemmas `@[simps]` generated.
 const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "Lean.backwardDefeqAttr", "simpsAttr"];
 
@@ -184,6 +184,18 @@ pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
+}
+
+/// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
+fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
+    if rt.host.record_exts.is_none() {
+        let out = rt.call(rt.host.fns.record_extensions, &[bx(0) as u64])? as O;
+        let arr = unsafe { ctor_get(out, 0) };
+        let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
+        dec(out);
+        rt.host.record_exts = Some(names);
+    }
+    Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
 
 /// The records `take_record` kept of `module`, from the `from`-th on.
@@ -642,21 +654,23 @@ impl<C: Core> Meta<C> {
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
             rt.host.next_scope = unbx(next);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
-            if rt.host.record_exts.is_none() {
-                let out = rt.call(rt.host.fns.record_extensions, &[bx(0) as u64]).map_err(tr)? as O;
-                let arr = ctor_get(out, 0);
-                let names = (0..array_size(arr)).map(|i| lean_rt::name::name_string(array_get(arr, i))).collect();
-                dec(out);
-                rt.host.record_exts = Some(names);
+            let mut taken = Vec::new();
+            let mut rest = Vec::new();
+            for c in changed {
+                if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
             }
-            let known = rt.host.record_exts.as_ref().unwrap();
-            let (taken, rest): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(n, _)| known.contains(n));
-            let rest: Vec<String> = rest.into_iter().map(|(n, _)| n).filter(|n| !IGNORED_EXTENSIONS.contains(&n.as_str())).collect();
-            if !rest.is_empty() {
-                dec(r);
-                return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+            if file_build() {
+                // An extension without records keeps the state the command made; the module exports its entries.
+                let idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+                env::carry(rt, env1, &idxs).map_err(tr)?;
+            } else {
+                let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
+                if !rest.is_empty() {
+                    dec(r);
+                    return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+                }
             }
-            let names = lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o)| {
+            let names = lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
                 inc(o);
                 o
             }).collect::<Vec<_>>());
@@ -862,6 +876,44 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
         let view: Vec<(String, bool)> = view.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect();
         env::enter_module(&mut m.rt, &view);
     }
+}
+
+/// Write what the current module of a file build exports to the persistent extensions without records (the entries
+/// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects whose root is the pair of
+/// the exported and the private level's `ModuleData.entries`; the engine's terms in them become Lean's own `Expr`s.
+/// The region, mapped back, gives the module's importers the entries (`addImportedFn`'s input).
+pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+    if !file_build() {
+        return Ok(());
+    }
+    let module = e.m.st_ref().names.display(e.module).to_string();
+    let is_module = e.module_file;
+    let saved = meta.rt.host.elab;
+    meta.rt.host.elab = e as *mut Elab<C>;
+    let rt = &mut meta.rt;
+    let r = (|| {
+        let root = env::module_export(rt, is_module).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+        let hash = blake3::hash(module.as_bytes());
+        let base = ((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 32)) << 16) as usize;
+        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
+        dec(root);
+        written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
+        let region = lean_rt::region::read(path, &[]).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
+        env::add_module_entries(rt, &module, region.root);
+        Ok(())
+    })();
+    meta.rt.host.elab = saved;
+    r
+}
+
+/// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
+pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+    if !file_build() {
+        return Ok(());
+    }
+    env::add_stand_in_entries(&mut meta.rt, module)
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
@@ -1141,8 +1193,22 @@ impl<C: Core> Elab<C> {
         let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
         let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
         let ldecl = syntax::lean_name(&mut rt.host, decl);
+        // A declaration's own attributes run with its name generator; others with the command's.
+        let (base, idx, parents) = if self.decl_attrs {
+            (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone())
+        } else {
+            (crate::name::Name::ANON, 1, Vec::new())
+        };
+        let base = syntax::lean_name(&mut rt.host, base);
+        // Lean's `parentIdxs` lists the innermost first.
+        let parents = parents.iter().fold(bx(0), |l, &i| unsafe {
+            let c = alloc_ctor(1, 2, 0);
+            ctor_set(c, 0, bx(i));
+            ctor_set(c, 1, l);
+            c
+        });
         let run = rt.host.fns.run_attribute;
-        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind], &[])
+        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind, base as u64, bx(idx) as u64, parents as u64], &[])
     }
 
     fn lean_meta_attribute_go(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {

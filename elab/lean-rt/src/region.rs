@@ -158,7 +158,159 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
     }
 }
 
-/// `ModuleData`'s fields: `imports`, `constNames`, `constants`, `extraConstNames`, `entries`, then the
+/// Write the objects reachable from `root` to `path` as a compacted region `read` maps, at base address `base`: each
+/// object once (sharing is kept), persistent, arrays and strings without spare capacity, big numbers in GMP's layout,
+/// thunks and tasks by their values, as Lean's `object_compactor` writes them. An external object is written as the
+/// object `external` gives for it. Closures and unforced thunks are not data and fail the write.
+pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<(), Error> {
+    let fail = |e: String| Error::Format(format!("{}: {e}", path.display()));
+    // The objects in the order they are written, each with its offset; externals map to their replacements.
+    let mut order: Vec<(O, usize)> = Vec::new();
+    let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
+    let mut replaced: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
+    let mut end = HEADER + 8;
+    let mut todo = vec![root];
+    while let Some(mut o) = todo.pop() {
+        if is_scalar(o) || at.contains_key(&(o as usize)) {
+            continue;
+        }
+        unsafe {
+            if tag(o) == EXTERNAL {
+                let r = match replaced.get(&(o as usize)) {
+                    Some(&r) => r,
+                    None => {
+                        let r = external(o).map_err(fail)?;
+                        replaced.insert(o as usize, r);
+                        r
+                    }
+                };
+                if is_scalar(r) || at.contains_key(&(r as usize)) {
+                    continue;
+                }
+                o = r;
+            }
+            let t = tag(o);
+            let size = match t {
+                _ if t <= MAX_CTOR_TAG => {
+                    todo.extend((0..ctor_num_objs(o)).map(|i| ctor_get(o, i)));
+                    (*o).cs_sz as usize
+                }
+                ARRAY => {
+                    todo.extend((0..array_size(o)).map(|i| array_get(o, i)));
+                    24 + 8 * array_size(o)
+                }
+                SCALAR_ARRAY => 24 + other(o) as usize * array_size(o),
+                STRING => 32 + str_size(o),
+                MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
+                THUNK | TASK | REF => {
+                    let v = *cell_val(o);
+                    if v.is_null() {
+                        return Err(fail("an unforced thunk".into()));
+                    }
+                    todo.push(v);
+                    if t == REF { 16 } else { 24 }
+                }
+                CLOSURE => return Err(fail("a closure".into())),
+                _ => return Err(fail(format!("an object with tag {t}"))),
+            };
+            at.insert(o as usize, end);
+            order.push((o, end));
+            end += (size + 7) & !7;
+        }
+    }
+    // An external's address stands for its replacement's.
+    for (&x, &r) in &replaced {
+        if let Some(&off) = (!is_scalar(r)).then(|| at.get(&(r as usize))).flatten() {
+            at.insert(x, off);
+        }
+    }
+    let ptr = |o: O| -> u64 {
+        if is_scalar(o) { o as u64 } else if let Some(r) = replaced.get(&(o as usize)).filter(|r| is_scalar(**r)) { *r as u64 } else { (base + at[&(o as usize)]) as u64 }
+    };
+    let mut out = vec![0u8; end];
+    out[..5].copy_from_slice(b"olean");
+    out[5] = 2;
+    out[7..13].copy_from_slice(b"4.35.0");
+    out[80..88].copy_from_slice(&base.to_le_bytes());
+    out[HEADER..HEADER + 8].copy_from_slice(&ptr(root).to_le_bytes());
+    let put = |out: &mut Vec<u8>, off: usize, v: u64| out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    for (o, off) in order {
+        unsafe {
+            let t = tag(o);
+            let header = |out: &mut Vec<u8>, cs_sz: u16, other: u8| {
+                out[off..off + 4].copy_from_slice(&0i32.to_le_bytes());
+                out[off + 4..off + 6].copy_from_slice(&cs_sz.to_le_bytes());
+                out[off + 6] = other;
+                out[off + 7] = t;
+            };
+            match t {
+                _ if t <= MAX_CTOR_TAG => {
+                    let n = ctor_num_objs(o);
+                    let size = (*o).cs_sz as usize;
+                    out[off..off + size].copy_from_slice(std::slice::from_raw_parts(o as *const u8, size));
+                    header(&mut out, (*o).cs_sz, (*o).other);
+                    for i in 0..n {
+                        put(&mut out, off + 8 + 8 * i, ptr(ctor_get(o, i)));
+                    }
+                }
+                ARRAY => {
+                    header(&mut out, 0, 0);
+                    let n = array_size(o);
+                    put(&mut out, off + 8, n as u64);
+                    put(&mut out, off + 16, n as u64);
+                    for i in 0..n {
+                        put(&mut out, off + 24 + 8 * i, ptr(array_get(o, i)));
+                    }
+                }
+                SCALAR_ARRAY => {
+                    header(&mut out, 0, other(o));
+                    let n = array_size(o);
+                    let bytes = other(o) as usize * n;
+                    put(&mut out, off + 8, n as u64);
+                    put(&mut out, off + 16, n as u64);
+                    out[off + 24..off + 24 + bytes].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(24), bytes));
+                }
+                STRING => {
+                    header(&mut out, 0, 0);
+                    let n = str_size(o);
+                    put(&mut out, off + 8, n as u64);
+                    put(&mut out, off + 16, n as u64);
+                    put(&mut out, off + 24, str_len(o) as u64);
+                    out[off + 32..off + 32 + n].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(32), n));
+                }
+                MPZ => {
+                    header(&mut out, 0, 0);
+                    let v = mpz_value(o);
+                    let limbs = mpz_limbs(&v);
+                    let n = limbs.len() as i32;
+                    out[off + 8..off + 12].copy_from_slice(&n.to_le_bytes());
+                    let signed = if v.sign() == num_bigint::Sign::Minus { -n } else { n };
+                    out[off + 12..off + 16].copy_from_slice(&signed.to_le_bytes());
+                    put(&mut out, off + 16, (base + off + 24) as u64);
+                    for (i, l) in limbs.iter().enumerate() {
+                        put(&mut out, off + 24 + 8 * i, *l);
+                    }
+                }
+                THUNK | TASK | REF => {
+                    header(&mut out, if t == REF { 16 } else { 24 }, 0);
+                    put(&mut out, off + 8, ptr(*cell_val(o)));
+                }
+                _ => unreachable!("sized above"),
+            }
+        }
+    }
+    let temp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&temp, &out)?;
+    std::fs::rename(&temp, path)?;
+    Ok(())
+}
+
+/// The 64-bit limbs of `v`'s magnitude, least significant first.
+fn mpz_limbs(v: &num_bigint::BigInt) -> Vec<u64> {
+    v.magnitude().to_u64_digits()
+}
+
+/// `ModuleData`'s fields:`imports`, `constNames`, `constants`, `extraConstNames`, `entries`, then the
 /// scalar `isModule`.
 pub mod module_data {
     pub const IMPORTS: usize = 0;
@@ -199,6 +351,38 @@ mod tests {
         assert_ne!(new.fingerprint, dependent.fingerprint);
         for region in [old, new, again, dependent] {
             unsafe { libc::munmap(region.begin as *mut libc::c_void, region.size); }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn written_region_reads_back() {
+        let dir = std::env::temp_dir().join(format!("leap-region-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("entries.olean");
+        let s = mk_string("entry");
+        let big = alloc_mpz(num_bigint::BigInt::from(-1) << 100);
+        let ext = unsafe { alloc_external(7, 3) };
+        let arr = crate::prims::array::mk_array(&[s, big, ext, bx(5)]);
+        inc(s);
+        let root = unsafe {
+            let o = alloc_ctor(1, 2, 0);
+            ctor_set(o, 0, arr);
+            ctor_set(o, 1, s);
+            o
+        };
+        write(&path, root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
+        let r = read(&path, &[]).unwrap();
+        unsafe {
+            let a = ctor_get(r.root, 0);
+            assert_eq!(array_size(a), 4);
+            assert_eq!(array_get(a, 0), ctor_get(r.root, 1));
+            assert_eq!(str_ref(array_get(a, 0)), "entry");
+            assert_eq!(mpz_value(array_get(a, 1)), num_bigint::BigInt::from(-1) << 100);
+            assert_eq!(str_ref(array_get(a, 2)), "handle");
+            assert_eq!(array_get(a, 3), bx(5));
+            assert_eq!((*a).rc, 0);
+            libc::munmap(r.begin as *mut libc::c_void, r.size);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

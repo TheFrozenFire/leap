@@ -105,18 +105,35 @@ impl Images {
         if let Some(r) = self.modules[i].olean {
             return Ok(r);
         }
-        let p = self.modules[i].path.with_extension("olean");
-        if !self.modules[i].path.with_extension("ir").exists() {
+        let parts = if self.modules[i].path.with_extension("ir").exists() {
+            module_parts(&self.modules[i].path)?
+        } else {
             let r = self.modules[i].ir;
-            self.modules[i].olean = Some([r, r, r]);
-            return Ok([r, r, r]);
-        }
-        let a = region::read(&p, &[])?;
-        let b = region::read(&PathBuf::from(format!("{}.server", p.display())), &[a])?;
-        let c = region::read(&PathBuf::from(format!("{}.private", p.display())), &[a, b])?;
-        self.modules[i].olean = Some([a, b, c]);
-        Ok([a, b, c])
+            [r, r, r]
+        };
+        self.modules[i].olean = Some(parts);
+        Ok(parts)
     }
+
+    /// Map the `.olean` parts of module `n` on the search path, which need not be among the loaded modules; `None`
+    /// when it is not on the path.
+    pub fn find_olean(&self, n: &str) -> Result<Option<[Region; 3]>, region::Error> {
+        let Some(path) = self.locate(mk_name(n)) else { return Ok(None) };
+        if path.with_extension("ir").exists() {
+            return module_parts(&path).map(Some);
+        }
+        let r = region::read(&path.with_extension("olean"), &[])?;
+        Ok(Some([r, r, r]))
+    }
+}
+
+/// The parts of the module-system module at `path` (without extension): `.olean`, `.olean.server`, `.olean.private`.
+fn module_parts(path: &std::path::Path) -> Result<[Region; 3], region::Error> {
+    let p = path.with_extension("olean");
+    let a = region::read(&p, &[])?;
+    let b = region::read(&PathBuf::from(format!("{}.server", p.display())), &[a])?;
+    let c = region::read(&PathBuf::from(format!("{}.private", p.display())), &[a, b])?;
+    Ok([a, b, c])
 }
 
 /// A name object built from a dotted string (components without dots).

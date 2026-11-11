@@ -305,13 +305,19 @@ def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
 /-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
-command (the handler under `withExporting` when `decl` is public, as Lean runs it). -/
-def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (env : Environment) (opts : Options)
+command (the handler under `withExporting` when `decl` is public, as Lean runs it). Unless `auxPrefix` is anonymous, the
+handler names auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents` (a
+declaration's attributes run under its `withDeclName`). -/
+def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name) (auxIdx : Nat)
+    (auxParents : List Nat) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
     IO (Except String (Option (Environment × Nat))) :=
   runCommand (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
-      Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) <| attr.add decl stx kind)
+      Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) do
+        unless auxPrefix.isAnonymous do
+          setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
+        attr.add decl stx kind)
     stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
@@ -322,6 +328,13 @@ unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
 @[implemented_by moduleEntriesUnsafe]
 opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
   Array EnvExtensionEntry
+
+/-- The entries extension `ext` exports from `env`'s state at the exported and at the private level (its
+`exportEntriesFn`: what `.olean` and `.olean.private` store). -/
+unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
+    Array EnvExtensionEntry × Array EnvExtensionEntry :=
+  let oe := ext.exportEntriesFn env (ext.getState env)
+  (oe.exported, oe.private)
 
 unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
 
