@@ -63,7 +63,7 @@ Equation lemmas are realized on demand as Lean's `getEqnsFor?` and `getUnfoldEqn
 
 Functional induction and case splitting principles (`f.induct`, `f.mutual_induct`, `f.fun_cases` and their `_unfolding` variants) are derived as Lean's `FunInd` does, from the recursive definitions the file made (their recursion argument or packing, Lean's `eqnInfoExt`): the function's body is replicated into its tail positions (`if`s and matches split through their splitters, with the condition or the discriminant's equation as a hypothesis), each a case whose induction hypotheses are the recursive calls it makes, and the unfolding variants follow the unfolded body with `rwMatcher` and `rwIfWith`. With `LEAP_PREDEF_FUNIND` a development run derives every principle stock has for its definitions and compares the statements: on CompPoly's 154, 127 are stock's and 15 more differ only in the name of an abstracted proof that Lean's module-wide lemma cache took from an earlier declaration.
 
-In module files, proof-valued structure projections export as axioms. Kernel checking uses their full declarations.
+In module files, proof-valued structure projections export as axioms. Instances whose types are propositions are theorem declarations. Kernel checking uses their full declarations.
 
 ### Performance
 
