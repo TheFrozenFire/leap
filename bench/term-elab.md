@@ -6,14 +6,14 @@ The benchmark for the first milestone of [a Lean stack in Rust](../ideas/rust-st
 
 | number | what | stock Lean 4.35 |
 | --- | --- | ---: |
-| pass rate | share of the 991 corpus declarations whose elaboration passes the gate below | 100% |
-| instructions | user instructions to elaborate the corpus, Mathlib's environment already loaded | 158.2 G |
+| pass rate | share of the 985 corpus declarations whose elaboration passes the gate below | 100% |
+| instructions | user instructions to elaborate the corpus, Mathlib's environment already loaded | 85.0 G |
 
 Pass rate comes first: a stack climbs it before speed counts. Instructions count only the elaboration of the declarations, as stock Lean's are measured: not loading the environment, kernel checking or the gate.
 
 ## The corpus
 
-991 declarations of Mathlib at `56a005855e` ([corpus-names.txt](term-elab/corpus-names.txt)): 576 theorems, 241 definitions, 130 instances and 44 abbreviations, from 160 random Mathlib files outside the metaprogramming directories ([files.txt](term-elab/files.txt)), at most 12 per file. Algebra contributes 177, category theory 116, analysis 104, measure theory 66, and topology, order, data, ring theory, linear algebra and number theory 40 to 60 each.
+985 declarations of Mathlib at `56a005855e` ([corpus-names.txt](term-elab/corpus-names.txt)): 576 theorems, 240 definitions, 125 instances and 44 abbreviations, from 160 random Mathlib files outside the metaprogramming directories ([files.txt](term-elab/files.txt)), at most 12 per file. Algebra contributes 174, category theory 114, analysis 104, measure theory 66, and topology, order, data, ring theory, linear algebra and number theory 40 to 60 each.
 
 A declaration is term-mode when its body and signature contain no `by`, `match`, `do`, `let rec`, `where`, termination hints or equation-style definitions. Each corpus line ([TermElab.lean](term-elab/TermElab.lean) `extract`) holds:
 
@@ -40,6 +40,6 @@ Proofs of theorems may differ freely.
 
 ## Stock baseline
 
-[TermElab.lean](term-elab/TermElab.lean) `replay` imports all of Mathlib once and, per declaration, elaborates the preamble, then the declaration from the corpus syntax, renamed, without attributes and with definitions `noncomputable` so that code generation does not run, with kernel checking off and `Elab.async` off. It counts user instructions on the elaborating thread ([instructions.c](term-elab/instructions.c)) and checks that the result is definitionally equal to the original declaration; of a sample of 1,000 term-mode declarations, the 991 that pass form the corpus. Per declaration, stock Lean takes a median of 42.5 M instructions and 420 M at the 90th percentile; the five most expensive, condensed mathematics and its Kan extensions, take 13% of the total.
+[TermElab.lean](term-elab/TermElab.lean) `replay-module` replays each declaration against what a build of its module sees (the module imported with `import all`, one process per module), with the original and the module's instances from the declaration's position on hidden from instance search. Per declaration it elaborates the preamble, then the declaration from the corpus syntax, renamed, without attributes and with definitions `noncomputable` so that code generation does not run, with kernel checking off and `Elab.async` off. It counts user instructions on the elaborating thread ([instructions.c](term-elab/instructions.c)) and checks that the result is definitionally equal to the original declaration; of a sample of 1,000 term-mode declarations, the 985 that pass form the corpus. Six more fail the check only because the original module was built with `Elab.async`, which numbers auxiliary definitions with gaps (`_aux_1`, `_aux_3`, …) where the synchronous replay numbers them consecutively, so the replay's auxiliaries are compared with the wrong originals. Per declaration, stock Lean takes a median of 29.9 M instructions and 221 M at the 90th percentile; the five most expensive, condensed mathematics and its Kan extensions and Bochner integration, take 8% of the total. A stack elaborates each declaration against the same view (`leap-elab run --module-env`).
 
 [corpus.sh](term-elab/corpus.sh) rebuilds the corpus, the per-declaration baseline and the totals from a Mathlib checkout at the pin with all of Mathlib built. A held-out corpus, built the same way from 200 other files ([heldout-files.txt](term-elab/heldout-files.txt)), tests whether a stack's results carry over to declarations it was not developed against; it is kept out of the development loop.

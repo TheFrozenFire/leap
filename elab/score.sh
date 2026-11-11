@@ -10,6 +10,10 @@ ENV=${ENV:-$s/snap/mathlib}
 CORPUS=${CORPUS:-$s/term-elab/run2/corpus.jsonl} EXPORT=${EXPORT:-$s/term-elab/mathlib-binders.ndjson}
 "$here/build.sh"
 mkdir -p "$out"
-KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS \
-  "$here/target/release/leap-elab" run "$ENV" "$CORPUS" "$EXPORT" "$out" -DmaxSynthPendingDepth=3 -DautoImplicit=false ${ONLY:+--only $ONLY}
+(cd "$here/lean-meta" && lake build -q)
+# Each declaration against what a build of its module sees, with the meta layer on Mathlib.
+export LEAP_LEAN_PATH="$(cat "$s/pgo/mathlib-lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
+export LEAP_LEAN_IMPORTS="$s/term-elab/mathlib-modules/modules.txt"
+KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
+  "$here/target/release/leap-elab" run "$ENV" "$CORPUS" "$EXPORT" "$out" -DmaxSynthPendingDepth=3 -DautoImplicit=false --module-env ${ONLY:+--only $ONLY}
 python3 "$here/score.py" "$out" "$CORPUS"

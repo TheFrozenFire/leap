@@ -4,8 +4,9 @@
 # MATHLIB is a Mathlib checkout at 56a005855e with all of Mathlib built (`lake exe cache get`).
 # Extracts term-mode declarations of tier 1 (see ../verif-elab/corpus.sh) from the Mathlib files
 # listed in FILES (files.txt for the benchmark corpus, heldout-files.txt for the held-out one),
-# samples 1,000 of them (at most 12 per file, seeded), replays the sample against all of Mathlib,
-# and keeps the declarations whose replay reproduces the original. Writes OUT/corpus.jsonl (the
+# samples 1,000 of them (at most 12 per file, seeded), replays each sampled declaration against what a
+# build of its module M sees (`import all M`, as ../verif-elab/corpus.sh does), one process per
+# module, and keeps the declarations whose replay reproduces the original. Writes OUT/corpus.jsonl (the
 # benchmark input, each line with its replay's auxiliary constants, `replayAux`), OUT/baseline.jsonl
 # (stock Lean's instructions per declaration) and OUT/aux-divergence.jsonl (the lines whose replay
 # names its auxiliary constants otherwise than the original build), and prints the totals.
@@ -45,14 +46,31 @@ open(f'{out}/sample.jsonl', 'w').writelines(lines[:1000])
 print(f'{sum(map(len, by_file.values()))} term-mode declarations in {len(by_file)} files; sampled {min(1000, len(lines))}')
 EOF
 
-run replay "$out/sample.jsonl" "$out/replay.jsonl" Mathlib
+# The sample by module, each module's lines in sample order, replayed one process per module.
+python3 - "$out" <<'EOF'
+import json, os, sys
+out = sys.argv[1]
+os.makedirs(f'{out}/groups', exist_ok=True)
+groups = {}
+for line in open(f'{out}/sample.jsonl'):
+    groups.setdefault(json.loads(line)['module'], []).append(line)
+for m, ls in groups.items():
+    open(f'{out}/groups/{m}.jsonl', 'w').writelines(ls)
+open(f'{out}/groups.txt', 'w').writelines(f'{m}\n' for m in sorted(groups))
+EOF
+mkdir -p "$out/replay"
+xargs -P3 -I{} bash -c 'm={}; run replay-module "$out/groups/$m.jsonl" "$out/replay/$m.jsonl" "$m" 2>"$out/replay/$m.err" || echo "replay failed: $m"' < "$out/groups.txt"
 
 python3 - "$out" <<'EOF'
 import json, sys, collections
 out = sys.argv[1]
-sample = [json.loads(l) for l in open(f'{out}/sample.jsonl')]
-replay = [json.loads(l) for l in open(f'{out}/replay.jsonl')]
-assert len(sample) == len(replay)
+sample, replay = [], []
+for m in open(f'{out}/groups.txt').read().split():
+    group = [json.loads(l) for l in open(f'{out}/groups/{m}.jsonl')]
+    results = [json.loads(l) for l in open(f'{out}/replay/{m}.jsonl')]
+    assert len(group) == len(results), m
+    sample += group
+    replay += results
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:

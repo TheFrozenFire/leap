@@ -1,18 +1,18 @@
 # leap-elab report
 
-leap-elab elaborates the 991 term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) and leap-kernel checks every result against Mathlib. This report has the current scoreboard and the design.
+leap-elab elaborates the 985 term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) and leap-kernel checks every result against Mathlib. This report has the current scoreboard and the design.
 
 ## Scoreboard
 
 | | leap-elab | stock Lean |
 | --- | --- | --- |
-| declarations passing the gate | **978** of 991 (98.7%) | 991 |
-| user instructions, all 991 | **12.34 G** | 158.2 G |
-| user instructions, passing declarations | 12.23 G | |
+| declarations passing the gate | **978** of 985 (99.3%) | 985 |
+| user instructions, all 985 | **9.38 G** | 85.0 G |
+| user instructions, passing declarations | 8.71 G | |
 
-Instructions are counted in-process (`perf_event_open`, user mode, this thread) around each declaration's preamble and declaration; environment loading, the kernel check and the gate are excluded. Every declaration that elaborates passes the gate: the kernel accepts it, its universe parameters equal stock's, and its type (and value, for non-theorems) is definitionally equal to stock's.
+Each declaration is elaborated against what a build of its module sees, with the meta layer on Mathlib (`--module-env`). Instructions are counted in-process (`perf_event_open`, user mode, this thread) around each declaration's preamble and declaration; environment loading, the kernel check and the gate are excluded. Every declaration that elaborates passes the gate: the kernel accepts it, its universe parameters equal stock's, and its type (and value, for non-theorems) is definitionally equal to stock's.
 
-The measured binary is a release build without profile guidance, using 12.8 times fewer instructions than stock Lean.
+The measured binary is a release build without profile guidance, using 9.1 times fewer instructions than stock Lean.
 
 The heavy declarations are uniformly cheaper than stock by about the same factor as the median, so the gap to stock is the engine's constant factor on the same algorithm, not a few pathological cases: instance synthesis is about two thirds of all instructions, most of it in `isDefEq`.
 

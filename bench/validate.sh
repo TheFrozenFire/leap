@@ -33,9 +33,12 @@ echo "$sha" > "$out/revision"
 bin=$wt/elab/target/release/leap-elab
 image=$wt/elab/lean-meta/.lake/build/lib/lean
 
-KERNEL_THREADS=8 "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS \
+# The term-elab corpus as the verification board runs: each declaration against what a build of its module sees, with
+# the meta layer on Mathlib.
+LEAP_LEAN_PATH="$(cat "$s/pgo/mathlib-lean-path.txt"):$image" LEAP_LEAN_IMPORTS="$s/term-elab/mathlib-modules/modules.txt" KERNEL_THREADS=8 \
+  "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
   "$bin" run "$s/snap/mathlib" "$s/term-elab/run2/corpus.jsonl" "$s/term-elab/mathlib-binders.ndjson" "$out/term" \
-  -DmaxSynthPendingDepth=3 -DautoImplicit=false > "$out/term.log" 2>&1 || true
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false --module-env > "$out/term.log" 2>&1 || true
 python3 "$wt/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out/term-board.txt" 2>&1 || true
 
 "$wt/elab/verif-run.sh" "$s/verif-elab" "$out/verification" > "$out/verif-board.txt" 2>&1 || true
