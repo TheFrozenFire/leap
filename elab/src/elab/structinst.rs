@@ -81,7 +81,7 @@ impl<C: Core> Elab<C> {
         }
         let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
         // `addParentInstanceFields`: missing fields from instances of parent classes.
-        for (n, e) in self.parent_instance_fields(sname, wt, &fields)? {
+        for (n, e) in self.parent_instance_fields(sname, wt, &fields, &srcs)? {
             let val = self.expr_syntax(e);
             fields.push(Field { name: n, val });
         }
@@ -226,9 +226,12 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
     /// one of them still unfilled, the fields of a synthesized instance of it.
-    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field]) -> R<Vec<(Name, Expr)>> {
-        let given: Vec<Name> = fields.iter().map(|f| f.name).collect();
+    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field], srcs: &[Expr]) -> R<Vec<(Name, Expr)>> {
         let all = self.flat_fields(s);
+        // The fields given, explicitly or by a source (Lean adds the sources' fields first, `addSourceFields`).
+        let given: Vec<Name> = all.iter().copied()
+            .filter(|&f| fields.iter().any(|g| g.name == f) || self.sources_provide(srcs, f))
+            .collect();
         if all.iter().all(|f| given.contains(f)) {
             return Ok(Vec::new());
         }
@@ -313,17 +316,29 @@ impl<C: Core> Elab<C> {
                 self.ensure_has_type(Some(d), v)?
             } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {
                 let wanted = fields.iter().any(|f| self.struct_has_field(parent, f.name));
+                // The whole parent from a source of its type, when that source is the first to provide each of its
+                // fields (Lean's `addSourceFields` takes every missing field from the first source providing it).
                 let from_src = srcs.iter().copied().find(|&s| self.source_struct(s) == Some(parent));
+                let from_src = match from_src {
+                    Some(s) => {
+                        let firsts: Vec<Option<Expr>> = self.flat_fields(parent).into_iter().map(|f| {
+                            srcs.iter().copied().find(|&t| self.source_struct(t).is_some_and(|tn| self.struct_has_field(tn, f)))
+                        }).collect();
+                        firsts.iter().all(|t| *t == Some(s)).then_some(s)
+                    }
+                    None => None,
+                };
                 if !wanted && let Some(s) = from_src {
                     s
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
                     self.ensure_has_type(Some(d), v)?
                 } else if !wanted
                     && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
+                    && !self.flat_fields(parent).into_iter().any(|f| self.sources_provide(srcs, f))
                     && let Some(v) = self.parent_instance(d)?
                 {
-                    // A class parent none of whose fields are given is its instance, when there is one; otherwise its
-                    // fields take their defaults (Lean's flat constructor).
+                    // A class parent none of whose fields are given, explicitly or by a source, is its instance, when
+                    // there is one; otherwise its fields take their defaults (Lean's flat constructor).
                     v
                 } else {
                     let dt = self.m.whnf(d);
@@ -357,6 +372,11 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(s).ok()?;
         let t = self.m.whnf(t);
         self.m.st().head_const(t)
+    }
+
+    /// Whether one of the sources provides field `f`.
+    fn sources_provide(&mut self, srcs: &[Expr], f: Name) -> bool {
+        srcs.iter().any(|&s| self.source_struct(s).is_some_and(|sn| self.struct_has_field(sn, f)))
     }
 
     fn field_from_sources(&mut self, srcs: &[Expr], f: Name) -> R<Option<Expr>> {

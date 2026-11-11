@@ -245,6 +245,9 @@ pub struct Meta {
     zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<FxHashSet<u32>>,
+    /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
+    /// then holds only while no assignment changes.
+    whnf_let_mvar: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     pub cfg: defeq::Cfg,
@@ -389,6 +392,7 @@ impl Meta {
             zeta_delta_set: FxHashSet::default(),
             zeta_stash: [None, None],
             zeta_tracked: None,
+            whnf_let_mvar: false,
             at_matcher: false,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),

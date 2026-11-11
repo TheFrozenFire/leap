@@ -1404,13 +1404,18 @@ impl Meta {
         }
         self.defeq_depth += 1;
         let epoch = self.assign_epoch;
+        let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let r = self.expensive(t, s);
+        // An answer reached through a let value with metavariables changes with their assignments, which leave the
+        // terms as they are: not cached.
+        let let_mvar = self.whnf_let_mvar;
+        self.whnf_let_mvar |= outer;
         self.defeq_depth -= 1;
         if self.trace_defeq {
             eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
         }
         let r = r?;
-        if np == self.postponed.len() {
+        if np == self.postponed.len() && !let_mvar {
             if perm {
                 self.caches.defeq.insert(key, r);
             } else if self.assign_epoch == epoch {

@@ -151,7 +151,10 @@ impl Meta {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => e,
             E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
-                Some(v) if self.unfolds_let(x) => self.whnf_core(v),
+                Some(v) if self.unfolds_let(x) => {
+                    self.whnf_let_mvar |= self.st.has_mvar(v);
+                    self.whnf_core(v)
+                }
                 _ => e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -1038,7 +1041,10 @@ impl Meta {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return e,
             E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
-                Some(v) if self.unfolds_let(x) => return self.whnf(v),
+                Some(v) if self.unfolds_let(x) => {
+                    self.whnf_let_mvar |= self.st.has_mvar(v);
+                    return self.whnf(v);
+                }
                 _ => return e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -1051,7 +1057,8 @@ impl Meta {
             return e;
         }
         // Free variables are never reused within a declaration and their declarations never change; results for
-        // terms with metavariables hold while no assignment changes.
+        // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
+        // changes.
         // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
         if self.at_matcher {
             let e1 = self.whnf_core(e);
@@ -1075,6 +1082,7 @@ impl Meta {
                 return Expr(r);
             }
         }
+        let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let e1 = self.whnf_core(e);
         let r = if let Some(v) = self.reduce_nat(e1) {
             v
@@ -1083,7 +1091,9 @@ impl Meta {
         } else {
             e1
         };
-        if use_cache {
+        let let_mvar = self.whnf_let_mvar;
+        self.whnf_let_mvar |= outer;
+        if use_cache && !let_mvar {
             self.caches.whnf.insert((e, self.transparency), r);
         } else {
             self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
