@@ -1223,8 +1223,9 @@ impl<C: Core> Elab<C> {
     /// `mkCongrThm`): `f args = f args'`, where each selected argument `args[i]` becomes a new `?rᵢ`
     /// with a new goal `?gᵢ : args[i] = ?rᵢ`. `arg_zero` selects the first argument with the kinds
     /// of `getCongrSimpKindsForArgZero`; otherwise the explicit arguments the congruence kinds
-    /// equate. Returns the step and the new goals.
-    pub(super) fn conv_congr(&mut self, f: Expr, args: &[Expr], arg_zero: bool) -> R<(SRes, Vec<Expr>)> {
+    /// equate. `arg` preserves `tag`; `congr` appends each argument binder name. Returns the step
+    /// and the new goals.
+    pub(super) fn conv_congr(&mut self, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(SRes, Vec<Expr>)> {
         let infos = self.param_deps(f, args.len());
         if infos.len() != args.len() {
             return err("conv: failed to create congruence theorem");
@@ -1259,14 +1260,28 @@ impl<C: Core> Elab<C> {
         };
         let mut changes = Vec::new();
         let mut goals = Vec::new();
+        let mut ft = self.m.infer(f)?;
         for i in 0..args.len() {
+            if !matches!(self.m.st_ref().get(ft), E::Pi(..)) {
+                ft = self.m.whnf(ft);
+            }
+            let E::Pi(name, _, _, body) = self.m.st_ref().get(ft) else { return err("conv: function expected") };
+            ft = self.m.st().instantiate1(body, args[i]);
             if kinds[i] != Kind::Eq || !(arg_zero && i == 0 || !arg_zero && infos[i].explicit) {
                 continue;
             }
             let ty = self.m.infer(args[i])?;
             let r = self.m.new_mvar(ty, crate::meta::MKind::Natural);
             let eq = self.mk_eq(args[i], r)?;
-            let h = self.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
+            let annotation = self.m.n("_lhsGoal");
+            let eq = self.mk_annotation(annotation, eq);
+            let tag = if arg_zero {
+                tag
+            } else {
+                let name = self.m.st().names.erase_macro_scopes(name);
+                self.m.st().names.append(tag, name)
+            };
+            let h = self.m.new_mvar_named(eq, crate::meta::MKind::SyntheticOpaque, tag);
             goals.push(h);
             changes.push((i, SRes { expr: r, proof: Some(h) }));
         }

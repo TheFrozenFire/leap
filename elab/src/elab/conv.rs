@@ -402,7 +402,8 @@ impl<C: Core> Elab<C> {
         }
         let idx = idxs[j as usize];
         let f2 = self.m.st().apps(f, &xs[..idx]);
-        let (r, new) = self.conv_congr(f2, &xs[idx..], true)?;
+        let tag = self.m.mdecl(g).user_name;
+        let (r, new) = self.conv_congr(f2, &xs[idx..], true, tag)?;
         self.conv_resolve(g, rhs, r, new, goals)
     }
 
@@ -415,7 +416,8 @@ impl<C: Core> Elab<C> {
             return err("conv congr: application expected");
         }
         let (f, xs) = self.m.st_ref().app_args(lhs);
-        let (r, new) = self.conv_congr(f, &xs, false)?;
+        let tag = self.m.mdecl(g).user_name;
+        let (r, new) = self.conv_congr(f, &xs, false, tag)?;
         self.conv_resolve(g, rhs, r, new, goals)
     }
 
