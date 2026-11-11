@@ -184,13 +184,16 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
     state::sync(rt, m)?;
-    let h = match handles::try_expr(&mut rt.host, a[1] as O)? {
+    let h = if rt.host.sync.versions.last().is_some_and(|v| v.lean_only) {
+        // Assignments only Lean's context has.
+        terms::instantiate_mvars_in(rt, m, a[1] as O)?
+    } else { match handles::try_expr(&mut rt.host, a[1] as O)? {
         Some(e) => {
             let r = rt.host.elab().m.instantiate_mvars(e);
             expr(&mut rt.host, r)
         }
         None => terms::instantiate_mvars(rt, a[1] as O)?,
-    };
+    } };
     inc(m);
     unsafe {
         let p = alloc_ctor(0, 2, 0);

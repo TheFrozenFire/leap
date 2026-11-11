@@ -670,8 +670,8 @@ impl<C: Core> Elab<C> {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
             | "never_extract" | "csimp" | "extern" => return Ok(()),
-            // Documentation, which no record carries.
-            "inherit_doc" => return Ok(()),
+            // Documentation and the deprecation linter's data, which no record carries.
+            "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),

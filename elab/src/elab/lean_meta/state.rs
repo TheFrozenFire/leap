@@ -82,6 +82,9 @@ pub struct Version<S> {
     pub skipped: Skipped,
     /// How many of `renamed` it has seen.
     pub renamed: usize,
+    /// Lean assigned a metavariable a term with a local the engine does not know (Lean code's `withLocalDecl` with no
+    /// engine step in its context): the engine leaves it unassigned, and Lean's code instantiates.
+    pub lean_only: bool,
 }
 
 pub struct Sync<C: Core> {
@@ -381,7 +384,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let mut skipped = Skipped::default();
     skipped.insert_range(0, n as u32);
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len() });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false });
     write_back(rt, m, roots)
 }
 
@@ -641,6 +644,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             restore_version(rt, i);
         }
         let mut open = rt.host.sync.versions[i].open.clone();
+        let mut lean_only = rt.host.sync.versions[i].lean_only;
         let (mut lmvars, mut lopen, llog) = {
             let v = &rt.host.sync.versions[i];
             (v.lmvars.clone(), v.lopen.clone(), v.llog)
@@ -758,7 +762,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
-            let v = to_expr_moved(rt, v, &moved)?;
+            let v = match to_expr_moved(rt, v, &moved) {
+                Ok(v) => v,
+                Err(t) if super::handles::is_unknown(&t) => {
+                    lean_only = true;
+                    continue;
+                }
+                Err(t) => return Err(t),
+            };
             rt.host.elab().m.set_assignment(j, v);
             open.remove(&j);
         }
@@ -792,7 +803,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
         let renamed = rt.host.hs.renamed.len();
-        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped, renamed });
+        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
         return Ok(());
     }
     trap("a metavariable context that extends none synchronized before")
@@ -820,13 +831,13 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let c = unsafe { copy_ctor(r) };
     dec(r);
     let top = &rt.host.sync.versions[n0 - 1];
-    let (open, lmvars, lopen, llog, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars);
+    let (open, lmvars, lopen, llog, depth, mut skipped, known, lean_only) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars, top.lean_only);
     let n = rt.host.elab().m.num_mvars();
     skipped.insert_range(known as u32, n as u32);
     let saved = rt.host.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed });
+    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
     Ok(c)
 }
 
@@ -895,11 +906,11 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
     }
     let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
-    let depth = rt.host.sync.versions[top].depth;
+    let (depth, lean_only) = (rt.host.sync.versions[top].depth, rt.host.sync.versions[top].lean_only);
     let saved = rt.host.elab().m.save();
     inc(m);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
     Ok(m)
 }
 
