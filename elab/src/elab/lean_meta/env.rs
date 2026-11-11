@@ -495,11 +495,31 @@ fn original_kind<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inc(a[1] as O);
     rt.call_ir(rt.host.fns.original_kind, a)
 }
+// `containsOnBranch (env) (n)`.
 fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    contains(rt, a)
+    contains_in(rt, a[0] as O, a[1] as O)
 }
+// `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, name) = (a[0] as O, a[1] as O);
+    if a[2] & 1 == 0 {
+        return contains_any(rt, a[0] as O, a[1] as O);
+    }
+    contains_in(rt, a[0] as O, a[1] as O)
+}
+/// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
+/// realized and this branch did not realize again.
+fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
+    let e = rt.host.elab();
+    if !e.async_realized.is_empty() {
+        let n = native_name(&mut rt.host, name);
+        let e = rt.host.elab();
+        if e.async_realized.contains(&n) && !e.branch_realized.contains(&n) {
+            return Ok(0);
+        }
+    }
+    contains_any(rt, env, name)
+}
+fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // A persistent environment object checked once stays one.
     if env as usize != rt.host.exts.checked_env {
         check_env(env)?;
@@ -1461,13 +1481,14 @@ fn enable_realizations<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
-// in the caller's context when the constant is missing. Stock runs it in a fresh Core and Meta state, which a
+// in the caller's context when the branch lacks the constant (missing, or made on an earlier declaration's
+// asynchronous branch, whose records the module already has). Stock runs it in a fresh Core and Meta state, which a
 // single engine context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
 // auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
 // for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
-    if rt.host.elab().m.find(n).is_some() {
+    if !rt.host.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     for &x in &a[2..7] {
@@ -1480,6 +1501,7 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return super::boundary::meta_error(rt, &s);
     }
     let older = !rt.host.elab().m.is_hidden(for_const);
+    let again = rt.host.elab().m.find(n).is_some();
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
     inc(env0);
     let caller_gen = unsafe { ctor_get(*cell_val(a[6] as O), 3) };
@@ -1493,17 +1515,9 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.realizing.push(older.then_some(for_const));
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
-    let parent = unsafe {
-        let (p, idx, parents) = (ctor_get(caller_gen, 0), ctor_get(caller_gen, 1), ctor_get(caller_gen, 2));
-        inc(p);
-        inc(parents);
-        if !is_scalar(idx) {
-            return trap("a declaration name generator's index beyond a small number");
-        }
-        mk(0, &[p, bx(unbx(idx) + 1), parents], 0)
-    };
-    dec(caller_gen);
-    super::boundary::set_core_decl_ngen(a[6] as O, parent);
+    super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
+    advance_decl_ngen(a[6] as O)?;
+    rt.host.elab().note_realized(n);
     let result = (|| {
         let r = r?;
         if unsafe { tag(r) } != 0 {
@@ -1515,7 +1529,7 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             return super::boundary::meta_error(rt, &s);
         }
         // Command runners capture their extension changes together when the command returns.
-        if super::file_build() && !rt.host.command {
+        if super::file_build() && !rt.host.command && !again {
             let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
             let changed = changed_extensions(rt, env0, env1)?;
             let names: Vec<O> = changed.into_iter().filter(|(name, _, _)|
@@ -1544,6 +1558,19 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     })();
     dec(env0);
     result
+}
+
+/// The generator of the Core state `state` (an `ST.Ref`, borrowed) moved past a child (`wrapAsync`'s `mkChild`).
+fn advance_decl_ngen(state: O) -> R<()> {
+    let g = unsafe { ctor_get(*cell_val(state), 3) };
+    let (p, idx, parents) = unsafe { (ctor_get(g, 0), ctor_get(g, 1), ctor_get(g, 2)) };
+    if !is_scalar(idx) {
+        return trap("a declaration name generator's index beyond a small number");
+    }
+    inc(p);
+    inc(parents);
+    super::boundary::set_core_decl_ngen(state, mk(0, &[p, bx(unbx(idx) + 1), parents], 0));
+    Ok(())
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {

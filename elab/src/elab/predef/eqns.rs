@@ -58,6 +58,23 @@ impl<C: Core> Elab<C> {
     /// `non_rec`.
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
+        let realizes = self.realizes(name);
+        let r = self.unfold_eqn_for_core(c, non_rec)?;
+        if realizes && r.is_some() {
+            self.realized_on_branch(name);
+        }
+        Ok(r)
+    }
+
+    /// Lean's `realizeConst` of `n` done: it is on the branch, and the caller's generator moves past a child
+    /// (`wrapAsyncAsSnapshot`).
+    pub(in crate::elab) fn realized_on_branch(&mut self, n: Name) {
+        self.note_realized(n);
+        self.aux_name_idx += 1;
+    }
+
+    fn unfold_eqn_for_core(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
+        let name = self.eq_like_name(c, "eq_def");
         if self.m.find(name).is_some() {
             return Ok(Some(name));
         }
@@ -218,6 +235,20 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getEqnsFor?`: `c.eq_1`, `c.eq_2`, …, the ones in the environment or realized.
     pub fn eqns_for(&mut self, c: Name) -> R<Option<Vec<Name>>> {
+        // One `realizeConst` for each equation; `alreadyGenerated?` sees the branch only, so lemmas an earlier
+        // declaration's asynchronous proof made are realized again.
+        let eq1 = self.eq_like_name(c, "eq_1");
+        let realizes = self.realizes(eq1);
+        let r = self.eqns_for_core(c)?;
+        if realizes && let Some(eqs) = &r {
+            for &n in eqs {
+                self.realized_on_branch(n);
+            }
+        }
+        Ok(r)
+    }
+
+    fn eqns_for_core(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         if !self.should_generate_eqn_thms(c) {
             return Ok(None);
         }

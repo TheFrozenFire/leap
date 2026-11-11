@@ -298,6 +298,11 @@ pub struct Elab<C: Core> {
     /// The declaration's auxiliary constants that are realizations (`realizeConst`), whose name prefixes do not
     /// become namespaces.
     pub(in crate::elab) realized_aux: rustc_hash::FxHashSet<Name>,
+    /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
+    /// and its `realizeConst` realizes them again.
+    pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    /// The realizations on the current declaration's branch.
+    pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -377,6 +382,8 @@ impl<C: Core> Elab<C> {
             aux_name_parents: Vec::new(),
             decl_attrs: false,
             realized_aux: Default::default(),
+            async_realized: Default::default(),
+            branch_realized: Default::default(),
             async_branch: false,
             async_proof: false,
             module_file: false,
@@ -417,6 +424,7 @@ impl<C: Core> Elab<C> {
         }
         lean_meta::forget_terms::<C>();
         self.realized_aux.clear();
+        self.branch_realized.clear();
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();
