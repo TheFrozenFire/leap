@@ -49,6 +49,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         let decl = strip_attributes(&decl);
         crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
         e.reset();
+        // Each declaration is a command of the replay: its own heartbeat budget.
+        e.m.begin_heartbeats();
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
