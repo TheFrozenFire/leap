@@ -581,9 +581,7 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
-    let outer = rt.host.core_state.replace(a[8] as O);
-    let r = rt.host.elab().eval_tactic(&stx, &mut goals);
-    rt.host.core_state = outer;
+    let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals))?;
     if rt.trace_frames
         && let Err(e) = &r
     {
@@ -635,10 +633,13 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.sync.depth = 0;
     let command = std::mem::replace(&mut rt.host.command, false);
     // Its terms' macros expanded first, as the file build expands each command it parses.
-    let r = match rt.host.elab().expand_command(&stx) {
+    let state = unsafe { *cell_val(s_ref) };
+    inc(state);
+    let opts = rt.call(rt.host.fns.command_options, &[state as u64])? as O;
+    let r = super::options::with_inherited(rt, opts, |rt| match rt.host.elab().expand_command(&stx) {
         Ok(stx) => rt.host.elab().elab_command(&stx),
         Err(m) => Err(crate::meta::Ex::Error(m)),
-    };
+    });
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
     // from the engine's state now, so that Lean code using a context from before traps.
@@ -670,9 +671,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, meta_ctx, ms_ref)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
-    let outer = rt.host.core_state.replace(a[9] as O);
-    let r = rt.host.elab().elab_term(&stx, expected, a[2] != 0, a[3] != 0);
-    rt.host.core_state = outer;
+    let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))?;
     if rt.trace_frames {
         let e = rt.host.elab();
         let shown = match &r {
@@ -697,9 +696,7 @@ fn postpone(b: u64) -> crate::elab::Postpone {
 // `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` and its contexts: the native synthesis loop.
 fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[4] as O, a[5] as O)?;
-    let outer = rt.host.core_state.replace(a[7] as O);
-    let r = rt.host.elab().synthesize(postpone(a[0]));
-    rt.host.core_state = outer;
+    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.synthesize(postpone(a[0])))?;
     leave(rt, a[5] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
@@ -708,7 +705,7 @@ fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[3] as O, a[4] as O)?;
-    let r = rt.host.elab().synthesize(crate::elab::Postpone::No);
+    let r = super::options::with_core(rt, a[5] as O, a[6] as O, |e| e.synthesize(crate::elab::Postpone::No))?;
     leave(rt, a[4] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
