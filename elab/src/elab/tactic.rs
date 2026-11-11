@@ -125,6 +125,13 @@ impl<C: Core> Elab<C> {
         }
         let k = stx.kind();
         let kk = &self.k;
+        if k == kk.null {
+            // Lean's `evalTactic` runs the tactic sequences built by macros with `mkNullNode`.
+            for t in stx.args() {
+                self.eval_tactic(t, goals)?;
+            }
+            return Ok(());
+        }
         if k == kk.tactic_seq {
             return self.eval_tactic(&stx.arg(0), goals);
         }
