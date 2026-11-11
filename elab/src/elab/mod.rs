@@ -87,8 +87,10 @@ pub struct Scope {
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
-    /// An enclosing `@[expose] section`: its definitions' bodies are exported.
+    /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
+    /// An enclosing `meta section` (Lean's `Scope.isMeta`).
+    pub meta: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
     /// The `variable`s in scope.

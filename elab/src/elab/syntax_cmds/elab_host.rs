@@ -80,8 +80,11 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
-        self.e.syntax_value(v, ty, decl)
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
+        self.e.syntax_value(v, ty, decl, attrs)
+    }
+    fn decl_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
+        self.e.syntax_export(c, attrs)
     }
     fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
         self.e.regular_hints(value)
@@ -99,16 +102,16 @@ impl<C: Core> Elab<C> {
     /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
     /// Term macros expand after quotation compilation, as in an ordinary definition. The elaboration's terms
     /// are discarded by the next elaboration unless persisted; matcher information stays as the command commits it.
-    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
+    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
         self.reset();
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
-        // is not exposed (a definition outside an `@[expose] section`).
+        // is not exposed (a generated `meta def` outside an `@[expose] meta section`).
         self.decl_name = decl;
         self.aux_name_base = decl;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
-        self.exporting = !private && self.scope.expose;
+        self.exporting = !private && self.syntax_exposed(attrs);
         let ty = self.m.st().cnst(ty, &[]);
         let value = self.expand_term_macros(value)?;
         let r = (|| {
@@ -132,15 +135,38 @@ impl<C: Core> Elab<C> {
                 crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };
-            out.push(Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: false });
+            out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }
         self.aux_restore.clear();
         if self.m.st_ref().ex.has_any_mvar(x) {
             return Err("elaboration: the value has metavariables left".into());
         }
         let hints = self.regular_hints(x);
-        out.push(Const { name: decl, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false });
+        let c = Const { name: decl, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false };
+        let exported = self.syntax_export(&c, attrs);
+        out.push((c, exported));
         Ok(out)
+    }
+
+    /// The generated `meta def`'s body exposure, including its explicit declaration attributes.
+    fn syntax_exposed(&self, attrs: &Stx) -> bool {
+        let attrs = attrs.to_syntax();
+        let attrs = attrs.arg(0).arg(1);
+        let has = |name: &str| attrs.args().iter().any(|a| a.kind() == self.k.attr_instance && a.arg(1).head_token(&self.m.st_ref().names) == name);
+        if has("no_expose") { false } else if has("expose") { true } else { self.scope.expose && self.scope.meta }
+    }
+
+    pub(super) fn syntax_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
+        use crate::modules::Exported;
+        if !self.module_file {
+            Exported::AsIs
+        } else if self.m.st_ref().names.is_private(c.name) {
+            Exported::Absent
+        } else if matches!(c.kind, crate::env::Kind::Thm { .. }) || !self.syntax_exposed(attrs) {
+            Exported::Axiom
+        } else {
+            Exported::AsIs
+        }
     }
 
     /// The parser view the next commands are elaborated with.
@@ -180,9 +206,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
-        for c in out.consts {
-            let private = self.m.st_ref().names.display(self.m.st_ref().names.root(c.name)) == "_private";
-            let export = if private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
+        for (c, export) in out.consts {
             self.m.add_const(c.clone(), export);
             self.effects.consts.push(c);
         }

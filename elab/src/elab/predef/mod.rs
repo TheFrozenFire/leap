@@ -35,6 +35,7 @@ pub use matcher_app::MatcherApp;
 /// The modifiers of a definition that decide how it is added (Lean's `Modifiers`).
 #[derive(Clone, Debug, Default)]
 pub struct Modifiers {
+    pub meta: bool,
     pub noncomputable: bool,
     pub unsafe_: bool,
     pub partial: bool,

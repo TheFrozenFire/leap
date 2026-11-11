@@ -6,6 +6,7 @@ use super::quot::{Pat, Q};
 use super::{Host, Out, R, arg, ident, is_none};
 use crate::env::Const;
 use crate::name::{Name, Part};
+use crate::modules::Exported;
 use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
@@ -135,7 +136,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
                 let rhs = q.conv(&arg(alt, 3))?;
                 compiled.push((pats, rhs));
             }
-            let name = rules(h, kind, k, compiled, out)?;
+            let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
             out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
             Ok(())
         })();
@@ -146,7 +147,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
 
 /// `elabMacroRulesAux`: the macro of kind `k` whose alternatives are `alts`,
 /// `fun $alts:matchAlt* | _ => no_error_if_unused% throw Lean.Macro.Exception.unsupportedSyntax`.
-pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, Syntax)>, out: &mut Out) -> R<Name> {
+pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, Syntax)>, attrs: &Stx, out: &mut Out) -> R<Name> {
     let private = matches!(kind, Kind::Local);
     let mr = h.st().names.of("macroRules");
     let name = aux_def_name(h, &[mr, k], private);
@@ -156,15 +157,15 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
     alts.push((vec![Pat::Hole], throw));
     let body = q.compile(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
-    for c in elab_def(h, name, "Lean.Macro", &value)? {
-        out.add_const(h, c);
+    for (c, exported) in elab_def(h, name, "Lean.Macro", &value, attrs)? {
+        out.add_const(h, c, exported);
     }
     out.macros.push((k, name, kind));
     Ok(name)
 }
 
 /// The definition `name : ty := value` as `meta def` adds it, after the auxiliary declarations it makes.
-pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax) -> R<Vec<Const>> {
+pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs: &Stx) -> R<Vec<(Const, Exported)>> {
     let ty = h.st().names.of(ty);
-    h.elab_value(value, ty, name)
+    h.elab_value(value, ty, name, attrs)
 }

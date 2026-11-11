@@ -329,7 +329,9 @@ impl<C: Core> Elab<C> {
         } else {
             crate::modules::Exported::AsIs
         };
-        self.m.declare_inductive(&block, exported).map_err(Ex::Error)?;
+        // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
+        // Private derived definitions use the declaration context above.
+        self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
         self.m.set_hidden(&[]);
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
@@ -774,6 +776,9 @@ impl<C: Core> Elab<C> {
                 // `@[expose] section`.
                 if c.arg(0).arg(0).has_atom("expose") {
                     self.scope.expose = true;
+                }
+                if c.arg(0).arg(3).has_atom("meta") {
+                    self.scope.meta = true;
                 }
                 // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
                 if c.arg(0).arg(1).has_atom("public") {
