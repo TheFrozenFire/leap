@@ -108,6 +108,10 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
 
+/-- The internal exception caught when instance search waits for unresolved metavariables. -/
+def mkStuckException (_ : Unit) : Exception :=
+  .internal isDefEqStuckExceptionId
+
 /-- The message of exception `e`. -/
 def exceptionToString (e : Exception) : IO String :=
   e.toMessageData.toString

@@ -78,7 +78,7 @@ fn ok(v: O) -> R<u64> {
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
     if std::env::var_os("LEAP_TRACE_META").is_some() {
-        eprintln!("[meta] error {msg} (in {})", rt.trap_frames());
+        eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
     let f = rt.host.fns.mk_error;
     let m = mk_string(msg);
@@ -93,8 +93,7 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
 fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
     match r {
         Ok(v) => Ok(v),
-        Err(crate::meta::Ex::Error(s)) => Err(meta_error(rt, &s)),
-        Err(e) => Err(meta_error(rt, &format!("{e:?}"))),
+        Err(e) => Err(ex_error(rt, e)),
     }
 }
 
@@ -598,6 +597,15 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        crate::meta::Ex::Stuck => {
+            let f = rt.host.fns.mk_stuck_exception;
+            let e = rt.call(f, &[bx(0) as u64])? as O;
+            unsafe {
+                let r = alloc_ctor(1, 1, 0);
+                ctor_set(r, 0, e);
+                Ok(r as u64)
+            }
+        }
         e => meta_error(rt, &format!("{e:?}")),
     }
 }
@@ -784,6 +792,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),
         ("Lean.Meta.synthPending", synth_pending),
         ("Lean.Meta.synthInstance?", synth_instance),
+        ("Lean.Meta.synthInstanceCore?", synth_instance),
         ("Lean.instantiateExprMVarsImp", instantiate_mvars),
         ("Lean.instantiateLevelMVarsImp", instantiate_lmvars),
         ("Lean.Expr.data", e_data),

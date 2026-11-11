@@ -41,6 +41,7 @@ pub struct HostFns {
     decoded_extensions: u32,
     record_entries: u32,
     mk_error: u32,
+    mk_stuck_exception: u32,
     options_empty: u32,
     phm_empty: u32,
     pexts_ref: u32,
@@ -369,7 +370,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -605,12 +606,10 @@ impl<C: Core> Meta<C> {
         let r = rt.call(run, &args);
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        let first = rt.host.sync.versions[0].obj;
-        let back = state::sync(rt, first);
+        state::restore_version(rt, 0);
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        back.map_err(tr)?;
         let r = r? as O;
         unsafe {
             // `EST.Out.ok (Except String (Option (Environment × Nat)))`, `none` when the elaborator rejects the syntax.
@@ -701,16 +700,12 @@ impl<C: Core> Meta<C> {
             if tag(ex) == 0 {
                 let msg = str_ref(ctor_get(ex, 0)).to_string();
                 dec(r);
-                let first = rt.host.sync.versions[0].obj;
-                state::sync(rt, first).map_err(tr)?;
                 return Err(msg);
             }
             let o = ctor_get(ex, 0);
             if is_scalar(o) {
                 let out = if unbx(o) == 1 { TermOut::Postponed } else { TermOut::Unsupported };
                 dec(r);
-                let first = rt.host.sync.versions[0].obj;
-                state::sync(rt, first).map_err(tr)?;
                 return Ok(out);
             }
             let (term, m, scope, msgs) = (ctor_get(o, 0), ctor_get(o, 1), ctor_get(o, 2), ctor_get(o, 3));
@@ -770,8 +765,6 @@ impl<C: Core> Meta<C> {
             if tag(ex) == 0 {
                 let msg = str_ref(ctor_get(ex, 0)).to_string();
                 dec(r);
-                let first = rt.host.sync.versions[0].obj;
-                state::sync(rt, first).map_err(tr)?;
                 return if msg.contains("unsupported syntax") { Ok(None) } else { Err(msg) };
             }
             let t = ctor_get(ex, 0);
@@ -1297,9 +1290,18 @@ impl<C: Core> Elab<C> {
         }
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
         let mut out = None;
+        let (lctx, transparency) = (self.m.lctx(), self.m.transparency());
         for &f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_term(f, lstx, expected);
+            if !matches!(r, Ok(TermOut::Term(_))) {
+                // Initializing the empty Lean context can fail before creating a version.
+                if !meta.rt.host.sync.versions.is_empty() {
+                    state::restore_version(&mut meta.rt, 0);
+                }
+                self.m.set_lctx(lctx);
+                self.m.set_transparency(transparency);
+            }
             for v in meta.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }
@@ -1416,9 +1418,18 @@ impl<C: Core> Elab<C> {
         // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
         // first failure is reported when none succeeds; a trap of the meta layer ends the search.
         let mut out = None;
+        let (lctx, transparency) = (self.m.lctx(), self.m.transparency());
         for (f, core) in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.core_run(core, kind, |m| m.run_tactic(f, lstx, goals));
+            if !matches!(r, Ok(Some(_))) {
+                // Initializing the empty Lean context can fail before creating a version.
+                if !meta.rt.host.sync.versions.is_empty() {
+                    state::restore_version(&mut meta.rt, 0);
+                }
+                self.m.set_lctx(lctx);
+                self.m.set_transparency(transparency);
+            }
             for v in meta.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }
