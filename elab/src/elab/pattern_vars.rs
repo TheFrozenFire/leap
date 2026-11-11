@@ -118,6 +118,14 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.pattern_struct_inst(stx, vars);
         }
+        // Lean collects the patterns after `expandMacros`: a tuple's pairs, another macro's expansion.
+        if k == kk.tuple {
+            let t = self.expand_tuple(stx)?;
+            return self.collect_pattern(&t, vars);
+        }
+        if let Some(r) = self.lean_meta_expand_macro(stx) {
+            return self.collect_pattern(&r.map_err(crate::meta::Ex::Error)?, vars);
+        }
         err("Invalid pattern")
     }
 

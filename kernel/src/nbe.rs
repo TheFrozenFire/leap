@@ -119,6 +119,30 @@ const ANY_SCOPE: u32 = u32::MAX;
 /// The `Val::Unused` value.
 const UNUSED: V = V(0);
 
+/// Union sorted distinct indices with those of a term under `bound` binders.
+fn union_vars(vars: &mut Vec<u32>, body: &[u32], bound: u32) {
+    let mut merged = Vec::with_capacity(vars.len() + body.len());
+    let (mut i, mut j) = (0, 0);
+    while j < body.len() && body[j] < bound {
+        j += 1;
+    }
+    while i < vars.len() || j < body.len() {
+        let next;
+        if j == body.len() || (i < vars.len() && vars[i] < body[j] - bound) {
+            next = vars[i];
+            i += 1;
+        } else {
+            next = body[j] - bound;
+            j += 1;
+            if i < vars.len() && vars[i] == next {
+                i += 1;
+            }
+        }
+        merged.push(next);
+    }
+    *vars = merged;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Elim {
     App(V),
@@ -275,6 +299,15 @@ pub struct Store {
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
     frame_ids: Table<EnvId>,
+    /// Sorted exact loose-variable sets, including indices beyond 63.
+    exact_vars: FxHashMap<Expr, Vec<u32>>,
+    /// Representatives agreeing on the universe substitution and listed variables.
+    sparse_envs: FxHashMap<(u32, Vec<(u32, V)>), EnvId>,
+    sparse_keys: Table<EnvId>,
+    /// Environments in which every index below the length is present.
+    complete_envs: Table<()>,
+    /// Variable and value vector payloads owned by the sparse-key caches.
+    sparse_bytes: usize,
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
@@ -341,6 +374,11 @@ impl Default for Store {
             frames: Default::default(),
             frame_values: Default::default(),
             frame_ids: Default::default(),
+            exact_vars: Default::default(),
+            sparse_envs: Default::default(),
+            sparse_keys: Default::default(),
+            complete_envs: Default::default(),
+            sparse_bytes: 0,
             lists: Default::default(),
             list_ids: Default::default(),
             nats: Default::default(),
@@ -399,6 +437,11 @@ impl Store {
             frames,
             frame_values,
             frame_ids,
+            exact_vars,
+            sparse_envs,
+            sparse_keys,
+            complete_envs,
+            sparse_bytes,
             lists,
             list_ids,
             nats,
@@ -446,6 +489,11 @@ impl Store {
         frames.clear();
         frame_values.clear();
         frame_ids.clear();
+        exact_vars.clear();
+        sparse_envs.clear();
+        sparse_keys.clear();
+        complete_envs.clear();
+        *sparse_bytes = 0;
         lists.clear();
         list_ids.clear();
         nats.clear();
@@ -544,6 +592,11 @@ impl Store {
             + vec(&self.frames)
             + vec(&self.frame_values)
             + table(&self.frame_ids)
+            + map(&self.exact_vars)
+            + map(&self.sparse_envs)
+            + table(&self.sparse_keys)
+            + table(&self.complete_envs)
+            + self.sparse_bytes
             + table(&self.apps)
             + table(&self.extended)
             + table(&self.eval)
@@ -1288,23 +1341,197 @@ impl<'a> Engine<'a> {
         e
     }
 
-    /// The environment to evaluate (and key) `e` under: just the values of
-    /// the variables `e` mentions, so that every context agreeing on them
-    /// shares the result.
+    /// An evaluation environment canonicalized by the variables `e` mentions,
+    /// with the same universe substitution and values at those indices.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
         if self.view().loose(e) == 0 {
             return Ok(self.view().root_of(env));
         }
         let m = self.view().mask(e);
+        if m == ALL_VARIABLES {
+            return self.sparse_key(env, e);
+        }
+        self.masked_key(env, m)
+    }
+
+    /// Canonicalize an environment on an exact set of indices below 64.
+    #[inline]
+    fn masked_key(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        if m == ALL_VARIABLES || m == node.presence {
+        if m == node.presence {
             return Ok(env);
         }
         if node.pruned_mask == m && node.pruned != ROOT {
             return Ok(node.pruned);
         }
         self.prune(env, m)
+    }
+
+    /// Cache exact loose-variable sets by postorder traversal of the term DAG.
+    fn exact_vars(&mut self, e: Expr) {
+        if self.s.exact_vars.contains_key(&e) {
+            return;
+        }
+        let mut todo = vec![(e, false)];
+        while let Some((e, ready)) = todo.pop() {
+            if self.s.exact_vars.contains_key(&e) {
+                continue;
+            }
+            let mut bits = self.view().mask(e);
+            let mut vars = Vec::new();
+            if bits != ALL_VARIABLES {
+                while bits != 0 {
+                    vars.push(bits.trailing_zeros());
+                    bits &= bits - 1;
+                }
+            } else if !ready {
+                todo.push((e, true));
+                match *self.view().node(e) {
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        todo.push((b, false));
+                        todo.push((a, false));
+                    }
+                    Node::Let(a, v, b) => {
+                        todo.push((b, false));
+                        todo.push((v, false));
+                        todo.push((a, false));
+                    }
+                    Node::Proj(_, _, a) => todo.push((a, false)),
+                    _ => {}
+                }
+                continue;
+            } else {
+                match *self.view().node(e) {
+                    Node::Bound(i) => vars.push(i),
+                    Node::App(a, b) => {
+                        let a = self.s.exact_vars.get(&a).expect("cached variable set");
+                        let b = self.s.exact_vars.get(&b).expect("cached variable set");
+                        vars = a.clone();
+                        union_vars(&mut vars, b, 0);
+                    }
+                    Node::Lam(a, b) | Node::Pi(a, b) => {
+                        let a = self.s.exact_vars.get(&a).expect("cached variable set");
+                        let b = self.s.exact_vars.get(&b).expect("cached variable set");
+                        vars = a.clone();
+                        union_vars(&mut vars, b, 1);
+                    }
+                    Node::Let(a, v, b) => {
+                        let a = self.s.exact_vars.get(&a).expect("cached variable set");
+                        let v = self.s.exact_vars.get(&v).expect("cached variable set");
+                        let b = self.s.exact_vars.get(&b).expect("cached variable set");
+                        vars = a.clone();
+                        union_vars(&mut vars, v, 0);
+                        union_vars(&mut vars, b, 1);
+                    }
+                    Node::Proj(_, _, a) => {
+                        vars = self
+                            .s
+                            .exact_vars
+                            .get(&a)
+                            .expect("cached variable set")
+                            .clone()
+                    }
+                    _ => {}
+                }
+            }
+            self.s.sparse_bytes += vars.len() * std::mem::size_of::<u32>();
+            self.s.exact_vars.insert(e, vars);
+        }
+    }
+
+    /// Canonicalize environments by the exact support of a term's saturated mask.
+    #[inline(never)]
+    fn sparse_key(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        let cache_key = pack(env.0, e);
+        if let Some(key) = self.s.sparse_keys.get(cache_key) {
+            return Ok(key);
+        }
+        self.exact_vars(e);
+        let vars = self.s.exact_vars.get(&e).expect("cached variable set");
+        if self.view().loose(e) <= 64 {
+            let mut mask = 0;
+            let mut i = 0;
+            while i < vars.len() {
+                mask |= 1u64 << vars[i];
+                i += 1;
+            }
+            let canonical = self.masked_key(env, mask)?;
+            self.s.sparse_keys.insert(cache_key, canonical);
+            return Ok(canonical);
+        }
+        if !vars.is_empty() && vars[vars.len() - 1] >= self.s.envs[env.0 as usize].len {
+            return Err("loose bound variable".into());
+        }
+        if vars.len() == self.s.envs[env.0 as usize].len as usize {
+            self.complete_env(env)?;
+            self.s.sparse_keys.insert(cache_key, env);
+            return Ok(env);
+        }
+        let mut values = Vec::with_capacity(vars.len());
+        let (mut i, mut offset, mut cursor) = (0, 0, env);
+        while i < vars.len() {
+            let index = vars[i];
+            let mut node = self.s.envs[cursor.0 as usize];
+            while offset < index && node.frame == NONE {
+                cursor = node.parent;
+                node = self.s.envs[cursor.0 as usize];
+                offset += 1;
+            }
+            let value = if node.frame == NONE {
+                node.value
+            } else {
+                let frame = self.s.frames[node.frame as usize];
+                let relative = index - offset;
+                if relative >= 64 || frame.mask & (1 << relative) == 0 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let below = frame.mask & ((1u64 << relative) - 1);
+                self.s.frame_values[(frame.start + below.count_ones()) as usize]
+            };
+            values.push((index, value));
+            i += 1;
+        }
+        let subst = self.s.envs[env.0 as usize].subst;
+        let key = (subst, values);
+        let canonical = match self.s.sparse_envs.get(&key) {
+            Some(&canonical) => canonical,
+            None => {
+                self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
+                self.s.sparse_envs.insert(key, env);
+                env
+            }
+        };
+        self.s.sparse_keys.insert(cache_key, canonical);
+        Ok(canonical)
+    }
+
+    /// Validate and memoize that an environment has no missing variables.
+    fn complete_env(&mut self, mut env: EnvId) -> Result<()> {
+        let mut todo = Vec::new();
+        while self.s.complete_envs.get(u64::from(env.0)).is_none() {
+            let node = self.s.envs[env.0 as usize];
+            todo.push(env);
+            if node.len == 0 {
+                break;
+            }
+            if node.frame != NONE {
+                let mask = if node.len == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << node.len) - 1
+                };
+                if node.presence != mask {
+                    return Err("variable outside its pruned environment".into());
+                }
+                break;
+            }
+            env = node.parent;
+        }
+        while let Some(env) = todo.pop() {
+            self.s.complete_envs.insert(u64::from(env.0), ());
+        }
+        Ok(())
     }
 
     /// The environment of just the variables of `m` in `env`, shared by
@@ -3907,5 +4134,156 @@ mod tests {
         let reused = engine.fresh(0, V(0));
         assert_eq!(reused, numeral);
         assert!(!engine.closed(reused));
+    }
+
+    #[test]
+    fn exact_variables_follow_binders_lets_and_projections() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let zero = engine.t.node(Node::Bound(0));
+        let low = engine.t.node(Node::Bound(63));
+        let high = engine.t.node(Node::Bound(64));
+        let far = engine.t.node(Node::Bound(129));
+        let pair = engine.t.node(Node::App(zero, far));
+        let lambda = engine.t.node(Node::Lam(high, pair));
+        let pi = engine.t.node(Node::Pi(low, lambda));
+        let binding = engine.t.node(Node::Let(high, far, pi));
+        let projection = engine.t.node(Node::Proj(0, 0, binding));
+        engine.exact_vars(projection);
+        assert_eq!(engine.s.exact_vars[&lambda], vec![64, 128]);
+        assert_eq!(engine.s.exact_vars[&pi], vec![63, 127]);
+        assert_eq!(engine.s.exact_vars[&projection], vec![62, 64, 126, 129]);
+        let sort = engine.t.node(Node::Sort(0));
+        let mut closed = engine.t.node(Node::Bound(20_000));
+        for _ in 0..20_001 {
+            closed = engine.t.node(Node::Lam(sort, closed));
+        }
+        assert_eq!(engine.view().mask(closed), ALL_VARIABLES);
+        engine.exact_vars(closed);
+        assert!(engine.s.exact_vars[&closed].is_empty());
+    }
+
+    #[test]
+    fn sparse_environment_keys_preserve_referenced_values_and_universes() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let sort = engine.t.node(Node::Sort(0));
+        let variable = engine.t.node(Node::Bound(65));
+        let term = engine.t.node(Node::Lam(sort, variable));
+        let one = engine.nat(BigUint::one());
+        let two = engine.nat(BigUint::from(2u32));
+        let mut left = ROOT;
+        let mut right = ROOT;
+        let mut different = ROOT;
+        for index in (0..70).rev() {
+            left = engine.extend(left, one);
+            right = engine.extend(right, if index == 64 { one } else { two });
+            different = engine.extend(different, two);
+        }
+        let key = engine.key_env(left, term).ok().unwrap();
+        assert_eq!(key, engine.key_env(right, term).ok().unwrap());
+        assert_ne!(key, engine.key_env(different, term).ok().unwrap());
+        let value = engine.eval(left, term).ok().unwrap();
+        assert_eq!(value, engine.eval(right, term).ok().unwrap());
+        assert_ne!(value, engine.eval(different, term).ok().unwrap());
+        assert!(engine.key_env(ROOT, term).is_err());
+        assert!(engine.s.sparse_keys.get(pack(ROOT.0, term)).is_none());
+        let other_root = EnvId(id(engine.s.envs.len()));
+        let mut root = engine.s.envs[ROOT.0 as usize];
+        root.parent = other_root;
+        root.subst = 0;
+        engine.s.envs.push(root);
+        let mut other = other_root;
+        for _ in 0..70 {
+            other = engine.extend(other, one);
+        }
+        assert_ne!(key, engine.key_env(other, term).ok().unwrap());
+
+        let mut framed = engine.prune(left, 1 | (1 << 63)).ok().unwrap();
+        for _ in 0..8 {
+            framed = engine.extend(framed, one);
+        }
+        let first = engine.t.node(Node::Bound(8));
+        let last = engine.t.node(Node::Bound(71));
+        let both = engine.t.node(Node::App(first, last));
+        let mut plain = ROOT;
+        for _ in 0..72 {
+            plain = engine.extend(plain, one);
+        }
+        assert_eq!(
+            engine.key_env(framed, both).ok().unwrap(),
+            engine.key_env(plain, both).ok().unwrap()
+        );
+        let absent = engine.t.node(Node::Bound(70));
+        assert!(engine.key_env(framed, absent).is_err());
+        let mut dense = engine.t.node(Node::Bound(0));
+        for i in 1..72 {
+            let variable = engine.t.node(Node::Bound(i));
+            dense = engine.t.node(Node::App(dense, variable));
+        }
+        assert_eq!(engine.key_env(plain, dense).ok().unwrap(), plain);
+        assert!(engine.key_env(framed, dense).is_err());
+    }
+
+    #[test]
+    fn sparse_key_caches_are_store_owned_accounted_and_cleared_before_id_reuse() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let base = engine.t.checkpoint();
+        let term = engine.t.node(Node::Bound(64));
+        let mut env = ROOT;
+        for _ in 0..70 {
+            env = engine.extend(env, UNUSED);
+        }
+        let before = engine.s.size();
+        engine.key_env(env, term).ok().unwrap();
+        assert!(engine.s.size() >= before + engine.s.sparse_bytes);
+        assert_eq!(engine.s.sparse_bytes, 4 + 8);
+        assert!(!engine.s.exact_vars.is_empty());
+        assert!(!engine.s.sparse_envs.is_empty());
+        assert_ne!(engine.s.sparse_keys.len(), 0);
+        engine.complete_env(env).ok().unwrap();
+        assert_ne!(engine.s.complete_envs.len(), 0);
+        let fresh = Store::default();
+        assert!(fresh.exact_vars.is_empty() && fresh.sparse_envs.is_empty());
+        assert_eq!(fresh.sparse_keys.len(), 0);
+        assert_eq!(fresh.complete_envs.len(), 0);
+        engine.s.clear();
+        assert!(engine.s.exact_vars.is_empty() && engine.s.sparse_envs.is_empty());
+        assert_eq!(engine.s.sparse_keys.len(), 0);
+        assert_eq!(engine.s.complete_envs.len(), 0);
+        assert_eq!(engine.s.sparse_bytes, 0);
+        engine.t.rewind(base);
+        let reused = engine.t.node(Node::Bound(65));
+        assert_eq!(term, reused);
+        engine.exact_vars(reused);
+        assert_eq!(engine.s.exact_vars[&reused], vec![65]);
     }
 }
