@@ -34,11 +34,28 @@ struct Stages {
     parse: u64,
     elaborate: u64,
     write: u64,
+    compare: u64,
+    stand_in: u64,
+    stand_in_check: u64,
+    meta: [u64; 2],
     /// The kernel check's, its worker threads' included.
     check: u64,
 }
 
+fn meta_instructions() -> [u64; 2] {
+    crate::elab::lean_meta::run_instructions::<crate::meta::Meta>()
+}
+
+impl Stages {
+    fn elaborated(&mut self, start: u64, meta: [u64; 2]) {
+        self.elaborate += crate::instr::raw() - start;
+        let end = meta_instructions();
+        for i in 0..2 { self.meta[i] += end[i].saturating_sub(meta[i]); }
+    }
+}
+
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
+    let startup = crate::instr::count_with_threads();
     std::fs::create_dir_all(out).expect("create OUT");
     let layout = Layout::new(export, project);
     let selected = layout.closure(only);
@@ -50,7 +67,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     crate::elab::lean_meta::set_imports(&roots);
     let snap = deps.join("snap");
     deps_snapshot(&dexport, &dmeta, &snap, export);
-    let i0 = crate::instr::count();
+    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
+    let i0 = crate::instr::raw();
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
@@ -62,7 +80,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
-    let mut pexport = crate::parse::state::Export::load(parse.to_str().expect("a path in UTF-8"), &mut m.st.names);
+    let parser_source = std::fs::read_to_string(parse).expect("parser export");
+    let mut pexport = crate::parse::state::Export::from_jsonl(&parser_source, &mut m.st.names);
     let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
     let parser_prefixes: Vec<Vec<String>> = (layout.deps..layout.names.len()).filter(|&k| selected[k])
         .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
@@ -80,11 +99,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         .collect();
     let mut e = crate::elab::Elab::new(m);
     let first_parser_name = e.m.st.names.len();
-    use std::hash::{Hash, Hasher};
-    let mut hash = rustc_hash::FxHasher::default();
-    let stat = std::fs::metadata(parse).expect("parser export");
-    (parse, stat.len(), stat.modified().expect("parser export modification time")).hash(&mut hash);
-    let parser_cache = snap.join(format!("parsers-{:016x}.bin", hash.finish()));
+    let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
+    let parser_key = super::cache::parsers(parser_source.as_bytes(), &plan, &runtime);
+    drop(parser_source);
+    let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
     let cached = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
     let restored = cached.is_some();
     let ps = cached.unwrap_or_else(|| {
@@ -108,7 +127,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
-    let load = crate::instr::count() - i0;
+    let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     cx.unloaded = start_kernel(&mut cx.e.m, kernel);
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
@@ -123,6 +142,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
+        let meta_start = meta_instructions();
+        let module_start = crate::instr::count_with_threads();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let s = match blocker {
@@ -137,7 +158,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if let Status::Failed { .. } = s {
             let parse = cx.stock_parse.remove(m).unwrap_or_default();
             let visibility = cx.visibility[layout.stock[k]].clone();
-            let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse);
+            let i0 = crate::instr::count_with_threads();
+            let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
+            stages.stand_in += crate::instr::count_with_threads() - i0 - stages.stand_in_check;
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
@@ -160,19 +183,27 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             };
         }
         line["onStandIns"] = json!(upstream);
-        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write});
+        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
+            "total": crate::instr::count_with_threads() - module_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
+        let meta_end = meta_instructions();
+        line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
+        line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         writeln!(status, "{line}").expect("write status");
     }
     status.flush().expect("write status");
+    let teardown = crate::instr::count_with_threads();
+    drop(cx);
+    eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_threads() - teardown) as f64 / 1e9);
+    eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
 }
 
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) {
-    let key = inputs_key(&[export, meta]);
+    let key = super::cache::dependencies(&[export, meta]);
     let keyfile = snap.join("inputs.key");
     if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) { return; }
     let cache = source.parent().expect("the export's directory").join(".leap-build");
@@ -186,6 +217,7 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
         let info = crate::info::Info::load(&mut st.names, meta);
         let stamp = crate::env::save(&temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(&temp, stamp).expect("save the dependencies' elaboration data");
+        assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
         crate::env::replace(&temp.join("inputs.key"), key.as_bytes()).expect("write inputs.key");
         match std::fs::rename(&temp, &saved) {
             Ok(()) => {},
@@ -197,28 +229,6 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
     std::os::unix::fs::symlink(std::fs::canonicalize(&saved).expect("dependency cache path"), &link).expect("link dependency snapshot");
     if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
     std::fs::rename(link, snap).expect("publish dependency snapshot link");
-}
-
-/// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
-/// its contents.
-fn inputs_key(dirs: &[&Path]) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
-    stamp(std::fs::metadata("/proc/self/exe").expect("this program")).hash(&mut h);
-    for d in dirs {
-        let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
-        names.sort();
-        for p in names {
-            p.file_name().hash(&mut h);
-            if std::fs::symlink_metadata(&p).expect("an entry").file_type().is_symlink() {
-                stamp(std::fs::metadata(&p).expect("a link's target")).hash(&mut h);
-            } else {
-                std::fs::read(&p).expect("an input file").hash(&mut h);
-            }
-        }
-    }
-    format!("{:016x}", h.finish())
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
@@ -243,7 +253,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
-    let i0 = crate::instr::count();
+    let i0 = crate::instr::raw();
     let text = std::fs::read_to_string(super::layout::source(project, m));
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
@@ -252,13 +262,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     crate::elab::lean_meta::enter_module(&cx.e, &view);
     // Theorems made of constants under one module's entries.
     cx.e.simp_const_thms.clear();
-    stages.load += crate::instr::count() - i0;
+    stages.load += crate::instr::raw() - i0;
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
     let e = &mut cx.e;
-    let i0 = crate::instr::count();
+    let i0 = crate::instr::raw();
     let (mut fe, header) = {
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
@@ -266,19 +276,19 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
-    stages.parse += crate::instr::count() - i0;
+    stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     for k in 0.. {
-        let i0 = crate::instr::count();
+        let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         let stx = {
             let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             fe.next_command(&mut cx.ps, &mut src, &ns)
         };
-        stages.parse += crate::instr::count() - i0;
+        stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
             let reason = format!("parser {} is not supported", e.m.st.names.display(*d));
             return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason };
@@ -302,14 +312,18 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
-            let i0 = crate::instr::count();
+            let meta0 = meta_instructions();
+            let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             let stx = match e.expand_command(&stx) {
                 Ok(s) => s,
-                Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason },
+                Err(reason) => {
+                    stages.elaborated(i0, meta0);
+                    return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
+                },
             };
             let r = e.elab_command(&stx);
-            stages.elaborate += crate::instr::count() - i0;
+            stages.elaborated(i0, meta0);
             if let Err(x) = r {
                 let mut reason = message(e, x);
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
@@ -344,13 +358,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             entries.extend(effects.entries);
             let mut at = 0;
             for text in effects.commands {
-                let i0 = crate::instr::count();
+                let i0 = crate::instr::raw();
                 let parsed = {
                     let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
                     let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
                     fe.commands_of(&cx.ps, &mut src, &ns, &text)
                 };
-                stages.parse += crate::instr::count() - i0;
+                stages.parse += crate::instr::raw() - i0;
                 match parsed {
                     Ok(cmds) => {
                         let text: std::rc::Rc<str> = text.into();
@@ -367,7 +381,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             }
         }
     }
-    if let Err(x) = e.end_file() {
+    let meta0 = meta_instructions();
+    let i0 = crate::instr::raw();
+    let end = e.end_file();
+    stages.elaborated(i0, meta0);
+    if let Err(x) = end {
         return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
@@ -396,7 +414,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 /// stand-in module (`Modules::stand_in`) gets ours of them the kernel has already declared (an inductive block, at
 /// its command), stock's other constants, the safe ones checked by the kernel (which declines unsafe ones, and no
 /// safe constant mentions an unsafe one), its elaboration-data records and its parser entries (`parse`).
-fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module) -> Result<(), String> {
+fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     let meta = &mut cx.e.m;
     let partial: Vec<crate::env::Const> = meta.env.since(start).to_vec();
@@ -441,10 +459,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     }
     let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
     let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
-    match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.check(&meta.st, &refs)?,
-        (None, e) => return Err(e.clone().unwrap_or_else(|| "no kernel".into())),
-    }
+    let i0 = crate::instr::count_with_threads();
+    let checked = match (&mut meta.kernel, &cx.unloaded) {
+        (Some(k), _) => k.check(&meta.st, &refs),
+        (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
+    };
+    stages.stand_in_check += crate::instr::count_with_threads() - i0;
+    checked?;
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     for l in records.lines().filter(|l| !l.is_empty()) {
         meta.add_entry(&serde_json::from_str(l).expect("a JSON record"));
@@ -492,12 +513,13 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
 /// Write module `m`'s output (its constants `consts`, its elaboration-data records `entries`) and compare it with
 /// stock's export of it (the `stock`-th module there).
 fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], parser: &crate::parse::state::Module, stages: &mut Stages) -> Status {
-    let i0 = crate::instr::count();
+    let i0 = crate::instr::raw();
     let bin = super::write::Writer::module(&cx.e.m.st, consts);
     let jsonl: String = entries.iter().map(|e| format!("{e}\n")).collect();
-    stages.write += crate::instr::count() - i0;
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
+    stages.write += crate::instr::raw() - i0;
+    let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
@@ -528,5 +550,6 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     } else {
         r.extra_records.first().map(|x| format!("extra record {x}"))
     };
+    stages.compare += crate::instr::raw() - i0;
     Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference, compatible }
 }
