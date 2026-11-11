@@ -132,6 +132,8 @@ pub trait Core: 'static {
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
+    /// Whether `n` exists in the public environment, including an axiom export without its original body.
+    fn contains_public(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -418,6 +420,9 @@ impl Core for Meta {
     }
     fn has_exposed_body(&self, n: Name) -> bool {
         Meta::has_exposed_body(self, n)
+    }
+    fn contains_public(&self, n: Name) -> bool {
+        Meta::contains_public(self, n)
     }
     fn transparency(&self) -> Transparency {
         self.transparency
