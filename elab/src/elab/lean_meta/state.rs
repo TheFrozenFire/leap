@@ -285,6 +285,26 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     Ok(c)
 }
 
+/// The user names Lean's local context `l` gives the engine's free variables it renamed (`expose_names` gives a
+/// variable another name and keeps its ID).
+pub(super) fn renamed_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<FxHashMap<u32, crate::name::Name>> {
+    let mut decls = Vec::new();
+    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
+    let mut out = FxHashMap::default();
+    for entry in decls {
+        if is_scalar(entry) {
+            continue;
+        }
+        let d = unsafe { ctor_get(entry, 0) };
+        let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(unsafe { ctor_get(d, 1) })) else { continue };
+        let un = native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
+        if rt.host.elab().m.fdecl(x).name != un {
+            out.insert(x, un);
+        }
+    }
+    Ok(out)
+}
+
 /// Whether the local declarations Lean supplies for binding agree with the engine's immutable
 /// declarations. Lean can replace a declaration's type or value without changing its free-variable ID.
 /// Such contexts must use Lean's binding implementation to preserve the supplied declaration fields.
