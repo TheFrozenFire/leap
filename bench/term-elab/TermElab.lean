@@ -720,8 +720,19 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let instName := match privateToUserName name with
       | .str _ s => s
       | _ => "inst"
-    -- The build elaborates an instance before it is one: the original is no instance the replay finds.
-    modifyEnv fun env => Meta.instanceExtension.modifyState env (·.eraseCore name)
+    -- The build elaborates a declaration before it and the module's later declarations exist: the original and the
+    -- instances the module declares from its position on are no instances the replay finds.
+    let env₀ ← getEnv
+    let later ← match env₀.getModuleIdx? module, ← findDeclarationRanges? name with
+      | some mod, some r =>
+        env₀.header.moduleData[mod.toNat]!.constNames.filterM fun n => do
+          if !(Meta.instanceExtension.getState env₀).instanceNames.contains n then return false
+          return match ← findDeclarationRanges? n with
+            | some r' => r'.range.pos.line > r.range.pos.line ||
+                (r'.range.pos.line == r.range.pos.line && r'.range.pos.column >= r.range.pos.column)
+            | none => false
+      | _, _ => pure #[]
+    modifyEnv fun env => Meta.instanceExtension.modifyState env fun s => (later.push name).foldl (·.eraseCore ·) s
     elabCommand (forReplay decl suffix recursive instName)
     let i₁ ← Leap.instructions
     let result (ok : Bool) (reason : String) (kernel : Json := Json.null) (more : List (String × Json) := []) : Json :=
