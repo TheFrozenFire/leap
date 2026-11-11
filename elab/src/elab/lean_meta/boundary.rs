@@ -707,7 +707,7 @@ fn postpone(b: u64) -> crate::elab::Postpone {
 // `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` and its contexts: the native synthesis loop.
 fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[4] as O, a[5] as O)?;
-    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.synthesize(postpone(a[0])))?;
+    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.synthesize_stuck_tc(postpone(a[0]), a[1] & 1 != 0))?;
     leave(rt, a[5] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
