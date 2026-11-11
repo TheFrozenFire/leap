@@ -304,9 +304,9 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 Some(v) => Some(to_expr(&mut rt.host, v)?),
                 None => None,
             };
-            let fv = rt.host.elab().m.push_local_raw(un, ty, val, bi);
+            // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
+            let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
-            let _ = nondep;
             mark_persistent(id);
             rt.host.hs.fvar_name.insert(x, id);
             rt.host.hs.fvar_of.insert(NameKey(id), x);
