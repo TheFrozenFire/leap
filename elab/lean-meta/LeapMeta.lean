@@ -60,6 +60,7 @@ def runError (s : Core.State) (opts : Options) (ex : Exception) : IO String := d
     if Lean.Elab.isAbortExceptionId id then
       let msgs ← loggedErrors s opts
       unless msgs.isEmpty do return String.intercalate "\n" msgs
+    return s!"internal exception {← id.getName}"
   msgString s.env opts ex.toMessageData
 
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
