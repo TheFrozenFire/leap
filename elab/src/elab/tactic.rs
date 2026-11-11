@@ -1936,6 +1936,7 @@ impl<C: Core> Elab<C> {
             }
         };
         if self.m.st_ref().ex.lbr(abst) == 0 {
+            if std::env::var("LEAP_DBG_RW").is_ok() { eprintln!("DBG rw {}", crate::pp::pp(&self.m, e, 60)); }
             return err(format!("rewrite: did not find an occurrence of {} in {}", self.show(lhs), self.show(e)));
         }
         let e_new = self.m.st().instantiate1(abst, rhs);

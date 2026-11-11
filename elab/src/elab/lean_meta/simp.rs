@@ -282,7 +282,7 @@ fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
         _ => return unmapped("config reductions"),
     };
     let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
+    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.

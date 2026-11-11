@@ -53,8 +53,10 @@ pub struct SimpCfg {
     pub dsimp: bool,
     pub fail_if_unchanged: bool,
     pub zeta_delta: bool,
-    /// Lean's `Simp.neutralConfig`: no reduction steps.
+    /// Lean's `Simp.neutralConfig`: no reduction steps (`iota` off as well).
     pub neutral: bool,
+    /// Matcher and recursor applications reduced or rewritten by their equations (`simpMatch`).
+    pub iota: bool,
     /// The hypotheses of an implication, and binders that are proofs, become local theorems for
     /// what is under them (`withNewLemmas`).
     pub contextual: bool,
@@ -75,6 +77,7 @@ impl Default for SimpCfg {
             fail_if_unchanged: true,
             zeta_delta: false,
             neutral: false,
+            iota: true,
             contextual: false,
             unfold_partial_app: false,
             decide: false,
@@ -447,6 +450,9 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, false)? {
             return Ok(Step::Visit(r));
         }
+        if let Some(r) = self.simp_match(ctx, e)? {
+            return Ok(Step::Visit(r));
+        }
         if ctx.wf_param
             && let Some(x) = self.wf_param_pre(e)?
         {
@@ -462,6 +468,102 @@ impl<C: Core> Elab<C> {
             return Ok(s);
         }
         Ok(Step::Continue(None))
+    }
+
+    /// Lean's `simpMatch`: a matcher or recursor application reduced (`reduceRecMatcher?`), else a matcher
+    /// application with its discriminants simplified (`simpMatchDiscrs?`), else rewritten by one of the matcher's
+    /// equations at reducible transparency (`simpMatchCore`).
+    fn simp_match(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<SRes>> {
+        if ctx.cfg.neutral || !ctx.cfg.iota || !matches!(self.m.st_ref().get(e), E::App(..)) {
+            return Ok(None);
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
+        if let Some(r) = self.simp_reduce_rec_matcher(c, e) {
+            return Ok(Some(SRes::same(r)));
+        }
+        let Some(mi) = self.m.info().matchers.get(&c).cloned() else { return Ok(None) };
+        let arity = mi.num_params as usize + 1 + mi.num_discrs as usize + mi.alt_num_params.len();
+        if args.len() < arity {
+            return Ok(None);
+        }
+        if let Some(r) = self.simp_match_discrs(ctx, &mi, e)? {
+            return Ok(Some(r));
+        }
+        let eqns = self.match_eqns(c)?.eqn_names;
+        let old = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
+        let mut out = None;
+        for eqn in eqns {
+            let rfl = self.m.info().defeq.contains(&eqn);
+            let mut r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+            if matches!(r, Ok(None)) && args.len() > arity {
+                r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, (args.len() - arity) as u32);
+            }
+            match r {
+                Ok(None) => {}
+                r => {
+                    out = Some(r);
+                    break;
+                }
+            }
+        }
+        self.m.set_transparency(old);
+        out.transpose().map(Option::flatten)
+    }
+
+    /// `reduceRecMatcher?` at simp's transparency: a matcher or recursor application of `c` reduced, or an auxiliary
+    /// recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded for the recursor step to follow.
+    fn simp_reduce_rec_matcher(&mut self, c: Name, e: Expr) -> Option<Expr> {
+        if self.m.info().matchers.contains_key(&c) || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+            let r = self.m.with_transparency(T::Reducible, |m| m.whnf_core(e));
+            if r != e {
+                return Some(r);
+            }
+        }
+        if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) {
+            return self.m.with_transparency(T::All, |m| m.unfold_definition(e));
+        }
+        None
+    }
+
+    /// Lean's `simpMatchDiscrs?`: the matcher application with each discriminant simplified, or `dsimp`ed when later
+    /// arguments depend on it; none when no discriminant changes.
+    fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
+        let (head, args) = self.m.st_ref().app_args(e);
+        let args = args.to_vec();
+        let prefix = mi.num_params as usize + 1;
+        let n = args.len() - prefix;
+        let f = self.m.st().apps(head, &args[..prefix]);
+        let infos = self.param_deps(f, n);
+        let mut r = SRes::same(f);
+        let mut modified = false;
+        for i in 0..mi.num_discrs as usize {
+            let arg = args[prefix + i];
+            let simp_it = if i < infos.len() && !infos[i].fwd {
+                true
+            } else {
+                let t = self.m.infer(r.expr)?;
+                let t = self.m.with_transparency(T::Default, |m| m.whnf(t));
+                matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0))
+            };
+            if simp_it {
+                let a = self.simp(ctx, arg)?;
+                modified |= a.expr != arg;
+                r = self.congr_app(r, a)?;
+            } else {
+                let a = self.dsimp(ctx, arg)?;
+                modified |= a != arg;
+                r = self.congr_fun_res(r, a)?;
+            }
+        }
+        if !modified {
+            return Ok(None);
+        }
+        for &a in &args[prefix + mi.num_discrs as usize..] {
+            r = self.congr_fun_res(r, a)?;
+        }
+        Ok(Some(r))
     }
 
     /// Lean's `simpUsingDecide` (with `decide := true`): a closed proposition `decide` evaluates to `true` or
@@ -571,17 +673,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            if self.m.info().matchers.contains_key(&c) || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-                let r = self.m.with_transparency(T::Reducible, |m| m.whnf_core(e));
-                if r != e {
-                    return Ok(r);
-                }
-            }
-            // `reduceRecMatcher?`: auxiliary definitions (`casesOn`, `recOn`, `brecOn`, `noConfusion`)
-            // unfold, for the recursor step to follow.
-            if (self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c))
-                && let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e))
-            {
+            if let Some(r) = self.simp_reduce_rec_matcher(c, e) {
                 return Ok(r);
             }
             if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
@@ -1121,13 +1213,21 @@ impl<C: Core> Elab<C> {
             if deps.iter().any(|&k| kinds[k] != Kind::Subsingleton && (kinds[k] != Kind::Cast || deps.iter().any(|j| infos[k].back.contains(j)))) {
                 return err("simp: unsupported congruence (a proof depends on a rewritten argument)");
             }
-            let h = self.get_proof(r)?;
-            let mut next = cur.clone();
-            next[i] = r.expr;
             // The dependent instances and proofs at the new argument. A proof is cast unless the
             // rewrite is `Eq.refl`, a proofless one between reducibly defeq terms (Lean's
             // `Result.getProof'` and `removeUnnecessaryCasts`).
             let refl = r.proof.is_none() && self.m.with_transparency(T::Reducible, |m| m.is_def_eq(cur[i], r.expr))?;
+            // `Result.getProof'`: a proofless rewrite between terms not reducibly defeq is `Eq.refl` with the
+            // expected type `cur = new` as a hint (`mkExpectedTypeHint`).
+            let h = if r.proof.is_none() && !refl {
+                let p = self.mk_refl(r.expr)?;
+                let t = self.mk_eq(cur[i], r.expr)?;
+                self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[t, p])
+            } else {
+                self.get_proof(r)?
+            };
+            let mut next = cur.clone();
+            next[i] = r.expr;
             for &k in &deps {
                 if kinds[k] == Kind::Cast {
                     next[k] = if refl { cur[k] } else { self.cast_dep_proof(f, &cur, i, k, r.expr, h)? };
@@ -2738,8 +2838,9 @@ impl<C: Core> Elab<C> {
             "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,
             "decide" => cfg.decide = b(self)?,
             "arith" => cfg.arith = b(self)?,
+            "iota" => cfg.iota = b(self)?,
             // The fields at their default value: true.
-            "zeta" | "beta" | "eta" | "iota" | "proj" | "memoize" | "index" | "implicitDefEqProofs" | "zetaUnused" | "letToHave"
+            "zeta" | "beta" | "eta" | "proj" | "memoize" | "index" | "implicitDefEqProofs" | "zetaUnused" | "letToHave"
             | "congrConsts" | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
                 if !b(self)? {
                     return err(format!("simp: `-{name}` is not supported"));
@@ -3256,7 +3357,16 @@ impl<C: Core> Elab<C> {
         ctx.cfg.fail_if_unchanged = false;
         let mut cur = g;
         for x in hyps {
-            match self.simp_hyp(ctx, cur, x)? {
+            // Lean's `simpGoal`: a hypothesis is simplified without itself as a theorem.
+            let name = self.m.fdecl(x).name;
+            let fresh = ctx.erased.insert(name);
+            ctx.cache.clear();
+            let r = self.simp_hyp(ctx, cur, x);
+            if fresh {
+                ctx.erased.remove(&name);
+            }
+            ctx.cache.clear();
+            match r? {
                 HypResult::Closed => {
                     goals.remove(0);
                     return Ok(());

@@ -1844,7 +1844,11 @@ impl<C: Core> Elab<C> {
             let mi = crate::info::MatcherInfo {
                 num_params: num_params as u32,
                 num_discrs: num_discrs as u32,
-                alt_num_params: alt_infos.iter().map(|a| (a.num_fields + a.has_unit_thunk as usize) as u32).collect(),
+                // `MatcherInfo.altNumParams`: fields, overlap hypotheses, the unit thunk and the discriminant equations.
+                alt_num_params: {
+                    let num_discr_eqs = input.discr_infos.iter().filter(|i| i.h_name.is_some()).count();
+                    alt_infos.iter().map(|a| (a.num_fields + a.num_overlaps + a.has_unit_thunk as usize + num_discr_eqs) as u32).collect()
+                },
                 alt_infos: (alt_infos.iter())
                     .map(|a| crate::info::AltInfo {
                         num_fields: a.num_fields as u32,
