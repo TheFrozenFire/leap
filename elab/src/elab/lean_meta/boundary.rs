@@ -872,6 +872,46 @@ fn mk_forall_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     binding(rt, a, false, defaults, a[2] != 0, 6)
 }
 
+/// `Match.getEquationsForImpl (matchDeclName)` and the Meta and Core contexts and states: the native elaborator's
+/// equations and splitter of the matcher, realized on demand as Lean's, as Lean's `MatchEqns`.
+fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let n = super::syntax::native_name(&mut rt.host, a[0] as O);
+    // `realizeConst` keyed on the splitter: a realization moves the caller's generator past a child.
+    let r = super::options::with_core(rt, a[3] as O, a[4] as O, |e| {
+        let base = e.mk_private_name(n);
+        let splitter = e.m.st().names.str(base, "splitter");
+        let fresh = e.m.find(splitter).is_none();
+        let r = e.match_eqns(n)?;
+        if fresh {
+            e.aux_name_idx += 1;
+        }
+        Ok(r)
+    })?;
+    leave(rt, a[2] as O, old, &[])?;
+    let eqns = match r {
+        Ok(x) => x,
+        Err(e) => return ex_error(rt, e),
+    };
+    let record = rt.host.elab().matcher_record(eqns.splitter, &eqns.splitter_info).to_string();
+    let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
+    let names = lean_rt::prims::array::mk_array(&names);
+    let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
+    let f = rt.find(lean_rt::images::mk_name("Leap.matchEqnsOf")).expect("Leap.matchEqnsOf");
+    let out = rt.call(f, &[names as u64, splitter as u64, mk_string(&record) as u64])? as O;
+    let value = unsafe { ctor_get(out, 0) };
+    inc(value);
+    let failed = unsafe { tag(out) } == 0;
+    dec(out);
+    if failed {
+        let msg = unsafe { str_ref(value) }.to_string();
+        dec(value);
+        let msg = format!("the native match equations of {}: {msg}", rt.host.elab().m.st_ref().names.display(n));
+        return meta_error(rt, &msg);
+    }
+    ok(value)
+}
+
 /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
 /// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
 /// as the native tactics' are, applied to what it closes over.
@@ -929,6 +969,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Lean.Meta.whnf", whnf),
+        ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Leap.initHeartbeats", init_heartbeats),
         ("Leap.auxDeclNGen", aux_decl_ngen),

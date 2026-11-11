@@ -620,7 +620,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The record of the matcher `n` (`Match.Extension`'s entry).
-    fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
+    pub(crate) fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
         let names = &self.m.st_ref().names;
         let nj = |x: Name| crate::run::name_json(names, x);
         serde_json::json!({

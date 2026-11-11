@@ -1016,7 +1016,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let module_arrays = if exported { imported_module_entries(rt, &name) } else { Vec::new() };
     let module_arrays_empty = module_arrays.iter().all(|&es| unsafe { array_size(es) } == 0);
     let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore"
-        | "Lean.projectionFnInfoExt" | "_private.Lean.Structure.0.Lean.structureExt");
+        | "Lean.projectionFnInfoExt" | "_private.Lean.Structure.0.Lean.structureExt" | "Lean.Meta.Match.Extension.extension");
     let key = (rt.host.exts.dependency_layer, i);
     let imported = if let Some(&entries) = rt.host.exts.dependency_entries.get(&key) {
         entries
