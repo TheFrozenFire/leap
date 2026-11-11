@@ -392,9 +392,6 @@ impl<C: Core> Elab<C> {
         if k == kk.match_ {
             return self.elab_match(stx, expected);
         }
-        if k == kk.fast_instance {
-            return self.elab_term(&stx.arg(1), expected, true, true);
-        }
         if k == kk.fbinop {
             return self.elab_fbinop(stx, expected);
         }
