@@ -9,7 +9,7 @@
 //! What the engine adds during a call is written back with Lean's own functions ([`write_back`]).
 use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
-use super::syntax::lean_name;
+use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::meta::{Ctx, MKind};
@@ -627,13 +627,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             }
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
             let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+            let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let saved = rt.host.elab().m.lctx();
             rt.host.elab().m.set_lctx(c);
             // At the depth Lean declared it (`MetavarDecl.depth`), not the version's: an earlier depth's metavariable
             // that a deeper context first mentions stays assignable at its own depth.
             set_depth(rt, unbx(unsafe { ctor_get(d, 3) }));
-            let mv = rt.host.elab().m.new_mvar(ty, kind);
+            let mv = rt.host.elab().m.new_mvar_named(ty, kind, user_name);
             set_depth(rt, depth);
             rt.host.elab().m.set_lctx(saved);
             let idx = match rt.host.elab().m.st_ref().get(mv) {
@@ -807,3 +808,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     Ok(m)
 }
 
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;
