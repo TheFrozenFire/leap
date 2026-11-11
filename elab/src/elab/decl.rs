@@ -904,7 +904,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Bind each unassigned metavariable of `t`, after those of its type, to a new implicit local.
-    fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
+    pub(super) fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
         for m in self.m.collect_mvars(t) {
             if self.m.is_assigned(m) {
                 continue;

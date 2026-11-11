@@ -164,9 +164,14 @@ impl<C: Core> Elab<C> {
                 };
                 let t = me.m.instantiate_mvars(t);
                 let t = if cty_stx.is_some() { me.check_param_occs(t, ind, &params)? } else { t };
+                me.synthesize(Postpone::No)?;
                 Ok((xs, t))
             })?;
             let xs = self.add_auto_bound(cautos, xs)?;
+            // `extraCtorParams`: the type's unassigned metavariables become the first fields.
+            let mut extra = Vec::new();
+            self.bind_unassigned_mvars(t, &mut extra);
+            let xs: Vec<Expr> = extra.into_iter().chain(xs).collect();
             let t = self.m.instantiate_mvars(t);
             let mut r = t;
             while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
@@ -190,6 +195,7 @@ impl<C: Core> Elab<C> {
         let promoted = self.fixed_indices_to_params(ty, ind, &ctors)?;
         let nindices = nindices - promoted as u32;
         self.infer_resulting_universe(ty, ind_id, &ctors, promoted)?;
+        self.propagate_universes_to_ctors(ty, &ctors, promoted)?;
         let header = self.m.instantiate_mvars(header);
         let header = self.level_mvar_to_param(header, true);
         let mut ctor_tys = Vec::new();
@@ -624,6 +630,172 @@ impl<C: Core> Elab<C> {
         let inferred = self.m.normalize_level(inferred);
         self.m.lassign_set(m, inferred);
         Ok(())
+    }
+
+    /// Lean's `propagateUniversesToConstructors`: with the resulting universe simplified to `r + k`
+    /// (`simplifyResultingUniverse`), each level metavariable `?v` of a field with the sole constraint `?v ≤ r + k'`
+    /// is `r + k'` when that is the unique solution: `k' = 0`, or `k' = 1` for a field that must not be a proof.
+    fn propagate_universes_to_ctors(&mut self, ty: Expr, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
+        let mut res = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(res) {
+            res = b;
+        }
+        let E::Sort(u) = self.m.st_ref().get(res) else { unreachable!("the header ends in a sort") };
+        let u = self.m.instantiate_level(u);
+        let u = self.m.normalize_level(u);
+        if u == LevelStore::ZERO {
+            return Ok(());
+        }
+        let u = self.simplify_resulting_universe(u);
+        let (mut r, mut k) = (u, 0i64);
+        while let LNode::Succ(l) = self.m.st_ref().lv.get(r) {
+            r = l;
+            k += 1;
+        }
+        if !matches!(self.m.st_ref().lv.get(r), LNode::Param(_) | LNode::MVar(_) | LNode::Zero) {
+            return Ok(());
+        }
+        let mut levels: Vec<(u32, i64)> = Vec::new();
+        let mut lo: Vec<u32> = Vec::new();
+        let lctx = self.m.lctx();
+        for (_, t) in ctors {
+            let mut t = *t;
+            let mut i = 0;
+            while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+                let d = self.m.instantiate_mvars(d);
+                let h = self.m.push_local(x, d, None, bi, false);
+                t = self.m.st().instantiate1(b, h);
+                i += 1;
+                if i <= promoted {
+                    continue;
+                }
+                let v = self.m.get_level(d)?;
+                let v = self.m.instantiate_level(v);
+                let v = self.m.normalize_level(v);
+                self.extract_level_constraints(v, r, k, 1, &mut levels, &mut lo);
+            }
+        }
+        self.m.set_lctx(lctx);
+        for (v, k2) in levels {
+            if k2 == if lo.contains(&v) { 1 } else { 0 } {
+                let l = self.m.st().lv.add_offset(r, k2 as u64);
+                self.m.lassign_set(v, l);
+            }
+        }
+        Ok(())
+    }
+
+    /// `extractConstraints`: the constraints `v ≤ r + k` gives on the level metavariables of `v`.
+    fn extract_level_constraints(&mut self, v: Level, r: Level, k: i64, lo: u32, levels: &mut Vec<(u32, i64)>, los: &mut Vec<u32>) {
+        if !self.m.st_ref().lv.has_mvar(v) {
+            return;
+        }
+        match self.m.st_ref().lv.get(v) {
+            LNode::Zero | LNode::Param(_) => {}
+            LNode::Succ(_) => {
+                let (mut b, mut off) = (v, 0i64);
+                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
+                    b = l;
+                    off += 1;
+                }
+                self.extract_level_constraints(b, r, k - off, 0, levels, los);
+            }
+            LNode::Max(a, b) => {
+                self.extract_level_constraints(a, r, k, lo, levels, los);
+                self.extract_level_constraints(b, r, k, lo, levels, los);
+            }
+            LNode::IMax(a, b) => {
+                if lo > 0 {
+                    self.extract_level_constraints(a, r, k, lo, levels, los);
+                }
+                self.extract_level_constraints(b, r, k, lo, levels, los);
+            }
+            LNode::MVar(m) => {
+                if v != r {
+                    match levels.iter_mut().find(|(x, _)| *x == m) {
+                        Some(e) => e.1 = e.1.min(k),
+                        None => levels.push((m, k)),
+                    }
+                    if lo > 0 && !los.contains(&m) {
+                        los.push(m);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lean's `simplifyResultingUniverse`: a level equal to `u` at infinity, the `max` of its varying parts
+    /// (metavariables and parameters) with their largest offsets, or of its constants when none varies.
+    fn simplify_resulting_universe(&mut self, u: Level) -> Level {
+        let mut acc: Vec<(Level, u64)> = Vec::new();
+        self.simplify_universe_acc(u, 0, &mut acc);
+        self.germ_max(acc)
+    }
+
+    fn simplify_universe_acc(&mut self, u: Level, offset: u64, acc: &mut Vec<(Level, u64)>) {
+        let insert = |acc: &mut Vec<(Level, u64)>, l: Level, o: u64| match acc.iter_mut().find(|(x, _)| *x == l) {
+            Some(e) => e.1 = e.1.max(o),
+            None => acc.push((l, o)),
+        };
+        match self.m.st_ref().lv.get(u) {
+            LNode::Zero | LNode::MVar(_) | LNode::Param(_) => insert(acc, u, offset),
+            LNode::Succ(_) => {
+                let (mut b, mut off) = (u, 0u64);
+                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
+                    b = l;
+                    off += 1;
+                }
+                self.simplify_universe_acc(b, offset + off, acc);
+            }
+            LNode::Max(a, b) => {
+                self.simplify_universe_acc(a, offset, acc);
+                self.simplify_universe_acc(b, offset, acc);
+            }
+            LNode::IMax(a, b) => {
+                if b == LevelStore::ZERO {
+                    insert(acc, LevelStore::ZERO, offset);
+                } else if a == LevelStore::ZERO || self.m.st_ref().lv.is_never_zero(b) {
+                    self.simplify_universe_acc(a, offset, acc);
+                    self.simplify_universe_acc(b, offset, acc);
+                } else {
+                    let (mut acca, mut accb) = (Vec::new(), Vec::new());
+                    self.simplify_universe_acc(a, 0, &mut acca);
+                    self.simplify_universe_acc(b, 0, &mut accb);
+                    let mut accab = accb.clone();
+                    for &(l, o) in &acca {
+                        insert(&mut accab, l, o);
+                    }
+                    let accab = self.simp_acc(accab);
+                    if accab.iter().all(|(l, n)| accb.iter().any(|(m, k)| m == l && n <= k)) {
+                        for (l, n) in accb {
+                            insert(acc, l, n + offset);
+                        }
+                    } else {
+                        let (ga, gb) = (self.germ_max(acca), self.germ_max(accb));
+                        let im = self.m.st().lv.mk(LNode::IMax(ga, gb));
+                        insert(acc, im, offset);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `simpAcc`: the varying levels alone when there are any.
+    fn simp_acc(&self, acc: Vec<(Level, u64)>) -> Vec<(Level, u64)> {
+        let lv = &self.m.st_ref().lv;
+        let varies = |l: Level| lv.has_mvar(l) || lv.has_param(l);
+        if acc.iter().any(|&(l, _)| varies(l)) { acc.into_iter().filter(|&(l, _)| varies(l)).collect() } else { acc }
+    }
+
+    /// `germMax`: the `max` of the accumulated levels with their offsets.
+    fn germ_max(&mut self, acc: Vec<(Level, u64)>) -> Level {
+        let acc = self.simp_acc(acc);
+        let mut r = LevelStore::ZERO;
+        for (l, o) in acc {
+            let l = self.m.st().lv.add_offset(l, o);
+            r = if r == LevelStore::ZERO { l } else { self.m.st().lv.max(r, l) };
+        }
+        r
     }
 
     /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
