@@ -1396,6 +1396,45 @@ mod import_tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn constant_cache_preserves_visibility_and_replaced_declarations() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let name = e.m.st.names.of("CacheTest.identity");
+            let prop = e.m.st.prop();
+            let var = e.m.st.bvar(0);
+            let ty = e.m.st.pi(Name::ANON, crate::expr::BI::Default, prop, prop);
+            let value = e.m.st.lam(Name::ANON, crate::expr::BI::Default, prop, var);
+            e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false }, crate::modules::Exported::AsIs);
+            let original = e.m.env.get(name).unwrap().clone();
+            layer.rt.host.elab = &mut e;
+            let rt = &mut layer.rt;
+            let full = constant_info(&mut rt.host, name).unwrap();
+            assert_eq!(unsafe { tag(full) }, 1);
+            e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original });
+            let axiom = constant_info(&mut rt.host, name).unwrap();
+            assert_eq!(unsafe { tag(axiom) }, 0);
+            e.m.aux.clear();
+            rt.host.hs.end_declaration();
+            enter_module(rt, &[]);
+            assert_eq!(constant_info(&mut rt.host, name), Some(full));
+            e.m.set_hidden_names(&[name]);
+            assert!(constant_info(&mut rt.host, name).is_none());
+            e.m.set_hidden_names(&[]);
+            e.m.env.forget(name);
+            e.m.add_const(crate::env::Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+            let replacement = constant_info(&mut rt.host, name).unwrap();
+            assert_eq!(unsafe { tag(replacement) }, 0);
+            let replacement_ty = unsafe { ctor_get(ctor_get(ctor_get(replacement, 0), 0), 2) };
+            assert_eq!(super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap(), e.m.st.persist(prop).unwrap());
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn scoped_import_prefixes_equal_lean_import_callback() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
