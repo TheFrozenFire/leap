@@ -615,15 +615,24 @@ impl Meta {
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
-        for _ in 0..nalts {
-            ty = self.whnf(ty);
-            let E::Pi(x, bi, d, b) = self.st.get(ty) else {
-                self.lctx = saved;
-                return (None, false);
-            };
-            let h = self.push_local(x, d, None, bi, false);
-            hs.push(h);
-            ty = self.st.instantiate1(b, h);
+        let mut start = 0;
+        // `forallBoundedTelescope`: instantiate domains as binders are introduced; substitute into
+        // the remaining telescope only when reduction is needed to expose another binder.
+        while hs.len() < nalts {
+            if let E::Pi(x, bi, d, b) = self.st.get(ty) {
+                let d = self.st.instantiate_rev(d, &hs[start..]);
+                let h = self.push_local(x, d, None, bi, false);
+                hs.push(h);
+                ty = b;
+            } else {
+                ty = self.st.instantiate_rev(ty, &hs[start..]);
+                start = hs.len();
+                ty = self.whnf(ty);
+                if !matches!(self.st.get(ty), E::Pi(..)) {
+                    self.lctx = saved;
+                    return (None, false);
+                }
+            }
         }
         let app = self.st.apps(aux, &hs);
         // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
