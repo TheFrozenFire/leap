@@ -924,11 +924,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Match unresolved expected type families without approximate assignment before arguments constrain them.
-    /// Concrete expected types retain constructor inference and argument coercions.
+    /// Match unresolved applied type families without approximate assignment before arguments constrain them.
+    /// Bare type metavariables retain context pruning; concrete types retain constructor inference and coercions.
     fn propagate_type(&mut self, expected: Expr, actual: Expr) -> bool {
         let expected = self.m.instantiate_mvars(expected);
-        if !matches!(self.m.st_ref().get(self.m.st_ref().app_fn(expected)), E::MVar(_)) {
+        let head = self.m.st_ref().app_fn(expected);
+        if head == expected || !matches!(self.m.st_ref().get(head), E::MVar(_)) {
             return self.m.is_def_eq(expected, actual).unwrap_or(false);
         }
         let old = *self.m.cfg_mut();
