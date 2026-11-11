@@ -128,6 +128,8 @@ pub trait Core: 'static {
     fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, rustc_hash::FxHashSet<u32>);
     /// Lean's `Meta.check`.
     fn check(&mut self, e: Expr) -> R<()>;
+    /// Infer `e` with the independent kernel in the current local context, rejecting metavariables and hidden constants.
+    fn check_with_kernel(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
@@ -405,6 +407,9 @@ impl Core for Meta {
     }
     fn check(&mut self, e: Expr) -> R<()> {
         Meta::check(self, e)
+    }
+    fn check_with_kernel(&mut self, e: Expr) -> R<Expr> {
+        Meta::check_with_kernel(self, e)
     }
     fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>) {
         if let Some(saved) = saved {

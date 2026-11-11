@@ -584,6 +584,42 @@ impl Kernel {
         r
     }
 
+    /// Fully check a closed value at its inferred type using the public declaration API. Auxiliary and query
+    /// declarations have fresh kernel names in a transaction rolled back on both success and failure.
+    fn check_closed(&mut self, st: &mut Store, value: Expr, ty: Expr, params: &[Name], aux: &[Const]) -> Result<(), String> {
+        let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
+        let memo = self.to.checkpoint();
+        let result = (|| {
+            let prefix = st.names.of("_leap_kernel_check");
+            let mut serial = self.input.env.names.len() as u64;
+            for c in aux {
+                let name = loop {
+                    let name = st.names.num(prefix, serial);
+                    serial += 1;
+                    let key = self.to.name(st, &mut self.input, name);
+                    if self.input.env.get(key).is_err() { break name }
+                };
+                self.to.rename(c.name, name);
+            }
+            let query_name = loop {
+                let name = st.names.num(prefix, serial);
+                serial += 1;
+                let key = self.to.name(st, &mut self.input, name);
+                if self.input.env.get(key).is_err() { break name }
+            };
+            let query = Const { name: query_name, lparams: params.to_vec(), ty,
+                kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
+            let mut declarations: Vec<&Const> = aux.iter().collect();
+            declarations.push(&query);
+            self.to.declare(st, &mut self.input, &declarations)?;
+            // No candidate auxiliary may be trusted without its original proof passing full checking.
+            self.input.flush().map_err(|e| e.to_string())
+        })();
+        let back = self.input.rollback(cp).map_err(|e| e.to_string());
+        self.to.rollback(memo);
+        back.and(result)
+    }
+
     /// A gate block (`crate::gate`) as one transaction of the kernel's input: `f`'s declarations are kept when it
     /// returns `Ok` and every check they queued passes, and otherwise the input and the memos are back where they
     /// were. A failure of the transaction itself (to begin, or a queued check at the commit) is `commit_error`'s.
@@ -827,4 +863,217 @@ fn name_motive(st: &mut Store, d: Expr, ty: Option<&Const>, np: usize, major: Na
     let doms = domains(st, t.ty, np + n).split_off(np);
     inner.push((major, BI::Default));
     name_binders(st, d, false, &inner, &mut |st, j, d| if j < doms.len() { copy_names(st, d, doms[j]) } else { d })
+}
+
+impl crate::meta::Meta {
+    /// Check in the engine's current environment and local context, independently of its unifier.
+    pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
+        use crate::meta::{Ex, err};
+        let xs = self.ctx_fvars(self.lctx);
+        let mut roots = vec![e];
+        for &x in &xs {
+            let d = &self.fvars[x as usize];
+            roots.push(d.ty);
+            roots.extend(d.val);
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut aux_names = rustc_hash::FxHashSet::default();
+        let mut params = Vec::new();
+        let mut levels = Vec::new();
+        let mut level_seen = rustc_hash::FxHashSet::default();
+        let mut inferred = None;
+        loop {
+            let Some(x) = roots.pop() else {
+                if inferred.is_some() { break }
+                let ty = self.infer(e)?;
+                inferred = Some(ty);
+                roots.push(ty);
+                continue;
+            };
+            if !seen.insert(x) { continue }
+            if self.st.ex.has_any_mvar(x) { return err("kernel check: metavariables are not allowed") }
+            let mut name = None;
+            match self.st.get(x) {
+                E::Const(n, us) => { name = Some(n); levels.extend_from_slice(self.st.lv.list_get(us)); }
+                E::Sort(l) => levels.push(l),
+                E::App(f, a) => roots.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
+                E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
+                E::Proj(n, _, a) => { name = Some(n); roots.push(a); }
+                E::MData(_, a) => roots.push(a),
+                E::FVar(i) if i as usize >= self.fvars.len() || !self.ctx_contains(self.lctx, i) => return err("kernel check: free variable outside the local context"),
+                _ => {}
+            }
+            if let Some(n) = name {
+                if self.find(n).is_none() {
+                    return err(format!("kernel check: unknown or hidden constant {}", self.st.names.display(n)));
+                }
+                if let Some(c) = self.aux_const(n)
+                    && aux_names.insert(n)
+                {
+                    roots.push(c.ty);
+                    roots.extend(c.value());
+                }
+            }
+        }
+        while let Some(l) = levels.pop() {
+            if !level_seen.insert(l) { continue }
+            match self.st.lv.get(l) {
+                LNode::Param(n) => { if !params.contains(&n) { params.push(n); } }
+                LNode::Succ(a) => levels.push(a),
+                LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
+                LNode::MVar(_) => return err("kernel check: universe metavariables are not allowed"),
+                LNode::Zero => {}
+            }
+        }
+        // Keep let values rather than turning them into arbitrary assumptions.
+        let ty = inferred.expect("inferred after validating the input");
+        let closed = self.mk_binding_ext(true, &xs, e, false, false)?;
+        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, false)?;
+        let closed = self.st.strip_mdata(closed);
+        let closed_ty = self.st.strip_mdata(closed_ty);
+        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+            return err("kernel check: expression is not closed over its context");
+        }
+        let mut aux = Vec::new();
+        for c in self.aux.iter().rev() {
+            if aux_names.remove(&c.name) {
+                let mut c = c.clone();
+                c.ty = self.st.strip_mdata(c.ty);
+                match &mut c.kind {
+                    Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => *value = self.st.strip_mdata(*value),
+                    _ => {}
+                }
+                if self.st.ex.has_fvar(c.ty) || c.value().is_some_and(|v| self.st.ex.has_fvar(v)) {
+                    return err("kernel check: auxiliary declaration has free variables");
+                }
+                aux.push(c);
+            }
+        }
+        aux.reverse();
+        let Some(mut kernel) = self.kernel.take() else { return err("kernel check: no kernel environment") };
+        let result = (|| {
+            let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
+            }).collect::<Result<_, _>>()?;
+            for c in &pending {
+                if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+                    return err("kernel check: pending declaration has free or meta variables");
+                }
+            }
+            kernel.check(&self.st, &pending).map_err(Ex::Error)?;
+            self.kernel_pending.clear();
+            kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::Error)?;
+            Ok(ty)
+        })();
+        self.kernel = Some(kernel);
+        result
+    }
+}
+
+#[cfg(test)]
+mod kernel_query_tests {
+    use super::*;
+    use crate::core::Core;
+    use crate::expr::BI;
+    use crate::meta::{Ctx, MKind, Meta};
+    use std::num::NonZeroUsize;
+
+    fn meta() -> Meta {
+        let mut m = Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
+        m.kernel = Some(Kernel { input: Input::new(NonZeroUsize::new(1).unwrap()), to: ToKernel::new() });
+        m
+    }
+
+    fn identity(m: &mut Meta, text: &str) -> Const {
+        let name = m.st.names.of(text);
+        let p = m.st.prop();
+        let x = m.st.bvar(0);
+        let y = m.st.bvar(1);
+        let body_ty = m.st.pi(Name::ANON, BI::Default, x, y);
+        let ty = m.st.pi(Name::ANON, BI::Default, p, body_ty);
+        let body = m.st.lam(Name::ANON, BI::Default, x, x);
+        let value = m.st.lam(Name::ANON, BI::Default, p, body);
+        Const { name, lparams: vec![], ty, kind: Kind::Thm { value }, unsafe_: false }
+    }
+
+    #[test]
+    fn kernel_query_checks_locals_and_dependent_let_values() {
+        let mut m = meta();
+        let prop = m.st.prop();
+        let p = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let h = m.push_local_raw(Name::ANON, p, None, BI::Default);
+        let good = m.push_local_raw(Name::ANON, p, Some(h), BI::Default);
+        assert_eq!(m.check_with_kernel(good).unwrap(), p);
+        // Nondependent let declarations must also keep their values, rather than becoming assumptions.
+        let saved = m.lctx;
+        let bad = m.push_local_raw(Name::ANON, p, Some(prop), BI::Default);
+        let id = m.fvar_id(bad);
+        m.fvars[id as usize].nondep = true;
+        assert!(m.check_with_kernel(bad).is_err());
+        m.lctx = saved;
+        assert_eq!(m.check_with_kernel(good).unwrap(), p);
+    }
+
+    #[test]
+    fn kernel_query_rejects_bad_terms_metavariables_and_out_of_context_locals() {
+        let mut m = meta();
+        let prop = m.st.prop();
+        let bad = m.st.app(prop, prop);
+        assert!(m.check_with_kernel(bad).is_err());
+        let mv = m.new_mvar(prop, MKind::Natural);
+        assert!(m.check_with_kernel(mv).is_err());
+        let lv = m.new_lmvar();
+        let sort = m.st.sort(lv);
+        assert!(m.check_with_kernel(sort).is_err());
+        let local = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        m.lctx = Ctx(0);
+        assert!(m.check_with_kernel(local).is_err());
+        assert!(m.check_with_kernel(prop).is_ok());
+    }
+
+    #[test]
+    fn kernel_query_checks_current_auxiliary_proofs_and_rolls_back() {
+        let mut m = meta();
+        let c = identity(&mut m, "proof");
+        m.kernel.as_mut().unwrap().check(&m.st, &[&c]).unwrap();
+        m.env.push(c.clone());
+        let term = m.st.cnst(c.name, &[]);
+        let base = {
+            let k = m.kernel.as_ref().unwrap();
+            (k.input.t.checkpoint(), k.input.env.names.len(), k.input.count)
+        };
+        let mut bad = c.clone();
+        bad.kind = Kind::Thm { value: m.st.prop() };
+        m.add_aux(bad);
+        // The valid stock declaration of the same name cannot conceal the invalid current proof.
+        assert!(m.check_with_kernel(term).is_err());
+        m.aux.clear();
+        m.add_aux(c.clone());
+        let ty = m.check_with_kernel(term).unwrap();
+        assert!(m.defeq(ty, c.ty).unwrap());
+        let k = m.kernel.as_ref().unwrap();
+        assert_eq!((k.input.t.checkpoint(), k.input.env.names.len(), k.input.count), base);
+        m.aux.clear();
+        m.set_hidden_names(&[c.name]);
+        assert!(m.check_with_kernel(term).is_err());
+    }
+
+    #[test]
+    fn kernel_query_checks_pending_own_declarations_and_universe_parameters() {
+        let mut m = meta();
+        let name = m.st.names.of("pending");
+        let u = m.st.names.of("u");
+        let level = m.st.lv.param(u);
+        let sort = m.st.sort(level);
+        let next = m.st.lv.succ(level);
+        let ty = m.st.sort(next);
+        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev }, unsafe_: false });
+        m.kernel_pending.push(name);
+        let term = m.st.cnst(name, &[level]);
+        let result = m.check_with_kernel(term).unwrap();
+        assert_eq!(result, ty);
+        assert!(m.kernel_pending.is_empty());
+        assert!(m.kernel.as_mut().unwrap().declared(&m.st, name));
+    }
 }

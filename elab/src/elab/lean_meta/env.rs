@@ -492,6 +492,51 @@ fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
 
+/// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = a[0] as O;
+    check_env(env)?;
+    let saved = rt.host.elab().m.lctx();
+    let result = (|| {
+        let ctx = super::state::to_ctx(rt, a[1] as O)?;
+        rt.host.elab().m.set_lctx(ctx);
+        let e = super::handles::to_expr(&mut rt.host, a[2] as O)?;
+        let xs = rt.host.elab().m.ctx_fvars(ctx);
+        let mut roots = vec![e];
+        for x in xs {
+            let d = rt.host.elab().m.fdecl(x).clone();
+            roots.push(d.ty);
+            roots.extend(d.val);
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(x) = roots.pop() {
+            if !seen.insert(x) { continue }
+            use crate::expr::E;
+            match rt.host.elab().m.st_ref().get(x) {
+                E::Const(n, _) | E::Proj(n, _, _) if hidden(rt, env, n) => return trap("kernel check: constant outside the supplied environment"),
+                E::App(f, a) => roots.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
+                E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => roots.push(x),
+                _ => {}
+            }
+        }
+        rt.host.elab().m.check_with_kernel(e).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))
+    })();
+    rt.host.elab().m.set_lctx(saved);
+    if rt.trace_frames {
+        eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
+    }
+    Ok(match result {
+        Ok(ty) => mk(1, &[expr(&mut rt.host, ty)], 0) as u64,
+        Err(e) => {
+            // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
+            let ex = mk(12, &[mk_string(&e.0)], 0);
+            mk(0, &[ex], 0) as u64
+        }
+    })
+}
+
 // `replayConsts (dest oldEnv newEnv) (skipExisting) (world) : BaseIO Environment`: Lean code adds no constants
 // here, so `newEnv` has none `oldEnv` lacks and the result is `dest` (a `BaseIO` result, so not an `EST.Out`).
 fn replay_consts<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1000,6 +1045,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.containsOnBranch", is_imported),
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
+        ("Lean.Kernel.check", kernel_check),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
         ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
