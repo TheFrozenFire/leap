@@ -15,6 +15,9 @@ struct Field {
 
 impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if let Some(e) = self.expand_non_atomic_sources(stx)? {
+            return self.elab(&e, expected);
+        }
         // Sources: `{ s₁, s₂ with ... }`.
         let mut srcs: Vec<Expr> = Vec::new();
         let with = stx.arg(1);
@@ -98,6 +101,49 @@ impl<C: Core> Elab<C> {
             return Ok(Some(self.mk_inst_mvar(d)?));
         }
         self.m.synth_instance(d)
+    }
+
+    /// Lean's `expandNonAtomicExplicitSources`: a source that is not a local (or is a function) bound first,
+    /// `let __src := s; { __src, … with … }`, so that the fields taken from it project a local.
+    fn expand_non_atomic_sources(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let with = stx.arg(1);
+        if with.nargs() == 0 {
+            return Ok(None);
+        }
+        let sources = with.arg(0);
+        for (i, src) in sources.args().iter().enumerate() {
+            if src.atom_val().is_some() || self.is_suitable_local_source(src)? {
+                continue;
+            }
+            let x = Syntax::ident(self.m.fresh_name("__src._@._hyg"));
+            let mut srcs = sources.args().to_vec();
+            srcs[i] = x.clone();
+            let mut with_args = with.args().to_vec();
+            with_args[0] = Syntax::node(sources.kind(), srcs);
+            let mut args = stx.args().to_vec();
+            args[1] = Syntax::node(with.kind(), with_args);
+            let body = Syntax::node(stx.kind(), args);
+            let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+            let id_decl = Syntax::node(
+                self.k.let_id_decl,
+                vec![Syntax::node(self.k.let_id, vec![x]), null(self, vec![]), null(self, vec![]), Syntax::atom(":="), src.clone()],
+            );
+            let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
+            return Ok(Some(Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), body])));
+        }
+        Ok(None)
+    }
+
+    /// `isSuitableLocalIdent`: a local variable that is not a function.
+    fn is_suitable_local_source(&mut self, src: &Syntax) -> R<bool> {
+        let Some(n) = src.ident_name() else { return Ok(false) };
+        let Some((x, fs)) = self.resolve_local(n) else { return Ok(false) };
+        if !fs.is_empty() {
+            return Ok(false);
+        }
+        let t = self.m.infer(x)?;
+        let t = self.m.whnf(t);
+        Ok(!matches!(self.m.st_ref().get(t), E::Pi(..)))
     }
 
     /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
