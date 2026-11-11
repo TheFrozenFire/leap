@@ -5,4 +5,5 @@ pub mod driver;
 pub mod compat;
 pub mod equiv;
 pub mod layout;
+pub mod provenance;
 pub mod write;

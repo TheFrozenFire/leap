@@ -55,6 +55,18 @@ class EvidenceBoard(unittest.TestCase):
         self.assertIn('| kernel and compatibility chain: passed | 0 |', text)
         self.assertIn('| kernel and compatibility chain: unchecked | 1 |', text)
 
+    def test_proof_provenance_is_required_even_when_compatibility_checks_pass(self):
+        keys = ('publicInterface', 'declarationContent', 'elaborationRecords', 'parserEntries', 'importAccess', 'extensionCoverage')
+        c = dict(status='passed', checks={k: dict(status='passed') for k in keys})
+        s = self.built(kernelOwnImports=True, compatibilityChain='passed', compatibility=c)
+        text = self.board([s])
+        self.assertIn('| kernel and compatibility chain: passed | 0 |', text)
+        s['proofChecks'] = dict(status='passed', theorems=2, originalAxioms=1)
+        text = self.board([s])
+        self.assertIn('| original theorem proofs checked | 2 |', text)
+        self.assertIn('| original axiom declarations (assumptions) | 1 |', text)
+        self.assertIn('| kernel and compatibility chain: passed | 1 |', text)
+
 
 if __name__ == '__main__':
     unittest.main()

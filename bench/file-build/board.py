@@ -52,9 +52,18 @@ def evidence(s, p):
     if s.get('kernelCheck', {}).get('status') == 'vacuous':
         count(('kernel evidence (own-import builds)', 'empty local constant set (vacuous local check)'), p)
     c = s.get('compatibility') or {}
+    proof = s.get('proofChecks') or {}
+    proof_status = proof.get('status', 'unchecked')
+    if proof_status not in ('passed', 'vacuous', 'unchecked'):
+        raise ValueError(f'invalid proof-check status: {proof_status!r}')
+    count(('proof-check provenance (own-import builds)', proof_status), p)
+    if proof_status != 'unchecked':
+        count(('proof-check provenance (own-import builds)', 'original theorem proofs checked'), p, proof['theorems'])
+        count(('proof-check provenance (own-import builds)', 'original axiom declarations (assumptions)'), p, proof['originalAxioms'])
     for key, label in CHECKS.items():
         outcome_counts('compatibility evidence (own-import builds)', label, c.get('checks', {}).get(key, {}).get('status', 'unchecked'), p)
-    states = [s.get('compatibilityChain', 'unchecked'), c.get('status', 'unchecked'), 'passed' if checked else 'unchecked']
+    states = [s.get('compatibilityChain', 'unchecked'), c.get('status', 'unchecked'), 'passed' if checked else 'unchecked',
+              'unchecked' if proof_status == 'unchecked' else 'passed']
     states.extend(c.get('checks', {}).get(key, {}).get('status', 'unchecked') for key in CHECKS)
     if any(state not in OUTCOMES for state in states):
         raise ValueError(f'invalid evidence statuses: {states!r}')
@@ -119,7 +128,7 @@ for p in projects:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
-SECTIONS = ('modules', 'kernel evidence (own-import builds)', 'milestone evidence (own-import builds)',
+SECTIONS = ('modules', 'kernel evidence (own-import builds)', 'proof-check provenance (own-import builds)', 'milestone evidence (own-import builds)',
             'compatibility evidence (own-import builds)', 'classified declaration differences (own-import builds)',
             'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'instructions of the equivalent modules (G)', 'speed', 'interpreted core tactics')
