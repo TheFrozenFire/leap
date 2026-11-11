@@ -1709,7 +1709,7 @@ mod import_tests {
                 let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
                 for (target, expected_entries) in [(first, lean_rt::prims::array::mk_array(&[a])), (second, entries)] {
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, p, descr, env, ctx, entries, false).unwrap();
+                    let got = scoped_state(rt, p, descr, env, ctx, entries, target).unwrap();
                     let add = unsafe { ctor_get(p, 2) };
                     for o in [add, expected_entries, ctx] { inc(o); }
                     let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
