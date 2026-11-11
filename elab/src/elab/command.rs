@@ -263,9 +263,10 @@ impl<C: Core> Elab<C> {
         self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
-            self.apply_attr(name, a)?;
-        }
+        self.decl_attrs = true;
+        let applied = attrs.iter().filter(|a| a.atom_val().is_none()).try_for_each(|a| self.apply_attr(name, a));
+        self.decl_attrs = false;
+        applied?;
         if el.kind == super::decl::DeclKind::Abbrev {
             // `abbrev` is `@[reducible]`.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });

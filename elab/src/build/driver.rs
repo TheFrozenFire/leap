@@ -422,6 +422,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
+    let i0 = crate::instr::raw();
+    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
+    stages.write += crate::instr::raw() - i0;
+    if let Err(reason) = written {
+        return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
+    }
     let imports = fe.imports.clone();
     let parser = crate::parse::state::Module { imports, exported, entries: parser_entries };
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
@@ -433,7 +439,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 /// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index, and a
 /// stand-in module (`Modules::stand_in`) gets ours of them the kernel has already declared (an inductive block, at
 /// its command), stock's other constants, the safe ones checked by the kernel (which declines unsafe ones, and no
-/// safe constant mentions an unsafe one), its elaboration-data records and its parser entries (`parse`).
+/// safe constant mentions an unsafe one), its elaboration-data records, its parser entries (`parse`) and the persistent
+/// extension entries of stock's `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     let meta = &mut cx.e.m;
@@ -490,6 +497,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     for l in records.lines().filter(|l| !l.is_empty()) {
         meta.add_entry(&serde_json::from_str(l).expect("a JSON record"));
     }
+    crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
     cx.export.add(m.to_string(), parse);
     Ok(())
 }

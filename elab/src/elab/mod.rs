@@ -261,6 +261,10 @@ pub struct Elab<C: Core> {
     pub aux_name_idx: usize,
     /// The declaration name generator's branch indices (Lean's `parentIdxs`), outermost first.
     pub aux_name_parents: Vec<usize>,
+    /// Whether the attributes applied are the declaration's own, applied in its elaboration (Lean's
+    /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
+    /// declaration's name generator.
+    pub decl_attrs: bool,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -338,6 +342,7 @@ impl<C: Core> Elab<C> {
             aux_name_base: Name::ANON,
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
+            decl_attrs: false,
             async_branch: false,
             async_proof: false,
             module_file: false,

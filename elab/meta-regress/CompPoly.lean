@@ -1,5 +1,5 @@
 /-
-meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and command 31 reports an unsupported core attribute.
+meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, `@[extern]` (command 31) carries no record, and grind's hash-consing identifies a constant of the environment with the goal's (command 33).
 Apply and rewrite retry instances after out-parameters resolve; array patterns split lengths and expose elements for nested, polymorphic and dependent matches; a failed rewrite restores implicit-variable errors.
 -/
 module
@@ -99,6 +99,11 @@ theorem scalarValue_alias : scalarValue (@Zero.zero Scalar scalarZeroAlias) = 1 
   grind
 
 @[extern "leap_regress_extern"] opaque leapExtern : Nat → Nat
+
+def leapZero (n : Nat) : Nat := n + 0
+
+theorem leapZero_three (n : Nat) (h : n = 3) : leapZero n = 3 := by
+  grind [leapZero]
 
 end LeapRegress
 end

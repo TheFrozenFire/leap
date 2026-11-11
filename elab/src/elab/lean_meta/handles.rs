@@ -423,6 +423,25 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     Ok(v)
 }
 
+/// Lean's own object for a handle (an `Expr` or a `Level`): its constructor applied to the handle's fields, which may
+/// be handles still.
+pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<O> {
+    let (k, _) = live(o)?;
+    let t = case_tag(rt, o)?;
+    let (nobj, f) = match k {
+        K_EXPR => ([1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t], rt.host.hs.expr_ctor[t]),
+        // `Level.zero` is the scalar 0.
+        K_LEVEL if t == 0 => return Ok(bx(0)),
+        K_LEVEL => ([0, 1, 2, 2, 1, 1][t], rt.host.hs.level_ctor[t]),
+        _ => return trap(format!("an external object of kind {k} as a term")),
+    };
+    let mut args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x as u64)).collect::<R<_>>()?;
+    if k == K_EXPR && (t == tags::LAM || t == tags::FORALL || t == tags::LET) {
+        args.push(sproj(rt, o, nobj, 8)?);
+    }
+    Ok(rt.call(f, &args)? as O)
+}
+
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     let (_, d) = live(o)?;
