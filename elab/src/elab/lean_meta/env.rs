@@ -719,7 +719,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let env = environment(rt, module)?;
     // Source modules have no image ModuleIdx. Declaration-map extensions look them up in their state;
     // their addImportedFn intentionally leaves that state empty for image imports.
-    let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt");
+    let source_map = matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "reducibilityCore");
     let mut source_entries = Vec::new();
     if super::file_build() && decoded(rt, &name)? {
         let current = rt.host.elab().m.st_ref().names.display(module);

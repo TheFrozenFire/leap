@@ -178,7 +178,7 @@ thread_local! {
 /// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
 /// build's own modules cannot take from an image, enter those states for the modules that see it.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
-    if file_build() && ["simp", "grind", "grindSymbolPrio", "congrKinds", "funIndInfo"].iter().any(|k| v.get(*k).is_some()) {
+    if file_build() && ["simp", "grind", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }
