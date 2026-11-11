@@ -524,8 +524,9 @@ def census (projectOpts : Options) (module : Name) (file : System.FilePath) (out
 
 /-- A declaration (`stx`, a `declaration` command) without attributes, for definitions other than
 `partial` ones (Lean has no `noncomputable partial`) `noncomputable`, and an anonymous instance
-named `inst` with `suffix`. -/
-def stripForReplay (stx : Syntax) (suffix : String) : Syntax := Id.run do
+named `instName` (the name the build's `mkInstanceName` gave it) with `suffix`, so that its auxiliary
+constants are named as the build names them. -/
+def stripForReplay (stx : Syntax) (suffix : String) (instName : String) : Syntax := Id.run do
   let mods := stx[0]
   let decl := stx[1]
   let kind := decl.getKind
@@ -535,7 +536,7 @@ def stripForReplay (stx : Syntax) (suffix : String) : Syntax := Id.run do
   let decl :=
     if kind == `Lean.Parser.Command.instance && decl[3][0].isMissing then
       decl.setArg 3 (mkNullNode #[mkNode `Lean.Parser.Command.declId
-        #[mkIdent (Name.mkSimple s!"inst{suffix}"), mkNullNode]])
+        #[mkIdent (Name.mkSimple s!"{instName}{suffix}"), mkNullNode]])
     else decl
   return (stx.setArg 0 mods).setArg 1 decl
 
@@ -566,11 +567,11 @@ def renameDeclId (new : Name) (stx : Syntax) : Syntax :=
 `stripForReplay`, with each identifier it declares renamed with `suffix` so that it does not clash
 with the original: throughout when the original recurses (`recursive`), so that its recursive
 references follow, else where it is declared, the same name in its body naming another constant. -/
-def forReplay (stx : Syntax) (suffix : String) (recursive : Bool) : Syntax :=
+def forReplay (stx : Syntax) (suffix : String) (recursive : Bool) (instName : String) : Syntax :=
   let (decls, stx) := if stx.getKind == `Lean.Parser.Command.mutual then
-      let ds := stx[1].getArgs.map (stripForReplay · suffix)
+      let ds := stx[1].getArgs.map (stripForReplay · suffix instName)
       (ds, stx.setArg 1 (mkNullNode ds))
-    else let d := stripForReplay stx suffix; (#[d], d)
+    else let d := stripForReplay stx suffix instName; (#[d], d)
   if recursive then
     (decls.filterMap declIdOf?).foldl (init := stx) fun stx id => renameIdent id (id.appendAfter suffix) stx
   else if stx.getKind == `Lean.Parser.Command.mutual then
@@ -716,7 +717,12 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let before := localConstants (← getEnv)
     let errs := errorCount (← get).messages
     let i₀ ← Leap.instructions
-    elabCommand (forReplay decl suffix recursive)
+    let instName := match privateToUserName name with
+      | .str _ s => s
+      | _ => "inst"
+    -- The build elaborates an instance before it is one: the original is no instance the replay finds.
+    modifyEnv fun env => Meta.instanceExtension.modifyState env (·.eraseCore name)
+    elabCommand (forReplay decl suffix recursive instName)
     let i₁ ← Leap.instructions
     let result (ok : Bool) (reason : String) (kernel : Json := Json.null) (more : List (String × Json) := []) : Json :=
       Json.mkObj ([("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀),
