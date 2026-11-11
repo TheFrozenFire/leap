@@ -1,6 +1,7 @@
 //! The metaprogramming core: local contexts, metavariables, and the
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
+pub mod aux;
 pub mod defeq;
 pub mod discr;
 pub mod fvbound;
@@ -293,7 +294,7 @@ pub struct Meta {
     pub hidden_added: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
     /// ahead of the hidden stock constants of the same names until `reset`.
-    pub aux: Vec<crate::env::Const>,
+    pub aux: aux::AuxDecls,
     pub caches: inst::Caches,
     pub hb: Heartbeats,
     pub synth: synth::State,
@@ -432,7 +433,7 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
-            aux: Vec::new(),
+            aux: aux::AuxDecls::default(),
             caches: inst::Caches::default(),
             hb: Heartbeats::default(),
             synth: synth::State::default(),
@@ -574,7 +575,7 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        self.aux.iter().rev().find(|c| c.name == n)
+        self.aux.get(n)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
