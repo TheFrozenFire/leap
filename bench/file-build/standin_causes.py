@@ -22,6 +22,7 @@ for (p, m), s in status.items():
         blocked[(p, root(p, m))] += 1
 
 CATS = [
+    (r'\._sparseCasesOn_\d+(?:\.|$)', 'sparse cases construction (_sparseCasesOn_N)'),
     (r'\.match_\d+\.(splitter|eq_\d+|_arg_pusher|congr_eq_\d+)$', 'matcher splitter or equation (realized)'),
     (r'\._sizeOf_(inst|\d+)$|\.sizeOf_spec$', 'sizeOf construction (_sizeOf_N, _sizeOf_inst, sizeOf_spec)'),
     (r'\.(mk\.)?injEq$|\.(mk\.)?inj$', 'injectivity theorem (inj, injEq)'),
