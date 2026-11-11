@@ -96,8 +96,11 @@ impl Host for Checker<'_> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.scope.kinds.contains(&n) || self.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
-        self.e.syntax_value(v, ty, decl)
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
+        self.e.syntax_value(v, ty, decl, attrs)
+    }
+    fn decl_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
+        self.e.syntax_export(c, attrs)
     }
     fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
         self.e.regular_hints(value)
@@ -454,7 +457,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                     for m in &out.errors {
                         fail(st, format!("{}: {m}", kind_of(&want)));
                     }
-                    for c in &out.consts {
+                    for (c, _) in &out.consts {
                         st.consts += 1;
                         match same(e, c) {
                             Ok(()) => st.consts_ok += 1,

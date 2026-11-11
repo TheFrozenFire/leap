@@ -163,7 +163,7 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let r = (|| {
         let rhs = term_quot(h, qrhs.clone());
         let rhs = Q { h: &mut *h }.conv(&rhs)?;
-        super::rules::rules(h, kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], out).map(|_| ())
+        super::rules::rules(h, kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out).map(|_| ())
     })();
     out.log(r);
     let r = unexpander(h, kind, &pat, &qrhs, out);
@@ -253,10 +253,10 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let value = q.fun_pub(x, body);
     let un = h.st().names.of("unexpand");
     let name = super::rules::aux_def_name(h, &[un, c], matches!(kind, Kind::Local));
-    let made = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value)?;
+    let made = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value, &Stx::Missing)?;
     // Its `app_unexpander` attribute feeds only the pretty printer.
-    for d in made {
-        out.add_const(h, d);
+    for (d, exported) in made {
+        out.add_const(h, d, exported);
     }
     Ok(())
 }
@@ -464,7 +464,7 @@ pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let raw = q.app(raw, vec![cat]);
         let rhs = q.conv(&rhs)?;
         let rhs = q.capp("Functor.map", vec![raw, rhs]);
-        let name = super::rules::rules(h, rules_kind, k, vec![(vec![Pat::Quot(pat)], rhs)], out)?;
+        let name = super::rules::rules(h, rules_kind, k, vec![(vec![Pat::Quot(pat)], rhs)], &Stx::Missing, out)?;
         let no_attrs = null(h, vec![]);
         out.decorate(h, name, &arg(stx, 0), &no_attrs);
         Ok(())

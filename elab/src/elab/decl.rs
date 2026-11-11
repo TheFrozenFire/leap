@@ -552,6 +552,7 @@ impl<C: Core> Elab<C> {
         let termination = self.termination_hints(&val)?;
         let mods = stx.arg(0);
         let modifiers = super::predef::Modifiers {
+            meta: mods.has_atom("meta"),
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.has_atom("unsafe"),
             partial: mods.has_atom("partial"),
@@ -697,14 +698,14 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(c);
         }
         // Lean's `finishElab`: the body is elaborated outside the exporting context unless the declaration is
-        // exposed: an `abbrev`, an instance of a non-proposition, a definition in an `@[expose] section`, or
-        // `@[expose]`.
+        // exposed: an `abbrev`, an instance of a non-proposition, or `@[expose]`. An `@[expose] section` exposes
+        // definitions by default, including explicit `meta def`s only in a `meta section`.
         let exposed = match attr_expose {
             Some(e) => e,
             None => match kind {
                 DeclKind::Abbrev => true,
                 DeclKind::Instance => !self.m.is_prop(ty),
-                DeclKind::Def => self.scope.expose,
+                DeclKind::Def => self.scope.expose && (!modifiers.meta || self.scope.meta),
                 DeclKind::Theorem | DeclKind::Opaque => false,
             },
         };

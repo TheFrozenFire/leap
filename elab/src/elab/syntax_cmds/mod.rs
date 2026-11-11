@@ -15,6 +15,7 @@ pub mod rules;
 use crate::env::{Const, Store};
 use crate::expr::{E, Expr};
 use crate::name::{Name, Part};
+use crate::modules::Exported;
 use crate::parse::engine::Scope;
 use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
@@ -50,7 +51,9 @@ pub trait Host {
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations its
     /// elaboration makes, then the definition. Their terms are the elaboration's, which the next one discards
     /// unless persisted.
-    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>>;
+    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, Exported)>>;
+    /// The exported view of a generated declaration, with its declaration attributes.
+    fn decl_export(&self, c: &Const, attrs: &Stx) -> Exported;
     /// The regular hints Lean gives a definition whose value is `value` (one more than `getMaxHeight`).
     fn regular_hints(&self, value: Expr) -> crate::env::Hints;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
@@ -64,7 +67,8 @@ pub trait Host {
 /// gave them (`@[...]` instances, applied as Lean applies a declaration's attributes).
 #[derive(Default)]
 pub struct Out {
-    pub consts: Vec<Const>,
+    /// Constants with the exported forms captured where each declaration was elaborated.
+    pub consts: Vec<(Const, Exported)>,
     pub parser: Vec<(Entry, Kind)>,
     pub docs: Vec<(Name, Stx)>,
     pub attrs: Vec<(Name, Stx)>,
@@ -83,7 +87,7 @@ impl Out {
     }
     /// A constant the command makes, its terms persisted at once: the elaboration of a later part of the command
     /// discards the terms it did not persist.
-    pub fn add_const<H: Host>(&mut self, h: &mut H, c: Const) {
+    pub fn add_const<H: Host>(&mut self, h: &mut H, c: Const, exported: Exported) {
         let st = h.st();
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let ty = persist(c.ty);
@@ -93,7 +97,7 @@ impl Out {
             crate::env::Kind::Opaque { value } => crate::env::Kind::Opaque { value: persist(value) },
             _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
-        self.consts.push(Const { ty, kind, ..c });
+        self.consts.push((Const { ty, kind, ..c }, exported));
     }
 
     /// The doc comment and `@[...]` attributes a command's declaration `decl` gets (none when missing).
