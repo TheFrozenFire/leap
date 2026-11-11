@@ -59,6 +59,31 @@ mod tests {
     }
 
     #[test]
+    fn realization_replay_replaces_only_its_owners_public_view() {
+        let mut st = Store::empty();
+        let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
+            kind: Kind::Thm { value: st.prop() }, unsafe_: false };
+        let mut modules = Modules { current: None, names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let origin = modules.add_module(st.names.of("Origin"), &[], true);
+        let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
+        let only_origin = modules.add_module(st.names.of("OnlyOrigin"), &[(origin, true, false)], true);
+        let both = modules.add_module(st.names.of("Both"), &[(origin, true, false), (realizing, true, false)], true);
+        modules.push_const(origin, 0, &c, Exported::AsIs);
+        modules.adopt(realizing, 0, &c, Exported::AsIs);
+        modules.adopt(origin, 0, &c, Exported::Axiom);
+        assert_eq!(modules.exported_form(origin, 0), Some(Exported::Axiom));
+        assert_eq!(modules.exported_form(realizing, 0), Some(Exported::AsIs));
+        assert!(matches!(modules.as_seen(&modules.visible(only_origin), 0, &c).unwrap().kind, Kind::Axiom));
+        assert!(matches!(modules.as_seen(&modules.visible(both), 0, &c).unwrap().kind, Kind::Thm { .. }));
+        modules.adopt(realizing, 0, &c, Exported::Axiom);
+        assert_eq!(modules.adopted[&0].len(), 1);
+        assert_eq!(modules.exported_form(realizing, 0), Some(Exported::Axiom));
+        assert!(matches!(modules.as_seen(&modules.visible(both), 0, &c).unwrap().kind, Kind::Axiom));
+        assert!(matches!(c.kind, Kind::Thm { .. }));
+    }
+
+    #[test]
     fn exposed_body_uses_public_paths_and_all_realizing_owners() {
         let mut st = Store::empty();
         let nat = st.names.of("Nat");
@@ -249,13 +274,22 @@ impl Modules {
     pub fn name(&self, m: u32) -> Name {
         self.names[m as usize]
     }
-    /// Note the environment's `i`-th constant, `c`, as also a constant of module `m`, exported as `export`: a
-    /// constant Lean realizes in both modules, which import merges.
+    /// Set module `m`'s export view of the environment's `i`-th constant, `c`. Realization replay updates that
+    /// owner's view; independently realizing modules retain their own views, which import merges.
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
         if export == Exported::Axiom {
             self.axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() });
         }
-        self.adopted.entry(i as u32).or_default().push((m, export));
+        if self.of_const[i] == m {
+            self.form[i] = export;
+        } else {
+            let owners = self.adopted.entry(i as u32).or_default();
+            if let Some((_, form)) = owners.iter_mut().find(|(owner, _)| *owner == m) {
+                *form = export;
+            } else {
+                owners.push((m, export));
+            }
+        }
     }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()

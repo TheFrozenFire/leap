@@ -28,7 +28,15 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let name = self.m.st().names.str(c, "congr_simp");
-        if self.m.find(name).is_some() {
+        if let Some(k) = self.m.find(name).cloned() {
+            // A synchronous branch replays the realization's public theorem view. An escaped async
+            // realization has its original proof until that replay; imported and private views stay scoped.
+            if self.in_file && self.module_file && !self.async_proof
+                && self.m.module_of(name).is_none() && self.m.contains_public(c)
+                && !self.m.st_ref().names.is_private(name) && matches!(k.kind, CKind::Thm { .. })
+            {
+                self.m.adopt_const(&k, crate::modules::Exported::Axiom);
+            }
             return Ok(());
         }
         let Some(k) = self.m.env().get(c).cloned() else { return Ok(()) };
