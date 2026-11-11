@@ -110,7 +110,11 @@ impl Meta {
         self.cfg.in_tc = true;
         self.transparency = T::Instances;
         let i0 = if self.trace_tc_stats { crate::instr::count() } else { 0 };
+        // `synthInstance`'s `withCurrHeartbeats` and its own budget.
+        let now = self.heartbeats();
+        let (core_init, synth_init) = (std::mem::replace(&mut self.hb.core_init, now), self.hb.synth_init.replace(now));
         let r = self.synth_core(ty);
+        (self.hb.core_init, self.hb.synth_init) = (core_init, synth_init);
         if self.trace_tc_stats {
             let ok = matches!(r, Ok(Some(_)));
             eprintln!("TCSTAT {} {} {} {}", self.depth, crate::instr::count() - i0, ok, crate::pp::pp(self, ty, 4).chars().take(200).collect::<String>().replace('\n', " "));

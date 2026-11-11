@@ -203,6 +203,7 @@ impl<C: Core> Elab<C> {
     /// context from the hash of its source between its first and last token, without surrounding whitespace, the
     /// index past those the module has used, its macro scopes starting afresh.
     pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
+        self.m.begin_heartbeats();
         let module = self.module;
         let span = source_span(stx);
         QUOT.with(|q| {

@@ -56,7 +56,8 @@ pub fn count_with_threads() -> u64 {
     }))
 }
 
-fn raw() -> u64 {
+/// Instructions retired by this thread, including environment-extension preparation.
+pub fn raw() -> u64 {
     read(FD.with(|f| {
         if f.get() == -2 {
             f.set(open(false));

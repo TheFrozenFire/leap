@@ -124,6 +124,9 @@ pub struct Opts {
     pub match_ignore_unused_alts: bool,
     /// `Elab.async`
     pub elab_async: bool,
+    /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
+    pub max_heartbeats: u64,
+    pub synth_max_heartbeats: u64,
 }
 
 impl Default for Opts {
@@ -136,6 +139,8 @@ impl Default for Opts {
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
             elab_async: false,
+            max_heartbeats: 200000,
+            synth_max_heartbeats: 20000,
         }
     }
 }
@@ -152,9 +157,33 @@ impl Opts {
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "Elab.async" => self.elab_async = on,
+            "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
+            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             _ => {}
         }
     }
+}
+
+/// Lean's heartbeat budgets: the count the command's (`maxHeartbeats`, from `Core.Context.initHeartbeats`) and the
+/// running instance synthesis's (`synthInstance.maxHeartbeats`) start from, the budget spent, and how many of the
+/// engine's term nodes the count has taken up.
+#[derive(Default)]
+pub struct Heartbeats {
+    pub core_init: u64,
+    pub synth_init: Option<u64>,
+    pub timeout: Option<Timeout>,
+    counted: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Timeout {
+    Core,
+    Synth,
+}
+
+/// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
+pub fn timeout_message(site: &str, option: &str, max: u64) -> String {
+    format!("(deterministic) timeout at `{site}`, maximum number of heartbeats ({max}) has been reached\n\nNote: Use `set_option {option} <num>` to set the limit.\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.")
 }
 
 #[derive(Clone, Debug)]
@@ -266,6 +295,7 @@ pub struct Meta {
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: Vec<crate::env::Const>,
     pub caches: inst::Caches,
+    pub hb: Heartbeats,
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
@@ -404,6 +434,7 @@ impl Meta {
             hidden_added: Vec::new(),
             aux: Vec::new(),
             caches: inst::Caches::default(),
+            hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
             local_insts: Vec::new(),

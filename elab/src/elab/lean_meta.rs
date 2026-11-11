@@ -416,8 +416,9 @@ impl<C: Core> Meta<C> {
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
-            rt.profile = Some(lean_rt::interp::Profile::new(4096, crate::instr::count));
+            rt.profile = Some(lean_rt::interp::Profile::new(4096, crate::instr::raw));
         }
+        if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -873,6 +874,18 @@ fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
 }
 
+/// Content identities of the resolved runtime images, including their region dependencies.
+pub fn cache_inputs<C: Core>() -> Vec<[u8; 32]> {
+    let Some(m) = Meta::<C>::get() else { return Vec::new() };
+    let mut inputs = Vec::new();
+    for i in 0..m.rt.host.im.modules.len() {
+        inputs.push(m.rt.host.im.modules[i].ir.fingerprint);
+        let parts = m.rt.host.im.olean(i).expect("dependency parser image inputs");
+        inputs.extend(parts.map(|p| p.fingerprint));
+    }
+    inputs
+}
+
 /// Load the meta layer with the environment, before any declaration is measured.
 pub fn preload<C: Core>() {
     Meta::<C>::get();
@@ -901,6 +914,14 @@ pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
         e[1] = (e[1].as_u64().unwrap() + i).into();
     }
     serde_json::Value::Object(m)
+}
+
+/// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.
+pub fn run_instructions<C: Core>() -> [u64; 2] {
+    let Some(m) = Meta::<C>::get() else { return [0; 2] };
+    let Some(meter) = &m.rt.meter else { return [0; 2] };
+    let [ir, native] = meter.totals();
+    [native, ir]
 }
 
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.

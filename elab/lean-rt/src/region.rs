@@ -8,6 +8,7 @@
 use crate::obj::*;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 
 const HEADER: usize = 88;
 
@@ -20,6 +21,8 @@ pub struct Region {
     pub begin: usize,
     pub size: usize,
     pub root: O,
+    /// File identity of this image and the images its pointers refer to.
+    pub fingerprint: [u8; 32],
 }
 
 #[derive(Debug)]
@@ -44,7 +47,8 @@ impl std::fmt::Display for Error {
 /// Map `path`, whose pointers may also point into the regions `deps`.
 pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
     let f = File::open(path)?;
-    let size = f.metadata()?.len() as usize;
+    let metadata = f.metadata()?;
+    let size = metadata.len() as usize;
     if size < HEADER + 8 {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
@@ -70,7 +74,12 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
         }
     }
     let begin = begin as usize;
-    let mut r = Region { base, begin, size, root: std::ptr::null_mut() };
+    let mut hash = blake3::Hasher::new();
+    // Use the identity of the open file that supplies the mapping, including its inode and change time.
+    hash.update(&file_identity(&metadata));
+    hash.update(&(deps.len() as u64).to_le_bytes());
+    for dependency in deps { hash.update(&dependency.fingerprint); }
+    let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint: *hash.finalize().as_bytes() };
     let root_slot = (begin + HEADER) as *const usize;
     if begin == base && deps.iter().all(|d| d.begin == d.base) {
         r.root = unsafe { *root_slot } as O;
@@ -78,6 +87,15 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
         r.root = unsafe { relocate(&r, deps) }.map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
     }
     Ok(r)
+}
+
+/// Change time also detects in-place rewrites that preserve length and modification time.
+pub fn file_identity(metadata: &std::fs::Metadata) -> [u8; 56] {
+    let mut bytes = [0; 56];
+    let fields = [metadata.dev(), metadata.ino(), metadata.len(), metadata.mtime() as u64,
+        metadata.mtime_nsec() as u64, metadata.ctime() as u64, metadata.ctime_nsec() as u64];
+    for (slot, field) in bytes.chunks_exact_mut(8).zip(fields) { slot.copy_from_slice(&field.to_le_bytes()); }
+    bytes
 }
 
 fn fix(p: O, own: &Region, deps: &[Region]) -> Result<O, String> {
@@ -148,4 +166,40 @@ pub mod module_data {
     pub const CONSTANTS: usize = 2;
     pub const EXTRA_CONST_NAMES: usize = 3;
     pub const ENTRIES: usize = 4;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_identity_tracks_replaced_files_and_region_dependencies() {
+        let dir = std::env::temp_dir().join(format!("leap-region-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fixture.olean");
+        let mut bytes = vec![0; HEADER + 8];
+        bytes[..5].copy_from_slice(b"olean");
+        bytes[5] = 2;
+        bytes[7..13].copy_from_slice(b"4.35.0");
+        bytes[HEADER..].copy_from_slice(&1usize.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        let old = read(&path, &[]).unwrap();
+        bytes[15] = 1;
+        let replacement = dir.join("replacement");
+        std::fs::write(&replacement, bytes).unwrap();
+        File::options().write(true).open(&replacement).unwrap().set_modified(time).unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        let new = read(&path, &[]).unwrap();
+        let again = read(&path, &[]).unwrap();
+        let dependent = read(&path, &[old]).unwrap();
+        assert_eq!(old.root, bx(0));
+        assert_ne!(old.fingerprint, new.fingerprint);
+        assert_eq!(new.fingerprint, again.fingerprint);
+        assert_ne!(new.fingerprint, dependent.fingerprint);
+        for region in [old, new, again, dependent] {
+            unsafe { libc::munmap(region.begin as *mut libc::c_void, region.size); }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

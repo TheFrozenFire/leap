@@ -41,6 +41,13 @@ def coreOptions (ctx : Core.Context) : Options := ctx.options
 
 def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 
+/-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
+def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
+  (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString
+
+/-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
+@[extern "leap_init_heartbeats"] opaque initHeartbeats : Unit → Nat
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -51,16 +58,18 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
+    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
   -- An error the tactic throws is caught here, so that the traces it left are reported with it; internal
   -- exceptions (`unsupportedSyntax`) go on.
-  let x : Tactic.TacticM (Except Exception (List MVarId)) := do
-    try
+  -- Runtime exceptions (a heartbeat timeout) are caught too.
+  let x : Tactic.TacticM (Except Exception (List MVarId)) :=
+    tryCatchRuntimeEx (do
       tac stx
-      return .ok (← Tactic.getUnsolvedGoals)
-    catch ex =>
+      return .ok (← Tactic.getUnsolvedGoals))
+    fun ex => do
       if let .internal .. := ex then throw ex
       return .error ex
   let m : TermElabM (Except Exception (List MVarId)) := x.run { elaborator := .anonymous } |>.run' { goals }
@@ -71,7 +80,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     let gs ← match gs? with
       | .ok gs => pure gs
       | .error ex =>
-        let msg ← ex.toMessageData.toString
+        let msg ← msgString s.env opts ex.toMessageData
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
     -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
     -- anything else).
@@ -79,7 +88,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
       return .error "the environment the tactic leaves lacks Nat"
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> m.data.toString else pure none
+        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
@@ -99,15 +108,16 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
+    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) := do
-    try
+  let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
+    tryCatchRuntimeEx (do
       let e ← elabFn stx expectedType?
       Term.synthesizeSyntheticMVarsNoPostponing
-      return .ok (.inl (some (← instantiateMVars e)))
-    catch ex =>
+      return .ok (.inl (some (← instantiateMVars e))))
+    fun ex => do
       if let .internal id _ := ex then
         if id == postponeExceptionId then return .ok (.inl none)
         if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
@@ -121,11 +131,11 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       | .ok (.inl e?) => pure e?
       | .ok (.inr ()) => return .ok .unsupported
       | .error ex =>
-        let msg ← ex.toMessageData.toString
+        let msg ← msgString s.env opts ex.toMessageData
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> m.data.toString else pure none
+        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
     return .ok <| match e? with
       | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs)
@@ -216,13 +226,13 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
   | .ok ((), s) =>
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> m.data.toString else pure none
+        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
     return .ok (some (s.env, s.nextMacroScope))
   | .error e =>
     if let .internal id _ := e then
       if id == unsupportedSyntaxExceptionId then return .ok none
-    return .error (← e.toMessageData.toString)
+    return .error (← msgString env opts e.toMessageData)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/

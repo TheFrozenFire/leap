@@ -1243,7 +1243,54 @@ impl Meta {
             self.caches.fuel = 0;
             return false;
         }
+        // Lean's `checkSystem`: past a heartbeat budget, the declaration fails with the timeout.
+        if self.caches.fuel & 0xff == 0 && self.over_heartbeats() {
+            self.caches.fuel = 0;
+            return false;
+        }
         true
+    }
+
+    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's new term nodes, its allocations.
+    pub fn heartbeats(&mut self) -> u64 {
+        let n = self.st.ex.local_len();
+        if n > self.hb.counted {
+            lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
+        }
+        self.hb.counted = n;
+        lean_rt::obj::heartbeats()
+    }
+
+    /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).
+    pub fn begin_heartbeats(&mut self) {
+        self.hb.core_init = self.heartbeats();
+        self.hb.timeout = None;
+    }
+
+    /// Whether a heartbeat budget is spent, recording which.
+    fn over_heartbeats(&mut self) -> bool {
+        let now = self.heartbeats();
+        if let Some(s) = self.hb.synth_init
+            && self.opts.synth_max_heartbeats != 0
+            && now - s > self.opts.synth_max_heartbeats * 1000
+        {
+            self.hb.timeout = Some(super::Timeout::Synth);
+            return true;
+        }
+        if self.opts.max_heartbeats != 0 && now - self.hb.core_init > self.opts.max_heartbeats * 1000 {
+            self.hb.timeout = Some(super::Timeout::Core);
+            return true;
+        }
+        false
+    }
+
+    /// The error of a step that ran out of fuel at `site`: Lean's timeout when a heartbeat budget is spent.
+    pub fn fuel_error(&self, site: &str) -> super::Ex {
+        super::Ex::Error(match self.hb.timeout {
+            Some(super::Timeout::Synth) => super::timeout_message("typeclass", "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
+            Some(super::Timeout::Core) => super::timeout_message(site, "maxHeartbeats", self.opts.max_heartbeats),
+            None => format!("{site}: out of fuel"),
+        })
     }
 }
 

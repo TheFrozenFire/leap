@@ -9,6 +9,7 @@ description = "Lean 4 term elaborator in Rust, part of leap, a faster Lean stack
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 bincode = "1.3"
+blake3 = "1"
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 num-bigint = { version = "0.4", features = ["serde"] }
 num-traits = "0.2"
@@ -23,6 +24,9 @@ mimalloc = { version = "0.1", default-features = false }
 libc = "0.2"
 lean-rt = { path = "lean-rt" }
 leap-kernel = { path = "../kernel" }
+
+[build-dependencies]
+blake3 = "1"
 
 [profile.release]
 debug = 1

@@ -1367,7 +1367,7 @@ impl Meta {
             return Ok(true);
         }
         if !self.tick() {
-            return Err(Ex::Error("isDefEq: out of fuel".into()));
+            return Err(self.fuel_error("isDefEq"));
         }
         if self.trace_defeq {
             eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);

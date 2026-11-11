@@ -225,6 +225,35 @@ impl Profile {
     }
 }
 
+/// Instruction attribution at IR/native boundaries. Runtime primitives and inline operations belong to IR;
+/// host callbacks belong to the native engine, with reentrant IR calls charged back to IR.
+pub struct RunMeter {
+    clock: fn() -> u64,
+    kind: u8,
+    last: u64,
+    totals: [u64; 2],
+}
+
+impl RunMeter {
+    pub fn new(clock: fn() -> u64) -> Self { Self { clock, kind: 0, last: 0, totals: [0; 2] } }
+    fn switch(&mut self, kind: u8) -> u8 {
+        let old = self.kind;
+        if old != kind {
+            let now = (self.clock)();
+            if old != 0 { self.totals[old as usize - 1] += now - self.last; }
+            self.last = now;
+            self.kind = kind;
+        }
+        old
+    }
+    /// Cumulative IR/runtime and native callback instructions, including an active span.
+    pub fn totals(&self) -> [u64; 2] {
+        let mut totals = self.totals;
+        if self.kind != 0 { totals[self.kind as usize - 1] += (self.clock)() - self.last; }
+        totals
+    }
+}
+
 /// How a primitive treats its arguments.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own {
@@ -351,6 +380,7 @@ pub struct Rt<H: Host> {
     pub trace_frames: bool,
     /// A sampling profile of the IR functions running, when set.
     pub profile: Option<Profile>,
+    pub meter: Option<RunMeter>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The live stack at a trap's origin, retained while calls unwind.
@@ -366,7 +396,12 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+    }
+
+    #[inline]
+    fn meter_switch(&mut self, kind: u8) -> u8 {
+        self.meter.as_mut().map_or(0, |m| m.switch(kind))
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -514,7 +549,9 @@ impl<H: Host> Rt<H> {
 
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
     pub fn call(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        let metered = self.meter_switch(1);
         let base = self.frames.len();
+        if base == 0 && let Some(p) = &mut self.profile { p.reset(); }
         #[cfg(feature = "rc-check")]
         let r = {
             self.check_borrowed(f, args, "a borrowed argument at the call");
@@ -526,7 +563,9 @@ impl<H: Host> Rt<H> {
         };
         #[cfg(not(feature = "rc-check"))]
         let r = self.call_checked(f, args);
+        if base == 0 && let Some(p) = &mut self.profile { p.sample(&[f]); }
         self.unwind_frames(base, r.is_err());
+        self.meter_switch(metered);
         r
     }
 
@@ -578,7 +617,10 @@ impl<H: Host> Rt<H> {
                     self.entry[f as usize] = Entry::Prim(p, owned);
                 }
                 self.frames.push(f);
-                let r = p(self, args)?;
+                let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+                let result = p(self, args);
+                self.meter_switch(metered);
+                let r = result?;
                 if self.fns[f as usize].host
                     && let Some(p) = &mut self.profile
                 {
@@ -665,8 +707,14 @@ impl<H: Host> Rt<H> {
         if self.fns[f as usize].head.as_ref().is_none_or(|h| h.ext.is_some()) {
             return trap(format!("no IR for {}", self.name_of(f)));
         }
+        let metered = self.meter_switch(1);
+        let outer = self.frames.is_empty();
+        if outer && let Some(p) = &mut self.profile { p.reset(); }
         let code = self.code(f);
-        self.enter(f, code, args)
+        let r = self.enter(f, code, args);
+        if outer && let Some(p) = &mut self.profile { p.sample(&[f]); }
+        self.meter_switch(metered);
+        r
     }
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
@@ -780,7 +828,10 @@ impl<H: Host> Rt<H> {
                 return unsafe {
                     with_vals(fp, a, |vs| {
                         self.frames.push(g);
-                        let r = pf(self, vs)?;
+                        let metered = self.meter_switch(if self.fns[g as usize].host { 2 } else { 1 });
+                        let result = pf(self, vs);
+                        self.meter_switch(metered);
+                        let r = result?;
                         self.frames.pop();
                         let mut m = owned;
                         while m != 0 {
@@ -1245,6 +1296,45 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn run_meter_separates_reentrant_ir_callbacks_and_caught_errors_on_fast_calls() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CLOCK: AtomicU64 = AtomicU64::new(0);
+        fn clock() -> u64 { CLOCK.load(Ordering::Relaxed) }
+        fn step(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            CLOCK.fetch_add(7, Ordering::Relaxed);
+            Ok(42)
+        }
+        fn callback(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            CLOCK.fetch_add(10, Ordering::Relaxed);
+            let worker = named(rt, "meter_worker");
+            let value = rt.call_ir(worker, &[0])?;
+            CLOCK.fetch_add(20, Ordering::Relaxed);
+            let missing = named(rt, "meter_missing");
+            assert!(rt.call(missing, &[]).is_err());
+            CLOCK.fetch_add(3, Ordering::Relaxed);
+            Ok(value)
+        }
+        let mut rt = Rt::new(TestHost);
+        let prim = ir(&mut rt, "meter_step", 0, vec![Op::Ret { y: 0 }], vec![]);
+        rt.fns[prim as usize].kind = Kind::Prim(step, Own::Borrow);
+        ir(&mut rt, "meter_worker", 1, vec![Op::Fap { x: 0, f: prim, a: 0, n: 0 }, Op::Ret { y: 0 }], vec![]);
+        let host = ir(&mut rt, "meter_callback", 0, vec![Op::Ret { y: 0 }], vec![]);
+        rt.fns[host as usize].kind = Kind::Prim(callback, Own::Borrow);
+        rt.fns[host as usize].host = true;
+        let root = ir(&mut rt, "meter_root", 1, vec![Op::Fap { x: 0, f: host, a: 0, n: 0 }, Op::Ret { y: 0 }], vec![]);
+        rt.meter = Some(RunMeter::new(clock));
+        for _ in 0..2 {
+            CLOCK.fetch_add(1000, Ordering::Relaxed);
+            assert_eq!(rt.call(root, &[0]).unwrap(), 42);
+            assert!(rt.frames.is_empty());
+            assert_eq!(rt.meter.as_ref().unwrap().kind, 0);
+        }
+        assert_eq!(rt.meter.as_ref().unwrap().totals(), [14, 66]);
+        assert!(matches!(rt.entry[host as usize], Entry::Prim(..)));
+        assert!(rt.profile.is_none());
     }
 
     #[test]

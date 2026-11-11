@@ -753,6 +753,10 @@ impl<C: Core> Elab<C> {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
             me.async_proof |= fork;
+            // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
+            if fork {
+                me.m.begin_heartbeats();
+            }
             let r = (|| {
                 let ty = me.m.instantiate_mvars(ty);
                 let v = me.elab_ensuring(body_stx, Some(ty))?;

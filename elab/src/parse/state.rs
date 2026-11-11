@@ -82,6 +82,9 @@ fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
 impl Export {
     pub fn load(path: &str, names: &mut Names) -> Export {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        Self::from_jsonl(&text, names)
+    }
+    pub fn from_jsonl(text: &str, names: &mut Names) -> Export {
         let mut out = Export::default();
         for line in text.lines() {
             let v: Value = serde_json::from_str(line).expect("export line");
