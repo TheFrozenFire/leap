@@ -530,7 +530,7 @@ pub struct Info {
     #[serde(skip)]
     simp_data: FxHashMap<Name, SimpSet>,
     pub simprocs: Vec<SimprocEntry>,
-    pub red: FxHashMap<Name, Red>,
+    pub red: im::HashMap<Name, Red>,
     pub instances: Vec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
     inst_keys: Vec<Vec<crate::meta::discr::Key>>,
@@ -539,10 +539,12 @@ pub struct Info {
     inst_prio: Vec<u32>,
     /// The entries modules added, with the module of each, in load order.
     added: Vec<(u32, Added)>,
+    /// Sources in record load order, including replacement modules.
+    source_order: Vec<u32>,
     /// The instance index: the discrimination tree of `instances` by their keys.
     pub inst_trie: crate::meta::discr::Trie,
-    pub inst_index: FxHashMap<Name, u32>,
-    pub default_instances: FxHashMap<Name, Vec<(Name, u32)>>,
+    pub inst_index: im::HashMap<Name, u32>,
+    pub default_instances: im::HashMap<Name, Vec<(Name, u32)>>,
     pub classes: FxHashMap<Name, ClassInfo>,
     pub structures: FxHashMap<Name, StructInfo>,
     pub projections: FxHashMap<Name, ProjInfo>,
@@ -550,28 +552,28 @@ pub struct Info {
     pub sparse_cases_on: FxHashMap<Name, SparseCasesOnInfo>,
     pub aux_recursors: FxHashSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
-    pub match_patterns: FxHashSet<Name>,
+    pub match_patterns: im::HashSet<Name>,
     pub no_confusion: FxHashSet<Name>,
     pub elab_as_elim: FxHashSet<Name>,
     pub elab_without_expected_type: FxHashSet<Name>,
-    pub coes: FxHashMap<Name, CoeInfo>,
+    pub coes: im::HashMap<Name, CoeInfo>,
     pub coe_decls: FxHashSet<Name>,
-    pub aliases: FxHashMap<Name, Vec<Name>>,
+    pub aliases: im::HashMap<Name, Vec<Name>>,
     pub protected: FxHashSet<Name>,
-    pub namespaces: FxHashSet<Name>,
+    pub namespaces: im::HashSet<Name>,
     pub structural_rec: FxHashMap<Name, u32>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
-    pub custom_eliminators: FxHashMap<(bool, Vec<Name>), Name>,
+    pub custom_eliminators: im::HashMap<(bool, Vec<Name>), Name>,
     /// `@[ext]` theorems (Lean's `extExtension`), in import order.
-    pub ext_theorems: Vec<ExtEntry>,
+    pub ext_theorems: im::Vector<ExtEntry>,
     /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
     /// import order.
-    pub refl_lemmas: Vec<(Name, Vec<crate::meta::discr::Key>)>,
+    pub refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
-    pub congr_thms: FxHashMap<Name, Vec<CongrThm>>,
+    pub congr_thms: im::HashMap<Name, Vec<CongrThm>>,
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
@@ -580,11 +582,15 @@ pub struct Info {
     pub defeq: FxHashSet<Name>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
-    pub eqns: FxHashMap<Name, Vec<Name>>,
+    pub eqns: im::HashMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: FxHashSet<Name>,
     pub partial_fixpoint: FxHashSet<Name>,
+    /// Priorities of re-registered instances in the active import view.
+    view_prio: im::HashMap<u32, u32>,
+    #[serde(skip)]
+    views: Views,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -642,5 +648,186 @@ impl Info {
     }
     pub fn is_class(&self, n: Name) -> bool {
         self.classes.contains_key(&n)
+    }
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct View {
+    red: im::HashMap<Name, Red>,
+    inst_index: im::HashMap<Name, u32>,
+    default_instances: im::HashMap<Name, Vec<(Name, u32)>>,
+    custom_eliminators: im::HashMap<(bool, Vec<Name>), Name>,
+    ext_theorems: im::Vector<ExtEntry>,
+    congr_thms: im::HashMap<Name, Vec<CongrThm>>,
+    refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    match_patterns: im::HashSet<Name>,
+    coes: im::HashMap<Name, CoeInfo>,
+    aliases: im::HashMap<Name, Vec<Name>>,
+    namespaces: im::HashSet<Name>,
+    eqns: im::HashMap<Name, Vec<Name>>,
+    view_prio: im::HashMap<u32, u32>,
+    trie: crate::meta::discr::Trie,
+    first: im::HashMap<Name, u32>,
+}
+
+#[derive(Default)]
+struct Views {
+    added: usize,
+    instances: usize,
+    sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
+    layers: Vec<View>,
+    prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
+    base_sources: usize,
+    bases: FxHashMap<u64, usize>,
+    disk: Option<std::path::PathBuf>,
+    disk_keys: FxHashSet<u64>,
+}
+
+impl Info {
+    fn capture_view(&self, first: im::HashMap<Name, u32>) -> View {
+        View {
+            red: self.red.clone(),
+            inst_index: self.inst_index.clone(),
+            default_instances: self.default_instances.clone(),
+            custom_eliminators: self.custom_eliminators.clone(),
+            ext_theorems: self.ext_theorems.clone(),
+            congr_thms: self.congr_thms.clone(),
+            refl_lemmas: self.refl_lemmas.clone(),
+            match_patterns: self.match_patterns.clone(),
+            coes: self.coes.clone(),
+            aliases: self.aliases.clone(),
+            namespaces: self.namespaces.clone(),
+            eqns: self.eqns.clone(),
+            view_prio: self.view_prio.clone(),
+            trie: self.inst_trie.clone(),
+            first,
+        }
+    }
+    fn restore_view(&mut self, view: &View) {
+        self.red = view.red.clone();
+        self.inst_index = view.inst_index.clone();
+        self.default_instances = view.default_instances.clone();
+        self.custom_eliminators = view.custom_eliminators.clone();
+        self.ext_theorems = view.ext_theorems.clone();
+        self.congr_thms = view.congr_thms.clone();
+        self.refl_lemmas = view.refl_lemmas.clone();
+        self.match_patterns = view.match_patterns.clone();
+        self.coes = view.coes.clone();
+        self.aliases = view.aliases.clone();
+        self.namespaces = view.namespaces.clone();
+        self.eqns = view.eqns.clone();
+        self.view_prio = view.view_prio.clone();
+        self.inst_trie = view.trie.clone();
+    }
+    pub fn instance_priority(&self, i: u32) -> u32 {
+        self.view_prio.get(&i).copied().unwrap_or(self.instances[i as usize].prio)
+    }
+    pub fn set_instance_priority(&mut self, i: u32, prio: u32) {
+        self.view_prio.insert(i, prio);
+    }
+    /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
+    /// distinguish a module still being elaborated from its completed import state.
+    pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+        let mut views = std::mem::take(&mut self.views);
+        for i in views.added..self.added.len() {
+            views.sources.entry(self.added[i].0).or_default().0.push(i);
+        }
+        for i in views.instances..self.instances.len() {
+            views.sources.entry(self.instances[i].module).or_default().1.push(i);
+        }
+        views.added = self.added.len();
+        views.instances = self.instances.len();
+        if views.layers.is_empty() {
+            views.layers.push(View::default());
+        }
+        let sources = self.source_order.clone();
+        let split = views.base_sources.min(sources.len());
+        use std::hash::{Hash, Hasher};
+        let mut hash = rustc_hash::FxHasher::default();
+        let mut dependencies = Vec::new();
+        let (mut prefix, mut layer) = (0, 0);
+        let mut saved = None;
+        for &m in &sources[..split] {
+            if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
+            let key = hash.finish();
+            dependencies.push((m, key));
+            let count = dependencies.len();
+            if let Some(&cached) = views.bases.get(&key) { (prefix, layer) = (count, cached); }
+            if count.is_power_of_two() && views.disk_keys.contains(&key) { saved = Some((count, key)); }
+        }
+        // A disk checkpoint pays for the whole prefix. Extend a nearby in-memory prefix instead, retaining
+        // its persistent-map sharing. Geometric checkpoints bound the duplicated serialized state.
+        if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
+            let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let view = bincode::deserialize(&bytes).expect("dependency view");
+            layer = views.layers.len();
+            views.layers.push(view);
+            views.bases.insert(key, layer);
+            prefix = count;
+        }
+        for (i, &(m, key)) in dependencies.iter().enumerate().skip(prefix) {
+            layer = self.extend_view(names, modules, visible, &mut views, layer, &[m]);
+            views.bases.insert(key, layer);
+            if (i + 1).is_power_of_two() && !views.disk_keys.contains(&key) {
+                if let Some(disk) = &views.disk {
+                    let bytes = bincode::serialize(&views.layers[layer]).expect("serialize dependency view");
+                    crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
+                    views.disk_keys.insert(key);
+                }
+            }
+        }
+        let layer = self.extend_view(names, modules, visible, &mut views, layer, &sources[split..]);
+        self.restore_view(&views.layers[layer]);
+        self.views = views;
+    }
+    /// Cache dependency views alongside the immutable dependency snapshot.
+    pub fn cache_views(&mut self, snapshot: &std::path::Path) {
+        let disk = snapshot.join("views");
+        std::fs::create_dir_all(&disk).expect("create dependency view cache");
+        self.views.base_sources = self.source_order.len();
+        self.views.disk_keys = std::fs::read_dir(&disk).expect("dependency view cache").filter_map(|entry| {
+            let path = entry.expect("dependency view checkpoint").path();
+            (path.extension()?.to_str()? == "bin").then_some(())?;
+            u64::from_str_radix(path.file_stem()?.to_str()?, 16).ok()
+        }).collect();
+        self.views.disk = Some(disk);
+    }
+    fn extend_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet,
+        views: &mut Views, mut layer: usize, sources: &[u32]) -> usize {
+        for &m in sources {
+            let Some((added, instances)) = views.sources.get(&m) else { continue };
+            if m != ALWAYS && !visible.contains(m) { continue; }
+            let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
+            let key = (layer, m, private, added.len(), instances.len());
+            if let Some(&next) = views.prefixes.get(&key) {
+                layer = next;
+                continue;
+            }
+            self.restore_view(&views.layers[layer]);
+            let mut first = views.layers[layer].first.clone();
+            for &i in added {
+                let a = &self.added[i].1;
+                if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
+                    self.apply(a.clone());
+                }
+            }
+            for &i in instances {
+                let e = &self.instances[i];
+                if !private && names.is_private(e.name) { continue; }
+                let n = e.name;
+                if !first.contains_key(&n) {
+                    first.insert(n, i as u32);
+                    self.inst_trie.insert(&self.inst_keys[i], i as u32);
+                }
+                self.view_prio.insert(first[&n], self.inst_prio[i]);
+                self.inst_index.insert(n, i as u32);
+            }
+            layer = views.layers.len();
+            views.layers.push(self.capture_view(first));
+            views.prefixes.insert(key, layer);
+        }
+        layer
     }
 }
