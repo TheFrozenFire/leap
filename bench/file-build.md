@@ -175,6 +175,8 @@ The board displays kernel evidence and each compatibility component independentl
 
 `elab/congr-realizations-regress.sh BIN CORPUS OUT` checks congruence theorem export forms through a two-module own-import chain against a complete independent Lean 4.35 public-name/form snapshot. Reserved congruence names require their parent to exist in the public environment: an axiom view counts, an absent private definition does not, and a raw private inductive constructor exported as `AsIs` does. Synchronous and asynchronous proof contexts retain their distinct export forms. Original congruence and source theorem bodies are kernel-checked; complete compatibility remains unchecked.
 
+`elab/equation-realizations-regress.sh BIN CORPUS OUT` checks matcher equations and splitters realized while constructing equation statements and proofs through a two-module own-import chain. All public names and forms are compared with an independent stock snapshot, including synchronous outer equations exported as axiom views and their nested matcher helpers exported as original constants. Original theorem proofs are kernel-checked; source import access and extension coverage remain unchecked.
+
 ## Shared validation
 
 Changes land after a relevant compile or type check and targeted tests, including an own-import chain when import behavior changes. Debug and incremental builds are sufficient where they exercise the changed path. Full corpus checks are post-merge measurements, not per-worker merge prerequisites; original proof checking, hidden-target isolation, exact differential diagnostics and retained-pass comparisons remain required.
@@ -182,6 +184,8 @@ Changes land after a relevant compile or type check and targeted tests, includin
 The board owner coordinates one shared validation batch at a time within one memory-capped heavy slot. A batch coalesces landed commits, pins one integrated `origin/main` SHA, builds once, and reuses that binary for term declarations, verification declarations and whole-file builds, serially; `board.py` and `standin_causes.py` report the file-build results. Main advancing does not restart the batch or trigger another worker release build. Workers continue implementation and focused checks while the shared run executes. The single shared lane applies to full integrated suites; focused tests need no global mutex. Each worker runs at most one heavy focused job at a time with bounded compilation parallelism.
 
 Each batch reports the tested SHA, complete result populations, retained-pass deltas, full exact/hygienic diagnostic changes, failed stand-in roots and blocked descendants, and newer commits outside that tested revision. The next accumulated revision is selected after the active batch finishes. Useful running batches finish; redundant queued full runs are cancelled. A regression belongs to its change owner, who fixes it promptly or adds a revert commit. The `fbb16` blockage of the formerly built non-equivalent `CompStark.Fs.BatchSimulate` remains an explicit comparison case until resolved.
+
+Stock elaboration metadata snapshots retain the exporter revision and are versioned independently of completed batches. A registration-export refresh preserves module indexing and every existing record, with multiplicity, before adding captured record classes. The batch records its metadata input path and manifest hash; earlier snapshots and comparisons remain available.
 
 ## The parser
 
