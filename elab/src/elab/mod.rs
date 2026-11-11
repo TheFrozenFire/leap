@@ -236,6 +236,8 @@ pub struct Elab<C: Core> {
     pub aux_name_idx: usize,
     /// The declaration name generator's branch indices (Lean's `parentIdxs`), outermost first.
     pub aux_name_parents: Vec<usize>,
+    /// Elaboration is on an asynchronous theorem-proof branch, whose escaped realizations use global lookup.
+    pub async_proof: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
@@ -303,6 +305,7 @@ impl<C: Core> Elab<C> {
             aux_name_base: Name::ANON,
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
+            async_proof: false,
             module_file: false,
             exporting: true,
             pending_matcher: None,

@@ -746,10 +746,16 @@ impl<C: Core> Elab<C> {
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
         let body = self.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
-            let ty = me.m.instantiate_mvars(ty);
-            let v = me.elab_ensuring(body_stx, Some(ty))?;
-            me.synthesize(Postpone::No)?;
-            Ok(me.m.instantiate_mvars(v))
+            let saved = me.async_proof;
+            me.async_proof |= fork;
+            let r = (|| {
+                let ty = me.m.instantiate_mvars(ty);
+                let v = me.elab_ensuring(body_stx, Some(ty))?;
+                me.synthesize(Postpone::No)?;
+                Ok(me.m.instantiate_mvars(v))
+            })();
+            me.async_proof = saved;
+            r
         });
         if fork {
             self.module_aux_lemmas.truncate(aux_lemmas);
