@@ -620,6 +620,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 mark_persistent(k);
                 rt.host.hs.mvar_of.insert(NameKey(k), j);
                 rt.host.hs.renamed.push((k, None, false));
+                // Lean declares it again, so native assignments must be written back.
+                open.insert(j);
+                skipped.remove(&j);
                 continue;
             }
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
