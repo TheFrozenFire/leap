@@ -3,18 +3,19 @@
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
 use super::MetaHost;
-use super::handles::{case_tag, expr, expr_data, proj, sproj, try_expr};
+use super::handles::{expr, expr_data, sproj, try_expr};
 use crate::core::Core;
-use lean_rt::interp::{R, Rt};
+use lean_rt::interp::{Host, R, Rt};
 use lean_rt::name::name_eq;
 use lean_rt::obj::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 type H<C> = MetaHost<C>;
 
 const BVAR: usize = 0;
 const FVAR: usize = 1;
 const MVAR: usize = 2;
+const SORT: usize = 3;
 const CONST: usize = 4;
 const APP: usize = 5;
 const LAM: usize = 6;
@@ -23,12 +24,12 @@ const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
 
-pub fn tag_of<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<usize> {
-    if unsafe { tag(o) } == EXTERNAL { case_tag(rt, o) } else { Ok(unsafe { tag(o) } as usize) }
+pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: O) -> R<usize> {
+    if unsafe { tag(o) } == EXTERNAL { H::ext_tag(rt, o) } else { Ok(unsafe { tag(o) } as usize) }
 }
 /// Field `i` (borrowed).
-pub fn field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R<O> {
-    if unsafe { tag(o) } == EXTERNAL { proj(rt, o, i) } else { Ok(unsafe { ctor_get(o, i) }) }
+pub fn field<H: Host>(rt: &mut Rt<H>, o: O, i: usize) -> R<O> {
+    if unsafe { tag(o) } == EXTERNAL { H::ext_proj(rt, o, i) } else { Ok(unsafe { ctor_get(o, i) }) }
 }
 fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: O, n: usize) -> R<u64> {
     if unsafe { tag(o) } == EXTERNAL { sproj(rt, o, n, 8) } else { Ok(unsafe { *ctor_scalar(o, n, 8) } as u64) }
@@ -430,6 +431,52 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
     })
 }
 
+/// `findImpl?` and `findExtImpl?` on Lean objects, including variables outside the engine's context.
+/// The extended predicate returns `FindStep` and skips partial applications, as Lean's `for_each_fn<false>`.
+pub fn find<H: Host>(rt: &mut Rt<H>, e: O, p: O, extended: bool) -> R<O> {
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![e];
+    while let Some(x) = todo.pop() {
+        let t = tag_of(rt, x)?;
+        if !matches!(t, CONST | BVAR | SORT) && unsafe { is_shared(x) } && !seen.insert(x as usize) {
+            continue;
+        }
+        inc(p);
+        inc(x);
+        let step = unbx(rt.apply(p, &[x])?);
+        if if extended { step == 0 } else { step != 0 } {
+            unsafe {
+                let s = alloc_ctor(1, 1, 0);
+                inc(x);
+                ctor_set(s, 0, x);
+                return Ok(s);
+            }
+        }
+        if extended && step == 2 {
+            continue;
+        }
+        match t {
+            APP => {
+                todo.push(field(rt, x, 1)?);
+                let mut f = field(rt, x, 0)?;
+                if extended {
+                    while tag_of(rt, f)? == APP {
+                        todo.push(field(rt, f, 1)?);
+                        f = field(rt, f, 0)?;
+                    }
+                }
+                todo.push(f);
+            }
+            LAM | FORALL => todo.extend([field(rt, x, 2)?, field(rt, x, 1)?]),
+            LET => todo.extend([field(rt, x, 3)?, field(rt, x, 2)?, field(rt, x, 1)?]),
+            PROJ => todo.push(field(rt, x, 2)?),
+            MDATA => todo.push(field(rt, x, 1)?),
+            _ => {}
+        }
+    }
+    Ok(bx(0))
+}
+
 /// `Expr.lt` (`hash` false) and `Expr.quickLt` (`hash` true): `is_lt` of Lean's `library/expr_lt.cpp`, a total
 /// order on terms by kind, then (with `hash`) hash, then structure; names by `name::cmp`.
 pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
@@ -634,5 +681,107 @@ fn kvmap_lt(mut a: O, mut b: O) -> bool {
             b = ctor_get(b, 1);
         }
         is_scalar(a) && !is_scalar(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lean_rt::interp::{Kind, Own};
+
+    struct FindHost {
+        target: O,
+        skip: O,
+        extended: bool,
+        visited: Vec<O>,
+    }
+
+    impl Host for FindHost {
+        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    fn predicate(rt: &mut Rt<FindHost>, args: &[u64]) -> R<u64> {
+        let x = args[0] as O;
+        rt.host.visited.push(x);
+        let step = if rt.host.extended {
+            if x == rt.host.target { 0 } else if x == rt.host.skip { 2 } else { 1 }
+        } else {
+            usize::from(x == rt.host.target)
+        };
+        dec(x);
+        Ok(bx(step) as u64)
+    }
+
+    fn setup(target: O) -> (Rt<FindHost>, O) {
+        let mut rt = Rt::new(FindHost { target, skip: std::ptr::null_mut(), extended: false, visited: Vec::new() });
+        let f = rt.fun_id(lean_rt::name::mk_name_str(bx(0), "findPredicate"));
+        rt.fns[f as usize].kind = Kind::Prim(predicate, Own::Decl);
+        let p = unsafe { alloc_closure(f as usize, 1, 0) };
+        (rt, p)
+    }
+
+    // Expression constructors with owned fields; find only reads their tag and object fields.
+    fn node(t: usize, fields: &[O]) -> O {
+        unsafe {
+            let e = alloc_ctor(t as u8, fields.len(), 8);
+            for (i, &f) in fields.iter().enumerate() {
+                ctor_set(e, i, f);
+            }
+            e
+        }
+    }
+
+    fn var(s: &str) -> O {
+        node(FVAR, &[lean_rt::name::mk_name_str(bx(0), s)])
+    }
+
+    #[test]
+    fn find_keeps_unregistered_variable_result_alive() {
+        let x = var("unregistered");
+        let e = node(APP, &[var("f"), x]);
+        let (mut rt, p) = setup(x);
+        let result = find(&mut rt, e, p, false).unwrap();
+        dec(e);
+        unsafe {
+            assert_eq!(tag(result), 1);
+            let found = ctor_get(result, 0);
+            assert_eq!(tag(found) as usize, FVAR);
+            assert_eq!(lean_rt::name::name_string(ctor_get(found, 0)), "unregistered");
+        }
+        dec(result);
+        dec(p);
+    }
+
+    #[test]
+    fn find_ext_skips_partial_applications_and_prunes() {
+        let (f, a, b) = (var("f"), var("a"), var("b"));
+        let partial = node(APP, &[f, a]);
+        let e = node(APP, &[partial, b]);
+        let (mut rt, p) = setup(partial);
+        let result = find(&mut rt, e, p, false).unwrap();
+        assert!(!is_scalar(result));
+        dec(result);
+        rt.host.extended = true;
+        rt.host.visited.clear();
+        assert_eq!(find(&mut rt, e, p, true).unwrap(), bx(0));
+        assert_eq!(rt.host.visited, [e, f, a, b]);
+        // The same application in argument position is visited and can prune its children.
+        inc(partial);
+        let g = var("g");
+        let outer = node(APP, &[g, partial]);
+        rt.host.target = a;
+        rt.host.skip = partial;
+        rt.host.visited.clear();
+        assert_eq!(find(&mut rt, outer, p, true).unwrap(), bx(0));
+        assert_eq!(rt.host.visited, [outer, g, partial]);
+        rt.host.skip = std::ptr::null_mut();
+        let result = find(&mut rt, outer, p, true).unwrap();
+        assert_eq!(unsafe { ctor_get(result, 0) }, a);
+        dec(result);
+        dec(outer);
+        dec(e);
+        dec(p);
     }
 }

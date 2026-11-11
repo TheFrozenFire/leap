@@ -501,7 +501,9 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
+        return Ok(terms::find(rt, a[1] as O, p, false)? as u64);
+    };
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -532,7 +534,9 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// subterms where `p` says `done`.
 fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
+        return Ok(terms::find(rt, a[1] as O, p, true)? as u64);
+    };
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -552,7 +556,14 @@ fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             _ => {}
         }
         match rt.host.elab().m.st_ref().get(x) {
-            E::App(g, y) => todo.extend([y, g]),
+            E::App(mut g, y) => {
+                todo.push(y);
+                while let E::App(f, a) = rt.host.elab().m.st_ref().get(g) {
+                    todo.push(a);
+                    g = f;
+                }
+                todo.push(g);
+            }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
             E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
