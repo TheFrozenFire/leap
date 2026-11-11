@@ -34,6 +34,50 @@ struct Saved {
     thunks: Vec<Suspended>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Plan {
+    names: Vec<(Name, Component)>,
+    builtin: String,
+    modules: FxHashMap<String, super::state::Module>,
+    prefixes: Vec<Vec<String>>,
+}
+
+/// Restore the parser export's interned names before restoring tables that refer to them.
+pub fn load_plan(path: &Path, names: &mut Names) -> Option<(super::state::Export, Vec<Vec<String>>)> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => panic!("{}: {e}", path.display()),
+    };
+    let plan: Plan = bincode::deserialize(&bytes).expect("parser import plan");
+    restore_names(names, plan.names);
+    let export = super::state::Export { builtin: serde_json::from_str(&plan.builtin).expect("builtin parsers"), modules: plan.modules };
+    Some((export, plan.prefixes))
+}
+
+pub fn save_plan(path: &Path, names: &Names, first_name: usize, export: super::state::Export, prefixes: Vec<Vec<String>>) -> (super::state::Export, Vec<Vec<String>>) {
+    let plan = Plan { names: save_names(names, first_name), builtin: export.builtin.to_string(), modules: export.modules, prefixes };
+    crate::env::replace(path, &bincode::serialize(&plan).expect("serialize parser import plan")).expect("save parser import plan");
+    (super::state::Export { builtin: export.builtin, modules: plan.modules }, plan.prefixes)
+}
+
+fn save_names(names: &Names, first_name: usize) -> Vec<(Name, Component)> {
+    (first_name..names.len()).map(|i| {
+        let n = Name(i as u32);
+        (names.prefix(n), match names.part(n) {
+            Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
+        })
+    }).collect()
+}
+
+fn restore_names(names: &mut Names, saved: Vec<(Name, Component)>) {
+    let first = names.len();
+    for (i, (prefix, part)) in saved.into_iter().enumerate() {
+        let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
+        assert_eq!(n.0 as usize, first + i, "parser cache name table");
+    }
+}
+
 #[derive(Default)]
 struct Encoder {
     ids: FxHashMap<usize, u32>,
@@ -89,12 +133,7 @@ pub fn save(path: &Path, names: &Names, first_name: usize, mut ps: Parsers) -> P
     let closures = ps.g.closures.iter().map(|v| encoder.value(v)).collect();
     let aliases = ps.aliases.iter().map(|(&n, v)| (n, encoder.value(v))).collect();
     let thunks = encoder.finish();
-    let names = (first_name..names.len()).map(|i| {
-        let n = Name(i as u32);
-        (names.prefix(n), match names.part(n) {
-            Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
-        })
-    }).collect();
+    let names = save_names(names, first_name);
     // The archive borrows the live parser state through serialization, without making a second graph.
     let saved = Saved { names, parsers: ps, closures, aliases, thunks };
     let bytes = bincode::serialize(&saved).expect("serialize dependency parsers");
@@ -110,11 +149,7 @@ pub fn load(path: &Path, names: &mut Names) -> Option<Parsers> {
         Err(e) => panic!("{}: {e}", path.display()),
     };
     let saved: Saved = bincode::deserialize(&bytes).expect("dependency parsers");
-    let first = names.len();
-    for (i, (prefix, part)) in saved.names.into_iter().enumerate() {
-        let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
-        assert_eq!(n.0 as usize, first + i, "parser cache name table");
-    }
+    restore_names(names, saved.names);
     let thunks: Vec<Th> = saved.thunks.iter().map(|_| Rc::new(RefCell::new(Thunk::Busy))).collect();
     for (t, saved) in thunks.iter().zip(saved.thunks) {
         *t.borrow_mut() = match saved {
@@ -143,6 +178,37 @@ pub fn bind(ps: &mut Parsers) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_plan_restores_names_entries_and_visibility() {
+        let path = std::env::temp_dir().join(format!("leap-parser-plan-{}", std::process::id()));
+        let mut names = Names::new();
+        names.of("Snapshot.existing");
+        let first = names.len();
+        let source = concat!(
+            "{\"builtin\":{\"tokens\":[\"sample\"]}}\n",
+            "{\"module\":[\"Dep\"],\"imports\":[],\"entries\":[{\"parser\":[\"Dep\",7,\"syntax\"],\"cat\":[\"term\"],\"prio\":42,\"scoped\":[\"Dep\"]}]}\n",
+            "{\"module\":[\"Project\"],\"imports\":[{\"module\":[\"Dep\"],\"exported\":true}],\"entries\":[]}\n",
+        );
+        let original = super::super::state::Export::from_jsonl(source, &mut names);
+        let prefixes = vec![vec!["Dep".into()]];
+        let (original, _) = save_plan(&path, &names, first, original, prefixes.clone());
+        let mut restored_names = Names::new();
+        restored_names.of("Snapshot.existing");
+        let (restored, restored_prefixes) = load_plan(&path, &mut restored_names).unwrap();
+        assert_eq!(restored_names.len(), names.len());
+        for i in 0..names.len() {
+            assert_eq!(restored_names.display(Name(i as u32)), names.display(Name(i as u32)));
+        }
+        assert_eq!(restored.builtin, original.builtin);
+        assert_eq!(restored_prefixes, prefixes);
+        let imports = vec!["Project".into()];
+        assert_eq!(restored.visible(&imports), original.visible(&imports));
+        for (module, entries) in original.modules {
+            assert_eq!(bincode::serialize(&restored.modules[&module]).unwrap(), bincode::serialize(&entries).unwrap());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn thunk_archive_preserves_shared_environments_and_lazy_expressions() {

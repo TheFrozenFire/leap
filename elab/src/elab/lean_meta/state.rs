@@ -28,6 +28,40 @@ mod mctx {
     pub const DASSIGNMENT: usize = 9;
 }
 
+/// Native metavariable IDs a Lean context does not declare. Versions share the bitmap's words; extending
+/// the native ID range writes one word per 64 IDs instead of inserting each ID into a persistent hash trie.
+#[derive(Clone, Default)]
+pub struct Skipped {
+    words: im::Vector<u64>,
+}
+
+impl Skipped {
+    fn insert_range(&mut self, start: u32, end: u32) {
+        if start >= end { return }
+        let first = start as usize / 64;
+        let last = (end as usize - 1) / 64;
+        while self.words.len() <= last { self.words.push_back(0); }
+        for i in first..=last {
+            let low = if i == first { start % 64 } else { 0 };
+            let high = if i == last { (end - 1) % 64 + 1 } else { 64 };
+            let value = self.words[i] | ((u64::MAX << low) & (u64::MAX >> (64 - high)));
+            if value != self.words[i] { self.words.set(i, value); }
+        }
+    }
+
+    fn contains(&self, id: &u32) -> bool {
+        self.words.get(*id as usize / 64).is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+
+    fn remove(&mut self, id: &u32) {
+        let i = *id as usize / 64;
+        if let Some(&word) = self.words.get(i) {
+            let value = word & !(1 << (id % 64));
+            if value != word { self.words.set(i, value); }
+        }
+    }
+}
+
 /// A metavariable context synchronized with the engine.
 pub struct Version<S> {
     /// The Lean object (one reference held).
@@ -45,7 +79,7 @@ pub struct Version<S> {
     pub depth: usize,
     /// The engine's metavariables below `mvars` that Lean's context does not declare: none of Lean's terms
     /// reached them when it was written.
-    pub skipped: im::HashSet<u32>,
+    pub skipped: Skipped,
     /// How many of `renamed` it has seen.
     pub renamed: usize,
 }
@@ -270,9 +304,9 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 Some(v) => Some(to_expr(&mut rt.host, v)?),
                 None => None,
             };
-            let fv = rt.host.elab().m.push_local_raw(un, ty, val, bi);
+            // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
+            let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
-            let _ = nondep;
             mark_persistent(id);
             rt.host.hs.fvar_name.insert(x, id);
             rt.host.hs.fvar_of.insert(NameKey(id), x);
@@ -344,7 +378,8 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let n = rt.host.elab().m.num_mvars();
     let saved = rt.host.elab().m.save();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
-    let skipped: im::HashSet<u32> = (0..n as u32).collect();
+    let mut skipped = Skipped::default();
+    skipped.insert_range(0, n as u32);
     inc(m);
     rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len() });
     write_back(rt, m, roots)
@@ -612,9 +647,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         };
         // The engine keeps the declarations of metavariables made after the base version, which Lean lacks.
         let mut skipped = rt.host.sync.versions[i].skipped.clone();
-        for j in rt.host.sync.versions[i].mvars as u32..rt.host.elab().m.num_mvars() as u32 {
-            skipped.insert(j);
-        }
+        skipped.insert_range(rt.host.sync.versions[i].mvars as u32, rt.host.elab().m.num_mvars() as u32);
         let depth = depth_of(m);
         set_depth(rt, depth);
         if std::env::var_os("LEAP_TRACE_META").is_some() {
@@ -789,9 +822,7 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let top = &rt.host.sync.versions[n0 - 1];
     let (open, lmvars, lopen, llog, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars);
     let n = rt.host.elab().m.num_mvars();
-    for i in known as u32..n as u32 {
-        skipped.insert(i);
-    }
+    skipped.insert_range(known as u32, n as u32);
     let saved = rt.host.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
@@ -836,9 +867,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         (v.open.clone(), (v.lmvars.clone(), v.lopen.clone(), v.llog))
     };
     let mut skipped = rt.host.sync.versions[top].skipped.clone();
-    for i in known as u32..n as u32 {
-        skipped.insert(i);
-    }
+    skipped.insert_range(known as u32, n as u32);
     for i in &decls {
         skipped.remove(i);
     }

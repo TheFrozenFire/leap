@@ -410,6 +410,16 @@ impl<C: Core> Elab<C> {
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }
+        // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
+        // elaborates), expanded with a fresh scope and its expansion elaborated.
+        match self.lean_meta_expand_macro(stx) {
+            Some(Ok(x)) => {
+                self.fresh_macro_scope();
+                return self.elab_term(&x, expected, true, true);
+            }
+            Some(Err(m)) => return err(m),
+            None => {}
+        }
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 /// A parser-extension entry (Lean's `ParserExtension.OLeanEntry`): the parser of a
 /// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
 /// environment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Entry {
     Token(Rc<str>),
     /// A syntax node kind (`isValidSyntaxNodeKind`).
@@ -20,7 +20,7 @@ pub enum Entry {
 }
 
 /// What a module contributes to its importers' parser state.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Module {
     /// The modules it imports, in order.
     pub imports: Vec<String>,

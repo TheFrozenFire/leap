@@ -335,8 +335,10 @@ def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtens
   let es := moduleEntries env ext
   return es.extract (moduleEntries env₀ ext).size es.size
 
-/-- The name of `grind`'s private `symbolPrioExt`. -/
-def grindSymbolPrioExtName : Name := `Lean.Meta.Grind.symbolPrioExt
+/-- The name of `grind`'s private `symbolPrioExt` (in `Lean.Meta.Tactic.Grind.EMatchTheorem`). -/
+def grindSymbolPrioExtName : Name :=
+  Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr (Name.mkStr
+    (Name.mkStr .anonymous "_private") "Lean") "Meta") "Tactic") "Grind") "EMatchTheorem") 0) "Lean") "Meta") "Grind") "symbolPrioExt"
 
 unsafe def grindSymbolPrioUnsafe (e : EnvExtensionEntry) : Json × Name × Nat :=
   let e : ScopedEnvExtension.Entry Grind.SymbolPriorityEntry := unsafeCast e
@@ -694,11 +696,35 @@ def funIndInfoRecord (v : FunIndInfo) : String :=
   record [("funIndInfo", nameToJson v.funIndName), ("funName", nameToJson v.funName),
     ("levelMask", toJson v.levelMask), ("params", toJson (v.params.map funIndParamToString))]
 
+/-- The name of Lean's private `structureExt` (in `Lean.Structure`). -/
+def structureExtName : Name :=
+  Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Structure") 0)
+    "Lean") "structureExt"
+
+/-- A `structure` record (`TermElab.lean meta`'s) as the `StructureInfo` of `n`; an auto-parameter as its tactic's
+syntax, the value of its `_autoParam` declaration in `env`. -/
+def structureInfoOfJson (env : Environment) (n : Name) (j : Json) : Except String StructureInfo := do
+  let optName (o : Json) (k : String) : Except String (Option Name) :=
+    match o.getObjValD k with
+    | .null => pure none
+    | v => some <$> nameOfJson v
+  let fieldNames ← (← (← j.getObjVal? "fieldNames").getArr?).mapM nameOfJson
+  let fields ← (← (← j.getObjVal? "fields").getArr?).mapM fun f => do
+    let autoParam? := (← optName f "autoParam").bind fun a => (env.find? a).bind (·.value?)
+    pure ({ fieldName := ← nameOfJson (← f.getObjVal? "name"), projFn := ← nameOfJson (← f.getObjVal? "projFn"),
+            subobject? := ← optName f "subobject", binderInfo := ← binderInfoOfString (← f.getObjValAs? String "binderInfo"),
+            autoParam? } : StructureFieldInfo)
+  let parents ← (← (← j.getObjVal? "parents").getArr?).mapM fun p => do
+    pure ({ structName := ← nameOfJson (← p.getObjVal? "structName"), subobject := ← p.getObjValAs? Bool "subobject",
+            projFn := ← nameOfJson (← p.getObjVal? "projFn") } : StructureParentInfo)
+  return { structName := n, fieldNames, fieldInfo := fields.qsort StructureFieldInfo.lt, parentInfo := parents }
+
 /-- The extensions whose source records the bridge decodes. -/
 def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name,
-      reducibilityCoreExt.name, reducibilityExtraExt.ext.name, Ext.extExtension.ext.name]
+      reducibilityCoreExt.name, reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName,
+      projectionFnInfoExt.name]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -757,6 +783,21 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
             ← j.getObjValAs? (Array Bool) "levelMask",
             ← (← j.getObjValAs? (Array String) "params").mapM funIndParamOfString⟩ : FunIndInfo)
         out := out.push (unsafeCast (n, info))
+    else if let some n := attr "structure" then
+      if ext == structureExtName then
+        out := out.push (unsafeCast (← IO.ofExcept (structureInfoOfJson env n j)))
+    else if let some n := attr "projection" then
+      if ext == projectionFnInfoExt.name then
+        let p ← IO.ofExcept do
+          pure ({ ctorName := ← nameOfJson (← j.getObjVal? "ctor"), numParams := ← j.getObjValAs? Nat "nparams",
+                  i := ← j.getObjValAs? Nat "i", fromClass := ← j.getObjValAs? Bool "fromClass" } : ProjectionFunctionInfo)
+        out := out.push (unsafeCast (n, p))
+  -- Imported entries are looked up by binary search, in the order Lean exports them.
+  if ext == structureExtName then
+    return ((out.map (unsafeCast · : EnvExtensionEntry → StructureInfo)).qsort StructureInfo.lt).map unsafeCast
+  if ext == projectionFnInfoExt.name then
+    return ((out.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
+      (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
   return out
 
 

@@ -181,7 +181,7 @@ thread_local! {
 /// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
 /// build's own modules cannot take from an image, enter those states for the modules that see it.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
-    if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility"].iter().any(|k| v.get(*k).is_some()) {
+    if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }
@@ -1051,6 +1051,29 @@ impl<C: Core> Elab<C> {
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
+    /// Lean's own `grind_pattern` command (`elabGrindPattern`) on the meta layer, as a run of a Lean tactic
+    /// (`coreTactics`): the records of the E-matching theorems it adds.
+    pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
+        let Some(f) = meta.rt.find(lean_rt::images::mk_name("Lean.Elab.Tactic.elabGrindPattern")) else {
+            return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
+        };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let out = meta.core_run(true, "grind_pattern", |meta| {
+            let inp = mk_string("");
+            let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
+            dec(inp);
+            meta.run_command(f, l)
+        });
+        meta.rt.host.elab = saved;
+        match out {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("unexpected syntax grind_pattern"),
+            Err(msg) => err(msg),
+        }
+    }
+
     /// The records a dependency's command or attribute made, taken up with the command's other records when it ends;
     /// a namespace as the native elaborator registers its own.
     fn take_records(&mut self, recs: Vec<String>) -> R<()> {
@@ -1135,7 +1158,13 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let reference = unsafe { ctor_get(reference, 0) };
-        let in_core = env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m));
+        // A private registering declaration (an `initialize`'s `initFn`) is in no module's public part: its name
+        // records its module, of the toolchain when its root is (`core_modules`).
+        let printed = lean_rt::name::name_string(reference);
+        let in_core = match printed.strip_prefix("_private.") {
+            Some(rest) => matches!(rest.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")),
+            None => env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m)),
+        };
         dec(r);
         if in_core {
             return None;

@@ -392,6 +392,13 @@ impl<C: Core> Elab<C> {
     /// types, projections' structures, and the arguments of an application that are implicit or proofs (by the
     /// function's `FunInfo`).
     fn canon_key(&mut self, e: Expr) -> u64 {
+        self.canon_key_go(&mut rustc_hash::FxHashMap::default(), e)
+    }
+
+    fn canon_key_go(&mut self, cache: &mut rustc_hash::FxHashMap<Expr, u64>, e: Expr) -> u64 {
+        let cacheable = !self.m.st_ref().ex.has_any_mvar(e);
+        if cacheable && let Some(&key) = cache.get(&e) { return key }
+
         use std::hash::{Hash, Hasher};
         let mix = |a: u64, b: u64| lean_rt::name::mix_hash(a, b);
         fn leaf(x: impl Hash) -> u64 {
@@ -399,20 +406,20 @@ impl<C: Core> Elab<C> {
             x.hash(&mut h);
             h.finish()
         }
-        match self.m.st_ref().get(e) {
+        let key = match self.m.st_ref().get(e) {
             E::Sort(..) | E::FVar(_) | E::BVar(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => leaf((0u8, e)),
             E::Const(n, _) => leaf((1u8, n)),
             E::MVar(_) => {
                 let e2 = self.m.instantiate_mvars(e);
-                if e2 == e { leaf((0u8, e)) } else { self.canon_key(e2) }
+                if e2 == e { leaf((0u8, e)) } else { self.canon_key_go(cache, e2) }
             }
-            E::MData(_, a) => self.canon_key(a),
+            E::MData(_, a) => self.canon_key_go(cache, a),
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
                 if matches!(self.m.st_ref().get(f), E::MVar(_)) {
                     let e2 = self.m.instantiate_mvars(e);
                     if e2 != e {
-                        return self.canon_key(e2);
+                        return self.canon_key_go(cache, e2);
                     }
                 }
                 let info: Vec<(bool, bool)> = if self.m.st_ref().ex.lbr(f) > 0 {
@@ -420,28 +427,30 @@ impl<C: Core> Elab<C> {
                 } else {
                     self.m.fun_info(f, args.len()).iter().map(|p| (p.bi == BI::Default, p.is_prop)).collect()
                 };
-                let mut k = self.canon_key(f);
+                let mut k = self.canon_key_go(cache, f);
                 for (i, &a) in args.iter().enumerate() {
                     match info.get(i) {
                         Some(&(explicit, prop)) if !explicit || prop => {}
-                        _ => k = mix(k, self.canon_key(a)),
+                        _ => k = mix(k, self.canon_key_go(cache, a)),
                     }
                 }
                 k
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                let (a, b) = (self.canon_key(t), self.canon_key(b));
+                let (a, b) = (self.canon_key_go(cache, t), self.canon_key_go(cache, b));
                 mix(a, b)
             }
             E::Let(_, _, v, b, _) => {
-                let (a, b) = (self.canon_key(v), self.canon_key(b));
+                let (a, b) = (self.canon_key_go(cache, v), self.canon_key_go(cache, b));
                 mix(a, b)
             }
             E::Proj(_, i, s) => {
-                let k = self.canon_key(s);
+                let k = self.canon_key_go(cache, s);
                 mix(i as u64, k)
             }
-        }
+        };
+        if cacheable { cache.insert(e, key); }
+        key
     }
 
     /// Lean's `analyzeAtom`: the facts a new atom brings.

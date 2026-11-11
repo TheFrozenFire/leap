@@ -53,3 +53,25 @@ fn overwrite_snapshot_replay_invalidates_parent_caches() {
     assert_eq!(m.assignment(id), Some(p));
     assert_eq!(m.instantiate_mvars(mv), p);
 }
+
+#[test]
+fn applied_instantiation_tracks_assignments_and_restores_shared_prefixes() {
+    let (mut m, id, mv, [f, p, q]) = setup();
+    let prefix = m.st.app(f, mv);
+    let applied = m.st.app(prefix, prefix);
+    let base = m.save();
+    for value in [p, q] {
+        m.set_assignment(id, value);
+        let prefix = m.st.app(f, value);
+        let expected = m.st.app(prefix, prefix);
+        assert_eq!(m.instantiate_mvars(applied), expected);
+    }
+    m.restore(base);
+    assert_eq!(m.instantiate_mvars(applied), applied);
+    let arg = m.st.app(mv, p);
+    let prop = m.st.prop();
+    let body = m.st.bvar(0);
+    let identity = m.st.lam(Name::ANON, BI::Default, prop, body);
+    m.set_assignment(id, identity);
+    assert_eq!(m.instantiate_mvars(arg), p);
+}

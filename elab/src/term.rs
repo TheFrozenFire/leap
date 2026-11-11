@@ -696,7 +696,7 @@ impl Store {
                         break;
                     }
                 }
-                f = self.instantiate_rev(body, &args[i..i + k]);
+                f = if k == 1 { self.instantiate1(body, args[i]) } else { self.instantiate_rev(body, &args[i..i + k]) };
                 i += k;
             } else {
                 break;
