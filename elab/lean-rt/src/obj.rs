@@ -125,12 +125,27 @@ struct Free {
     /// The unused rest of the current chunk.
     next: *mut u8,
     end: *mut u8,
+    /// Lean's heartbeats: the small objects allocated, as `lean_alloc_small` counts them, and what the host adds.
+    beats: u64,
 }
 
 thread_local! {
     static FREE: std::cell::UnsafeCell<Free> = const {
-        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut() })
+        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0 })
     };
+}
+
+/// This thread's heartbeat count (`IO.getNumHeartbeats`).
+pub fn heartbeats() -> u64 {
+    FREE.with(|f| unsafe { (*f.get()).beats })
+}
+/// Count `n` more heartbeats: the host's allocations Lean's would make.
+pub fn add_heartbeats(n: u64) {
+    FREE.with(|f| unsafe { (*f.get()).beats += n })
+}
+/// `IO.setNumHeartbeats`.
+pub fn set_heartbeats(n: u64) {
+    FREE.with(|f| unsafe { (*f.get()).beats = n })
 }
 
 #[inline(always)]
@@ -141,6 +156,7 @@ unsafe fn raw_alloc(sz: usize) -> O {
     let c = (sz + 7) / 8;
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
+        f.beats += 1;
         let h = f.heads[c];
         if !h.is_null() {
             f.heads[c] = *(h as *mut *mut u8);

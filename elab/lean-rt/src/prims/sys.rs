@@ -225,11 +225,13 @@ fn true_<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     Ok(1)
 }
 // `IO`.
-fn heartbeats<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(mk_nat_u64(rt.calls))
+fn heartbeats<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(mk_nat_u64(crate::obj::heartbeats()))
 }
 fn set_heartbeats<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    dec(a[0] as O);
+    let n = a[0] as O;
+    crate::obj::set_heartbeats(if is_scalar(n) { unbx(n) as u64 } else { u64::MAX });
+    dec(n);
     o(bx(0))
 }
 fn mono_nanos<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
