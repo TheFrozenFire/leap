@@ -1353,9 +1353,19 @@ impl<C: Core> Elab<C> {
             return Ok(Tree::UnOp(f, Box::new(a)));
         }
         if k == kk.paren {
+            // A `·` function in parentheses is a leaf.
+            let info = self.hygiene_info_of(&s.arg(0));
+            if self.has_cdot(&s.arg(1), info) {
+                return self.leaf(s);
+            }
             return self.to_tree_go(&s.arg(1));
         }
-        self.leaf(s)
+        // `toTree.go`: a macro's expansion is part of the tree.
+        match self.lean_meta_expand_macro(s) {
+            Some(Ok(x)) => self.to_tree_go(&x),
+            Some(Err(m)) => err(m),
+            None => self.leaf(s),
+        }
     }
     fn leaf(&mut self, s: &Syntax) -> R<Tree> {
         Ok(Tree::Term(self.elab(s, None)?))
