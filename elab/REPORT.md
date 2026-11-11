@@ -51,6 +51,8 @@ Private-name resolution checks the current module before its effective `import a
 
 `apply` and `rw` postpone failed instance arguments and retry them when a later instance resolves out-parameters. `get_elem_tactic` runs the imported polymorphic-range extension before the Fin rule, simplifying range membership, vector and slice sizes before `omega`; failed alternatives restore implicit-name errors with the elaboration state.
 
+`induction` and `cases` accept eliminator expressions in `using` clauses, including applied and named parameters, local eliminators and lambdas. These terms elaborate without expected-type eliminator inference; remaining expression metavariables become parameters after eta contraction, and universe metavariables stay available for inference. `induction-using-regress.sh` kernel-checks the resulting proofs and compares exported names and forms with stock.
+
 Array literal patterns split on the literal lengths, expose elements with `Array.getLit` and substitute `Array.toArrayLit_eq`; nested patterns, polymorphic elements, dependent targets and catchall branches use the same matcher compilation.
 
 Sparse `casesOn` helpers consume the declaration-only async naming branch and retain their inductive type, constructor set, major position and arity as module metadata. Their module-local reuse distinguishes private and exporting contexts; failed elaboration restores their registrations. `sparse-cases-regress.sh` compares helper names and metadata with stock Lean and kernel-checks reduction proofs.

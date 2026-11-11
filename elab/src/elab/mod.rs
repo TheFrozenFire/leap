@@ -177,6 +177,8 @@ pub struct Elab<C: Core> {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
+    /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
+    pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
     /// term in this declaration: unification at reducible transparency fails again on the same term.
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
@@ -282,6 +284,7 @@ impl<C: Core> Elab<C> {
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
+            heed_elab_as_elim: true,
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
