@@ -5,7 +5,8 @@
 # standin_causes.py). OUT keeps the boards, the logs, each project's file-build status.jsonl and passes.txt, the
 # passing term and verification lines and the modules built on own imports, compatible with stock and equal to it.
 # Prints the changes of passes.txt against the previous run (the latest other directory beside OUT that has one) and
-# the headline numbers. The worktree and the bulky outputs are removed at the end. Run it as a systemd user unit.
+# the headline numbers. The worktree and the bulky outputs are removed at the end; the term and verification gates'
+# gate.jsonl, with each line's verdict and reason, stay. Run it as a systemd user unit.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 s=${SCRATCH:-$HOME/code/leap-scratch}
@@ -17,7 +18,8 @@ wt=$(mktemp -d /tmp/validate.XXXXXX)
 cleanup() {
   rm -f "$wt/elab/target"
   git -C "$repo" worktree remove --force "$wt"
-  rm -rf "$out/term" "$out/verification"
+  find "$out/term" "$out/verification" -type f ! -name gate.jsonl -delete 2>/dev/null || true
+  find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
   find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} +
 }
 trap cleanup EXIT
