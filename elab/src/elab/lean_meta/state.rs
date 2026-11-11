@@ -645,9 +645,23 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             }
             if before.is_none()
                 && let Some(&j) = rt.host.hs.retired.get(&NameKey(k))
-                && !retyped(rt, j, None, d, &moved)?
+                && rt.host.elab().m.assignment(j).is_none()
+                && rt.host.elab().m.delayed(j).is_none()
             {
+                // A metavariable is its name: Lean's terms that mention the name, and the engine's terms made through
+                // it, mean this declaration, so the name keeps its engine metavariable, declared anew where it differs
+                // (a restarted name generator declares a name again for another metavariable).
                 rt.host.hs.retired.remove(&NameKey(k));
+                let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
+                let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+                let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
+                let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
+                let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
+                let m = &mut rt.host.elab().m;
+                let old = m.mdecl(j).clone();
+                if (old.lctx, old.kind, old.depth, old.user_name) != (c, kind, mdepth, user_name) || m.instantiate_mvars(old.ty) != m.instantiate_mvars(ty) {
+                    m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
+                }
                 // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
                 mark_persistent(k);
                 rt.host.hs.mvar_of.insert(NameKey(k), j);
