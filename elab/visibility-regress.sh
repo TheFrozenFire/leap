@@ -14,7 +14,7 @@ export LEAP_LEAN_IMPORTS="$corpus/comppoly/imports.txt"
 "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
   "$bin" build "$here/visibility-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out" CompPoly > "$out/run.log" 2>&1
-python3 - "$out" <<'PY'
+python3 - "$out" "$here/visibility-regress/stock-forms.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -58,5 +58,14 @@ for n in ['HiddenTree.casesOn', 'HiddenTree.below', 'HiddenTree.brecOn', 'Hidden
     assert form(prefix + n) == 'absent', n
 proofs = {name(p['name']): p['exportedAs'] for p in cert['proofChecks']['theorems']}
 assert proofs[ns + 'originalProof'] == 'axiom', proofs
+# Independent Lean 4.35 export of this fixture, including every exported name and form.
+stock = {r['name']: r['form'] for r in map(json.loads, Path(sys.argv[2]).read_text().splitlines())}
+forms = cert['visibility']
+absent = set(map(name, forms['absent']))
+axioms = set(map(name, forms['axioms']))
+assert not forms['unknown'], forms['unknown']
+actual = {n: 'axiom' if n in axioms else 'as-is' for n in cert['differential']['extra'] if n not in absent}
+diff = {n: (stock.get(n), actual.get(n)) for n in stock.keys() | actual.keys() if stock.get(n) != actual.get(n)}
+assert not diff, diff
 print('syntax exposure and private inductive forms checked; original proofs kernel-checked')
 PY
