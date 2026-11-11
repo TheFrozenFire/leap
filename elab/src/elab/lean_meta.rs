@@ -275,7 +275,7 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
-                exported.insert((name_string(unsafe { ctor_get(a, 0) }), name_string(unsafe { ctor_get(a, 1) })));
+                exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
         if let Some(es) = Images::entries(parts[2].root, ext) {
@@ -284,7 +284,7 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
                 let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
                 let f = rt.fun_id(decl);
-                let x = exported.contains(&(name_string(key), name_string(decl)));
+                let x = exported.contains(&(NameKey(key), NameKey(decl)));
                 t.entry(name_string(key)).or_default().push((f, ns, i, x));
             }
         }
@@ -1275,9 +1275,8 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// A command with its terms' macros expanded, as Lean's elaborator expands them on its way and as the corpora's
-    /// commands come (`TermElab.lean`'s `expand`): every node with a macro outside `by` blocks, inside them those of the
-    /// term category's kinds, the tactic syntax as written. A `do` block is left whole: the `do` elaborator expands each
+    /// A command with its terms' macros expanded, as Lean's elaborator expands them on its way: every node with a macro
+    /// outside `by` blocks, which stay as written (their tactics expand what they elaborate). A `do` block is left whole: the `do` elaborator expands each
     /// of its elements' terms after lifting their nested actions (`expand_term_macros`). Expanded are a declaration's
     /// body (the declaration node and its modifiers are `elab_command`'s), each of a `mutual` block's, both commands of
     /// `cmd in cmd`, and the scope commands a declaration's preamble consists of; a command macro that expands to one of
@@ -1293,10 +1292,10 @@ impl<C: Core> Elab<C> {
         fn command<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Syntax) -> Result<Option<Syntax>, String> {
             let k = s.kind();
             if k == ks.decl {
-                return Ok(Some(with_arg(s, 1, expand_go(e, ks, false, &s.arg(1))?)));
+                return Ok(Some(with_arg(s, 1, expand_go(e, ks, &s.arg(1))?)));
             }
             if k == ks.mutual {
-                let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, expand_go(e, ks, false, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
+                let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, expand_go(e, ks, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
                 return Ok(Some(with_arg(s, 1, Syntax::node(s.arg(1).kind(), ds))));
             }
             if k == ks.in_cmd {
@@ -1305,14 +1304,14 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(with_arg(&with_arg(s, 0, a), 2, b)));
             }
             if ks.scope.contains(&k) {
-                return expand_go(e, ks, false, s).map(Some);
+                return expand_go(e, ks, s).map(Some);
             }
             match e.lean_meta_expand_macro(s) {
                 Some(Ok(x)) if matches!(&*x.0, Node::Node(..)) => command(e, ks, &x),
                 _ => Ok(None),
             }
         }
-        let ks = self.expand_kinds()?;
+        let ks = self.expand_kinds();
         Ok(match command(self, &ks, &stx.to_syntax())? {
             Some(s) => crate::parse::stx::Stx::of_syntax(&s),
             None => stx.clone(),
@@ -1322,15 +1321,14 @@ impl<C: Core> Elab<C> {
     /// A term with its macros expanded as `expand_command` expands a command's, its `do` blocks left whole: the `do`
     /// elaborator's expansion of an element's terms, after lifting their nested actions.
     pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> Result<Stx, String> {
-        let ks = self.expand_kinds()?;
-        expand_go(self, &ks, false, stx)
+        let ks = self.expand_kinds();
+        expand_go(self, &ks, stx)
     }
 
-    fn expand_kinds(&mut self) -> Result<ExpandKinds, String> {
-        let view = self.parser_view.clone().ok_or_else(|| "the parser view is not set (set_parser_view)".to_string())?;
+    fn expand_kinds(&mut self) -> ExpandKinds {
         let names = &mut self.m.st().names;
         let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
-        let ks = ExpandKinds {
+        ExpandKinds {
             decl: k("Command.declaration"),
             mutual: k("Command.mutual"),
             in_cmd: k("Command.in"),
@@ -1338,10 +1336,7 @@ impl<C: Core> Elab<C> {
             by: [k("Term.byTactic"), k("Term.byTactic'")],
             do_: k("Term.do"),
             native: [k("Term.paren"), k("Term.typeAscription"), k("Term.tuple")],
-            terms: rustc_hash::FxHashSet::default(),
-        };
-        let term = names.of("term");
-        Ok(ExpandKinds { terms: view.scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default(), ..ks })
+        }
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
@@ -1694,26 +1689,27 @@ struct ExpandKinds {
     /// Parentheses, type ascriptions and tuples, which the native elaborator takes as `elabTermAux` reaches them
     /// (their `·` functions included), with the scope their builtin macro's try takes.
     native: [crate::name::Name; 3],
-    terms: rustc_hash::FxHashSet<crate::name::Name>,
 }
 
 
-/// `expand_command`'s walk: every node's macros expanded, inside `by` blocks (`tactic`) only the term category's; a
-/// `do` block left whole.
-fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, tactic: bool, s: &Stx) -> Result<Stx, String> {
+/// `expand_command`'s walk: every node's macros expanded but in `by` and `do` blocks, which are left whole.
+fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Stx) -> Result<Stx, String> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
     if *k == ks.do_ {
         return Ok(s.clone());
     }
-    let is_by = ks.by.contains(k);
-    if !is_by && !ks.native.contains(k) && (!tactic || ks.terms.contains(k)) {
+    // A `by` block as written: its tactics see their syntax unexpanded, as Lean's do.
+    if ks.by.contains(k) {
+        return Ok(s.clone());
+    }
+    if !ks.native.contains(k) {
         match e.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => return expand_go(e, ks, tactic, &x),
+            Some(Ok(x)) => return expand_go(e, ks, &x),
             Some(Err(m)) => return Err(m),
             None => {}
         }
     }
-    let args = args.iter().map(|a| expand_go(e, ks, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
+    let args = args.iter().map(|a| expand_go(e, ks, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))
 }

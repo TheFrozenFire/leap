@@ -22,10 +22,47 @@ use std::{
     sync::Arc,
 };
 
+/// Bases kept per export: the current kernel's and the most recent other one.
+const KEPT_BASES: usize = 2;
+
+/// The trusted base of `export` for this kernel build, keyed by its ABI
+/// fingerprint so that binaries of different kernel builds keep separate bases.
 pub fn path(export: &Path) -> PathBuf {
     let mut path = export.as_os_str().to_os_string();
-    path.push(".kernelbase");
+    path.push(".kernelbase-");
+    path.push(env!("KERNEL_BASE_ABI"));
     PathBuf::from(path)
+}
+
+/// Remove the oldest bases of `export` beyond `KEPT_BASES`, never the current one.
+fn prune_bases(export: &Path) -> io::Result<()> {
+    let (Some(dir), Some(name)) = (export.parent(), export.file_name()) else {
+        return Ok(());
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut prefix = name.to_os_string();
+    prefix.push(".kernelbase-");
+    let prefix = prefix.to_string_lossy().into_owned();
+    let current = path(export);
+    let mut bases = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !file.starts_with(&prefix) || file.ends_with(".tmp") || entry.path() == current {
+            continue;
+        }
+        bases.push((entry.metadata()?.modified()?, entry.path()));
+    }
+    bases.sort();
+    while bases.len() + 1 > KEPT_BASES {
+        let (_, oldest) = bases.remove(0);
+        let _ = fs::remove_file(oldest);
+    }
+    Ok(())
 }
 
 /// Build the trusted base next to an export. Unsafe and partial constants retain
@@ -73,7 +110,8 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result
+    result?;
+    prune_bases(export)
 }
 
 /// Load an existing base with fresh NDJSON indices (only anonymous name and

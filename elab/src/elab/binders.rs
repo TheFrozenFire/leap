@@ -122,10 +122,29 @@ impl<C: Core> Elab<C> {
         Ok(xs)
     }
 
+    /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
+    /// `expandSimpleBinderWithType`).
     pub fn elab_forall(&mut self, stx: &Syntax) -> R<Expr> {
+        let mut bs: Vec<Syntax> = stx.arg(1).args().to_vec();
+        let opt_ty = stx.arg(2);
+        if opt_ty.nargs() > 0 {
+            let t = opt_ty.arg(0).arg(1);
+            let null = self.k.null;
+            for b in bs.iter_mut() {
+                if !(b.is_ident() || b.kind() == self.k.hole) {
+                    return err("unexpected type ascription");
+                }
+                *b = Syntax::node(self.k.explicit_binder, vec![
+                    Syntax::atom("("),
+                    Syntax::node(null, vec![b.clone()]),
+                    Syntax::node(null, vec![Syntax::atom(":"), t.clone()]),
+                    Syntax::node(null, vec![]),
+                    Syntax::atom(")"),
+                ]);
+            }
+        }
         let saved = self.m.lctx();
         let r = (|| {
-            let bs: Vec<Syntax> = stx.arg(1).args().to_vec();
             let xs = self.elab_binders(&bs)?;
             let body = self.elab_type(&stx.arg(4))?;
             self.m.mk_forall(&xs, body)

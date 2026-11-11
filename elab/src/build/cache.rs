@@ -48,7 +48,9 @@ impl Lease {
         lock(&file, libc::LOCK_SH).expect("lease cache");
         file.set_modified(SystemTime::now()).expect("touch cache lease");
         // Reserve space for this set before constructing a potentially large snapshot.
-        prune(root, key, SystemTime::now()).expect("prune project cache");
+        if !root.join(key).exists() {
+            prune(root, key, SystemTime::now()).expect("prune project cache");
+        }
         Self { path: root.join(key), file, project: Some(project) }
     }
 
@@ -264,6 +266,19 @@ mod tests {
     }
 
     #[test]
+    fn cache_hits_renew_without_scanning_other_sets() {
+        let project = Project::new();
+        project.set("current", 0);
+        project.set("expired", 7200);
+        let current = project.acquire("current");
+        assert!(project.0.join("expired").is_dir());
+        drop(current);
+        let next = project.acquire("next");
+        assert!(!project.0.join("expired").exists());
+        drop(next);
+    }
+
+    #[test]
     fn retention_protects_active_leases_before_retaining_idle_sets() {
         let project = Project::new();
         let active = project.acquire("active");
@@ -295,7 +310,7 @@ mod tests {
         drop(open);
         drop(map);
         drop(current);
-        let current = project.acquire("current");
+        let current = project.acquire("next");
         assert!(!project.0.join("open").exists());
         assert!(!project.0.join("mapped").exists());
         drop(current);
