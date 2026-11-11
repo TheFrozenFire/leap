@@ -4,10 +4,17 @@ use crate::core::Core;
 use crate::elab::Elab;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
+use std::cell::Cell;
+
+thread_local! {
+    // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
+    // outside the borrowed runtime so its installation remains observable across native calls.
+    static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
+}
 
 /// The caller's owned options, including source options added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
-    let (base, from) = match rt.host.core_options {
+    let (base, from) = match INHERITED.get() {
         Some((base, from)) => { inc(base); (base, from) }
         None => (rt.call(rt.host.fns.options_empty, &[])? as O, 0),
     };
@@ -27,9 +34,13 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.
 pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
     let from = rt.host.elab().scope.options.len();
-    let outer = rt.host.core_options.replace((opts, from));
-    let result = f(rt);
-    rt.host.core_options = outer;
+    with_snapshot(opts, from, || f(rt))
+}
+
+fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
+    let outer = INHERITED.replace(Some((opts, from)));
+    let result = f();
+    INHERITED.set(outer);
     dec(opts);
     result
 }
@@ -42,4 +53,27 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     let result = with_inherited(rt, opts, |rt| f(rt.host.elab()));
     rt.host.core_state = outer;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_native_entries_restore_options_after_error() {
+        assert_eq!(INHERITED.get(), None);
+        let outer = (bx(10), 3);
+        let inner = (bx(20), 5);
+        let result: Result<(), &str> = with_snapshot(outer.0, outer.1, || {
+            assert_eq!(INHERITED.get(), Some(outer));
+            let result: Result<(), &str> = with_snapshot(inner.0, inner.1, || {
+                assert_eq!(INHERITED.get(), Some(inner));
+                Err("failed native elaboration")
+            });
+            assert_eq!(INHERITED.get(), Some(outer));
+            result
+        });
+        assert_eq!(result, Err("failed native elaboration"));
+        assert_eq!(INHERITED.get(), None);
+    }
 }
