@@ -90,3 +90,74 @@ fn check_goal_tags() {
     rt.host.hs.end_declaration();
     rt.host.elab = std::ptr::null_mut();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn binding_detects_replaced_local_declarations() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_binding_context).unwrap().join().unwrap();
+}
+
+fn check_binding_context() {
+    type Native = crate::meta::Meta;
+    super::super::set_imports(&["Lean".into()]);
+    let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+    let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+    layer.rt.host.elab = &mut elab;
+    let rt = &mut layer.rt;
+    let f = rt.host.sync.f;
+    let empty = call(rt, f.lctx_empty, &[]).unwrap();
+    let id = lean_rt::images::mk_name("bindingTest.x");
+    let user = lean_rt::images::mk_name("x");
+    mark_persistent(id);
+    mark_persistent(user);
+    let prop = elab.m.st.prop();
+    let one = elab.m.st.lv.succ(crate::level::Level(0));
+    let ty0 = elab.m.st.sort(one);
+    let two = elab.m.st.lv.succ(one);
+    let ty1 = elab.m.st.sort(two);
+    let mut contexts = Vec::new();
+    for ty in [ty0, ty1] {
+        inc(empty);
+        let ty = expr(&mut rt.host, ty);
+        contexts.push(call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap());
+    }
+    to_ctx(rt, contexts[0]).unwrap();
+    let x = rt.host.hs.fvar_of[&NameKey(id)];
+    assert!(binding_context_matches(rt, contexts[0]).unwrap());
+    to_ctx(rt, contexts[1]).unwrap();
+    assert!(!binding_context_matches(rt, contexts[1]).unwrap());
+    assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
+    assert_eq!(elab.m.fdecl(x).ty, ty0);
+    assert!(binding_context_matches(rt, contexts[0]).unwrap());
+    // Lean's binding implementation reads the replaced domain from its supplied context.
+    let fvar = elab.m.st.fvar(x);
+    let fvar = expr(&mut rt.host, fvar);
+    let xs = lean_rt::prims::array::mk_array(&[fvar]);
+    let body = expr(&mut rt.host, prop);
+    let binding = rt.find(lean_rt::images::mk_name("Lean.LocalContext.mkBinding")).unwrap();
+    inc(contexts[1]);
+    let result = call(rt, binding, &[0, contexts[1] as u64, xs as u64, body as u64, 1, 1]).unwrap();
+    let result_expr = to_expr(&mut rt.host, result).unwrap();
+    assert!(matches!(elab.m.st_ref().get(result_expr), E::Pi(_, _, domain, _) if domain == ty1));
+    dec(result);
+
+    let let_id = lean_rt::images::mk_name("bindingTest.let");
+    mark_persistent(let_id);
+    let other = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, prop);
+    let mut lets = Vec::new();
+    for value in [prop, other] {
+        inc(empty);
+        let ty = expr(&mut rt.host, ty0);
+        let value = expr(&mut rt.host, value);
+        lets.push(call(rt, f.mk_let_decl, &[empty as u64, let_id as u64, user as u64, ty as u64, value as u64, 0, 0]).unwrap());
+    }
+    to_ctx(rt, lets[0]).unwrap();
+    assert!(binding_context_matches(rt, lets[0]).unwrap());
+    to_ctx(rt, lets[1]).unwrap();
+    assert!(!binding_context_matches(rt, lets[1]).unwrap());
+    assert!(binding_context_matches(rt, lets[0]).unwrap());
+    for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
+    rt.host.sync.end_declaration();
+    rt.host.hs.end_declaration();
+    rt.host.elab = std::ptr::null_mut();
+}

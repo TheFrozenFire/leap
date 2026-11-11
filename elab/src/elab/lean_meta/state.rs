@@ -285,6 +285,38 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     Ok(c)
 }
 
+/// Whether the local declarations Lean supplies for binding agree with the engine's immutable
+/// declarations. Lean can replace a declaration's type or value without changing its free-variable ID.
+/// Such contexts must use Lean's binding implementation to preserve the supplied declaration fields.
+pub(super) fn binding_context_matches<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<bool> {
+    let mut decls = Vec::new();
+    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
+    for entry in decls {
+        if is_scalar(entry) { continue }
+        let d = unsafe { ctor_get(entry, 0) };
+        let id = unsafe { ctor_get(d, 1) };
+        let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id)) else { return Ok(false) };
+        let un = native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
+        let ty = to_expr(&mut rt.host, unsafe { ctor_get(d, 3) })?;
+        let (val, bi, nondep) = unsafe {
+            if tag(d) == 0 {
+                (None, crate::expr::BI::of_code(*ctor_scalar(d, 4, 0)), false)
+            } else {
+                (Some(to_expr(&mut rt.host, ctor_get(d, 4))?), crate::expr::BI::Default, *ctor_scalar(d, 5, 0) != 0)
+            }
+        };
+        let m = &mut rt.host.elab().m;
+        let native = m.fdecl(x).clone();
+        if (native.name, native.bi, native.nondep) != (un, bi, nondep)
+            || m.instantiate_mvars(native.ty) != m.instantiate_mvars(ty)
+            || native.val.map(|v| m.instantiate_mvars(v)) != val.map(|v| m.instantiate_mvars(v))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let f = rt.host.sync.f;

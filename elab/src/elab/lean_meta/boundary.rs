@@ -726,7 +726,9 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, 
         let old = enter(rt, a[ctx] as O, a[ctx + 1] as O)?;
         let mut all = xs.clone();
         all.push(a[1] as O);
-        if let Some(v) = known(rt, &all)? {
+        if state::binding_context_matches(rt, unsafe { ctor_get(a[ctx] as O, MCTX_LCTX) })?
+            && let Some(v) = known(rt, &all)?
+        {
             let ids: Option<Vec<u32>> = v[..xs.len()]
                 .iter()
                 .map(|&x| match rt.host.elab().m.st_ref().get(x) {
