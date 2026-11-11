@@ -482,7 +482,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkArrow`: the binder a fresh `x` (`mkFreshUserName`).
     pub(in crate::elab) fn mk_arrow(&mut self, a: Expr, b: Expr) -> R<Expr> {
-        let x = self.m.fresh_name("x._@._hyg");
+        let x = self.macro_scoped("x");
         let b = self.m.st().lift_loose(b, 0, 1);
         Ok(self.m.st().pi(x, crate::expr::BI::Default, a, b))
     }

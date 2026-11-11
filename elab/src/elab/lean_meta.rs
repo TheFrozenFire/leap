@@ -1242,6 +1242,8 @@ impl<C: Core> Elab<C> {
             scope: ["open", "variable", "universe", "set_option", "include", "omit", "attribute"].map(|c| k(&format!("Command.{c}"))),
             by: [k("Term.byTactic"), k("Term.byTactic'")],
             do_: k("Term.do"),
+            native: [k("Term.paren"), k("Term.typeAscription")],
+            cdot: k("Term.cdot"),
             terms: rustc_hash::FxHashSet::default(),
         };
         let term = names.of("term");
@@ -1595,7 +1597,24 @@ struct ExpandKinds {
     scope: [crate::name::Name; 7],
     by: [crate::name::Name; 2],
     do_: crate::name::Name,
+    /// Parentheses (without a `·` function, which their macro expands) and type ascriptions, which the native
+    /// elaborator takes as `elabTermAux` reaches them, with the scope their builtin macro's try takes.
+    native: [crate::name::Name; 2],
+    cdot: crate::name::Name,
     terms: rustc_hash::FxHashSet<crate::name::Name>,
+}
+
+/// Whether `s` has a `·` outside nested parentheses (`expandCDot?`'s search).
+fn has_cdot(ks: &ExpandKinds, s: &crate::syntax::Syntax, top: bool) -> bool {
+    use crate::syntax::Node;
+    let Node::Node(k, args) = &*s.0 else { return false };
+    if *k == ks.cdot {
+        return true;
+    }
+    if !top && *k == ks.native[0] {
+        return false;
+    }
+    args.iter().any(|a| has_cdot(ks, a, false))
 }
 
 /// `expand_command`'s walk: every node's macros expanded, inside `by` blocks (`tactic`) only the term category's; a
@@ -1607,7 +1626,7 @@ fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, tactic: bool, s: &Stx) 
         return Ok(s.clone());
     }
     let is_by = ks.by.contains(k);
-    if !is_by && (!tactic || ks.terms.contains(k)) {
+    if !is_by && !(ks.native.contains(k) && !has_cdot(ks, s, true)) && (!tactic || ks.terms.contains(k)) {
         match e.lean_meta_expand_macro(s) {
             Some(Ok(x)) => return expand_go(e, ks, tactic, &x),
             Some(Err(m)) => return Err(m),

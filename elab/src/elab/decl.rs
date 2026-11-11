@@ -25,7 +25,7 @@ impl Var {
     /// The name a declaration binds the variable under: a fresh hygienic one for an anonymous instance binder, as
     /// Lean's `expandOptIdent` gives it in each declaration.
     pub fn local_name<C: Core>(&self, e: &mut Elab<C>) -> Name {
-        if self.anonymous { e.m.fresh_name("inst._@._hyg") } else { self.name }
+        if self.anonymous { e.macro_scoped("inst") } else { self.name }
     }
 }
 
@@ -487,21 +487,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Opaque => (d.arg(1), d.arg(2), if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { Syntax::missing() }),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        // Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
-        // `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-        let body_stx = if kind == DeclKind::Opaque && val.is_missing() {
-            let unsafe_ = if stx.arg(0).has_atom("unsafe") { vec![Syntax::atom("unsafe")] } else { Vec::new() };
-            Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
-        } else if val.kind() == self.k.decl_val_simple {
-            // `expandWhereDeclsOpt`.
-            if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
-        } else if val.kind() == self.k.decl_val_eqns {
-            self.expand_match_alts_where_decls(&val.arg(0))
-        } else if val.kind() == self.k.where_struct_inst {
-            self.expand_where_struct_inst(&val)?
-        } else {
-            return err("unsupported declaration body");
-        };
+        let unsafe_ = stx.arg(0).has_atom("unsafe");
         // `def A.b` elaborates inside namespace `A`.
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
@@ -561,7 +547,7 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             attrs,
         };
-        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, attr_expose, termination, modifiers);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
@@ -624,14 +610,33 @@ impl<C: Core> Elab<C> {
         Ok(h)
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
+    /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
+    fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
+        Ok(if kind == DeclKind::Opaque && val.is_missing() {
+            let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
+            Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
+        } else if val.kind() == self.k.decl_val_simple {
+            // `expandWhereDeclsOpt`.
+            if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
+        } else if val.kind() == self.k.decl_val_eqns {
+            self.expand_match_alts_where_decls(&val.arg(0))
+        } else if val.kind() == self.k.where_struct_inst {
+            self.expand_where_struct_inst(&val)?
+        } else {
+            return err("unsupported declaration body");
+        })
+    }
+
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
             for v in vars {
+                // `elabBinders`: the binder's name (`expandOptIdent`), then its type.
+                let n = v.local_name(me);
                 let t = me.elab_type(&v.ty)?;
                 me.synthesize(Postpone::Yes)?;
-                let n = v.local_name(me);
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
@@ -724,7 +729,7 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let f = (short != Name::ANON && self.mentions_ident(body_stx, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
+            let f = (short != Name::ANON && self.mentions_ident(val, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
             if let Some(f) = f {
                 let id = self.m.fvar_id(f);
                 self.aux_rec_decls.push((id, self.decl_name));
@@ -759,7 +764,9 @@ impl<C: Core> Elab<C> {
             }
             let r = (|| {
                 let ty = me.m.instantiate_mvars(ty);
-                let v = me.elab_ensuring(body_stx, Some(ty))?;
+                // `declValToTerm`, as the value is elaborated (its scopes after the header's).
+                let body_stx = me.decl_value_term(kind, val, unsafe_)?;
+                let v = me.elab_ensuring(&body_stx, Some(ty))?;
                 me.synthesize(Postpone::No)?;
                 Ok(me.m.instantiate_mvars(v))
             })();
@@ -921,7 +928,7 @@ impl<C: Core> Elab<C> {
             let mt = self.m.mdecl(m).ty;
             self.bind_unassigned_mvars(mt, out);
             let mt = self.m.instantiate_mvars(mt);
-            let n = self.m.fresh_name("x._@._hyg");
+            let n = self.macro_scoped("x");
             let x = self.m.push_local(n, mt, None, BI::Implicit, false);
             self.m.assign(m, x);
             out.push(x);

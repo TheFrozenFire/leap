@@ -1088,7 +1088,7 @@ impl<C: Core> Elab<C> {
     /// `evalArg`'s pattern case: `intro h; match @h with | t => ?_; try clear h`, `h` a fresh hygienic name, the
     /// tactic `match` as `refine no_implicit_lambda% (match …)` (`evalMatch`).
     fn intro_pattern(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
-        let h = self.m.fresh_name("h._@._hyg");
+        let h = self.macro_scoped("h");
         let g = self.main_goal(goals)?;
         goals[0] = self.intro1(g, Some(h))?;
         let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), Syntax::ident(h)]);

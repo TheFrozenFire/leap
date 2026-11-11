@@ -141,7 +141,7 @@ impl<C: Core> Elab<C> {
     /// `x._@._hyg.N`: an inaccessible name based on a binder name (Lean's `mkFreshUserName`).
     pub(super) fn inaccessible(&mut self, n: Name) -> Name {
         let base = if n.is_anon() { "a".to_string() } else { self.m.st_ref().names.display(self.m.st_ref().names.erase_macro_scopes(n)) };
-        self.m.fresh_name(&format!("{base}._@._hyg"))
+        self.macro_scoped(&base)
     }
 
     /// Lean's `MVarId.clear`.

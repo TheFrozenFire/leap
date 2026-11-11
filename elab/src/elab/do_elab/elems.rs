@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
         let id = d.arg(0).arg(0);
         let name = match id.ident_name() {
             Some(name) => name,
-            None if id.kind() == self.k.hole => self.m.fresh_name("x._@._hyg"),
+            None if id.kind() == self.k.hole => self.macro_scoped("x"),
             None => self.m.n("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();

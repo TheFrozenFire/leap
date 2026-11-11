@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
     /// `match`.
     fn match_alts_into_match(&mut self, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
         let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().filter(|p| p.atom_val() != Some(",")).count();
-        let xs: Vec<Name> = (0..n).map(|_| self.m.fresh_name("x._@._hyg")).collect();
+        let xs: Vec<Name> = (0..n).map(|_| self.macro_scoped("x")).collect();
         let mut discrs = Vec::new();
         for (i, &x) in xs.iter().enumerate() {
             if i > 0 {
@@ -218,7 +218,7 @@ impl<C: Core> Elab<C> {
                 new_discrs.push(d.clone());
                 continue;
             }
-            let x = self.m.fresh_name("x._@._hyg");
+            let x = self.macro_scoped("x");
             let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(x)]);
             new_discrs.push(Syntax::node(d.kind(), vec![d.arg(0), hole]));
             lets.push((x, d.arg(1)));
@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
                 let h = d.arg(0).arg(0);
                 Some(match h.ident_name() {
                     Some(n) => n,
-                    None => self.m.fresh_name("h._@._hyg"),
+                    None => self.macro_scoped("h"),
                 })
             };
             discrs.push(Discr { expr: e, h });
