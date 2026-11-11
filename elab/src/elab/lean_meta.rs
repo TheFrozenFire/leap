@@ -93,9 +93,9 @@ pub struct MetaHost<C: Core> {
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
-    /// Realizations in progress (`realizeConst`), each whether it is for a declaration before the one being
-    /// elaborated.
-    realizing: Vec<bool>,
+    /// Realizations in progress (`realizeConst`): the older declaration being realized for, or None for
+    /// a declaration hidden by the current command.
+    realizing: Vec<Option<crate::name::Name>>,
     /// Whether a command elaborator runs: `addDecl` adds the module's constants.
     command: bool,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.

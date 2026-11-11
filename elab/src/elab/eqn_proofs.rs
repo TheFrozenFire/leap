@@ -55,8 +55,11 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return Exported::AsIs;
         }
+        let congr = self.m.st_ref().names.last_str(c.name).is_some_and(|s|
+            s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        );
         let reserved = self.reserved_name(c.name).is_some()
-            || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
+            || (congr
                 && self.m.st_ref().names.prefix(c.name) == for_const
                 && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
