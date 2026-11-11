@@ -51,6 +51,33 @@ enum RecCall {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `isFunInductName` and `isFunCasesName`: induction requires recursion metadata;
+    /// mutual induction names only the first function of a clique. Case splitting accepts any safe definition.
+    pub(in crate::elab) fn reserved_fun_ind_name(&self, name: Name) -> Option<super::super::eqn_proofs::Reserved> {
+        use super::super::eqn_proofs::Reserved;
+        let names = &self.m.st_ref().names;
+        let suffix = names.last_str(name)?;
+        if !matches!(suffix, "induct" | "induct_unfolding" | "mutual_induct" | "mutual_induct_unfolding" | "fun_cases" | "fun_cases_unfolding") {
+            return None;
+        }
+        let parent = names.prefix(name);
+        let c = self.m.find(parent)?;
+        if c.unsafe_ || !matches!(c.kind, Kind::Def { .. }) {
+            return None;
+        }
+        let unfolding = suffix.ends_with("_unfolding");
+        match suffix {
+            "fun_cases" | "fun_cases_unfolding" => Some(Reserved::FunCases(parent, unfolding)),
+            "induct" | "induct_unfolding" => self.rec_eqn_infos.contains_key(&parent).then_some(Reserved::FunInd(parent, unfolding)),
+            "mutual_induct" | "mutual_induct_unfolding" => {
+                let info = self.rec_eqn_infos.get(&parent)?;
+                let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &**info;
+                (decl_names.len() > 1 && decl_names[0] == parent).then_some(Reserved::FunInd(parent, unfolding))
+            }
+            _ => None,
+        }
+    }
+
     fn is_rec_call(&mut self, rc: &RecCall, e: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         match rc {
@@ -66,6 +93,15 @@ impl<C: Core> Elab<C> {
                 Some(self.m.st().apps(fns[i], &all))
             }
         }
+    }
+
+    /// A functional principle's value is built in its own realization branch. Nested reserved
+    /// declarations retain that branch's export context; the principle itself is added in its caller's context.
+    fn fun_ind_realization_value<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = std::mem::replace(&mut self.async_branch, true);
+        let r = self.scoped(f);
+        self.async_branch = saved;
+        r
     }
 
     /// Runs `f` with the local context restored afterwards.
@@ -931,7 +967,8 @@ impl<C: Core> Elab<C> {
         self.collect_lparams_pub(t, &mut used);
         let mask: Vec<bool> = fn_lparams.iter().map(|p| used.contains(p)).collect();
         let lparams: Vec<Name> = fn_lparams.iter().zip(&mask).filter(|(_, m)| **m).map(|(p, _)| *p).collect();
-        self.add_realized(Const { name, lparams, ty: t, kind: Kind::Thm { value }, unsafe_: false });
+        let owner = self.m.st_ref().names.prefix(name);
+        self.add_realized_const(owner, Const { name, lparams, ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
         Ok(mask)
     }
 
@@ -962,7 +999,7 @@ impl<C: Core> Elab<C> {
         let Some(value) = info.value() else { return err("deriveUnaryInduction: not a definition") };
         let us = self.lparams_of(&info);
         let st = Cell::default();
-        let r = self.scoped(|me| {
+        let r = self.fun_ind_realization_value(|me| {
             let var_names: Vec<Name> = {
                 let (xs, _) = me.m.forall_telescope(info.ty);
                 xs.iter().map(|&x| me.m.fdecl(me.m.fvar_id(x)).name).collect()
@@ -1113,7 +1150,7 @@ impl<C: Core> Elab<C> {
             })?;
             let t = self.m.infer(value)?;
             let t = self.let_to_have(t)?;
-            self.add_realized(Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false });
+            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
         }
         Ok(())
     }
@@ -1172,7 +1209,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(value)?;
         let t = self.elim_opt_param(t);
         let t = self.let_to_have(t)?;
-        self.add_realized(Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false });
+        self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
         Ok(induct)
     }
 
@@ -1318,7 +1355,7 @@ impl<C: Core> Elab<C> {
             infos.push(c);
         }
         let st = Cell::default();
-        let e = self.scoped(|me| {
+        let e = self.fun_ind_realization_value(|me| {
             let xs = me.fixed_forall_telescope(&perms.perms[0], infos[0].ty)?;
             let body = me.fixed_instantiate_lambda(&perms.perms[0], infos[0].value().unwrap(), &xs)?;
             let body = me.eta_fi(body);
@@ -1627,7 +1664,7 @@ impl<C: Core> Elab<C> {
         let target_mask = self.refined_arguments(value)?;
         let us = self.lparams_of(&info);
         let st = Cell::default();
-        let e = self.scoped(|me| {
+        let e = self.fun_ind_realization_value(|me| {
             let (xs, _) = me.lambda_telescope(value);
             let params: Vec<Expr> = xs.iter().zip(&target_mask).filter(|(_, m)| !**m).map(|(x, _)| *x).collect();
             let targets: Vec<Expr> = xs.iter().zip(&target_mask).filter(|(_, m)| **m).map(|(x, _)| *x).collect();
@@ -1686,5 +1723,83 @@ impl<C: Core> Elab<C> {
         })?;
         self.add_fun_ind_thm(cases, &info.lparams, e)?;
         Ok(cases)
+    }
+}
+
+#[cfg(test)]
+mod reserved_tests {
+    use super::*;
+    use crate::elab::eqn_proofs::Reserved;
+    use crate::env::{Env, Hints, Store};
+    use crate::meta::Meta;
+
+    fn elab() -> Elab<Meta> {
+        let mut st = Store::empty();
+        let ty = st.prop();
+        let consts = ["first", "second", "plain", "unsafe", "theorem"].into_iter().map(|s| {
+            let name = st.names.of(s);
+            let kind = if s == "theorem" { Kind::Thm { value: ty } } else { Kind::Def { value: ty, hints: Hints::Abbrev } };
+            Const { name, lparams: vec![], ty, kind, unsafe_: s == "unsafe" }
+        }).collect();
+        let mut e = Elab::new(Meta::new(st, Env::new(consts), Default::default()));
+        let first = e.m.n("first");
+        let second = e.m.n("second");
+        let info = std::rc::Rc::new(RecEqnInfo::Structural {
+            decl_names: vec![first, second], rec_arg_pos: vec![0, 0],
+            perms: FixedParamPerms { num_fixed: 0, perms: vec![], rev_deps: vec![] },
+        });
+        e.rec_eqn_infos.insert(first, info.clone());
+        e.rec_eqn_infos.insert(second, info);
+        e
+    }
+
+    #[test]
+    fn reserved_induction_requires_recursion_and_first_mutual_member() {
+        let mut e = elab();
+        for s in ["first.induct", "second.induct_unfolding", "first.mutual_induct", "first.mutual_induct_unfolding"] {
+            let n = e.m.n(s);
+            assert!(matches!(e.reserved_fun_ind_name(n), Some(Reserved::FunInd(..))), "{s}");
+        }
+        for s in ["second.mutual_induct", "second.mutual_induct_unfolding", "plain.induct", "first.induct_extra", "missing.induct"] {
+            let n = e.m.n(s);
+            assert!(e.reserved_fun_ind_name(n).is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn reserved_cases_requires_a_safe_definition() {
+        let mut e = elab();
+        for s in ["plain.fun_cases", "first.fun_cases_unfolding"] {
+            let n = e.m.n(s);
+            assert!(matches!(e.reserved_fun_ind_name(n), Some(Reserved::FunCases(..))), "{s}");
+        }
+        for s in ["unsafe.fun_cases", "theorem.fun_cases", "missing.fun_cases", "plain.fun_cases_extra"] {
+            let n = e.m.n(s);
+            assert!(e.reserved_fun_ind_name(n).is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn reserved_match_congruence_uses_the_original_matcher_parent() {
+        let mut e = elab();
+        let matcher = e.m.n("first.match_1");
+        let private = e.mk_private_name(matcher);
+        let info = crate::info::MatcherInfo {
+            num_params: 0, num_discrs: 1, alt_infos: vec![], alt_num_params: vec![],
+            uelim_pos: None, discr_hnames: vec![None], overlaps: vec![],
+        };
+        e.m.info.matchers.insert(matcher, info.clone());
+        for s in ["congr_eq_1", "congr_eq_0", "congr_eq_01"] {
+            let n = e.m.st.names.str(matcher, s);
+            assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == matcher));
+        }
+        let n = e.m.st.names.str(private, "congr_eq_1");
+        assert!(e.reserved_name(n).is_none());
+        e.m.info.matchers.insert(private, info);
+        assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == private));
+        for s in ["congr_eq_", "congr_eq_-1", "congr_eq_1x"] {
+            let n = e.m.st.names.str(matcher, s);
+            assert!(e.reserved_name(n).is_none());
+        }
     }
 }

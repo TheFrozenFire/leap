@@ -272,7 +272,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `genMatchCongrEqns`: the generalized equations `m.congr_eq_i : ∀ params motive discrs alts ys heqs,
     /// hs → m params motive discrs alts ≍ alt_i args`, the discriminants related to the patterns by `heqs`
-    /// (`HEq` across types), realized as statements when missing.
+    /// (`HEq` across types), with proofs retained for file builds.
     pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
         let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("not a matcher") };
         let n_alts = mi.alt_num_params.len();
@@ -350,9 +350,10 @@ impl<C: Core> Elab<C> {
                     bs.extend(discrs.iter().copied());
                     bs.extend(alts.iter().copied());
                     bs.extend(ys.iter().copied());
+                    let heq_pos = bs.len();
                     bs.extend(heqs.iter().copied());
                     let t = self.m.mk_forall(&bs, t)?;
-                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt))
+                    Ok::<_, crate::meta::Ex>(((self.unfold_named_pattern(t), heq_pos), not_alt))
                 })();
                 self.m.set_lctx(saved2);
                 let (t, na) = r?;
@@ -362,10 +363,59 @@ impl<C: Core> Elab<C> {
             Ok::<_, crate::meta::Ex>(types)
         })();
         self.m.set_lctx(saved);
-        for (n, t) in names.iter().zip(r?) {
-            self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty: t, kind: Kind::Axiom, unsafe_: false });
+        for (n, (ty, heq_pos)) in names.iter().zip(r?) {
+            if self.in_file {
+                let value = self.prove_match_congr_eq(ty, heq_pos, mi.num_discrs as usize)?;
+                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+            } else {
+                self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
+            }
         }
         Ok(names)
+    }
+
+    /// `proveCondEqThm` for generalized matcher equations: substitute discriminant equalities before
+    /// proving the homogeneous equation by cases, then transport the result back to the original goal.
+    fn prove_match_congr_eq(&mut self, ty: Expr, heq_pos: usize, heq_num: usize) -> R<Expr> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(crate::meta::Ctx(0));
+        let r = (|| {
+            let root = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let (_, mut g) = self.intro_n(self.mvar_id(root), heq_pos, &[], false, true)?;
+            for _ in 0..heq_num {
+                let (hs, next) = self.intro_n(g, 1, &[], false, true)?;
+                g = self.subst_eq(next, hs[0], Default::default())?.1;
+            }
+            loop {
+                let t = self.goal_type(g);
+                if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
+                    break;
+                }
+                g = self.intro_n(g, 1, &[], false, true)?.1;
+            }
+            let target = self.goal_type(g);
+            let (head, args) = self.m.st_ref().app_args(target);
+            if self.m.st_ref().const_name(head) != Some(self.m.n("HEq")) || args.len() != 4 || !self.m.is_def_eq(args[0], args[2])? {
+                return err("matcher congruence: expected homogeneous HEq after substitution");
+            }
+            let (alpha, lhs, rhs) = (args[0], args[1], args[3]);
+            let eq = self.mk_eq(lhs, rhs)?;
+            let ids = self.m.ctx_fvars(self.m.lctx());
+            let xs: Vec<Expr> = ids.iter().map(|&x| self.m.st().fvar(x)).collect();
+            let closed = self.m.mk_forall(&xs, eq)?;
+            let Some(proof) = self.prove_by_cases(closed, 0)? else { return err("failed to prove matcher congruence equation") };
+            let args: Vec<Expr> = ids.iter().zip(&xs).filter_map(|(&x, &e)| {
+                let d = self.m.fdecl(x);
+                (d.val.is_none() || d.nondep).then_some(e)
+            }).collect();
+            let proof = self.m.st().apps(proof, &args);
+            let u = self.m.get_level(alpha)?;
+            let proof = self.mk_const_app("heq_of_eq", &[u], &[alpha, lhs, rhs, proof]);
+            self.m.assign(g, proof);
+            Ok(self.m.instantiate_mvars(root))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// Lean's `Match.mkAppDiscrEqs`: `alt` applied to its `h : discr = pattern` parameters, each the equation of

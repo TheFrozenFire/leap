@@ -48,8 +48,8 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Realizations added on the main branch retain `addDeclCore`'s public view. Reserved names escaping an
-    /// asynchronous proof or realization branch are found through `allRealizations`, which retains original constant info.
+    /// Nested realizations merge their public constant views. Private reserved names escaping a realization,
+    /// and reserved names escaping an asynchronous theorem proof, use original info through `allRealizations`.
     fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
@@ -57,9 +57,11 @@ impl<C: Core> Elab<C> {
         let reserved = self.reserved_name(c.name).is_some()
             || (self.m.st_ref().names.last_str(c.name) == Some("congr_simp")
                 && self.m.st_ref().names.prefix(c.name) == for_const);
-        if self.async_branch && reserved {
+        let private = self.m.st_ref().names.is_private(c.name);
+        let original_view = if private { self.async_branch } else { self.async_proof };
+        if original_view && reserved {
             Exported::AsIs
-        } else if self.m.st_ref().names.is_private(c.name) {
+        } else if private {
             Exported::Absent
         } else if matches!(c.kind, Kind::Thm { .. }) {
             Exported::Axiom
@@ -712,22 +714,30 @@ impl<C: Core> Elab<C> {
     }
 }
 
-/// What a reserved name names (Lean's reserved name predicates): an equation lemma of a definition, or an equation
-/// or the splitter of a matcher.
+/// Lean's reserved names: definition equations, matcher equations and splitters, and functional principles.
 #[derive(Clone, Copy)]
 pub(in crate::elab) enum Reserved {
     Eqn(Name),
     UnfoldEqn(Name),
     MatchEqn(Name),
+    MatchCongrEq(Name),
+    FunInd(Name, bool),
+    FunCases(Name, bool),
 }
 
 impl<C: Core> Elab<C> {
     /// `n` as a reserved name not yet realized: `f.eq_N` and `f.eq_def` exactly as `mkEqLikeNameFor` names them
-    /// (`declFromEqLikeName`), and `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`).
+    /// (`declFromEqLikeName`), `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`), or a functional principle.
     pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
+        if let Some(r) = self.reserved_fun_ind_name(n) {
+            return Some(r);
+        }
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
         let p = names.prefix(n);
+        if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
+            return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
+        }
         let eqn = s.strip_prefix("eq_").is_some_and(|k| k.parse::<u32>().is_ok_and(|k| k > 0) && !k.starts_with('0'));
         if !eqn && s != "eq_def" && s != "splitter" {
             return None;
@@ -772,6 +782,15 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::MatchEqn(m)) => {
                 self.match_eqns(m)?;
+            }
+            Some(Reserved::MatchCongrEq(m)) => {
+                self.match_congr_eqns(m)?;
+            }
+            Some(Reserved::FunInd(d, unfolding)) => {
+                self.derive_induction(unfolding, d)?;
+            }
+            Some(Reserved::FunCases(d, unfolding)) => {
+                self.derive_cases(unfolding, d)?;
             }
             None => {}
         }

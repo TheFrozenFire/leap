@@ -242,6 +242,8 @@ pub struct Elab<C: Core> {
     pub aux_name_parents: Vec<usize>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
+    /// An asynchronous theorem proof exports reserved realizations through their original constant info.
+    pub async_proof: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
@@ -311,6 +313,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             async_branch: false,
+            async_proof: false,
             module_file: false,
             exporting: true,
             pending_matcher: None,
