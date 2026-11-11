@@ -996,7 +996,8 @@ impl Meta {
                 }
                 None => l,
             },
-            // Lean's `update*`: an unchanged level is kept as it is.
+            // The C++ `update*` of `instantiateMVars`: an unchanged level is kept as it is, a changed one rebuilt with
+            // `mk_max`/`mk_imax`.
             LNode::Succ(a) => {
                 let a2 = self.instantiate_level(a);
                 if a2 == a { l } else { self.st.lv.succ(a2) }
@@ -1004,12 +1005,12 @@ impl Meta {
             LNode::Max(a, b) => {
                 let a2 = self.instantiate_level(a);
                 let b2 = self.instantiate_level(b);
-                if a2 == a && b2 == b { l } else { self.st.lv.max(a2, b2) }
+                if a2 == a && b2 == b { l } else { self.st.lv.max_core(a2, b2) }
             }
             LNode::IMax(a, b) => {
                 let a2 = self.instantiate_level(a);
                 let b2 = self.instantiate_level(b);
-                if a2 == a && b2 == b { l } else { self.st.lv.imax(a2, b2) }
+                if a2 == a && b2 == b { l } else { self.st.lv.imax_core(a2, b2) }
             }
             _ => l,
         }
