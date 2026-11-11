@@ -216,6 +216,10 @@ fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 // Term primitives (all arguments borrowed).
 
+/// `Leap.initHeartbeats ()`: the heartbeat count the running command's budget starts from.
+fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
+}
 fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     handles::expr_data(rt, a[0] as O)
 }
@@ -807,6 +811,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Lean.Meta.whnf", whnf),
+        ("Leap.initHeartbeats", init_heartbeats),
         ("Lean.Meta.inferType", infer_type),
         ("Lean.Meta.isExprDefEqAux", is_def_eq),
         ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),

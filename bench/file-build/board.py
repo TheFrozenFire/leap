@@ -44,6 +44,8 @@ def blocker(s):
         return 'parse'
     if s['stage'] == 'check':
         return 'kernel check'
+    if s['reason'].startswith('(deterministic) timeout'):
+        return 'heartbeat timeout'
     if 'compiler session' in s['reason']:
         return 'project code'
     return 'command elaboration'

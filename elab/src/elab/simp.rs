@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
             return err("simp failed: maximum number of steps exceeded");
         }
         if !self.m.tick() {
-            return err("simp: out of fuel");
+            return Err(self.m.fuel_error("simp"));
         }
         ctx.steps += 1;
         let r = match self.simp_pre(ctx, e)? {

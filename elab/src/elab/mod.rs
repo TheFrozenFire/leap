@@ -545,7 +545,7 @@ impl<C: Core> Elab<C> {
 
     fn synthesize_one(&mut self, id: u32, postpone_on_error: bool) -> R<bool> {
         if !self.m.tick() {
-            return err("elaboration: out of fuel");
+            return Err(self.m.fuel_error("elaborator"));
         }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
         if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass) {
@@ -901,7 +901,7 @@ impl<C: Core> Elab<C> {
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         if !self.m.tick() {
-            return err("elaboration: out of fuel");
+            return Err(self.m.fuel_error("elaborator"));
         }
         if implicit_lambda && let Some(et) = expected {
             match self.try_implicit_lambda(stx, et)? {

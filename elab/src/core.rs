@@ -71,6 +71,13 @@ pub trait Core: 'static {
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Fuel for the current declaration; false when it is spent.
     fn tick(&mut self) -> bool;
+    /// The error of a step that ran out of fuel at `site` (Lean's heartbeat timeout when a budget is spent).
+    fn fuel_error(&self, site: &str) -> crate::meta::Ex;
+    /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
+    fn heartbeats(&mut self) -> u64;
+    fn begin_heartbeats(&mut self);
+    /// The heartbeat count the command's budget starts from.
+    fn hb_core_init(&self) -> u64;
 
     // Local contexts.
     fn lctx(&self) -> Ctx;
@@ -292,6 +299,18 @@ impl Core for Meta {
     }
     fn tick(&mut self) -> bool {
         Meta::tick(self)
+    }
+    fn fuel_error(&self, site: &str) -> crate::meta::Ex {
+        Meta::fuel_error(self, site)
+    }
+    fn heartbeats(&mut self) -> u64 {
+        Meta::heartbeats(self)
+    }
+    fn begin_heartbeats(&mut self) {
+        Meta::begin_heartbeats(self)
+    }
+    fn hb_core_init(&self) -> u64 {
+        self.hb.core_init
     }
 
     fn lctx(&self) -> Ctx {
