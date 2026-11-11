@@ -373,12 +373,16 @@ impl<C: Core> Elab<C> {
 
     /// `show T from e` / `show T by tac`.
     /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
-    /// structurally (as a `simp` or `rw` argument needs).
+    /// structurally (as a `simp` or `rw` argument needs); `show T by tac` is `show T from by tac`.
     pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
-        if from.kind() != self.k.from_term {
+        let val = if from.kind() == self.k.from_term {
+            from.arg(1)
+        } else if from.kind() == self.k.by_tactic_ {
+            Syntax::node(self.k.by_tactic, from.args().to_vec())
+        } else {
             return err("unsupported show");
-        }
+        };
         let ty = self.with_synthesize_as(super::Postpone::Yes, |el| {
             let t = el.elab_type(&stx.arg(1))?;
             if let Some(x) = expected {
@@ -386,7 +390,7 @@ impl<C: Core> Elab<C> {
             }
             Ok(t)
         })?;
-        let v = self.elab_ensuring(&from.arg(1), Some(ty))?;
+        let v = self.elab_ensuring(&val, Some(ty))?;
         let this = self.m.n("this");
         let b = self.m.st().bvar(0);
         Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))

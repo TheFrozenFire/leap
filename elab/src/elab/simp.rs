@@ -3023,9 +3023,18 @@ impl<C: Core> Elab<C> {
         Ok(false)
     }
 
-    /// Lean's `elabCDotFunctionAlias?` on a `·` function the expansion made `fun xs => f args`: the constant `f` when
-    /// the arguments are the binders in some order (or `f`'s operands of `binop%`, `binrel%` and their kin, `unop%`).
+    /// Lean's `elabCDotFunctionAlias?`: for a `·` function, expanded to `fun xs => f args`, the constant `f` when the
+    /// arguments are the binders in some order (or `f`'s operands of `binop%`, `binrel%` and their kin, `unop%`).
     fn cdot_function_alias(&mut self, stx: &Syntax) -> Option<Name> {
+        // `expandCDotArg?`, then `expandMacros`.
+        let f = if stx.kind() == self.k.paren {
+            let info = self.hygiene_info_of(&stx.arg(0));
+            self.expand_cdot(&stx.arg(1), info)
+        } else {
+            self.expand_cdot(stx, None)
+        };
+        let Ok(Some(f)) = f else { return None };
+        let stx = &self.expand_term_macros(&f).ok()?;
         if stx.kind() != self.k.fun_ || stx.arg(1).kind() != self.k.basic_fun {
             return None;
         }
