@@ -821,6 +821,7 @@ impl<C: Core> Elab<C> {
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
             "init" | "builtin_init" => return self.apply_init_attr(decl, inst),
+            "method_specs" => return self.method_specs_attr(decl),
             "reducible" => (crate::info::Red::Reducible, "reducible"),
             "irreducible" => (crate::info::Red::Irreducible, "irreducible"),
             "semireducible" => (crate::info::Red::Semireducible, "semireducible"),

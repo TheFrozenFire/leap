@@ -339,6 +339,11 @@ impl<C: Core> Elab<C> {
         Ok(Some((g, fsub)))
     }
 
+    /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
+    pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
+        Ok(self.unify_eq(g, h, Default::default())?.map(|(g, _, _)| g))
+    }
+
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
     fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {

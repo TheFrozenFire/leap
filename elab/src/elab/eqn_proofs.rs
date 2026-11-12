@@ -794,6 +794,8 @@ pub(in crate::elab) enum Reserved {
     FixpointInduct(Name, bool),
     /// A sparse `casesOn`'s `else_eq` (`SparseCasesOnEq.isName`).
     SparseCasesOnEq(Name),
+    /// A spec theorem of an instance with `@[method_specs]` (`isSpecThmNameFor`).
+    MethodSpec(Name),
 }
 
 impl<C: Core> Elab<C> {
@@ -805,6 +807,9 @@ impl<C: Core> Elab<C> {
         }
         if let Some((d, mutual)) = self.reserved_fixpoint_induct_name(n) {
             return Some(Reserved::FixpointInduct(d, mutual));
+        }
+        if let Some(i) = self.spec_theorem_instance(n) {
+            return Some(Reserved::MethodSpec(i));
         }
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
@@ -882,6 +887,9 @@ impl<C: Core> Elab<C> {
                     me.add_aux_decl(d, None, None);
                     Ok(())
                 })?;
+            }
+            Some(Reserved::MethodSpec(i)) => {
+                self.gen_specs(i)?;
             }
             None => {}
         }

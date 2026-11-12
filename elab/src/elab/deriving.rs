@@ -485,7 +485,7 @@ impl<C: Core> Elab<C> {
             let rfl = Syntax::ident(self.m.n("rfl"));
             self.ds_instance_where(binders, ty, vec![(rfl, proof)])
         } else {
-            let tac = self.ds_tactic_kind("DerivingHelpers.tacticDeriving_LawfulEq_tactic", "deriving_LawfulEq_tactic");
+            let tac = self.ds_tactic_kind("tacticDeriving_LawfulEq_tactic", "deriving_LawfulEq_tactic");
             let proof = self.ds_by(vec![tac]);
             let proof = self.ds_paren(proof);
             let mk = self.m.n("LawfulBEq.mk");
@@ -498,7 +498,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `BEq` handler (`mkBEqInstance`): the auxiliary function `instBEqT.beq` comparing constructor by
-    /// constructor (`mkMatchOld`), or the constructor indices of an enumeration, and the instance.
+    /// constructor (`mkMatchOld`), or the constructor indices of an enumeration, the instance and its `@[method_specs]`.
     fn derive_beq(&mut self, t: Name) -> R<()> {
         let ind = self.induct(t)?;
         self.plain_inductive(&ind, "BEq")?;
@@ -531,6 +531,8 @@ impl<C: Core> Elab<C> {
                 self.ds_command(def);
                 let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
                 self.ds_command(cmd);
+                let attr = self.ds_method_specs_attribute(Syntax::ident(inst));
+                self.ds_command(attr);
                 return Ok(());
             }
             let mut discrs: Vec<Syntax> = h.args[ind.nparams..].to_vec();
@@ -601,6 +603,8 @@ impl<C: Core> Elab<C> {
         self.ds_command(def);
         let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
         self.ds_command(cmd);
+        let attr = self.ds_method_specs_attribute(Syntax::ident(inst));
+        self.ds_command(attr);
         Ok(())
     }
 }

@@ -34,6 +34,7 @@ pub mod matcher;
 pub mod solve_overlap;
 pub mod pattern_vars;
 pub mod meta_cases;
+pub mod method_specs;
 pub mod native_macros;
 pub mod norm_cast;
 pub mod norm_cast_attr;
@@ -335,6 +336,8 @@ pub struct Elab<C: Core> {
     pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
     /// Elaborating a `match` pattern (Lean's `inPattern`): holes and `?x` make fresh natural metavariables.
     pub in_pattern: bool,
+    /// The instances of the run with `@[method_specs]`.
+    pub(in crate::elab) method_specs: rustc_hash::FxHashMap<Name, method_specs::MethodSpecsAttr>,
 }
 
 
@@ -413,6 +416,7 @@ impl<C: Core> Elab<C> {
             exporting: true,
             pending_matcher: None,
             in_pattern: false,
+            method_specs: Default::default(),
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
