@@ -398,6 +398,11 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations.
+    fn eqv(&mut self, ctx: &mut SimpCtx, a: Expr, b: Expr) -> bool {
+        a == b || self.alpha_key(&mut ctx.alpha_keys, a) == self.alpha_key(&mut ctx.alpha_keys, b)
+    }
+
     /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
     fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
         if let Some(&k) = keys.get(&e) {
@@ -436,7 +441,7 @@ impl<C: Core> Elab<C> {
 
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
         let e_new = self.reduce_step(ctx, r.expr)?;
-        if e_new != r.expr {
+        if !self.eqv(ctx, e_new, r.expr) {
             let r = SRes { expr: e_new, proof: r.proof };
             let r2 = self.simp_loop(ctx, e_new)?;
             return self.trans(r, r2);
@@ -448,7 +453,7 @@ impl<C: Core> Elab<C> {
             Step::Continue(None) => r,
             Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
         };
-        if e != r.expr {
+        if !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
             return self.trans(r, r2);
         }
@@ -1069,7 +1074,7 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(h, pl)? {
                 return err("congr: hypothesis failed");
             }
-            Ok(r.proof.is_some() || (!locals.is_empty() && lhs != r.expr))
+            Ok(r.proof.is_some() || (!locals.is_empty() && !self.eqv(ctx, lhs, r.expr)))
         })();
         self.m.set_lctx(saved);
         r
@@ -1281,12 +1286,12 @@ impl<C: Core> Elab<C> {
             match kinds[i] {
                 Kind::Fixed => {
                     let a2 = self.dsimp(ctx, a)?;
-                    simplified |= a2 != a;
+                    simplified |= !self.eqv(ctx, a2, a);
                     cur[i] = a2;
                 }
                 Kind::Eq => {
                     let r = self.simp(ctx, a)?;
-                    if r.expr != a {
+                    if !self.eqv(ctx, r.expr, a) {
                         simplified = true;
                         changes.push((i, r));
                     }
@@ -1741,7 +1746,7 @@ impl<C: Core> Elab<C> {
     ) -> R<HaveRes> {
         if i == xs.len() {
             let r = self.simp(ctx, body)?;
-            if r.expr == body {
+            if self.eqv(ctx, r.expr, body) {
                 let proof = self.mk_const_app("Eq.refl", &[u], &[body_ty, body]);
                 return Ok(HaveRes { expr: body, ty: body_ty, init: body, result: body, proof, modified: false });
             }
@@ -2866,7 +2871,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
         let r = self.simp(ctx, t)?;
-        if r.expr == t && r.proof.is_none() {
+        if self.eqv(ctx, r.expr, t) && r.proof.is_none() {
             if ctx.cfg.fail_if_unchanged {
                 return err("simp made no progress");
             }
@@ -3608,7 +3613,7 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.instantiate_mvars(ty);
         let r = self.simp(ctx, ty)?;
-        if r.expr == ty && r.proof.is_none() {
+        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
             return Ok(HypResult::Same);
         }
         let xe = self.m.st().fvar(x);
@@ -3722,7 +3727,7 @@ impl<C: Core> Elab<C> {
                     self.m.assign(cur, v);
                     break 'run true;
                 }
-                if r.expr != ty {
+                if !self.eqv(&mut ctx, r.expr, ty) {
                     // `applySimpResult`: a change without a proof is a type hint.
                     let proof2 = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
                     // The hypothesis as it was is no longer a theorem; its new form is, by a new id.
