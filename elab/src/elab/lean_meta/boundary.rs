@@ -125,12 +125,44 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r))
 }
 
+fn whnf_tracing(ctx: O) -> bool {
+    unsafe {
+        let options = ctor_get(ctor_get(ctx, 0), 2);
+        *ctor_scalar(options, 1, 0) != 0
+    }
+}
+
+/// The constant-head application branch of `whnfCore.go`, when no reduction or unfolding is possible.
+fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
+    if whnf_tracing(a[3] as O) { return Ok(false); }
+    let mut head = e;
+    while terms::tag_of(rt, head)? == 5 { head = terms::field(rt, head, 0)?; }
+    if terms::tag_of(rt, head)? != 4 { return Ok(false); }
+    unsafe {
+        let cfg = ctor_get(a[1] as O, 0);
+        if *(ctor_scalar(cfg, 1, 0) as *const u64) & (1 << 12) == 0 { return Ok(true); }
+    }
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let name = terms::field(rt, head, 0)?;
+    let matcher = rt.call_borrowing(rt.host.fns.whnf_core_queries[0], &[env as u64, name as u64])? as O;
+    let is_matcher = !is_scalar(matcher);
+    dec(matcher);
+    if is_matcher { return Ok(false); }
+    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(true); };
+    match unsafe { tag(info) } {
+        0 | 4 | 7 => Ok(false),
+        1 => Ok(rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0),
+        _ => Ok(true),
+    }
+}
+
 fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
     let mut e = a[0] as O;
     loop {
         match terms::tag_of(rt, e)? {
             3 | 6 | 7 | 9 => { inc(e); return ok(e); }
-            4 if constant => { inc(e); return ok(e); }
+            4 if constant && !whnf_tracing(a[3] as O) => { inc(e); return ok(e); }
+            5 if constant && whnf_constant_app(rt, a, e)? => { inc(e); return ok(e); }
             10 => e = terms::field(rt, e, 1)?,
             _ => break,
         }

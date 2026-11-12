@@ -193,7 +193,14 @@ impl Meta {
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
         modules.current = Some(m);
         self.kernel_pending.clear();
+        let rank = modules.import_rank(m);
         let visible = modules.visible(m);
+        if rank != self.import_rank {
+            // Instance candidates come in the import order: what was found for another module may be in another order.
+            self.import_rank = rank;
+            self.xcache.clear_answers();
+            self.xcands.clear();
+        }
         if self.visible.as_ref() == Some(&visible) {
             return;
         }

@@ -142,7 +142,35 @@ fn expr_assoc_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(bx(0) as u64)
 }
 
+fn reducibility_search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !is_scalar(a[2] as O) || !is_scalar(a[3] as O) { return rt.fallback(a); }
+    unsafe {
+        let key = ctor_get(a[1] as O, 0);
+        let found = lean_rt::prims::array::bin_search(a[0] as O, unbx(a[2] as O), unbx(a[3] as O), |entry| {
+            lean_rt::name::name_quick_cmp(ctor_get(entry, 0), key)
+        });
+        match found {
+            None => Ok(bx(0) as u64),
+            Some(entry) => {
+                inc(entry);
+                let some = alloc_ctor(1, 1, 0);
+                ctor_set(some, 0, entry);
+                Ok(some as u64)
+            }
+        }
+    }
+}
+
+fn grind_const_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let Some(info) = super::super::env::lookup_constant(rt, env, a[0] as O)? else { return rt.fallback(a); };
+    inc(info);
+    Ok(lean_rt::prims::sys::io_ok(info) as u64)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
+    rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
     rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(a[0] as O, a[1] as O).is_lt() } as u64), Own::Borrow);
     rt.over("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized, Own::Borrow);
     rt.over("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq, Own::Borrow);
@@ -175,6 +203,38 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let search = rt.find(mk_name("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg")).unwrap();
+            rt.fns[search as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[search as usize].host = false;
+            unsafe {
+                let mut names: Vec<_> = (0..20).map(|i| mk_name(&format!("Search.n{i}"))).collect();
+                names.sort_by(|&a, &b| lean_rt::name::name_quick_cmp(a, b));
+                let mut entries = Vec::new();
+                for (i, &name) in names.iter().enumerate() {
+                    for j in 0..2 {
+                        let entry = alloc_ctor(0, 2, 0);
+                        inc(name); ctor_set(entry, 0, name); ctor_set(entry, 1, bx(i * 2 + j));
+                        entries.push(entry);
+                    }
+                }
+                for &entry in &entries { inc(entry); }
+                let array = lean_rt::prims::array::mk_array(&entries);
+                for lo in [0, entries.len() / 3, entries.len() - 1] {
+                    for hi in [lo, (lo + entries.len() - 1) / 2, entries.len() - 1] {
+                        for &key in &entries {
+                            let args = [array as u64, key as u64, bx(lo) as u64, bx(hi) as u64];
+                            let expected = rt.call_borrowing(search, &args).unwrap() as O;
+                            let actual = reducibility_search(rt, &args).unwrap() as O;
+                            assert_eq!(is_scalar(actual), is_scalar(expected));
+                            if !is_scalar(actual) { assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0)); }
+                            dec(actual); dec(expected);
+                        }
+                    }
+                }
+                dec(array);
+                for entry in entries { dec(entry); }
+                for name in names { dec(name); }
+            }
             let alpha = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaEq").unwrap() as u32;
             let member = rt.find(mk_name("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0")).unwrap();
             let levels = rt.find(mk_name("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2")).unwrap();

@@ -630,6 +630,28 @@ impl Modules {
         }
         order.into_iter().filter(|&x| v.contains(x)).map(|x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
     }
+    /// The position of each module in module `m`'s import order (`import_order`), `u32::MAX` for one `m` does not
+    /// import.
+    pub fn import_rank(&self, m: u32) -> Vec<u32> {
+        let mut rank = vec![u32::MAX; self.imports.len()];
+        let mut next = 0;
+        let mut stack = vec![(m, 0usize)];
+        let mut seen = vec![false; self.imports.len()];
+        seen[m as usize] = true;
+        while let Some((x, k)) = stack.pop() {
+            if let Some(i) = self.imports[x as usize].get(k) {
+                stack.push((x, k + 1));
+                if !seen[i.module as usize] {
+                    seen[i.module as usize] = true;
+                    stack.push((i.module, 0));
+                }
+            } else {
+                rank[x as usize] = next;
+                next += 1;
+            }
+        }
+        rank
+    }
     /// Whether a declaration seeing `v` sees an entry module `m` added; `private_only` says whether Lean exports the
     /// entry only at the private level, which takes `m`'s private part.
     #[inline]

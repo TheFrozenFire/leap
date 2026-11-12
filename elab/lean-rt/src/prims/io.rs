@@ -7,7 +7,7 @@
 //! exit), so that they can be reported beside the in-process count, as stock's baseline counts in-process only.
 use super::string::{byte_array, mk_byte_array};
 use super::sys::{io_error_msg, io_ok};
-use crate::interp::{Host, Own, R, Rt};
+use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use std::io::{BufRead, Read, Write};
 
@@ -122,12 +122,12 @@ fn handle<'a, H: Host>(rt: &'a mut Rt<H>, o: O) -> &'a mut Handle {
     &mut rt.io.handles[i]
 }
 
-fn app_path<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+pub(crate) fn app_path<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
     let p = rt.io.app_path.clone();
     ok(mk_string(&p))
 }
 // `IO.FS.Handle.mk (path : @&) (mode : FS.Mode) (world)`.
-fn handle_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn handle_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let path = unsafe { str_ref(a[0] as O) }.to_string();
     let mut oo = std::fs::OpenOptions::new();
     match a[1] {
@@ -156,15 +156,15 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: O, b: &[u8]) -> R<u64> {
         Err(e) => err(e),
     }
 }
-fn put_str<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn put_str<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let b = unsafe { str_bytes(a[1] as O) }.to_vec();
     write_bytes(rt, a[0] as O, &b)
 }
-fn write<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn write<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let b = unsafe { byte_array(a[1] as O) }.to_vec();
     write_bytes(rt, a[0] as O, &b)
 }
-fn flush<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn flush<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let r = match handle(rt, a[0] as O) {
         Handle::File(f) => f.get_mut().flush(),
         Handle::In(f) => f.flush(),
@@ -176,7 +176,7 @@ fn flush<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 // `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, empty at the end.
-fn read<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn read<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let mut buf = vec![0u8; a[1] as usize];
     let r = match handle(rt, a[0] as O) {
         Handle::File(f) => f.read(&mut buf),
@@ -189,7 +189,7 @@ fn read<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
         Err(e) => err(e),
     }
 }
-fn get_line<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn get_line<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let mut s = Vec::new();
     let r = match handle(rt, a[0] as O) {
         Handle::File(f) => f.read_until(b'\n', &mut s),
@@ -201,13 +201,13 @@ fn get_line<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
         Err(e) => err(e),
     }
 }
-fn is_tty<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+pub(crate) fn is_tty<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
-fn unit_ok<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+pub(crate) fn unit_ok<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     ok(bx(0))
 }
-fn create_temp_file<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+pub(crate) fn create_temp_file<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir();
     for _ in 0..100 {
@@ -226,14 +226,14 @@ fn create_temp_file<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
     }
     err("could not create a temporary file")
 }
-fn remove_file<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn remove_file<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     match std::fs::remove_file(unsafe { str_ref(a[0] as O) }) {
         Ok(()) => ok(bx(0)),
         Err(e) => err(e),
     }
 }
 /// `System.FilePath.metadata`: `IO.FS.Metadata` { accessed, modified; byteSize, numLinks, type }.
-fn metadata<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn metadata<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let p = unsafe { str_ref(a[0] as O) };
     let m = match std::fs::metadata(p) {
         Ok(m) => m,
@@ -258,7 +258,7 @@ fn metadata<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
 }
 
 /// `IO.Process.spawn (args)`: `SpawnArgs` { stdio config; cmd, args, cwd, env; inheritEnv, setsid }.
-fn spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let sa = a[0] as O;
     unsafe {
         let cfg = ctor_get(sa, 0);
@@ -322,7 +322,7 @@ fn finish<H: Host>(rt: &mut Rt<H>, i: usize) {
     rt.io.child_runs += 1;
 }
 // `Child.wait (cfg : @&) (child : @&)`.
-fn child_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn child_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let pid = child_pid(a[1] as O);
     let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
     let r = rt.io.children[i].1.wait();
@@ -333,7 +333,7 @@ fn child_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 // `Child.tryWait (cfg : @&) (child : @&)`: `Option UInt32`.
-fn child_try_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn child_try_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let pid = child_pid(a[1] as O);
     let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
     match rt.io.children[i].1.try_wait() {
@@ -350,19 +350,19 @@ fn child_try_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
         Err(e) => err(e),
     }
 }
-fn child_kill<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn child_kill<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let pid = child_pid(a[1] as O);
     if let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) {
         let _ = rt.io.children[i].1.kill();
     }
     ok(bx(0))
 }
-fn child_pid_prim<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn child_pid_prim<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let pid = child_pid(a[1] as O);
     dec(a[1] as O);
     Ok(pid as u64)
 }
-fn get_env<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn get_env<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     match std::env::var(unsafe { str_ref(a[0] as O) }) {
         Ok(v) => unsafe {
             let s = alloc_ctor(1, 1, 0);
@@ -373,32 +373,3 @@ fn get_env<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 
-pub fn register<H: Host>(rt: &mut Rt<H>) {
-    let b = Own::Borrow;
-    let d = Own::Decl;
-    let ps: &[(&str, crate::interp::Prim<H>, Own)] = &[
-        ("IO.appPath", app_path, b),
-        ("IO.FS.Handle.mk", handle_mk, b),
-        ("IO.FS.Handle.putStr", put_str, b),
-        ("IO.FS.Handle.write", write, b),
-        ("IO.FS.Handle.flush", flush, b),
-        ("IO.FS.Handle.read", read, b),
-        ("IO.FS.Handle.getLine", get_line, b),
-        ("IO.FS.Handle.isTty", is_tty, b),
-        ("IO.FS.Handle.lock", unit_ok, b),
-        ("IO.FS.Handle.tryLock", unit_ok, b),
-        ("IO.FS.Handle.unlock", unit_ok, b),
-        ("IO.FS.createTempFile", create_temp_file, b),
-        ("IO.FS.removeFile", remove_file, b),
-        ("System.FilePath.metadata", metadata, b),
-        ("IO.Process.spawn", spawn, b),
-        ("IO.Process.Child.wait", child_wait, b),
-        ("IO.Process.Child.tryWait", child_try_wait, b),
-        ("IO.Process.Child.kill", child_kill, b),
-        ("IO.Process.Child.pid", child_pid_prim, d),
-        ("IO.getEnv", get_env, b),
-    ];
-    for (n, f, own) in ps {
-        rt.prim(n, *f, *own);
-    }
-}
