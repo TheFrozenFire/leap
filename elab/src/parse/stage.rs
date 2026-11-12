@@ -45,7 +45,7 @@ pub fn main(args: &[String]) {
     m.modules = Some(modules);
     let mut pexport = Export::load(stock.join("export.jsonl").to_str().expect("a path in UTF-8"), &mut m.st.names);
     for k in layout.deps..layout.names.len() {
-        pexport.modules.remove(&layout.names[k]);
+        pexport.remove(&layout.names[k]);
     }
     let mut ps = {
         let st = &mut m.st;

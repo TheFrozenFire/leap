@@ -35,6 +35,44 @@ pub struct Export {
     /// The builtin state as `ParseExport.lean` writes it: Lean's builtin initializers and stock's tables.
     pub builtin: Value,
     pub modules: FxHashMap<String, Module>,
+    graph: ImportGraph,
+}
+
+/// Module names resolved once to indices for the two traversals of parser visibility.
+#[derive(Default)]
+struct ImportGraph {
+    index: FxHashMap<String, usize>,
+    nodes: Vec<ImportNode>,
+}
+
+struct ImportNode {
+    name: String,
+    imports: Vec<usize>,
+    exported: Vec<usize>,
+}
+
+impl ImportGraph {
+    fn intern(&mut self, name: &str) -> usize {
+        if let Some(&i) = self.index.get(name) { return i; }
+        let i = self.nodes.len();
+        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), exported: Vec::new() });
+        self.index.insert(name.into(), i);
+        i
+    }
+
+    fn set(&mut self, name: &str, module: &Module) {
+        let i = self.intern(name);
+        let imports = module.imports.iter().map(|m| self.intern(m)).collect();
+        let exported = module.exported.iter().map(|m| self.intern(m)).collect();
+        self.nodes[i].imports = imports;
+        self.nodes[i].exported = exported;
+    }
+
+    fn post_order(&self, i: usize, done: &mut [bool], out: &mut Vec<usize>) {
+        if std::mem::replace(&mut done[i], true) { return; }
+        for &j in &self.nodes[i].imports { self.post_order(j, done, out); }
+        out.push(i);
+    }
 }
 
 /// A name as `ParseExport.lean` writes it (its components), interned.
@@ -80,6 +118,11 @@ fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
 }
 
 impl Export {
+    pub fn from_modules(builtin: Value, modules: FxHashMap<String, Module>) -> Self {
+        let mut graph = ImportGraph::default();
+        for (name, module) in &modules { graph.set(name, module); }
+        Self { builtin, modules, graph }
+    }
     pub fn load(path: &str, names: &mut Names) -> Export {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         Self::from_jsonl(&text, names)
@@ -101,39 +144,72 @@ impl Export {
     }
     /// Add a module, or replace the one of that name.
     pub fn add(&mut self, name: String, m: Module) {
+        self.graph.set(&name, &m);
         self.modules.insert(name, m);
+    }
+    pub fn remove(&mut self, name: &str) -> Option<Module> {
+        let module = self.modules.remove(name)?;
+        let node = &mut self.graph.nodes[self.graph.index[name]];
+        node.imports.clear();
+        node.exported.clear();
+        Some(module)
     }
     /// The modules whose entries a file importing `imports` sees, in the order Lean imports them: the
     /// imports and transitively the imports each of them exports, ordered as Lean's `importModules` visits
     /// the whole import graph (each module after its imports).
     pub fn visible<'s>(&'s self, imports: &'s [String]) -> Vec<&'s str> {
-        let mut seen: FxHashSet<&str> = FxHashSet::default();
-        let mut stack: Vec<&str> = imports.iter().map(String::as_str).collect();
-        while let Some(m) = stack.pop() {
-            if !seen.insert(m) {
-                continue;
-            }
-            if let Some(md) = self.modules.get(m) {
-                stack.extend(md.exported.iter().map(String::as_str));
-            }
+        let graph = &self.graph;
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut stack: Vec<usize> = imports.iter().filter_map(|m| graph.index.get(m).copied()).collect();
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i], true) { continue; }
+            stack.extend(&graph.nodes[i].exported);
         }
         let mut order = Vec::new();
-        let mut done: FxHashSet<&str> = FxHashSet::default();
+        let mut done = vec![false; graph.nodes.len()];
+        let mut missing = FxHashSet::default();
+        let mut out = Vec::new();
         for m in imports {
-            self.post_order(m, &mut done, &mut order);
-        }
-        order.retain(|m| seen.contains(m));
-        order
-    }
-    fn post_order<'a>(&'a self, m: &'a str, done: &mut FxHashSet<&'a str>, out: &mut Vec<&'a str>) {
-        if !done.insert(m) {
-            return;
-        }
-        if let Some(md) = self.modules.get(m) {
-            for i in &md.imports {
-                self.post_order(i, done, out);
+            if let Some(&i) = graph.index.get(m) {
+                graph.post_order(i, &mut done, &mut order);
+                out.extend(order.drain(..).filter(|&j| seen[j]).map(|j| graph.nodes[j].name.as_str()));
+            } else if missing.insert(m.as_str()) {
+                out.push(m.as_str());
             }
         }
-        out.push(m);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_uses_private_imports_for_order_and_tracks_module_replacement() {
+        let mut export = Export::default();
+        let module = |imports: &[&str], exported: &[&str]| Module {
+            imports: imports.iter().map(|s| (*s).into()).collect(),
+            exported: exported.iter().map(|s| (*s).into()).collect(),
+            entries: Vec::new(),
+        };
+        export.add("A".into(), module(&[], &[]));
+        export.add("B".into(), module(&["A"], &[]));
+        export.add("C".into(), module(&["B"], &["B"]));
+        let imports = vec!["C".into(), "A".into(), "Missing".into(), "Missing".into()];
+        assert_eq!(export.visible(&imports), ["A", "B", "C", "Missing"]);
+        assert_eq!(export.visible(&["C".into()]), ["B", "C"]);
+        let saved = export.remove("C").unwrap();
+        assert_eq!(export.visible(&imports), ["C", "A", "Missing"]);
+        export.add("C".into(), saved);
+        assert_eq!(export.visible(&imports), ["A", "B", "C", "Missing"]);
+        export.add("C".into(), module(&["A"], &["A"]));
+        assert_eq!(export.visible(&imports), ["A", "C", "Missing"]);
+        export.add("C".into(), module(&["Ghost"], &["Ghost"]));
+        assert_eq!(export.visible(&["C".into()]), ["Ghost", "C"]);
+        export.add("Ghost".into(), module(&["A"], &["A"]));
+        assert_eq!(export.visible(&["C".into()]), ["A", "Ghost", "C"]);
+        let restored = Export::from_modules(export.builtin, export.modules);
+        assert_eq!(restored.visible(&["C".into()]), ["A", "Ghost", "C"]);
     }
 }

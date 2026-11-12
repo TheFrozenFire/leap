@@ -102,7 +102,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
-        if let Some(x) = pexport.modules.remove(&layout.names[k]) {
+        if let Some(x) = pexport.remove(&layout.names[k]) {
             stock_parse.insert(layout.names[k].clone(), x);
         }
     }
