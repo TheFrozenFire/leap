@@ -341,58 +341,163 @@ impl<H: Host> Q<'_, H> {
     }
 
     /// `quoteSyntax`.
+    /// A macro alternative's pattern as the native expansion tests it: `getHeadInfo`'s tests, the arguments' patterns
+    /// below a node. Splices and `x@p` are not covered.
+    pub fn native_pattern(&mut self, pat: &Pat) -> R<super::native_macro::Pat> {
+        use super::native_macro::Pat as N;
+        match pat {
+            Pat::Hole => Ok(N::Any(None)),
+            Pat::Var(x) => Ok(N::Any(Some(*x))),
+            Pat::At(..) => Err("native macro: an `x@p` pattern".into()),
+            Pat::Quot(quoted) => {
+                if matches!(quoted, Stx::Atom(..)) || kind_is(self.h, quoted, "patternIgnore") {
+                    return Ok(N::Any(None));
+                }
+                if self.is_token_antiquot(quoted) {
+                    let t = self.antiquot_term(quoted);
+                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
+                    return Ok(N::Any(Some(x)));
+                }
+                if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
+                    let kinds = self.antiquot_kinds(quoted);
+                    let c = self.canonical_antiquot(quoted);
+                    let t = self.antiquot_term(&c);
+                    let x = match &t {
+                        Stx::Ident(_, _, x, _) => Some(*x),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => None,
+                        _ => return Err("unsupported antiquotation kind in pattern".into()),
+                    };
+                    let unnamed = super::is_none(self.h, &arg(&c, 3));
+                    return Ok(if unnamed || kinds.iter().all(|k| k.1) { N::Any(x) } else { N::Kinds(kinds.iter().map(|k| k.0).collect(), x) });
+                }
+                if self.suffix_splice_kind(quoted).is_some()
+                    || self.splice_kind(quoted).is_some()
+                    || quoted.args().iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some())
+                {
+                    return Err("native macro: a splice pattern".into());
+                }
+                let quoted = if self.is_antiquot(quoted) {
+                    let mut a = quoted.args().to_vec();
+                    let mut esc = arg(quoted, 1).args().to_vec();
+                    esc.pop();
+                    let null = self.n("null");
+                    a[1] = Stx::node(null, esc);
+                    Stx::node(quoted.node_kind().unwrap(), a)
+                } else {
+                    quoted.clone()
+                };
+                if let Stx::Ident(_, _, id, _) = &quoted {
+                    return Ok(N::Ident(*id));
+                }
+                let kind = quoted.node_kind().ok_or("native macro: missing syntax in a pattern")?;
+                let kd = self.h.st_ref().names.display(kind);
+                if ["str", "num", "scientific", "char", "name", "fieldIdx"].contains(&kd.as_str()) {
+                    let Stx::Atom(_, v) = arg(&quoted, 0) else { return Err("literal pattern".into()) };
+                    return Ok(N::Lit(kind, v.clone()));
+                }
+                let args = quoted.args().iter().map(|a| self.native_pattern(&Pat::Quot(a.clone()))).collect::<R<Vec<_>>>()?;
+                Ok(if kd == "null" { N::Null(args) } else { N::Node(kind, args) })
+            }
+        }
+    }
+
+    /// A quotation's content as the native expansion builds it (`quote_syntax` without code): its antiquotations of
+    /// variables, its identifiers with their preresolved names. Splices, token antiquotations and antiquotations of
+    /// other terms are not covered.
+    pub fn native_template(&mut self, stx: &Stx) -> R<super::native_macro::Tmpl> {
+        use super::native_macro::Tmpl as T;
+        match stx {
+            Stx::Ident(_, _, val, own) => {
+                let pre = self.preresolve(*val, own);
+                Ok(T::Ident(*val, pre))
+            }
+            Stx::Atom(_, v) => Ok(T::Atom(v.clone())),
+            Stx::Missing => Err("missing syntax in a quotation".into()),
+            Stx::Node(_, k, args) => {
+                if self.is_quot(stx) {
+                    return Err("native macro: a nested quotation".into());
+                }
+                if self.is_antiquots(stx) && !self.is_escaped(&self.canonical_antiquot(stx)) {
+                    let c = self.canonical_antiquot(stx);
+                    let t = self.antiquot_term(&c);
+                    return match &t {
+                        Stx::Ident(_, _, x, _) => Ok(T::Var(*x)),
+                        _ => Err("native macro: an antiquotation of a term".into()),
+                    };
+                }
+                if self.is_token_antiquot(stx) && !self.is_escaped(stx) {
+                    return Err("native macro: a token antiquotation".into());
+                }
+                if self.suffix_splice_kind(stx).is_some()
+                    || self.splice_kind(stx).is_some()
+                    || args.iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some())
+                {
+                    return Err("native macro: an antiquotation splice".into());
+                }
+                // `unescapeAntiquot`.
+                let mut args: Vec<Stx> = args.to_vec();
+                if self.is_antiquot(stx) {
+                    let mut esc = arg(stx, 1).args().to_vec();
+                    esc.pop();
+                    let null = self.n("null");
+                    args[1] = Stx::node(null, esc);
+                }
+                let args = args.iter().map(|a| self.native_template(a)).collect::<R<Vec<_>>>()?;
+                Ok(T::Node(*k, args))
+            }
+        }
+    }
+
+    /// The names a quotation preresolves its identifier `val` to (`getPreresolved` at the quotation): the global
+    /// constants it resolves to with their fields, a section variable (or one followed by fields) by its unique name
+    /// (the macro scopes belonging to the variable, not the fields), the namespaces it names, then the names the
+    /// identifier was preresolved to already (`own`).
+    pub fn preresolve(&mut self, val: Name, own: &[Pre]) -> Vec<Pre> {
+        let mut pre: Vec<Pre> = self.h.resolve_global(val).into_iter().map(|(c, fields)| Pre::Decl(c, fields.into_iter().map(Rc::from).collect())).collect();
+        let (mut id, scopes) = {
+            let names = &mut self.h.st().names;
+            if names.has_macro_scopes(val) {
+                let b = names.erase_macro_scopes(val);
+                (b, names.strip_prefix(b, val))
+            } else {
+                (val, None)
+            }
+        };
+        let mut projs: Vec<String> = Vec::new();
+        while let Some(s) = self.h.st_ref().names.last_str(id).map(|s| s.to_string()) {
+            let full = match scopes {
+                Some(sc) => self.h.st().names.append(id, sc),
+                None => id,
+            };
+            if let Some(uid) = self.h.section_var_uid(full) {
+                pre.push(Pre::Decl(uid, projs.into_iter().map(Rc::from).collect()));
+                break;
+            }
+            projs.insert(0, s);
+            id = self.h.st_ref().names.prefix(id);
+        }
+        for ns in self.h.resolve_namespace(val) {
+            pre.push(Pre::Namespace(ns));
+        }
+        pre.extend(own.iter().cloned());
+        pre
+    }
+
     fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
         let info = Syntax::ident(self.h.quot_var("info"));
         match stx {
             Stx::Ident(_, (a, b), val, own) => {
                 let raw = self.h.source()[*a as usize..*b as usize].to_string();
+                let pres = self.preresolve(*val, own);
                 let mut pre = Vec::new();
-                for (c, fields) in self.h.resolve_global(*val) {
-                    let n = self.q_name(c);
-                    let fs: Vec<Syntax> = fields.iter().map(|f| self.str_lit(f)).collect();
-                    let fs = self.q_list(fs);
-                    pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
-                }
-                // `resolveSectionVariable`: a section variable, or one followed by fields, as its unique name (the
-                // macro scopes belonging to the variable, not the fields).
-                let (mut id, scopes) = {
-                    let names = &mut self.h.st().names;
-                    if names.has_macro_scopes(*val) {
-                        let b = names.erase_macro_scopes(*val);
-                        (b, names.strip_prefix(b, *val))
-                    } else {
-                        (*val, None)
-                    }
-                };
-                let mut projs: Vec<String> = Vec::new();
-                while let Some(s) = self.h.st_ref().names.last_str(id).map(|s| s.to_string()) {
-                    let full = match scopes {
-                        Some(sc) => self.h.st().names.append(id, sc),
-                        None => id,
-                    };
-                    if let Some(uid) = self.h.section_var_uid(full) {
-                        let n = self.q_name(uid);
-                        let fs: Vec<Syntax> = projs.iter().map(|f| self.str_lit(f)).collect();
-                        let fs = self.q_list(fs);
-                        pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
-                        break;
-                    }
-                    projs.insert(0, s);
-                    id = self.h.st_ref().names.prefix(id);
-                }
-                for ns in self.h.resolve_namespace(*val) {
-                    let n = self.q_name(ns);
-                    pre.push(self.capp("Lean.Syntax.Preresolved.namespace", vec![n]));
-                }
-                // Then the names the identifier was preresolved to already.
-                for p in own {
+                for p in pres {
                     pre.push(match p {
                         Pre::Namespace(ns) => {
-                            let n = self.q_name(*ns);
+                            let n = self.q_name(ns);
                             self.capp("Lean.Syntax.Preresolved.namespace", vec![n])
                         }
                         Pre::Decl(d, fields) => {
-                            let n = self.q_name(*d);
+                            let n = self.q_name(d);
                             let fs: Vec<Syntax> = fields.iter().map(|f| self.str_lit(f)).collect();
                             let fs = self.q_list(fs);
                             self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs])

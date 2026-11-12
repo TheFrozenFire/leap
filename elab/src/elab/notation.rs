@@ -409,8 +409,12 @@ impl<C: Core> Elab<C> {
             return self.elab_default_or_of_nonempty(expected);
         }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
-        // elaborates), expanded with a fresh scope and its expansion elaborated.
-        match self.lean_meta_expand_macro(stx) {
+        // elaborates), expanded with a fresh scope and its expansion elaborated. The module's own macros take
+        // theirs as they expand.
+        if let Some(x) = self.module_macro_expand(stx) {
+            return self.elab_term(&x, expected, true, true);
+        }
+        match self.lean_meta_expand_imported_macro(stx) {
             Some(Ok(x)) => {
                 self.fresh_macro_scope();
                 return self.elab_term(&x, expected, true, true);

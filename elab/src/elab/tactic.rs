@@ -695,6 +695,10 @@ impl<C: Core> Elab<C> {
         if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
+        // `expandEval`: the module's own tactic macros are the latest of their kinds.
+        if let Some(x) = self.module_macro_expand(stx) {
+            return self.eval_tactic(&x, goals);
+        }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }

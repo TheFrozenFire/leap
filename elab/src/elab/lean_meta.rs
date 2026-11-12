@@ -1342,6 +1342,15 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
     pub(crate) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+        // The module's own macros are the latest of their kinds.
+        if let Some(x) = self.module_macro_expand(stx) {
+            return Some(Ok(x));
+        }
+        self.lean_meta_expand_imported_macro(stx)
+    }
+
+    /// `lean_meta_expand_macro` by the dependencies' macros only, which take no scope of the elaborator's context.
+    pub(crate) fn lean_meta_expand_imported_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
         let meta = Meta::<C>::get()?;
         if let Some(e) = &meta.rt.host.exts.module_error {
             return Some(Err(e.clone()));

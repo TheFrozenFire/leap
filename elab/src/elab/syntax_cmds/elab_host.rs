@@ -214,6 +214,9 @@ impl<C: Core> Elab<C> {
             self.effects.parser.push(ParserEffect::Register(e, k));
         }
         // `@[macro k] decl`; a local one is not in the module's records.
+        for (kind, m) in out.native_macros {
+            self.add_native_macro(kind, m);
+        }
         for (k, decl, kind) in out.macros {
             let names = &self.m.st_ref().names;
             let scope = match kind {
@@ -241,4 +244,37 @@ impl<C: Core> Elab<C> {
         }
         Ok(())
     }
+
+    /// A native macro the module declared (`native_macro`), in force as `kind` says.
+    fn add_native_macro(&mut self, kind: Kind, m: super::native_macro::NativeMacro) {
+        self.macro_seq += 1;
+        let m = std::rc::Rc::new(m);
+        match kind {
+            Kind::Local => self.scope.local_macros.push((self.macro_seq, m)),
+            Kind::Scoped(ns) => self.module_macros.push((self.macro_seq, Some(ns), m)),
+            Kind::Global => self.module_macros.push((self.macro_seq, None, m)),
+        }
+    }
+
+    /// Lean's `expandMacroImpl?` over the module's own native macros of `stx`'s kind in force, the latest first: each
+    /// tried with a fresh macro scope (`withFreshMacroScope`), the first whose alternative matches expanding it.
+    pub(in crate::elab) fn module_macro_expand(&mut self, stx: &crate::syntax::Syntax) -> Option<crate::syntax::Syntax> {
+        let k = stx.kind();
+        let mut ms: Vec<(u64, std::rc::Rc<super::native_macro::NativeMacro>)> =
+            self.scope.local_macros.iter().filter(|(_, m)| m.kind == k).cloned().collect();
+        let active = &self.scope.active;
+        ms.extend(self.module_macros.iter().filter(|(_, ns, m)| m.kind == k && ns.is_none_or(|ns| active.contains(&ns))).map(|(s, _, m)| (*s, m.clone())));
+        ms.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, m) in ms {
+            let scp = self.fresh_macro_scope();
+            for (p, t) in &m.alts {
+                let mut binds = Vec::new();
+                if super::native_macro::matches(&mut self.m.st().names, p, stx, &mut binds) {
+                    return Some(super::native_macro::instantiate(t, &binds, &mut |n| self.add_scope(n, scp)));
+                }
+            }
+        }
+        None
+    }
 }
+
