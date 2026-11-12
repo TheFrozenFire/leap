@@ -65,19 +65,18 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
         let to_revert = self.collect_forward_deps(xs, preserve_order);
-        let opaque = self.m.mdecl(g).kind == MKind::SyntheticOpaque;
-        let ty = self.revert_type(&to_revert, target, opaque)?;
+        let ty = self.revert_type(&to_revert, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
         self.m.set_lctx(new_lctx);
         let ng = self.new_goal_of(g, ty);
         self.m.set_lctx(lctx);
-        // `mkMVarApp`: the new goal applied to the binders' variables, every one for a synthetic opaque goal.
+        // `mkMVarApp`: the new goal applied to its binders' variables (a `let` is no binder).
         let kept: Vec<u32> = to_revert
             .iter()
             .copied()
             .filter(|&x| {
                 let d = self.m.fdecl(x);
-                opaque || d.val.is_none() || d.nondep
+                d.val.is_none() || d.nondep
             })
             .collect();
         let args: Vec<Expr> = kept.iter().map(|&x| self.m.st().fvar(x)).collect();
@@ -86,9 +85,9 @@ impl<C: Core> Elab<C> {
         Ok((to_revert, self.mvar_id(ng)))
     }
 
-    /// Lean's `mkAuxMVarType` as `revert` calls it (`usedLetOnly := false`): `∀ xs, target`, a `have` a binder, a
-    /// `let x := v` kept as a `let`, behind a binder `x : T` for a synthetic opaque goal (`T → let x := v; A`).
-    fn revert_type(&mut self, xs: &[u32], target: Expr, opaque: bool) -> R<Expr> {
+    /// Lean's `mkAuxMVarType` as `revert` calls it, on the goal made natural (`usedLetOnly := false`): `∀ xs,
+    /// target`, a `have` a binder, a `let x := v` kept as a `let`, used or not.
+    fn revert_type(&mut self, xs: &[u32], target: Expr) -> R<Expr> {
         let e = self.m.elim_mvar_deps(xs, target)?;
         let mut r = self.m.st().abstract_fvars(e, xs);
         for i in (0..xs.len()).rev() {
@@ -102,13 +101,7 @@ impl<C: Core> Elab<C> {
                 Some(v) => {
                     let v = self.m.elim_mvar_deps(xs, v)?;
                     let v = self.m.st().abstract_fvars(v, &xs[..i]);
-                    let l = self.m.st().mk(E::Let(d.name, t, v, r, false));
-                    if opaque {
-                        let l = self.m.st().lift_loose(l, 0, 1);
-                        self.m.st().pi(d.name, BI::Default, t, l)
-                    } else {
-                        l
-                    }
+                    self.m.st().mk(E::Let(d.name, t, v, r, false))
                 }
             };
         }
