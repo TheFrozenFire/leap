@@ -373,12 +373,34 @@ fn text_hash(n: O) -> u64 {
     h
 }
 
-fn expr_builtin(mut n: O) -> Option<Bi> {
+fn core_builtin(mut n: O) -> Option<Bi> {
     unsafe {
         if is_scalar(n) || tag(n) != 1 { return None; }
+        if str_bytes(ctor_get(n, 1)) == b"_redArg" {
+            for part in ["_redArg", "loop", "insertIdx", "Array"] {
+                if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != part.as_bytes() { return None; }
+                n = ctor_get(n, 0);
+            }
+            if is_scalar(n) || tag(n) != 2 || ctor_get(n, 1) != bx(0) { return None; }
+            n = ctor_get(n, 0);
+            for part in ["Basic", "Array", "Data", "Init", "_private"] {
+                if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != part.as_bytes() { return None; }
+                n = ctor_get(n, 0);
+            }
+            return (n == bx(0)).then_some(Bi::ArrayInsert);
+        }
         let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
             b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
             b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
+            b"hash" => {
+                let parent = ctor_get(n, 0);
+                if is_scalar(parent) || tag(parent) != 1 { return None; }
+                match str_bytes(ctor_get(parent, 1)) {
+                    b"Expr" => (Bi::ExprHash, &["Expr", "Lean"]),
+                    b"ExprStructEq" => (Bi::ExprHash, &["ExprStructEq", "Lean"]),
+                    _ => return None,
+                }
+            },
             _ => return None,
         };
         for p in parents {
@@ -560,7 +582,7 @@ impl<H: Host> Rt<H> {
 
     fn inline_body_of(&mut self, g: u32) -> Option<Code> {
         let fun = &self.fns[g as usize];
-        if !matches!(fun.kind, Kind::Ir) || expr_builtin(fun.name).is_some() {
+        if !matches!(fun.kind, Kind::Ir) || core_builtin(fun.name).is_some() {
             return None;
         }
         let h = fun.head.as_ref()?;
@@ -582,15 +604,20 @@ impl<H: Host> Rt<H> {
         Some(code)
     }
 
-    /// The inline form of a runtime primitive or core expression operation with a matching ownership ABI.
+    /// The inline form of a runtime primitive or core operation with a matching ownership ABI.
     fn builtin(&self, f: u32) -> Option<Bi> {
         let fun = &self.fns[f as usize];
         let h = fun.head.as_ref()?;
-        // These core expression operations have the same owned-object ABI as their IR bodies.
         if matches!(fun.kind, Kind::Ir) {
-            let bi = expr_builtin(fun.name)?;
-            let n = if bi == Bi::ExprApp { 2 } else { 1 };
-            return (h.params.len() == n && h.params.iter().all(|p| p.ty.is_obj() && !p.borrow)).then_some(bi);
+            let bi = core_builtin(fun.name)?;
+            let abi = match bi {
+                Bi::ExprHash => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
+                Bi::ArrayInsert => h.params.len() == 3 && h.params.iter().all(|p| p.ty.is_obj())
+                    && h.params[0].borrow && !h.params[1].borrow && !h.params[2].borrow,
+                _ => h.params.len() == if bi == Bi::ExprApp { 2 } else { 1 }
+                    && h.params.iter().all(|p| p.ty.is_obj() && !p.borrow),
+            };
+            return abi.then_some(bi);
         }
         let Kind::Prim(_, own) = fun.kind else { return None };
         if h.params.len() > INLINE_ARGS {
@@ -1152,6 +1179,7 @@ impl<H: Host> Rt<H> {
                     if inline && let Some(r) = match bi {
                         Bi::ExprApp => Some(self.expr_app(rd!(y), rd!(z))? as u64),
                         Bi::ExprCleanup => Some(self.cleanup_annotations(rd!(y))? as u64),
+                        Bi::ExprHash => Some(self.expr_data(rd!(y))? as u32 as u64),
                         _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                     } {
                         self.calls += 1;
@@ -1641,6 +1669,52 @@ mod tests {
             dec(app);
             dec(gadget);
             dec(ty);
+        }
+    }
+
+    #[test]
+    fn array_insert_intrinsic_requires_the_core_name_and_ownership_abi() {
+        let mut name = crate::images::mk_name("_private.Init.Data.Array.Basic");
+        name = crate::name::mk_name_num(name, 0);
+        for part in ["Array", "insertIdx", "loop", "_redArg"] { name = crate::name::mk_name_str(name, part); }
+        assert_eq!(core_builtin(name), Some(Bi::ArrayInsert));
+        let lookalike = crate::images::mk_name("_private.Init.Data.Array.Basic.0.Array.insertIdx.loop._redArg");
+        assert_eq!(core_builtin(lookalike), None);
+        dec(lookalike);
+        let mut rt = Rt::new(TestHost);
+        let f = rt.fun_id(name);
+        rt.fns[f as usize].kind = Kind::Ir;
+        rt.fns[f as usize].head = Some(DeclHead {
+            name, params: (0..3).map(|x| Param { x, borrow: x == 0, ty: Ty::TObject }).collect(),
+            ret: Ty::Object, ext: None, body: bx(0),
+        });
+        assert_eq!(rt.builtin(f), Some(Bi::ArrayInsert));
+        rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = true;
+        assert_eq!(rt.builtin(f), None);
+    }
+
+    #[test]
+    fn expression_hash_intrinsic_requires_borrowed_core_expressions() {
+        let mut rt = Rt::new(TestHost);
+        for name in ["Lean.Expr.hash", "Lean.ExprStructEq.hash"] {
+            let name = crate::images::mk_name(name);
+            assert_eq!(core_builtin(name), Some(Bi::ExprHash));
+            let f = rt.fun_id(name);
+            rt.fns[f as usize].kind = Kind::Ir;
+            rt.fns[f as usize].head = Some(DeclHead {
+                name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
+                ret: Ty::U64, ext: None, body: bx(0),
+            });
+            assert_eq!(rt.builtin(f), Some(Bi::ExprHash));
+            rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
+            assert_eq!(rt.builtin(f), None);
+        }
+        unsafe {
+            let e = alloc_ctor(0, 1, 8);
+            ctor_set(e, 0, bx(0));
+            *(ctor_scalar(e, 1, 0) as *mut u64) = 0x12345678abcdef01;
+            assert_eq!(eval_bi(Bi::ExprHash, [e as u64, 0]), Some(0xabcdef01));
+            dec(e);
         }
     }
 

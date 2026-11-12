@@ -293,6 +293,32 @@ fn set_aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     handles::expr_data(rt, a[0] as O)
 }
+/// `mkAppN`: a left fold of Lean's application constructor over borrowed arguments.
+fn mk_app_n<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut f = a[0] as O;
+    unsafe {
+        let args = a[1] as O;
+        if array_size(args) == 0 { inc(f); return Ok(f as u64); }
+        let mut data = handles::expr_data(rt, f)?;
+        inc(f);
+        for i in 0..array_size(args) {
+            let arg = array_get(args, i);
+            let arg_data = match handles::expr_data(rt, arg) {
+                Ok(data) => data,
+                Err(e) => { dec(f); return Err(e); }
+            };
+            data = lean_rt::prog::expr_app_data(data, arg_data);
+            inc(arg);
+            let next = alloc_ctor(5, 2, 8);
+            ctor_set(next, 0, f);
+            ctor_set(next, 1, arg);
+            *(ctor_scalar(next, 2, 0) as *mut u64) = data;
+            f = next;
+        }
+    }
+    Ok(f as u64)
+}
+
 /// `lean_expr_mk_data (hash) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
 fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let range = a[1] as O;
@@ -977,6 +1003,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Expr.data", e_data),
         ("Lean.Expr.mkData", mk_data),
         ("Lean.Expr.mkAppData", mk_app_data),
+        ("Lean.mkAppN", mk_app_n),
         ("Lean.Level.mkData", level_mk_data),
         ("Lean.Expr.instantiate", instantiate),
         ("Lean.Expr.instantiate1", instantiate1),
@@ -1008,5 +1035,46 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
+    }
+}
+
+#[cfg(test)]
+mod expression_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn application_array_fold_equals_lean_on_objects_and_native_handles() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st().prop();
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let f = rt.find(lean_rt::images::mk_name("Lean.mkAppN")).unwrap();
+            let head = expr(&mut rt.host, prop);
+            for n in 0..=3 {
+                let args = lean_rt::prims::array::mk_array(&vec![head; n]);
+                let mut expected_head = head;
+                for _ in 0..3 {
+                    let input = [expected_head as u64, args as u64];
+                    for (p, a) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(input) {
+                        if p.ty.is_obj() && !p.borrow { inc(a as O); }
+                    }
+                    let expected = rt.call_ir(f, &input).unwrap() as O;
+                    let actual = mk_app_n(rt, &input).unwrap() as O;
+                    assert!(terms::eq(rt, expected, actual, true).unwrap());
+                    assert_eq!(handles::expr_data(rt, expected).unwrap(), handles::expr_data(rt, actual).unwrap());
+                    if expected_head != head { dec(expected_head); }
+                    expected_head = expected;
+                    dec(actual);
+                }
+                dec(expected_head);
+                dec(args);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
     }
 }

@@ -1,0 +1,322 @@
+//! Lean's simp discrimination-trie insertion, on its runtime objects. Child keys retain Lean's order and a
+//! theorem replaces the first theorem with an equal proof, as `DiscrTree.insertVal` does.
+use super::H;
+use crate::core::Core;
+use lean_rt::interp::{Own, R, Rt};
+use lean_rt::obj::*;
+
+const INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_0";
+
+fn nat_cmp(a: O, b: O) -> std::cmp::Ordering {
+    unsafe {
+        if is_scalar(a) && is_scalar(b) { return unbx(a).cmp(&unbx(b)); }
+        let value = |o| if is_scalar(o) { num_bigint::BigInt::from(unbx(o)) } else { mpz_value(o) };
+        value(a).cmp(&value(b))
+    }
+}
+
+/// Lean's `Name.quickCmp`: hash first, then `quickCmpAux` from the last component to the prefix.
+fn name_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    unsafe {
+        if a == b { return Equal; }
+        let cmp = lean_rt::name::name_hash(a).cmp(&lean_rt::name::name_hash(b));
+        if cmp != Equal { return cmp; }
+        loop {
+            if a == b { return Equal; }
+            if is_scalar(a) { return Less; }
+            if is_scalar(b) { return Greater; }
+            let cmp = match (tag(a), tag(b)) {
+                (2, 2) => nat_cmp(ctor_get(a, 1), ctor_get(b, 1)),
+                (2, 1) => Less,
+                (1, 2) => Greater,
+                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
+                _ => unreachable!("a name component"),
+            };
+            if cmp != Equal { return cmp; }
+            a = ctor_get(a, 0);
+            b = ctor_get(b, 0);
+        }
+    }
+}
+
+/// Lean's `DiscrTree.Key.lt`, including the name hash order and literal/arity tie breakers.
+fn key_lt(a: O, b: O) -> bool {
+    use std::cmp::Ordering::Equal;
+    unsafe {
+        let kind = |o| if is_scalar(o) { unbx(o) } else { tag(o) as usize };
+        let (ta, tb) = (kind(a), kind(b));
+        if ta != tb { return ta < tb; }
+        match ta {
+            2 => {
+                let (a, b) = (ctor_get(a, 0), ctor_get(b, 0));
+                if tag(a) != tag(b) { return tag(a) < tag(b); }
+                let (x, y) = (ctor_get(a, 0), ctor_get(b, 0));
+                if tag(a) == 0 { nat_cmp(x, y).is_lt() } else { str_bytes(x) < str_bytes(y) }
+            }
+            3 | 4 | 6 => {
+                let cmp = name_cmp(ctor_get(a, 0), ctor_get(b, 0));
+                if cmp != Equal { return cmp.is_lt(); }
+                let cmp = nat_cmp(ctor_get(a, 1), ctor_get(b, 1));
+                if cmp != Equal || ta != 6 { return cmp.is_lt(); }
+                nat_cmp(ctor_get(a, 2), ctor_get(b, 2)).is_lt()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Consume a two-field constructor, retaining its cell when exclusive.
+unsafe fn split(o: O) -> (O, O, O) {
+    unsafe {
+        let (a, b) = (ctor_get(o, 0), ctor_get(o, 1));
+        if is_exclusive(o) {
+            ctor_set(o, 0, bx(0));
+            ctor_set(o, 1, bx(0));
+            (o, a, b)
+        } else {
+            inc(a);
+            inc(b);
+            dec(o);
+            (bx(0), a, b)
+        }
+    }
+}
+
+unsafe fn join(cell: O, a: O, b: O) -> O {
+    unsafe {
+        let o = if is_scalar(cell) { alloc_ctor(0, 2, 0) } else { cell };
+        ctor_set(o, 0, a);
+        ctor_set(o, 1, b);
+        o
+    }
+}
+
+fn create(keys: O, value: O, i: usize) -> O {
+    unsafe {
+        let empty = lean_rt::prims::array::mk_array(&[]);
+        if i < array_size(keys) {
+            let key = array_get(keys, i);
+            inc(key);
+            let child = create(keys, value, i + 1);
+            let pair = join(bx(0), key, child);
+            join(bx(0), empty, lean_rt::prims::array::mk_array(&[pair]))
+        } else {
+            inc(value);
+            join(bx(0), lean_rt::prims::array::mk_array(&[value]), empty)
+        }
+    }
+}
+
+fn insert<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, node: O) -> R<O> {
+    unsafe {
+        let (cell, mut values, mut children) = split(node);
+        if i >= array_size(keys) {
+            let proof = ctor_get(value, 2);
+            let mut found = None;
+            for j in 0..array_size(values) {
+                if super::super::terms::eq(rt, proof, ctor_get(array_get(values, j), 2), false)? {
+                    found = Some(j);
+                    break;
+                }
+            }
+            inc(value);
+            values = lean_rt::prims::array::exclusive(values, usize::from(found.is_none()));
+            if let Some(j) = found {
+                dec(array_get(values, j));
+                *array_data(values).add(j) = value;
+            } else {
+                let n = array_size(values);
+                *array_data(values).add(n) = value;
+                set_array_size(values, n + 1);
+            }
+        } else {
+            let key = array_get(keys, i);
+            let (mut lo, mut hi) = (0, array_size(children));
+            let mut found = None;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let other = ctor_get(array_get(children, mid), 0);
+                if key_lt(other, key) {
+                    lo = mid + 1;
+                } else if key_lt(key, other) {
+                    hi = mid;
+                } else {
+                    found = Some(mid);
+                    break;
+                }
+            }
+            children = lean_rt::prims::array::exclusive(children, usize::from(found.is_none()));
+            inc(key);
+            if let Some(j) = found {
+                let pair = array_get(children, j);
+                *array_data(children).add(j) = bx(0);
+                let (pair_cell, old_key, child) = split(pair);
+                dec(old_key);
+                let child = insert(rt, keys, value, i + 1, child)?;
+                *array_data(children).add(j) = join(pair_cell, key, child);
+            } else {
+                let pair = join(bx(0), key, create(keys, value, i + 1));
+                let n = array_size(children);
+                let data = array_data(children);
+                std::ptr::copy(data.add(lo), data.add(lo + 1), n - lo);
+                *data.add(lo) = pair;
+                set_array_size(children, n + 1);
+            }
+        }
+        Ok(join(cell, values, children))
+    }
+}
+
+fn insert_aux<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let value = a[1] as O;
+    let i = a[2] as O;
+    let i = if is_scalar(i) { unbx(i) } else { usize::MAX };
+    let r = insert(rt, a[0] as O, value, i, a[3] as O);
+    dec(value);
+    r.map(|o| o as u64)
+}
+
+pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over(INSERT, insert_aux, Own::Decl);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lean_rt::images::mk_name;
+
+    fn test_key(j: usize) -> O {
+        unsafe {
+            let t = j % 7;
+            if matches!(t, 0 | 1 | 5) { return bx(t); }
+            let key = alloc_ctor(t as u8, if t == 2 { 1 } else if t == 6 { 3 } else { 2 }, 0);
+            if t == 2 {
+                let literal = alloc_ctor((j % 2) as u8, 1, 0);
+                ctor_set(literal, 0, if j % 2 == 0 { bx(j) } else { mk_string(&format!("lit{j}")) });
+                ctor_set(key, 0, literal);
+            } else {
+                ctor_set(key, 0, mk_name(&format!("TrieTest.k{}", j % 5)));
+                ctor_set(key, 1, bx(j % 3));
+                if t == 6 { ctor_set(key, 2, bx(j % 4)); }
+            }
+            key
+        }
+    }
+
+    unsafe fn same(a: O, b: O) {
+        unsafe {
+            let (av, bv, ac, bc) = (ctor_get(a, 0), ctor_get(b, 0), ctor_get(a, 1), ctor_get(b, 1));
+            assert_eq!(array_size(av), array_size(bv));
+            for j in 0..array_size(av) { assert_eq!(array_get(av, j), array_get(bv, j)); }
+            assert_eq!(array_size(ac), array_size(bc));
+            for j in 0..array_size(ac) {
+                let (a, b) = (array_get(ac, j), array_get(bc, j));
+                assert_eq!(ctor_get(a, 0), ctor_get(b, 0));
+                same(ctor_get(a, 1), ctor_get(b, 1));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn simp_trie_insertion_equals_lean_including_replacement_and_shared_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut e;
+            let rt = &mut layer.rt;
+            let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == INSERT).expect("simp trie insertion") as u32;
+            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[f as usize].host = false;
+            let mut versions = Vec::new();
+            let cmp = rt.find(mk_name("Lean.Meta.DiscrTree.Key.lt")).unwrap();
+            unsafe {
+                let mut cases: Vec<_> = (0..35).map(test_key).collect();
+                let big = alloc_ctor(2, 1, 0);
+                let literal = alloc_ctor(0, 1, 0);
+                ctor_set(literal, 0, alloc_mpz(num_bigint::BigInt::from(1u64) << 100));
+                ctor_set(big, 0, literal);
+                cases.push(big);
+                for name in ["Order.a", "Order.b", "Order.a.x", "Order.b.x"] {
+                    let key = alloc_ctor(4, 2, 0);
+                    let name = mk_name(name);
+                    // Exercise the structural tie breaker without relying on a natural hash collision.
+                    *(ctor_scalar(name, 2, 0) as *mut u64) = 42;
+                    ctor_set(key, 0, name);
+                    ctor_set(key, 1, bx(0));
+                    cases.push(key);
+                }
+                for &a in &cases {
+                    for &b in &cases {
+                        let expected = rt.call_borrowing(cmp, &[a as u64, b as u64]).unwrap() != 0;
+                        assert_eq!(key_lt(a, b), expected);
+                    }
+                }
+                for k in cases { dec(k); }
+
+                let mut expected = join(bx(0), lean_rt::prims::array::mk_array(&[]), lean_rt::prims::array::mk_array(&[]));
+                let mut actual = join(bx(0), lean_rt::prims::array::mk_array(&[]), lean_rt::prims::array::mk_array(&[]));
+                let mut keys = Vec::new();
+                let mut values = Vec::new();
+                for j in 0..35 {
+                    let k = test_key(j);
+                    keys.push(lean_rt::prims::array::mk_array(&[k, bx(if j % 2 == 0 { 0 } else { 5 })]));
+                    let proof = alloc_ctor(4, 2, 8);
+                    ctor_set(proof, 0, mk_name(&format!("TrieTest.p{}", j % 7)));
+                    ctor_set(proof, 1, bx(0));
+                    *(ctor_scalar(proof, 2, 0) as *mut u64) = 0;
+                    let v = alloc_ctor(0, 5, 6);
+                    for (k, x) in [bx(0), bx(0), proof, bx(j), bx(0)].into_iter().enumerate() { ctor_set(v, k, x); }
+                    std::ptr::write_bytes(ctor_scalar(v, 5, 0), 0, 6);
+                    values.push(v);
+                }
+                for j in 0..120 {
+                    // Revisit keys with equal proofs and fresh theorem records: insertion must replace in place.
+                    let key = keys[j % keys.len()];
+                    let v = values[j % values.len()];
+                    let value = alloc_ctor(0, 5, 6);
+                    std::ptr::copy_nonoverlapping((v as *const u8).add(8), (value as *mut u8).add(8), 46);
+                    for k in 0..5 { inc(ctor_get(value, k)); }
+                    ctor_set(value, 3, bx(j));
+                    inc(value);
+                    expected = rt.call(f, &[key as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
+                    actual = insert_aux(rt, &[key as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    same(actual, expected);
+                    if j % 7 == 0 {
+                        inc(actual);
+                        inc(expected);
+                        versions.push((actual, expected));
+                    }
+                }
+                // `BEq SimpTheorem` uses alpha equivalence of proofs, ignoring binder names and annotations.
+                for (name, bi) in [("x", 0), ("y", 1)] {
+                    let proof = alloc_ctor(6, 3, 9);
+                    let body = ctor_get(values[0], 2);
+                    inc(body);
+                    inc(body);
+                    ctor_set(proof, 0, mk_name(name));
+                    ctor_set(proof, 1, body);
+                    ctor_set(proof, 2, body);
+                    *(ctor_scalar(proof, 3, 0) as *mut u64) = 0;
+                    *ctor_scalar(proof, 3, 8) = bi;
+                    let value = copy_ctor(values[0]);
+                    dec(ctor_get(value, 2));
+                    ctor_set(value, 2, proof);
+                    inc(value);
+                    expected = rt.call(f, &[keys[0] as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
+                    actual = insert_aux(rt, &[keys[0] as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    same(actual, expected);
+                }
+                for (a, b) in versions { same(a, b); dec(a); dec(b); }
+                for k in keys { dec(k); }
+                for v in values { dec(v); }
+                dec(actual);
+                dec(expected);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+}
