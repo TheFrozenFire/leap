@@ -618,6 +618,17 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `compatibleCtors`: whether the two constructors' result types unify (always for a type without indices).
+    fn compatible_ctors(&mut self, c1: Name, c2: Name) -> R<bool> {
+        let (Some(t1), Some(t2)) = (self.m.find(c1).map(|c| c.ty), self.m.find(c2).map(|c| c.ty)) else { return err("unknown constructor") };
+        let s = self.m.save();
+        let (_, r1) = self.forall_meta_telescope(t1);
+        let (_, r2) = self.forall_meta_telescope(t2);
+        let ok = self.m.is_def_eq(r1, r2)?;
+        self.m.restore(s);
+        Ok(ok)
+    }
+
     /// Lean's `DecidableEq` handler (`mkDecEqInstance`): for an enumeration `T.ofNat`, `T.ofNat_ctorIdx` and an
     /// instance comparing constructor indices (`mkDecEqEnum`); otherwise the auxiliary function
     /// `instDecidableEqT.decEq` deciding constructor by constructor (`mkMatchOld`) and the instance.
@@ -627,8 +638,8 @@ impl<C: Core> Elab<C> {
             return self.dec_eq_enum(&ind);
         }
         self.plain_inductive(&ind, "DecidableEq")?;
-        if ind.nindices > 0 {
-            return err("deriving DecidableEq for an indexed family (compatibleCtors) not supported yet");
+        if ind.nindices > 0 && ind.ctors.len() >= 10 {
+            return err("deriving DecidableEq for an indexed family with ten or more constructors not supported yet");
         }
         let inst = self.derived_inst_name("DecidableEq", &ind)?;
         let aux = {
@@ -660,9 +671,14 @@ impl<C: Core> Elab<C> {
         let rfl = root(self, "rfl")?;
         let mut alts = Vec::new();
         let ctors = ind.ctors.clone();
+        // An index's pattern: `_` (`mkAlts`).
+        let index_pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
         for &c1 in &ctors {
             for &c2 in &ctors {
                 if c1 != c2 {
+                    if !self.compatible_ctors(c1, c2)? {
+                        continue;
+                    }
                     let hh = self.ds_fresh("h");
                     let intro = self.ds_tac_intro(hh.clone());
                     let inj = self.ds_tac_injection(hh);
@@ -670,7 +686,8 @@ impl<C: Core> Elab<C> {
                     let by = self.ds_paren(by);
                     let rhs = self.ds_app(is_false.clone(), vec![by]);
                     let (a, b) = (self.ds_root(c1)?, self.ds_root(c2)?);
-                    let pats = vec![self.ds_ellipsis_app(a), self.ds_ellipsis_app(b)];
+                    let mut pats = index_pats.clone();
+                    pats.extend([self.ds_ellipsis_app(a), self.ds_ellipsis_app(b)]);
                     alts.push((pats, rhs));
                     continue;
                 }
@@ -722,11 +739,15 @@ impl<C: Core> Elab<C> {
                 }
                 let c = self.ds_root(c1)?;
                 let c = self.ds_explicit(c);
-                let pats = vec![self.ds_app(c.clone(), p1), self.ds_app(c, p2)];
+                let mut pats = index_pats.clone();
+                pats.extend([self.ds_app(c.clone(), p1), self.ds_app(c, p2)]);
                 alts.push((pats, rhs));
             }
         }
-        let body = self.ds_match(h.targets.clone(), alts);
+        // `mkDiscrs`: the indices, then the targets.
+        let mut discrs = h.args[ind.nparams..].to_vec();
+        discrs.extend(h.targets.iter().cloned());
+        let body = self.ds_match(discrs, alts);
         let def = self.ds_def(false, aux, h.binders, ty, body, structural);
         self.ds_command(def);
         let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
