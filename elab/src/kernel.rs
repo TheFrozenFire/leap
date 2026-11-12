@@ -682,20 +682,6 @@ impl Kernel {
         let h = self.to.name(st, &mut self.input, n);
         self.input.env.get(h).is_ok()
     }
-    /// The environment's constant `n` in our terms (binders anonymous and explicit): its universe parameters, its type,
-    /// and its value when it is a definition; `None` when the environment has no constant of that name.
-    pub fn stock(&mut self, st: &mut Store, fk: &mut FromKernel, n: Name) -> Option<(Vec<Name>, Expr, Option<Expr>)> {
-        let h = self.to.name(st, &mut self.input, n);
-        let c = self.input.env.get(h).ok()?.clone();
-        let params = c.params.iter().map(|&p| fk.name(st, &self.input, p)).collect();
-        let ty = fk.expr(st, &self.input, c.ty);
-        let value = match c.kind {
-            leap_kernel::env::Kind::Definition { value, .. } => Some(fk.expr(st, &self.input, value)),
-            _ => None,
-        };
-        Some((params, ty, value))
-    }
-
     /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
     pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
         let h = self.to.name(st, &mut self.input, n);

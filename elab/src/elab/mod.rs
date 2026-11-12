@@ -1491,39 +1491,126 @@ impl<C: Core> Elab<C> {
         self.fresh_level_param_named("u", None)
     }
 
-    /// Replace level metavariables in `e` by fresh parameters `u_i`
-    /// (`levelMVarToParam`); with `record`, they join `level_names`.
+    /// Lean's `levelMVarToParam` (`LevelMVarToParam.main`): `e` with the subterms that have metavariables rebuilt, an
+    /// assigned metavariable followed (its value applied to the arguments, head-beta-reduced), each unassigned
+    /// universe metavariable a fresh parameter `u_i` not among the level names, and every `max`/`imax` of a level it
+    /// visits rebuilt by `mkLevelMax'`/`mkLevelIMax'` (`updateMax!`); then instantiated. The new parameters join the
+    /// level names when `record`, the extra ones otherwise.
     pub fn level_mvar_to_param(&mut self, e: Expr, record: bool) -> Expr {
-        let e = self.m.instantiate_mvars(e);
-        if !self.m.st().ex.has_lmvar(e) {
-            return e;
-        }
-        let mut seen: Vec<u32> = Vec::new();
-        self.collect_level_mvars(e, &mut seen, &mut rustc_hash::FxHashSet::default());
         let mut taken: Vec<Name> = Vec::new();
-        for lm in seen {
-            if self.m.lassignment(lm).is_some() || !self.m.is_lassignable(lm) {
-                continue;
-            }
-            let mut i = 1;
-            let n = loop {
-                let n = self.m.st().names.of(&format!("u_{i}"));
-                if !self.level_names.contains(&n) && !taken.contains(&n) {
-                    break n;
-                }
-                i += 1;
-            };
-            taken.push(n);
-            let p = self.m.st().lv.param(n);
-            self.m.lassign_set(lm, p);
-        }
+        let mut cache = rustc_hash::FxHashMap::default();
+        let r = self.l2p_main(e, &mut taken, &mut cache);
         if record {
             self.level_names.extend(taken);
         } else {
             self.extra_level_names.extend(taken);
         }
-        self.m.instantiate_mvars(e)
+        self.m.instantiate_mvars(r)
     }
+
+    fn l2p_main(&mut self, e: Expr, taken: &mut Vec<Name>, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+        if !self.m.st().ex.has_any_mvar(e) {
+            return e;
+        }
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let r = match self.m.st().get(e) {
+            E::Proj(n, i, x) => {
+                let x = self.l2p_main(x, taken, cache);
+                self.m.st().mk(E::Proj(n, i, x))
+            }
+            E::Pi(n, bi, t, b) => {
+                let (t, b) = (self.l2p_main(t, taken, cache), self.l2p_main(b, taken, cache));
+                self.m.st().pi(n, bi, t, b)
+            }
+            E::Lam(n, bi, t, b) => {
+                let (t, b) = (self.l2p_main(t, taken, cache), self.l2p_main(b, taken, cache));
+                self.m.st().lam(n, bi, t, b)
+            }
+            E::Let(n, t, v, b, nd) => {
+                let (t, v, b) = (self.l2p_main(t, taken, cache), self.l2p_main(v, taken, cache), self.l2p_main(b, taken, cache));
+                self.m.st().mk(E::Let(n, t, v, b, nd))
+            }
+            E::App(..) | E::MVar(_) => {
+                let (f, args) = self.m.st().app_args(e);
+                let args = args.to_vec();
+                self.l2p_app(f, &args, taken, cache)
+            }
+            E::MData(k, x) => {
+                let x = self.l2p_main(x, taken, cache);
+                self.m.st().mk(E::MData(k, x))
+            }
+            E::Const(n, us) => {
+                let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
+                let us: Vec<Level> = us.into_iter().map(|u| self.l2p_level(u, taken)).collect();
+                self.m.st().cnst(n, &us)
+            }
+            E::Sort(u) => {
+                let u = self.l2p_level(u, taken);
+                self.m.st().sort(u)
+            }
+            _ => e,
+        };
+        cache.insert(e, r);
+        r
+    }
+
+    /// `visitApp`: an assigned metavariable at the head followed, its application head-beta-reduced.
+    fn l2p_app(&mut self, f: Expr, args: &[Expr], taken: &mut Vec<Name>, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+        if let E::MVar(m) = self.m.st().get(f) {
+            if let Some(v) = self.m.assignment(m) {
+                let r = self.l2p_app(v, args, taken, cache);
+                return self.m.st().head_beta(r);
+            }
+            let args: Vec<Expr> = args.iter().map(|&a| self.l2p_main(a, taken, cache)).collect();
+            return self.m.st().apps(f, &args);
+        }
+        let f = self.l2p_main(f, taken, cache);
+        let args: Vec<Expr> = args.iter().map(|&a| self.l2p_main(a, taken, cache)).collect();
+        self.m.st().apps(f, &args)
+    }
+
+    /// `visitLevel`.
+    fn l2p_level(&mut self, u: Level, taken: &mut Vec<Name>) -> Level {
+        use crate::level::LNode;
+        match self.m.st().lv.get(u) {
+            LNode::Succ(v) => {
+                let v = self.l2p_level(v, taken);
+                self.m.st().lv.succ(v)
+            }
+            LNode::Max(a, b) => {
+                let (a, b) = (self.l2p_level(a, taken), self.l2p_level(b, taken));
+                self.m.st().lv.max(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let (a, b) = (self.l2p_level(a, taken), self.l2p_level(b, taken));
+                self.m.st().lv.imax(a, b)
+            }
+            LNode::MVar(m) => {
+                if let Some(v) = self.m.lassignment(m) {
+                    return self.l2p_level(v, taken);
+                }
+                if !self.m.is_lassignable(m) {
+                    return u;
+                }
+                let mut i = 1;
+                let n = loop {
+                    let n = self.m.st().names.of(&format!("u_{i}"));
+                    if !self.level_names.contains(&n) && !taken.contains(&n) {
+                        break n;
+                    }
+                    i += 1;
+                };
+                taken.push(n);
+                let p = self.m.st().lv.param(n);
+                self.m.lassign_set(m, p);
+                p
+            }
+            _ => u,
+        }
+    }
+
     fn collect_level_mvars(&mut self, e: Expr, out: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<Expr>) {
         if !self.m.st().ex.has_lmvar(e) || !seen.insert(e) {
             return;
