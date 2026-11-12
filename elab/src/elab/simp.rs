@@ -1671,7 +1671,13 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let lam = self.abstract_arg(f, &a, k)?;
-                let el = self.mk_app_m("Subsingleton.elim", &[a[k], dv])?;
+                // At the parameter's type, which the current instance has up to unfolding: a rewrite without a proof
+                // leaves the instance as it was (Lean's congruence theorems bind both instances at that type).
+                let d = self.m.infer(dv)?;
+                let u = self.m.get_level(d)?;
+                let sub = self.mk_const_app("Subsingleton", &[u], &[d]);
+                let Some(inst) = self.m.synth_instance(sub)? else { return err(format!("failed to synthesize {}", self.show(sub))) };
+                let el = self.mk_const_app("Subsingleton.elim", &[u], &[d, inst, a[k], dv]);
                 let step = self.mk_congr_arg(lam, el)?;
                 p = Some(match p {
                     None => step,
