@@ -241,17 +241,26 @@ unsafe fn pa_elems(pa: O, out: &mut Vec<O>) {
 /// nodes.
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     if let Some(&c) = rt.host.sync.ctx_of.get(&(l as usize)) {
+        if !rt.host.hs.fvar_alts.is_empty() {
+            // An ID with several declarations names the one of this context.
+            let have = rt.host.elab().m.ctx_fvars(c);
+            for d in local_decls(l) {
+                let id = unsafe { ctor_get(d, 1) };
+                if let Some(xs) = rt.host.hs.fvar_alts.get(&NameKey(id))
+                    && let Some(&x) = xs.iter().find(|x| have.contains(x))
+                {
+                    rt.host.hs.fvar_of.insert(NameKey(id), x);
+                }
+            }
+        }
         return Ok(c);
     }
-    let mut decls = Vec::new();
-    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
-    let decls: Vec<O> = decls.into_iter().filter(|d| !is_scalar(*d)).map(|d| unsafe { ctor_get(d, 0) }).collect();
+    let decls = local_decls(l);
     let mut known = Vec::new();
     let mut i = 0;
     while i < decls.len() {
-        let id = unsafe { ctor_get(decls[i], 1) };
-        match rt.host.hs.fvar_of.get(&NameKey(id)) {
-            Some(&x) => known.push(x),
+        match known_decl(rt, decls[i])? {
+            Some(x) => known.push(x),
             None => break,
         }
         i += 1;
@@ -283,7 +292,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         let saved = rt.host.elab().m.lctx();
         for &d in &decls[i..] {
             let id = unsafe { ctor_get(d, 1) };
-            if let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id)) {
+            if let Some(x) = known_decl(rt, d)? {
                 c = rt.host.elab().m.ctx_push(c, x);
                 continue;
             }
@@ -312,7 +321,14 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             let x = rt.host.elab().m.fvar_id(fv);
             mark_persistent(id);
             rt.host.hs.fvar_name.insert(x, id);
-            rt.host.hs.fvar_of.insert(NameKey(id), x);
+            // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
+            if let Some(old) = rt.host.hs.fvar_of.insert(NameKey(id), x) {
+                rt.host.hs.fvar_alts.entry(NameKey(id)).or_insert_with(|| vec![old]).push(x);
+                let st = rt.host.elab().m.st();
+                let root = st.fvar_root(old);
+                st.fvar_alias.insert(x, root);
+            }
+            rt.host.hs.set_fvar_decl(x, d);
             c = rt.host.elab().m.lctx();
         }
         rt.host.elab().m.set_lctx(saved);
@@ -320,6 +336,43 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     inc(l);
     rt.host.sync.ctx_of.insert(l as usize, c);
     Ok(c)
+}
+
+/// The local declarations of Lean's local context `l` (borrowed), in order.
+fn local_decls(l: O) -> Vec<O> {
+    let mut decls = Vec::new();
+    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
+    decls.into_iter().filter(|d| !is_scalar(*d)).map(|d| unsafe { ctor_get(d, 0) }).collect()
+}
+
+/// The engine's free variable for Lean's local declaration `d` (borrowed): one of its ID with the same type and
+/// value, which the ID names from now on.
+fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, d: O) -> R<Option<u32>> {
+    let id = unsafe { ctor_get(d, 1) };
+    let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id)) else { return Ok(None) };
+    let alts = rt.host.hs.fvar_alts.get(&NameKey(id)).cloned().unwrap_or_default();
+    for x in std::iter::once(x).chain(alts.into_iter().rev().filter(|&y| y != x)) {
+        if same_decl(rt, x, d)? {
+            rt.host.hs.fvar_of.insert(NameKey(id), x);
+            return Ok(Some(x));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the engine's free variable `x` has the type and value of Lean's local declaration `d` (borrowed).
+fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
+    if rt.host.hs.fvar_decl.get(&x) == Some(&d) {
+        return Ok(true);
+    }
+    let ty = to_expr(&mut rt.host, unsafe { ctor_get(d, 3) })?;
+    let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(d, 4) })?) };
+    let m = &mut rt.host.elab().m;
+    let native = m.fdecl(x).clone();
+    let same = m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+        && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
+    if same { rt.host.hs.set_fvar_decl(x, d); }
+    Ok(same)
 }
 
 /// The user names Lean's local context `l` gives the engine's free variables it renamed (`expose_names` gives a

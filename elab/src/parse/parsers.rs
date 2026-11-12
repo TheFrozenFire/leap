@@ -147,12 +147,12 @@ pub struct Src<'a> {
 }
 
 impl Parsers {
+    pub(super) fn command_memo(&self) -> Memo { self.memo.fresh() }
+
     fn eval<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
-        let memo = std::mem::take(&mut self.memo);
-        let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, memo);
+        let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut self.memo);
         let r = f(&mut e);
         self.failures.append(&mut e.failures);
-        self.memo = e.into_memo();
         r
     }
 

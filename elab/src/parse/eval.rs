@@ -9,7 +9,7 @@ use crate::env::{Env, Kind};
 use crate::expr::{E, Expr, Exprs};
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 pub type Th = Rc<RefCell<Thunk>>;
@@ -319,9 +319,9 @@ pub struct Eval<'a> {
     pub env: &'a Env,
     pub g: &'a mut Graph,
     pub k: &'a Kinds,
-    prims: Rc<FxHashMap<Name, (Prim, usize)>>,
-    kn: Known,
-    consts: FxHashMap<Name, V>,
+    prims: &'a FxHashMap<Name, (Prim, usize)>,
+    kn: &'a Known,
+    consts: &'a mut FxHashMap<Name, V>,
     /// The file's text, for the substrings of syntax values.
     pub src: Rc<str>,
     /// The parser declarations being evaluated, innermost last.
@@ -332,17 +332,16 @@ pub struct Eval<'a> {
     pub failures: Vec<(Name, String)>,
 }
 
-/// What the evaluator keeps between uses: the evaluated constants and the primitives.
-#[derive(Default)]
-pub struct Memo {
-    consts: FxHashMap<Name, V>,
-    prims: Option<Rc<FxHashMap<Name, (Prim, usize)>>>,
+/// Immutable builtin names shared by parser compilation and command predicates.
+struct Builtins {
+    prims: FxHashMap<Name, (Prim, usize)>,
+    known: Known,
 }
 
-impl<'a> Eval<'a> {
-    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, g: &'a mut Graph, k: &'a Kinds, memo: Memo) -> Eval<'a> {
-        let prims = memo.prims.clone().unwrap_or_else(|| Rc::new(prim_table(names)));
-        let kn = Known {
+impl Builtins {
+    fn new(names: &mut Names) -> Self {
+        let prims = prim_table(names);
+        let known = Known {
             anon: names.of("Lean.Name.anonymous"),
             parser: names.of("Lean.Parser.Parser"),
             trailing_parser: names.of("Lean.Parser.TrailingParser"),
@@ -357,10 +356,27 @@ impl<'a> Eval<'a> {
             unsafe_rec: names.sym("_unsafe_rec"),
             antiquot: Antiquot::TakeLongest,
         };
-        Eval { names, ex, env, g, k, prims, kn, consts: memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), src: "".into() }
+        Self { prims, known }
     }
-    pub fn into_memo(self) -> Memo {
-        Memo { consts: self.consts, prims: Some(self.prims) }
+}
+
+/// Evaluated constants are local to the evaluator; builtin names are shared across commands.
+#[derive(Default)]
+pub struct Memo {
+    consts: FxHashMap<Name, V>,
+    builtins: Rc<OnceCell<Builtins>>,
+}
+
+impl Memo {
+    pub(super) fn fresh(&self) -> Self {
+        Self { consts: FxHashMap::default(), builtins: self.builtins.clone() }
+    }
+}
+
+impl<'a> Eval<'a> {
+    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, g: &'a mut Graph, k: &'a Kinds, memo: &'a mut Memo) -> Eval<'a> {
+        let builtins = memo.builtins.get_or_init(|| Builtins::new(names));
+        Eval { names, ex, env, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), src: "".into() }
     }
 
     fn val(v: V) -> Th {
@@ -1161,8 +1177,8 @@ pub trait NsScope {
 }
 
 impl<'a> Rt<'a> {
-    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope) -> Rt<'a> {
-        Rt { names, ex, env, k, src, ns, g: Graph::default(), memo: Memo::default() }
+    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope, memo: Memo) -> Rt<'a> {
+        Rt { names, ex, env, k, src, ns, g: Graph::default(), memo }
     }
 }
 
@@ -1174,16 +1190,13 @@ impl Interp for Rt<'_> {
         self.names
     }
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String> {
-        let memo = std::mem::take(&mut self.memo);
-        let mut e = Eval::new(self.names, self.ex, self.env, &mut self.g, self.k, memo);
+        let mut e = Eval::new(self.names, self.ex, self.env, &mut self.g, self.k, &mut self.memo);
         e.src = self.src.clone();
         let a = match arg {
             Arg::Char(c) => V::Nat(c as u64),
             Arg::Stx(x) => V::Stx(x.clone()),
         };
-        let r = e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)));
-        self.memo = e.into_memo();
-        r
+        e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
     fn resolve_parser(&mut self, id: Name) -> Vec<Name> {
         let ns = self.ns;
@@ -1235,5 +1248,30 @@ impl Interp for Rt<'_> {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Hints, Store};
+
+    #[test]
+    fn command_predicates_read_the_current_environment() {
+        let mut st = Store::empty();
+        let k = Kinds::new(&mut st.names);
+        let n = st.names.of("ScopedPredicate");
+        let ty = st.prop();
+        let first = st.nat_lit(1);
+        let second = st.nat_lit(2);
+        let constant = |value| Const { name: n, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let mut env = Env::new(vec![constant(first)]);
+        let mut g = Graph::default();
+        let mut memo = Memo::default();
+        assert!(matches!(Eval::new(&mut st.names, &st.ex, &env, &mut g, &k, &mut memo).constant(n).unwrap(), V::Nat(1)));
+        env.forget(n);
+        env.push(constant(second));
+        let mut next = memo.fresh();
+        assert!(matches!(Eval::new(&mut st.names, &st.ex, &env, &mut g, &k, &mut next).constant(n).unwrap(), V::Nat(2)));
     }
 }

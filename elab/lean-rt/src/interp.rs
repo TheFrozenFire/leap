@@ -16,6 +16,12 @@ use rustc_hash::FxHashMap;
 pub struct Trap(pub String);
 pub type R<T> = Result<T, Trap>;
 
+/// Whether block `b` calls `g`.
+fn calls(b: &Block, g: u32) -> bool {
+    b.instrs.iter().any(|i| matches!(i, Instr::VDecl(_, _, Expr::Fap(h, _) | Expr::Pap(h, _)) if *h == g))
+        || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, b)| calls(b, g)))
+}
+
 pub fn trap<T>(s: impl Into<String>) -> R<T> {
     Err(Trap(s.into()))
 }
@@ -381,6 +387,8 @@ pub struct Rt<H: Host> {
     /// A sampling profile of the IR functions running, when set.
     pub profile: Option<Profile>,
     pub meter: Option<RunMeter>,
+    /// The bodies calls of a function run inline (`None` for one called normally), on first use.
+    inline_bodies: FxHashMap<u32, Option<Code>>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The live stack at a trap's origin, retained while calls unwind.
@@ -396,7 +404,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -500,7 +508,10 @@ impl<H: Host> Rt<H> {
             }
         }
         let head = self.fns[f as usize].head.take().unwrap();
-        let tree = unsafe { decode_code(&head, &mut Res(self)) };
+        let mut tree = unsafe { decode_code(&head, &mut Res(self)) };
+        if !self.trace {
+            crate::inline::inline(&mut tree, &mut |g| self.inline_body(f, g));
+        }
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
         let fun = &mut self.fns[f as usize];
@@ -510,6 +521,44 @@ impl<H: Host> Rt<H> {
             self.entry[f as usize] = Entry::Ir(c);
         }
         c
+    }
+
+    /// The body that calls of `g` from `f` run inline: a small function run from its IR (not a constant, nor `f`
+    /// itself, nor calling itself).
+    fn inline_body(&mut self, f: u32, g: u32) -> Option<Code> {
+        if g == f {
+            return None;
+        }
+        if let Some(c) = self.inline_bodies.get(&g) {
+            return c.clone();
+        }
+        let c = self.inline_body_of(g);
+        self.inline_bodies.insert(g, c.clone());
+        c
+    }
+
+    fn inline_body_of(&mut self, g: u32) -> Option<Code> {
+        let fun = &self.fns[g as usize];
+        if !matches!(fun.kind, Kind::Ir) {
+            return None;
+        }
+        let h = fun.head.as_ref()?;
+        if h.ext.is_some() || h.params.is_empty() {
+            return None;
+        }
+        struct Res<'a, H: Host>(&'a mut Rt<H>);
+        impl<H: Host> Resolve for Res<'_, H> {
+            fn fun(&mut self, name: O) -> u32 {
+                self.0.fun_id(name)
+            }
+        }
+        let head = self.fns[g as usize].head.take().unwrap();
+        let code = unsafe { decode_code(&head, &mut Res(self)) };
+        self.fns[g as usize].head = Some(head);
+        if crate::inline::size(&code) > crate::inline::MAX_OPS || calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
+            return None;
+        }
+        Some(code)
     }
 
     /// The inline form of calls of `f`: a primitive of lean-rt's (not one the host registered with `over`, but for
@@ -1095,6 +1144,55 @@ impl<H: Host> Rt<H> {
                     }
                 }
                 Op::Ap { x, c, a, n } => {
+                    // A closure of a function that runs from IR, applied to the arguments it lacks: its call
+                    // continues in this loop, as `Fap`'s, the closure consumed as `apply` consumes it.
+                    #[cfg(not(feature = "rc-check"))]
+                    {
+                        let cl = rd!(c);
+                        if !self.trace && !is_scalar(cl) && unsafe { tag(cl) } == CLOSURE {
+                            let (g, arity, fixed) = unsafe { (closure_fun(cl) as u32, closure_arity(cl), closure_fixed(cl)) };
+                            if fixed + n as usize == arity
+                                && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                            {
+                                self.calls += 1;
+                                if let Some(pr) = &mut self.profile
+                                    && self.calls % pr.every == 0
+                                {
+                                    pr.sample(&self.frames);
+                                }
+                                let nfp = self.stack.frame(q, RET)?;
+                                unsafe {
+                                    let unique = is_exclusive(cl);
+                                    for i in 0..fixed {
+                                        let v = *closure_args(cl).add(i);
+                                        if !unique {
+                                            inc(v);
+                                        }
+                                        *nfp.add(i) = v as u64;
+                                    }
+                                    if unique {
+                                        free_cell(cl);
+                                    } else {
+                                        dec(cl);
+                                    }
+                                    for (i, &y) in sl!(a, n).iter().enumerate() {
+                                        *nfp.add(fixed + i) = val(fp, y);
+                                    }
+                                }
+                                self.frames.push(g);
+                                unsafe {
+                                    let r = nfp.sub(RET as usize);
+                                    *r = p as *const Prog as u64;
+                                    *r.add(1) = fp as u64;
+                                    *r.add(2) = pc as u64 | (x as u64) << 32;
+                                }
+                                depth += 1;
+                                (f, p, fp, pc) = (g, q, nfp, 0);
+                                (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                                continue;
+                            }
+                        }
+                    }
                     let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
                     wr!(x, r as u64);
                 }

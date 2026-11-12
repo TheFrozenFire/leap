@@ -5,6 +5,7 @@ pub mod load;
 pub mod ir;
 pub mod name;
 pub mod images;
+pub mod inline;
 pub mod obj;
 pub mod prog;
 pub mod prims;

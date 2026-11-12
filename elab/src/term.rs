@@ -226,21 +226,21 @@ impl Store {
         if self.ex.lbr(e) <= off {
             return e;
         }
+        let node = self.get(e);
+        // Substitute variable leaves without a traversal-cache lookup.
+        if let E::BVar(i) = node {
+            let n = subst.len() as u32;
+            let j = i - off;
+            return if j < n {
+                self.lift_loose(subst[(n - 1 - j) as usize], 0, off)
+            } else {
+                self.bvar(i - n)
+            };
+        }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let n = subst.len() as u32;
-        let r = match self.get(e) {
-            E::BVar(i) => {
-                // i >= off here
-                let j = i - off;
-                if j < n {
-                    let v = subst[(n - 1 - j) as usize];
-                    self.lift_loose(v, 0, off)
-                } else {
-                    self.bvar(i - n)
-                }
-            }
+        let r = match node {
             E::App(f, a) => {
                 let f2 = self.inst_go(f, off, subst, cache);
                 let a2 = self.inst_go(a, off, subst, cache);
@@ -427,38 +427,38 @@ impl Store {
             return r;
         }
         let r = match self.get(e) {
-            E::FVar(x) => match xs.iter().rposition(|&y| y == x) {
+            E::FVar(x) => match self.fvar_pos(xs, x) {
                 Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
                 None => e,
             },
             E::App(f, a) => {
                 let f2 = self.abs_go(f, off, xs, cache);
                 let a2 = self.abs_go(a, off, xs, cache);
-                self.app(f2, a2)
+                if f2 == f && a2 == a { e } else { self.app(f2, a2) }
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.abs_go(t, off, xs, cache);
                 let b2 = self.abs_go(b, off + 1, xs, cache);
-                self.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.abs_go(t, off, xs, cache);
                 let b2 = self.abs_go(b, off + 1, xs, cache);
-                self.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.abs_go(t, off, xs, cache);
                 let v2 = self.abs_go(v, off, xs, cache);
                 let b2 = self.abs_go(b, off + 1, xs, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(n, i, x) => {
                 let x2 = self.abs_go(x, off, xs, cache);
-                self.mk(E::Proj(n, i, x2))
+                if x2 == x { e } else { self.mk(E::Proj(n, i, x2)) }
             }
             E::MData(kv, x) => {
                 let x2 = self.abs_go(x, off, xs, cache);
-                self.mk(E::MData(kv, x2))
+                if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
             }
             _ => e,
         };
@@ -749,7 +749,7 @@ mod tests {
 
     fn store() -> Store {
         let base = Base { nodes: &[], info: &[], table: &[] };
-        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default() };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st

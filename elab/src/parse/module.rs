@@ -163,7 +163,7 @@ impl Frontend {
     pub fn new(ps: &Parsers, src: &mut Src, text: &str, ns: &dyn NsScope) -> (Frontend, Stx) {
         let mut file = File::new(text);
         let header = {
-            let mut rt = Rt::new(src.names, src.ex, src.env, &ps.k, file.src.clone(), ns);
+            let mut rt = Rt::new(src.names, src.ex, src.env, &ps.k, file.src.clone(), ns, ps.command_memo());
             file.header(ps, &mut rt)
         };
         let imports = header_imports(src.names, &header);
@@ -186,7 +186,7 @@ impl Frontend {
         let mark = self.file.mark();
         loop {
             let stx = {
-                let mut rt = Rt::new(src.names, src.ex, src.env, &ps.k, self.file.src.clone(), ns);
+                let mut rt = Rt::new(src.names, src.ex, src.env, &ps.k, self.file.src.clone(), ns, ps.command_memo());
                 let scope = self.scope().clone();
                 self.file.command(ps, &mut rt, &scope)
             };

@@ -46,7 +46,8 @@ impl Meta {
     /// `abstract_fvars`, leaving alone the subterms whose free variables are all older than `xs`.
     #[inline(never)]
     pub(crate) fn abstract_fvars_newer(&mut self, e: Expr, xs: &[u32]) -> Expr {
-        let Some(&lo) = xs.iter().min() else { return e };
+        // An alias is newer than its root, which the subterms may mention.
+        let Some(lo) = xs.iter().map(|&x| self.st.fvar_root(x)).min() else { return e };
         let mut cache = self.st.pool.take();
         let r = self.absn_go(e, 0, xs, lo, &mut cache).0;
         self.st.pool.give(cache);
@@ -66,7 +67,7 @@ impl Meta {
             }
         }
         let (r, b) = match self.st.get(e) {
-            E::FVar(x) => match xs.iter().rposition(|&y| y == x) {
+            E::FVar(x) => match self.st.fvar_pos(xs, x) {
                 Some(j) => (self.st.bvar(off + (xs.len() - 1 - j) as u32), x + 1),
                 None => (e, x + 1),
             },

@@ -1088,11 +1088,13 @@ impl Meta {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
                 return r;
             }
-        } else {
-            let (k, r, ep, t) = self.whnf_memo[slot];
-            if k == e.0 && t == self.transparency && ep == self.assign_epoch {
-                return Expr(r);
-            }
+        }
+        let (k, r, ep, t) = self.whnf_memo[slot];
+        if k == e.0 && t == self.transparency && ep == self.assign_epoch {
+            // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
+            // retain that dependency rather than putting their result in the permanent cache.
+            self.whnf_let_mvar |= use_cache;
+            return Expr(r);
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let e1 = self.whnf_core(e);
@@ -1246,19 +1248,22 @@ impl Meta {
             return false;
         }
         self.caches.fuel -= 1;
-        if self.caches.fuel & 0xfff == 0 && self.st.ex.local_len() > super::inst::MAX_LOCAL_NODES {
-            self.caches.fuel = 0;
-            return false;
-        }
-        // Recursion near the end of the stack spends the fuel, failing the declaration.
-        if self.caches.fuel & 0x3f == 0 && !crate::stack::ok() {
-            self.caches.fuel = 0;
-            return false;
-        }
-        // Lean's `checkSystem`: past a heartbeat budget, the declaration fails with the timeout.
-        if self.caches.fuel & 0xff == 0 && self.over_heartbeats() {
-            self.caches.fuel = 0;
-            return false;
+        // All periodic checks fall on the stack check's 64-tick boundary.
+        if self.caches.fuel & 0x3f == 0 {
+            if self.caches.fuel & 0xfff == 0 && self.st.ex.local_len() > super::inst::MAX_LOCAL_NODES {
+                self.caches.fuel = 0;
+                return false;
+            }
+            // Recursion near the end of the stack spends the fuel, failing the declaration.
+            if !crate::stack::ok() {
+                self.caches.fuel = 0;
+                return false;
+            }
+            // Lean's `checkSystem`: past a heartbeat budget, the declaration fails with the timeout.
+            if self.caches.fuel & 0xff == 0 && self.over_heartbeats() {
+                self.caches.fuel = 0;
+                return false;
+            }
         }
         true
     }
@@ -1348,4 +1353,56 @@ mod tests {
         assert_eq!(m.is_nat_offset(overflow), None);
         assert_eq!(m.cleanup_nat_offset(overflow), overflow);
     }
+
+    #[test]
+    fn heartbeat_budgets_use_the_256_tick_boundary() {
+        let before = lean_rt::obj::heartbeats();
+        for synth in [false, true] {
+            let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            m.opts.max_heartbeats = if synth { 0 } else { 1 };
+            m.opts.synth_max_heartbeats = if synth { 1 } else { 0 };
+            m.begin_heartbeats();
+            let start = m.heartbeats();
+            m.hb.synth_init = synth.then_some(start);
+            lean_rt::obj::add_heartbeats(1000);
+            m.caches.fuel = 257;
+            assert!(m.tick());
+            lean_rt::obj::add_heartbeats(1);
+            m.caches.fuel = 321;
+            for _ in 0..64 {
+                assert!(m.tick());
+            }
+            assert!(!m.tick());
+            assert_eq!(m.caches.fuel, 0);
+            assert!(matches!(
+                (synth, m.hb.timeout),
+                (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))
+            ));
+        }
+        lean_rt::obj::set_heartbeats(before);
+    }
+
+    #[test]
+    fn whnf_of_a_let_tracks_its_metavariable_value_across_assignments() {
+        let (mut m, _) = nat_variable();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let name = m.n("f");
+        let ty = m.st.pi(name, BI::Default, nat, nat);
+        let value = m.new_mvar(ty, super::super::MKind::Natural);
+        let local = m.push_local(name, ty, Some(value), BI::Default, false);
+        let arg = m.st.nat_lit(7);
+        let app = m.st.app(local, arg);
+        let pending = m.st.app(value, arg);
+        assert!(!m.st.has_mvar(app));
+        assert_eq!(m.whnf(app), pending);
+        m.whnf_let_mvar = false;
+        assert_eq!(m.whnf(app), pending);
+        assert!(m.whnf_let_mvar);
+        let body = m.st.bvar(0);
+        let identity = m.st.lam(name, BI::Default, nat, body);
+        let E::MVar(id) = m.st.get(value) else { unreachable!() };
+        m.assign(id, identity);
+        assert_eq!(m.whnf(app), arg);
+    }
+
 }

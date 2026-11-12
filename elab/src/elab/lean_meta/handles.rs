@@ -63,6 +63,10 @@ pub struct Handles {
     /// Lean names of the engine's free variables, metavariables and universe metavariables, and back.
     pub fvar_name: FxHashMap<u32, O>,
     pub fvar_of: FxHashMap<NameKey, u32>,
+    /// The engine's free variables of an ID Lean declared again with another type or value, oldest first.
+    pub fvar_alts: FxHashMap<NameKey, Vec<u32>>,
+    /// The Lean local declaration each free variable last matched (a reference held each).
+    pub fvar_decl: FxHashMap<u32, O>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
     pub lmvar_name: FxHashMap<u32, O>,
@@ -84,6 +88,12 @@ pub struct Handles {
 }
 
 impl Handles {
+    pub fn set_fvar_decl(&mut self, x: u32, d: O) {
+        inc(d);
+        if let Some(old) = self.fvar_decl.insert(x, d) {
+            dec(old);
+        }
+    }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         for &o in &self.made {
@@ -99,6 +109,10 @@ impl Handles {
         self.release_conversions();
         self.fvar_name.clear();
         self.fvar_of.clear();
+        self.fvar_alts.clear();
+        for (_, d) in self.fvar_decl.drain() {
+            dec(d);
+        }
         self.mvar_name.clear();
         self.mvar_of.clear();
         self.lmvar_name.clear();

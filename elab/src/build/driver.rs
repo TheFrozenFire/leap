@@ -102,7 +102,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
-        if let Some(x) = pexport.modules.remove(&layout.names[k]) {
+        if let Some(x) = pexport.remove(&layout.names[k]) {
             stock_parse.insert(layout.names[k].clone(), x);
         }
     }
@@ -209,6 +209,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         writeln!(status, "{line}").expect("write status");
         if profiling { profile_module(m, false); }
+        // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
+        crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
     status.flush().expect("write status");
     let teardown = crate::instr::count_with_threads();

@@ -977,41 +977,52 @@ pub fn run_instructions<C: Core>() -> [u64; 2] {
 }
 
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
+/// Print what `LEAP_PROFILE_META`'s profile sampled since the last report, and restart it.
+pub fn report_profile<C: Core>() {
+    if let Some(m) = Meta::<C>::get() {
+        report_profile_of(m);
+    }
+}
+
+fn report_profile_of<C: Core>(m: &mut Meta<C>) {
+    let sync = std::mem::take(&mut m.rt.host.sync_instr);
+    if let Some(p) = m.rt.profile.take() {
+        let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
+            let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
+            v.sort_unstable_by(|a, b| b.cmp(a));
+            v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
+        };
+        let rt = &m.rt;
+        let kind = |f: u32| match rt.fns[f as usize].kind {
+            _ if rt.fns[f as usize].host => 0,
+            lean_rt::interp::Kind::Ir => 2,
+            _ => 1,
+        };
+        let mut by = [0u64; 3];
+        for (&f, &n) in &p.own {
+            by[kind(f)] += n;
+        }
+        // Nothing sampled: no Lean code ran since the last report.
+        if !p.own.is_empty() {
+            eprintln!(
+                "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
+                by[0] as f64 / 1e6,
+                sync as f64 / 1e6,
+                by[1] as f64 / 1e6,
+                by[2] as f64 / 1e6,
+                top(&p.incl, 60, &|_| true),
+                top(&p.own, 40, &|f| kind(f) == 2),
+                top(&p.own, 15, &|f| kind(f) == 0),
+                top(&p.own, 15, &|f| kind(f) == 1)
+            );
+        }
+        m.rt.profile = Some(lean_rt::interp::Profile::new(p.every, p.clock));
+    }
+}
+
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
-        let sync = std::mem::take(&mut m.rt.host.sync_instr);
-        if let Some(p) = m.rt.profile.take() {
-            let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
-                let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
-                v.sort_unstable_by(|a, b| b.cmp(a));
-                v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
-            };
-            let rt = &m.rt;
-            let kind = |f: u32| match rt.fns[f as usize].kind {
-                _ if rt.fns[f as usize].host => 0,
-                lean_rt::interp::Kind::Ir => 2,
-                _ => 1,
-            };
-            let mut by = [0u64; 3];
-            for (&f, &n) in &p.own {
-                by[kind(f)] += n;
-            }
-            // Nothing sampled: no Lean code ran since the last report.
-            if !p.own.is_empty() {
-                eprintln!(
-                    "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
-                    by[0] as f64 / 1e6,
-                    sync as f64 / 1e6,
-                    by[1] as f64 / 1e6,
-                    by[2] as f64 / 1e6,
-                    top(&p.incl, 60, &|_| true),
-                    top(&p.own, 40, &|f| kind(f) == 2),
-                    top(&p.own, 15, &|f| kind(f) == 0),
-                    top(&p.own, 15, &|f| kind(f) == 1)
-                );
-            }
-            m.rt.profile = Some(lean_rt::interp::Profile::new(p.every, p.clock));
-        }
+        report_profile_of(m);
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;

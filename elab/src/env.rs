@@ -65,13 +65,30 @@ pub struct Store {
     pub ex: Exprs,
     /// Reusable traversal caches.
     pub pool: MapPool,
+    /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
+    /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
+    pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
 }
 
 impl Store {
+    /// The free variable `x` stands for (itself unless it is an alias).
+    #[inline]
+    pub fn fvar_root(&self, x: u32) -> u32 {
+        self.fvar_alias.get(&x).copied().unwrap_or(x)
+    }
+    /// The position in `xs` of the last free variable `x` is or stands for.
+    #[inline]
+    pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
+        if self.fvar_alias.is_empty() {
+            return xs.iter().rposition(|&y| y == x);
+        }
+        let r = self.fvar_root(x);
+        xs.iter().rposition(|&y| self.fvar_root(y) == r)
+    }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
         let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
-        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default() }
+        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
 
@@ -368,7 +385,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
     let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
-    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default() }, consts)
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
 }
 
 /// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
@@ -566,7 +583,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
         consts.push(read_const(&mut r));
     }
     let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin") };
-    (Store { names, lv, ex, pool: MapPool::default() }, env, stamp)
+    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
