@@ -373,6 +373,21 @@ fn text_hash(n: O) -> u64 {
     h
 }
 
+/// The function `n` specializes: the prefix before its `_at_` component (`f._at_.g.spec_i`), when it has one.
+fn specialized_base(n: O) -> Option<O> {
+    let mut m = n;
+    let mut base = None;
+    unsafe {
+        while !is_scalar(m) {
+            if tag(m) == 1 && str_bytes(ctor_get(m, 1)) == b"_at_" {
+                base = Some(ctor_get(m, 0));
+            }
+            m = ctor_get(m, 0);
+        }
+    }
+    base
+}
+
 fn core_builtin(mut n: O) -> Option<Bi> {
     unsafe {
         if is_scalar(n) || tag(n) != 1 { return None; }
@@ -416,6 +431,8 @@ pub struct Rt<H: Host> {
     pub by_name: FxHashMap<NameKey, u32>,
     prims: ByText<H>,
     overrides: ByText<H>,
+    /// Overrides of a function together with its specializations (`f._at_.g.spec_i`, their `_redArg` variants).
+    specialized: ByText<H>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
@@ -447,7 +464,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -466,6 +483,37 @@ impl<H: Host> Rt<H> {
     pub fn over(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.overrides.insert(name, f, own);
+    }
+
+    /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
+    /// primitive sees the arguments of whichever variant was called (its declaration's parameters) and runs that
+    /// variant's IR through [`Rt::fallback`] for the arguments it does not serve.
+    pub fn over_specialized(&mut self, name: &str, f: Prim<H>) {
+        assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.specialized.insert(name, f, Own::Borrow);
+    }
+
+    /// The override of function `name`: its own, or that of the function it specializes.
+    fn override_of(&self, name: O) -> Option<(Prim<H>, Own)> {
+        let h = text_hash(name);
+        if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
+            return Some(o);
+        }
+        let base = specialized_base(name)?;
+        self.specialized.get(text_hash(base), base)
+    }
+
+    /// Run the IR of the function a primitive of [`Rt::over_specialized`] replaces, on the arguments it received.
+    pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
+        let f = self.current();
+        if let Some(h) = &self.fns[f as usize].head {
+            for (p, &a) in h.params.iter().zip(args) {
+                if p.ty.is_obj() && !p.borrow {
+                    inc(a as O);
+                }
+            }
+        }
+        self.call_ir(f, args)
     }
 
     /// Send the `_redArg` variants of replaced functions to the replacements (after the IR is added).
@@ -501,7 +549,7 @@ impl<H: Host> Rt<H> {
             return;
         }
         let h = text_hash(name);
-        let over = self.overrides.get(h, name);
+        let over = self.override_of(name);
         let prim = if head.ext.is_some() { self.prims.get(h, name) } else { None };
         let f = &mut self.fns[id as usize];
         f.host = over.is_some();
@@ -520,7 +568,7 @@ impl<H: Host> Rt<H> {
         }
         let i = self.fns.len() as u32;
         let h = text_hash(name);
-        let over = self.overrides.get(h, name);
+        let over = self.override_of(name);
         let kind = match over.or_else(|| self.prims.get(h, name)) {
             Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,

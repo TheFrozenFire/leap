@@ -19,6 +19,8 @@ type H<C> = MetaHost<C>;
 pub const K_CONSTS: usize = 10;
 pub const K_EXTS: usize = 11;
 pub const K_OPAQUE: usize = 12;
+/// The extension states of the imported modules' IR (`irBaseExts`).
+pub const K_IR_EXTS: usize = 14;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ImportSource {
@@ -87,6 +89,8 @@ impl RecordDecoder {
 #[derive(Default)]
 pub struct Exts {
     pub base: FxHashMap<usize, O>,
+    /// The IR extension states (`irBaseExts`), by extension index.
+    ir_states: FxHashMap<usize, O>,
     pub versions: Vec<im::HashMap<usize, O>>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
@@ -215,7 +219,9 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
         inc(empty);
     }
     // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
-    let kenv = mk(0, &[consts, diag, opaque(2), exts, opaque(3), header], 1);
+    let ir_exts = unsafe { alloc_external(K_IR_EXTS, 0) };
+    mark_persistent(ir_exts);
+    let kenv = mk(0, &[consts, diag, opaque(2), exts, ir_exts, header], 1);
     unsafe { *ctor_scalar(kenv, 6, 0) = 1 };
     inc(kenv);
     let base = mk(0, &[kenv, kenv], 0);
@@ -538,6 +544,39 @@ fn original_kind<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inc(a[1] as O);
     rt.call_ir(rt.host.fns.original_kind, a)
 }
+/// The engine's constant map (`Kernel.Environment.constants`, borrowed) among the arguments `a` of a specialization
+/// of an `SMap` function, with the argument after it, the key: `None` for another map.
+fn constants_arg<C: Core>(rt: &Rt<H<C>>, a: &[u64]) -> Option<(O, O)> {
+    let h = rt.fns[rt.current() as usize].head.as_ref()?;
+    let i = h.params.iter().zip(a).position(|(p, &x)| {
+        p.ty.is_obj() && !is_scalar(x as O) && unsafe { tag(x as O) == EXTERNAL && external_kind(x as O) == K_CONSTS }
+    })?;
+    Some((a[i] as O, *a.get(i + 1)? as O))
+}
+/// The constant `key` (a Lean name, borrowed) in the constant map `consts`: none that Lean code added after the map.
+fn constants_find<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Option<O> {
+    let n = native_name(&mut rt.host, key);
+    if rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > unsafe { external_data(consts) }) {
+        return None;
+    }
+    constant_info(&mut rt.host, n)
+}
+// `SMap.find? (m) (k)` and `SMap.find?' (m) (k)`, each specialization, on the engine's constant map.
+fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    Ok(match constants_find(rt, consts, key) {
+        Some(c) => {
+            inc(c);
+            some(c) as u64
+        }
+        None => bx(0) as u64,
+    })
+}
+// `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
+fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
+    Ok(constants_find(rt, consts, key).is_some() as u64)
+}
 // `containsOnBranch (env) (n)`.
 fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     contains_in(rt, a[0] as O, a[1] as O)
@@ -599,22 +638,31 @@ fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Constant names can occur in several images when imports realize the same declaration. Public and private
 /// name tables are indexed independently; a view selects the first owner whose selected part contains the name.
+/// The compiler's auxiliary declarations (a module IR's `extraConstNames`) belong to both parts, as Lean's
+/// `const2ModIdx` takes them from the IR data of every imported module.
 #[derive(Default)]
 struct ImageOwners {
     parts: rustc_hash::FxHashSet<(usize, bool)>,
+    extras: rustc_hash::FxHashSet<usize>,
     names: FxHashMap<NameKey, smallvec::SmallVec<[(usize, u8); 1]>>,
 }
 
 impl ImageOwners {
     fn add(&mut self, module: usize, private: bool, names: O) {
-        let bit = if private { 2 } else { 1 };
+        self.add_names(module, if private { 2 } else { 1 }, names);
+        self.parts.insert((module, private));
+    }
+    fn add_extra(&mut self, module: usize, names: O) {
+        self.add_names(module, 3, names);
+        self.extras.insert(module);
+    }
+    fn add_names(&mut self, module: usize, bit: u8, names: O) {
         for k in 0..unsafe { array_size(names) } {
             let owners = self.names.entry(NameKey(unsafe { array_get(names, k) })).or_default();
             if let Some((_, parts)) = owners.iter_mut().find(|(m, _)| *m == module) {
                 *parts |= bit;
             } else { owners.push((module, bit)); }
         }
-        self.parts.insert((module, private));
     }
     fn find(&self, n: O, visible: Option<&FxHashMap<usize, bool>>) -> Option<usize> {
         self.names.get(&NameKey(n))?.iter().filter_map(|&(module, parts)| {
@@ -645,6 +693,10 @@ fn index_owners<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
         let names = unsafe { ctor_get(parts[if private { 2 } else { 0 }].root, lean_rt::region::module_data::CONST_NAMES) };
         rt.host.exts.owners.add(i, private, names);
+        if !rt.host.exts.owners.extras.contains(&i) {
+            let extra = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+            rt.host.exts.owners.add_extra(i, extra);
+        }
     }
     Ok(())
 }
@@ -700,6 +752,12 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         layer = rt.host.exts.imports.extend(layer, ImportSource::Entries(module.clone(), *private));
     }
     rt.host.exts.entries_layer = layer;
+    // Without a module view every image is imported, in the images' order.
+    if rt.host.exts.order.is_empty() {
+        (rt.host.exts.scoped_dependency_layer, rt.host.exts.scoped_import_layer, rt.host.exts.scoped_entries_layer) =
+            (rt.host.exts.dependency_layer, rt.host.exts.import_layer, rt.host.exts.entries_layer);
+        return;
+    }
     let current = project.last().map(|p| p.0.clone());
     let (mut dependency, mut import, mut entries) = (0, 0, 0);
     for (module, private) in rt.host.exts.order.clone() {
@@ -1111,17 +1169,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
 /// another, its initial state.
 fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let i = ext_idx(ext);
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = unsafe { *cell_val(r) };
-    let mut found = None;
-    for k in 0..unsafe { array_size(pexts) } {
-        let p = unsafe { array_get(pexts, k) };
-        if ext_idx(unsafe { ctor_get(p, 0) }) == i {
-            found = Some(p);
-            break;
-        }
-    }
-    let Some(p) = found else {
+    let Some(p) = persistent_ext(rt, i)? else {
         rt.host.exts.initial.insert(i);
         let init = unsafe { ctor_get(ext, 1) };
         inc(init);
@@ -1386,9 +1434,57 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
     }
 }
 
+/// The persistent extension (`PersistentEnvExtension`, borrowed) whose environment extension has index `i`.
+fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = unsafe { *cell_val(r) };
+    for k in 0..unsafe { array_size(pexts) } {
+        let p = unsafe { array_get(pexts, k) };
+        if ext_idx(unsafe { ctor_get(p, 0) }) == i {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
+/// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with its entries in
+/// each imported module's `.ir` (`setImportedEntries` on the IR data, read by `getModuleIREntries`).
+fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
+    let i = ext_idx(ext);
+    if let Some(&s) = rt.host.exts.ir_states.get(&i) {
+        return Ok(s);
+    }
+    let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
+    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    let per_module: Vec<O> = (0..rt.host.im.modules.len())
+        .map(|m| match lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name) {
+            Some(es) => es,
+            None => lean_rt::prims::array::mk_array(&[]),
+        })
+        .collect();
+    let entries = lean_rt::prims::array::mk_array(&per_module);
+    let init = unsafe { ctor_get(ext, 1) };
+    inc(init);
+    let out = rt.apply(init, &[bx(0)])?;
+    let initial = est_value(rt, out, "the initial state of an environment extension")?;
+    let st = unsafe { ctor_get(initial, 1) };
+    inc(st);
+    dec(initial);
+    let s = mk(0, &[entries, st], 0);
+    mark_persistent(s);
+    rt.host.exts.ir_states.insert(i, s);
+    Ok(s)
+}
+
 // `getStateImpl (σ) (inst : @& Inhabited σ) (ext : @&) (exts : @&)`.
 fn get_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let v = exts_version(a[3] as O)?;
+    let exts = a[3] as O;
+    if !is_scalar(exts) && unsafe { tag(exts) == EXTERNAL && external_kind(exts) == K_IR_EXTS } {
+        let s = ir_state(rt, a[2] as O)?;
+        inc(s);
+        return Ok(s as u64);
+    }
+    let v = exts_version(exts)?;
     let s = state(rt, a[2] as O, v)?;
     inc(s);
     Ok(s as u64)
@@ -1788,6 +1884,11 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
+    }
+    let specialized: &[(&str, Prim<H<C>>)] =
+        &[("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
+    for (n, f) in specialized {
+        rt.over_specialized(n, *f);
     }
 }
 
