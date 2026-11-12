@@ -163,7 +163,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
     /// subobject parents in their place.
-    fn flat_fields(&self, s: Name) -> Vec<Name> {
+    pub(super) fn flat_fields(&self, s: Name) -> Vec<Name> {
         let Some(si) = self.m.info().structures.get(&s) else { return Vec::new() };
         let mut out = Vec::new();
         for &f in &si.field_names {
@@ -389,7 +389,8 @@ impl<C: Core> Elab<C> {
             };
             values.push((fname, v));
             e = self.m.st().app(e, v);
-            ct = self.m.st().instantiate1(b, v);
+            // `instantiateBetaRevRange`: the later fields' types with this value, its applications beta-reduced.
+            ct = self.m.instantiate_beta_rev(b, &[v]);
         }
         Ok(e)
     }

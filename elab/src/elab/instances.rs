@@ -472,7 +472,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
-    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+    pub(super) fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
         let (mut xs, mut bis, mut t) = (Vec::new(), Vec::new(), t);
         loop {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {

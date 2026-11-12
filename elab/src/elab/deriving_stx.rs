@@ -36,7 +36,7 @@ impl<C: Core> Elab<C> {
 
     /// `()`.
     pub(super) fn ds_unit(&mut self) -> Syntax {
-        self.stx(r#"(Lean.Parser.Term.tuple "(" (null) ")")"#, &[])
+        self.stx(r#"(Lean.Parser.Term.tuple (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) (null) ")")"#, &[])
     }
 
     /// The pattern `.c x…`.

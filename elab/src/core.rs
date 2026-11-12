@@ -174,6 +174,10 @@ pub trait Core: 'static {
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+    /// Lean's `SynthInstance.getInstances`: the instances that may solve the class goal `ty`, in the order the
+    /// search tries them last to first, each a constant at fresh universe metavariables (or a local) with the
+    /// positions of the arguments the search synthesizes (`synthOrder`).
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>>;
 
     // Abstraction and telescopes.
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
@@ -531,6 +535,21 @@ impl Core for Meta {
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)
+    }
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>> {
+        let cands = self.get_instances(ty)?;
+        let mut out = Vec::with_capacity(cands.len());
+        for c in cands {
+            let v = match c.val {
+                crate::meta::synth::CandVal::Const(n, nl) => {
+                    let us: Vec<Level> = (0..nl).map(|_| Meta::new_lmvar(self)).collect();
+                    self.st.cnst(n, &us)
+                }
+                crate::meta::synth::CandVal::FVar(x) => self.st.fvar(x),
+            };
+            out.push((v, c.synth_order));
+        }
+        Ok(out)
     }
 
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {

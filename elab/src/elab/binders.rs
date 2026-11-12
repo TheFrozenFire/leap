@@ -67,15 +67,16 @@ impl<C: Core> Elab<C> {
             if dflt.nargs() > 0 {
                 let d = dflt.arg(0);
                 if d.kind() == self.k.binder_tactic {
-                    // `(x : T := by tac)`: `autoParam T stx`. The tactic is not run
-                    // for binders; its syntax does not matter up to definitional
-                    // equality (`autoParam` unfolds to `T`).
+                    // `(x : T := by tac)`: `autoParam T D._auto_i`, the tactic's syntax declared as `D._auto_i`
+                    // (`declareTacticSyntax` under a fresh macro scope).
+                    self.fresh_macro_scope();
+                    let name = self.mk_aux_decl_name("_auto");
+                    self.declare_tactic_syntax_aux(&d.arg(2), name)?;
                     let ap = self.m.k().auto_param;
-                    let missing = self.m.st().names.of("Lean.Syntax.missing");
-                    let missing = self.expr_syntax_const(missing);
+                    let tac = self.expr_syntax_const(name);
                     let ty2 = Syntax::node(
                         self.k.app,
-                        vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), missing])],
+                        vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), tac])],
                     );
                     let mut out = Vec::new();
                     for i in ids.args() {
