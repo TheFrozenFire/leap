@@ -1174,7 +1174,7 @@ impl Meta {
         match self.check_assignment(m, &args, v)? {
             None => use_fo(self, &args, i),
             Some(v2) => {
-                let lam = self.mk_lambda_eta(&args, v2)?;
+                let lam = self.mk_lambda_with_let_deps(&args, v2)?;
                 let has_ctx = args.iter().any(|&a| self.ctx_contains(lctx, self.fvar_id(a)));
                 if has_ctx {
                     if self.is_type_correct(lam) {
@@ -1188,7 +1188,60 @@ impl Meta {
             }
         }
     }
-    /// `fun xs => v`, eta-reduced at each binder.
+    /// Lean's `mkLambdaFVarsWithLetDeps`: `fun xs => v`, eta-reduced, with the `let` variables between the first and
+    /// the last of `xs` that their types and values depend on bound in place.
+    fn mk_lambda_with_let_deps(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
+        if xs.len() <= 1 {
+            return self.mk_lambda_eta(xs, v);
+        }
+        let all = self.ctx_fvars(self.lctx);
+        let pos: FxHashMap<u32, usize> = all.iter().enumerate().map(|(i, &y)| (y, i)).collect();
+        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
+        let (Some(&start), Some(&stop)) = (pos.get(&ids[0]), pos.get(ids.last().unwrap())) else { return self.mk_lambda_eta(xs, v) };
+        if !all[start + 1..stop].iter().any(|&y| self.fvars[y as usize].val.is_some()) {
+            return self.mk_lambda_eta(xs, v);
+        }
+        let mut set: rustc_hash::FxHashSet<u32> = ids.iter().copied().collect();
+        for i in (start + 1..=stop).rev() {
+            let y = all[i];
+            if set.contains(&y) {
+                let d = self.fvars[y as usize].clone();
+                self.collect_let_decls(d.ty, start, &pos, &mut set);
+                // `LocalDecl.value?`: a `have`'s value is not a dependency.
+                if let Some(val) = d.val.filter(|_| !d.nondep) {
+                    self.collect_let_decls(val, start, &pos, &mut set);
+                }
+            }
+        }
+        let ys: Vec<Expr> = all[start..=stop].iter().filter(|y| set.contains(y)).map(|&y| self.st.fvar(y)).collect();
+        self.mk_lambda_eta(&ys, v)
+    }
+
+    /// The `let` variables after position `start` that `e` mentions, added to `set` (`collectLetDeclsFrom`).
+    fn collect_let_decls(&mut self, e: Expr, start: usize, pos: &FxHashMap<u32, usize>, set: &mut rustc_hash::FxHashSet<u32>) {
+        let e = self.instantiate_mvars(e);
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !self.st.has_fvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::FVar(y) => {
+                    if self.fvars[y as usize].val.is_some() && pos.get(&y).is_some_and(|&p| p > start) {
+                        set.insert(y);
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::MData(_, b) | E::Proj(_, _, b) => todo.push(b),
+                _ => {}
+            }
+        }
+    }
+
+    /// `fun xs => v`, eta-reduced at each binder that is not a `let`.
     pub(crate) fn mk_lambda_eta(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
         let mut r = v;
         for &x in xs.iter().rev() {
@@ -1196,6 +1249,7 @@ impl Meta {
             // Eta: `fun x => f x` with `x` not in `f`.
             if let E::App(f, a) = self.st.get(r)
                 && a == x
+                && self.fvars[id as usize].val.is_none()
                 && !self.mentions_fvar(f, id)
             {
                 r = f;
