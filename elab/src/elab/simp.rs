@@ -2760,7 +2760,7 @@ impl<C: Core> Elab<C> {
         let v = match r.proof {
             // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
             None => self.mk_const_app("id", &[u], &[t, ng]),
-            Some(h) => self.mk_const_app("Eq.mpr", &[u], &[t, r.expr, h, ng]),
+            Some(h) => self.eq_mpr_hinted(t, r.expr, h, ng)?,
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))
