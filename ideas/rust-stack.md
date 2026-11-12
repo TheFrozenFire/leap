@@ -38,7 +38,39 @@ Extensions that are data, such as `@[simp]` lemmas, instances and attributes, st
 
 `Expr` is handled the way Lean handles `Nat`, an inductive type in the logic with a different runtime representation. To Lean code it remains the inductive type with `.app f a` and `.const n us`; at runtime it is a handle into the engine's term store, and the compiler turns constructor matches and applications into engine calls. Metavariables, local contexts and the environment live in the engine and are reached through the functions Lean code already uses (`MVarId.assign`, `getLocalDecl`, `isDefEq`). The slow path can therefore be Lean's own `MetaM` API implemented on the engine, so that Mathlib's tactics run from source with no conversion at the boundary. What can still differ is behavior: changing one unification heuristic breaks 13 of 96 Mathlib files ([elaborator sensitivity](../bench/elaborator-sensitivity.md)), so compatibility is a list of fixes rather than a rewrite.
 
-Meta code is Lean code, so the elaborator also handles Lean as a programming language (`do` notation, structures, typeclasses, `match`), which the mathematics needs anyway. Initially it runs from the IR stock Lean already produces, Mathlib's `.ir` files included, in an IR interpreter or JIT in the engine; later from the stack's own compiler.
+Meta code is Lean code, so the elaborator also handles Lean as a programming language (`do` notation, structures, typeclasses, `match`), which the mathematics needs anyway.
+
+The split between the two paths follows where algorithms change: the engine is Rust where a different algorithm, cache or memory layout pays (unification, `whnf`, instance search, `simp`'s core, discrimination trees, `grind`'s core loops); the rest of Lean core and all packages' Lean code run as stock's Lean, compiled by the stack. The line moves only when a profile says a rewrite pays.
+
+### Compiler
+
+Lean code, from Lean core to a project's own definitions, is compiled by stock's compiler run as Lean code on the stack: definitions to LCNF to IR (λRC: boxing, borrowed parameters, explicit reference counting). The IR is the contract between the compiler and everything that runs code. Lean code is inlined at the LCNF level only, so a module's native code depends only on its own IR and the runtime and is cached by content. If LCNF is ever replaced, the replacement is written in Lean or in Aeneas-friendly Rust. The compiler will be patched for vector types and flat scalar arrays (SIMD, accelerators), so the stack builds the compiler's own modules rather than taking their `.ir` from stock.
+
+IR has three consumers:
+
+- LLVM, lowered directly from IR, ahead of time: Lean core once per toolchain, every package and every built module once per build, cached by content. LLVM inlines only the runtime's fast paths. Importers run their dependencies' tactics and macros natively, where stock interprets them.
+- The interpreter, a permanent tier: it runs code in the file that defines it, as stock does (Cranelift is an option for compiling that code just in time), runs inside a zkVM, and is the reference the backends are tested against.
+- A small verified backend, used only where a computation's result enters the logic.
+
+### Runtime and externs
+
+The runtime is Rust, with the stack's own object layout; there is no `lean.h` ABI compatibility. Third-party C code builds against the stack's own header, source-compatible with `lean.h`.
+
+Every extern is in one table: symbol, Lean model, implementation, status. A compiled program reports the unverified externs it reaches, and a high-assurance mode rejects them. The goal is verified externs, written in a low-level layer of the stack's own pipeline, with refinement against the Lean model as the proof obligation.
+
+### Trust
+
+leap-kernel is the only trusted component. It checks each declaration once, out of process and in the background while elaboration continues; any Lean Kernel Arena checker can check the same export. The elaborator, compiled tactics and the LLVM backend produce terms the kernel checks, so they are untrusted.
+
+`native_decide` and `bv_decide` call `Lean.Meta.nativeEqTrue`, which compiles a Boolean computation, runs it and, when it returns `true`, adds an axiom `e = true`. On the stack that computation runs on the verified backend and verified externs, so the axiom rests on verified code.
+
+### Compatibility with stock
+
+A module built on the stack is compatible with stock's build of it when names users can write in source, and all types, match stock's exactly; definition bodies match up to the renaming of auxiliary declarations; theorem proofs are anything the kernel accepts. The gates and the file-build board check this contract and nothing beyond it.
+
+### Artifacts, build and editing
+
+The stack writes its own artifact format, content-addressed and memory-mapped, and no `.olean` files; it reads stock's `.olean` files to import dependencies stock built. The build system (declaration-level, parallel, incremental) and the language server (per-command snapshots, info trees) are part of the stack.
 
 ### Mathlib
 
@@ -61,3 +93,4 @@ The stack imports Mathlib's elaborated results rather than re-elaborating its so
 - What does the export of Mathlib's elaborated environment need beyond lean4export's kernel terms: which environment extensions do tactics read, and in what form?
 - Does smalltt's speedup survive typeclass-heavy mathematics, where much of the time is search rather than conversion? Compare instruction counts on the same declarations once the first milestone runs.
 - How should the hill-climbing benchmarks change for a stack that does not re-elaborate Mathlib's source? New files on top of Mathlib, such as CompPoly's or ArkLib's, measured in instructions and in edit-loop cost.
+- Should `Expr` nodes be laid out as Lean objects, so compiled Lean code reads the engine's store directly instead of through handles? Measure the share of cost spent crossing between Lean code and the engine once Lean core is compiled.
