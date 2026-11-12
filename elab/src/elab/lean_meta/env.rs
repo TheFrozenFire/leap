@@ -159,6 +159,8 @@ pub struct Exts {
     /// The entries a build module exports (exported and private level) by extension name, for extensions without
     /// records: of the module's own build, or of stock's `.olean` for a stand-in.
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 2]>,
+    /// The entries each build module's `.ir` holds, by extension name.
+    module_ir_entries: FxHashMap<String, FxHashMap<String, O>>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -650,6 +652,9 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if std::env::var_os("DBG_IDX").is_some() && lean_rt::name::name_string(a[1] as O).ends_with("findIdxRev?._redArg") {
+        eprintln!("DBG find {} in {}", lean_rt::name::name_string(a[1] as O), rt.current_frames());
+    }
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(c);
@@ -863,7 +868,7 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
     for (m, _) in rt.host.exts.project.clone() {
         if !rt.host.exts.build_ir_names.contains_key(&m) {
-            let decls = module_entries(rt, &m, true, "Lean.IR.declMapExt");
+            let Some(decls) = module_ir_entries(rt, &m, "Lean.IR.declMapExt") else { continue };
             let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
             rt.host.exts.build_ir_names.insert(m.clone(), names);
         }
@@ -1663,13 +1668,22 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
         inc(private);
         private
     };
-    Ok(mk(0, &[exported, private], 0))
+    // The module's `.ir`: every IR declaration, its initializers and package (Lean's `exportIREntries`).
+    inc(env);
+    let ir = rt.call(rt.host.fns.export_ir_entries, &[env as u64])? as O;
+    Ok(mk(0, &[exported, private, ir], 0))
 }
 
-/// Take what build module `module` exports (`module_export`'s pair, in a mapped region) for its importers.
+/// Take what build module `module` exports (`module_export`'s triple, in a mapped region) for its importers.
 pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     let parts = [0, 1].map(|k| index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
+    rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
+}
+
+/// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
+fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<O> {
+    rt.host.exts.module_ir_entries.get(module).and_then(|m| m.get(name)).copied()
 }
 
 /// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
@@ -1678,6 +1692,12 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let entries = [parts[0], parts[2]].map(|r| index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
     rt.host.exts.module_entries.insert(module.to_string(), entries);
+    // A module outside the module system has its IR in its only `.olean`.
+    let ir = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
+        Some(ir) => ir.root,
+        None => parts[2].root,
+    };
+    rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
     Ok(())
 }
 
@@ -1723,10 +1743,14 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-    // An image's entries in its `.ir`; a build module's are those it exports at the private level.
     let mut build = FxHashMap::default();
+    // A build module's `.ir` as Lean's `mkIRData` makes it: `exportIREntries`, and every other extension's entries
+    // at the private level.
     for (m, _) in rt.host.exts.project.clone() {
-        let es = module_entries(rt, &m, true, &name);
+        let es = match module_ir_entries(rt, &m, &name) {
+            Some(es) => es,
+            None => module_entries(rt, &m, true, &name),
+        };
         build.insert(m, es);
     }
     let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
