@@ -790,12 +790,13 @@ matcher record. -/
 def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) : Except String Meta.Match.MatchEqns := do
   return { eqnNames, splitterName, splitterMatchInfo := ← matcherInfoOfJson (← Json.parse record) }
 
-/-- The extensions whose source records the bridge decodes. -/
-def decodedExtensions : IO (Array Name) := do
-  return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
-    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name,
-      reducibilityCoreExt.name, reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName,
-      projectionFnInfoExt.name, Meta.Match.Extension.extension.name]
+/-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
+def decodedExtensions : IO (Array (Name × String)) := do
+  return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
+    #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
+      (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
+      (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
+      (Meta.Match.Extension.extension.name, "matcher")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit

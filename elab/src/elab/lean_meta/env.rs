@@ -111,8 +111,9 @@ pub struct Exts {
     /// extensions without records.
     entries_layer: usize,
     empty: Option<O>,
-    /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, on first use.
-    pub decoded: Option<rustc_hash::FxHashSet<String>>,
+    /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, with the kind of their records, on
+    /// first use.
+    pub decoded: Option<FxHashMap<String, String>>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
     pub applied: FxHashMap<usize, (O, usize)>,
@@ -840,7 +841,11 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
 /// `LeapMeta.recordEntriesUnsafe`: the entries of the extension named `ext` that the records `recs` hold, decoded in
 /// `env`.
 fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, recs: &[String]) -> R<O> {
-    let strs: Vec<O> = recs.iter().map(|r| mk_string(r)).collect();
+    // Only the records of the extension's kind hold its entries.
+    let name = lean_rt::name::name_string(ext);
+    decoded(rt, &name)?;
+    let kind = &rt.host.exts.decoded.as_ref().unwrap()[&name];
+    let strs: Vec<O> = recs.iter().filter(|r| record_kind(r) == kind).map(|r| mk_string(r)).collect();
     let arr = lean_rt::prims::array::mk_array(&strs);
     inc(env);
     inc(ext);
@@ -848,16 +853,25 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, rec
     est_value(rt, out, "the entries of a module's records")
 }
 
+/// A record's kind: its first key.
+fn record_kind(r: &str) -> &str {
+    let key = r.strip_prefix("{\"").expect("a record is a JSON object");
+    &key[..key.find('"').expect("a record's first key")]
+}
+
 /// Whether the entries of extension `name` come from records for the build's own modules.
 fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     if rt.host.exts.decoded.is_none() {
         let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
         let arr = est_value(rt, out, "the decoded extensions")?;
-        let names = (0..unsafe { array_size(arr) }).map(|k| lean_rt::name::name_string(unsafe { array_get(arr, k) })).collect();
+        let kinds = (0..unsafe { array_size(arr) }).map(|k| {
+            let pair = unsafe { array_get(arr, k) };
+            unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), str_ref(ctor_get(pair, 1)).to_string()) }
+        }).collect();
         dec(arr);
-        rt.host.exts.decoded = Some(names);
+        rt.host.exts.decoded = Some(kinds);
     }
-    Ok(rt.host.exts.decoded.as_ref().unwrap().contains(name))
+    Ok(rt.host.exts.decoded.as_ref().unwrap().contains_key(name))
 }
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
