@@ -472,8 +472,11 @@ impl<C: Core> Elab<C> {
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(preds);
         let num_section_vars = preds[0].num_section_vars;
+        // Each `withRecFunsAsAxioms` adds the clique as axioms anew.
+        self.fork_on_add_axioms(preds.len());
         let preds: Vec<PreDef> =
             preds.iter().map(|p| PreDef { value: self.structural_preprocess(p.value, &names, num_section_vars), ..p.clone() }).collect();
+        self.fork_on_add_axioms(preds.len());
         let perms = self.fixed_param_perms(&preds)?;
         let saved = self.m.lctx();
         let r = (|| {
@@ -482,6 +485,7 @@ impl<C: Core> Elab<C> {
             for (p, perm) in preds.iter().zip(&perms.perms) {
                 values.push(self.fixed_instantiate_lambda(perm, p.value, &xs)?);
             }
+            self.fork_on_add_axioms(preds.len());
             let candidates = self.rec_arg_candidates(&names, &perms, &xs, &values, measures)?;
             let mut errors = Vec::new();
             for comb in candidates {
@@ -560,6 +564,7 @@ impl<C: Core> Elab<C> {
         let f_types = self.infer_brecon_f_types(infos, &positions, &brecon_const)?;
         let mut f_args = Vec::new();
         for (i, info) in infos.iter().enumerate() {
+            self.fork_on_add_axioms(preds.len());
             f_args.push(self.mk_brecon_f(infos, &positions, info, values[i], f_types[i])?);
         }
         // The functionals as `_f` helper definitions (abbreviations, reducible, with their body's height).
@@ -575,6 +580,7 @@ impl<C: Core> Elab<C> {
                 None,
                 Some(crate::info::Red::Reducible),
             );
+            self.fork_on_add(super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
             self.height_overrides.insert(f_name, f_height);
             let c = self.cnst(f_name, &us);
             *fa = self.m.st().apps(c, xs);

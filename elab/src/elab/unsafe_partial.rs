@@ -23,6 +23,8 @@ impl<C: Core> Elab<C> {
                 self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.aux_export(p.name, AuxKind::Def(Hints::Opaque)), unsafe_: true }, None, None);
             }
         }
+        // One mutual declaration: one `addDecl`, one `compileDecl`.
+        self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
         Ok(out)
     }
 
@@ -42,6 +44,8 @@ impl<C: Core> Elab<C> {
             });
             self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported: self.aux_export(rec, AuxKind::Def(Hints::Opaque)), unsafe_: true }, None, None);
         }
+        // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.
+        self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
         Ok(())
     }
 }

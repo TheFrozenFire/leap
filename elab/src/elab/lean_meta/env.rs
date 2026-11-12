@@ -1511,7 +1511,9 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {
+            let kind = x.kind;
             rt.host.elab().add_aux_decl(x, None, None);
+            rt.host.elab().fork_on_add(kind, true);
         }
     }
     added_constants(rt, &names, a[3] as O);

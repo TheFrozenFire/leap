@@ -1990,7 +1990,9 @@ impl<C: Core> Elab<C> {
     /// Adds the matcher `mk_matcher_aux_definition` prepared, with its info.
     fn register_matcher(&mut self, mi: crate::info::MatcherInfo) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no matcher to add") };
+        let kind = d.kind;
         self.add_aux_decl(d, Some(mi), red);
+        self.fork_on_add(kind, true);
         Ok(())
     }
 

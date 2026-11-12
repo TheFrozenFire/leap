@@ -101,15 +101,13 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
-        self.aux_name_base = name;
-        self.aux_name_idx = 1;
-        self.aux_name_parents.clear();
         self.exporting = false;
         let (entries, consts) = (self.new_entries.len(), self.effects.consts.len());
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
-        let r = self.elab_declaration(&c, &vars);
+        // Outside the header and body, on the command's name generator, whose forks outlast the environment.
+        let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
         self.scope = scope;
         self.new_entries.truncate(entries);
         self.effects.consts.truncate(consts);

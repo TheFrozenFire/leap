@@ -188,6 +188,7 @@ impl<C: Core> Elab<C> {
             let ty = self.args_uncurry_type(ap, &types)?;
             let ty = self.m.mk_forall(&ys, ty)?;
             self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
+            self.fork_on_add_axioms(1);
             let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let c = self.cnst(new_fn, &us);
             let f = self.m.st().apps(c, &ys);
@@ -583,18 +584,20 @@ impl<C: Core> Elab<C> {
         }
         let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
         let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
-        for (gs, tac) in groups.into_iter().zip(decr) {
+        // Each function's goals under its `withDeclName`.
+        for ((gs, tac), &fun_name) in groups.into_iter().zip(decr).zip(fun_names) {
             if gs.is_empty() {
                 continue;
             }
-            match tac {
+            self.with_aux_name_base(fun_name, |me| match tac {
                 None => {
                     for g in gs {
-                        self.run_tactics_on(vec![g], &[&clean, &dec])?;
+                        me.run_tactics_on(vec![g], &[&clean, &dec])?;
                     }
+                    Ok(())
                 }
-                Some(t) => self.run_tactics_on(gs, &[&clean, t])?,
-            }
+                Some(t) => me.run_tactics_on(gs, &[&clean, t]),
+            })?;
         }
         Ok(self.m.instantiate_mvars(value))
     }
@@ -660,6 +663,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn wf_non_rec(&mut self, preds: &[PreDef], measures: Vec<Option<TerminationMeasure>>) -> R<WfNonRec> {
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(preds);
+        // `addAsAxiom` for each function, then for the unary function in `packMutual`, `preprocess`, `guessLex`'s
+        // `collectRecCalls`, `mkFix` (under the unary function's name generator) and `preDefsFromUnaryNonRec`.
+        self.fork_on_add_axioms(preds.len());
         let perms = self.fixed_param_perms(preds)?;
         let mut var_namess = Vec::new();
         for (i, p) in preds.iter().enumerate() {
@@ -676,6 +682,7 @@ impl<C: Core> Elab<C> {
         let nsv = preds[0].num_section_vars;
         let preds2: Vec<PreDef> = preds.iter().map(|p| PreDef { value: self.unfold_if_arg_is_app_of(p.value, &names, nsv), ..p.clone() }).collect();
         let unary = self.pack_mutual(&perms, &ap, &preds2)?;
+        self.fork_on_add_axioms(1);
         let preprocessed = self.wf_preprocess(&unary)?;
         let processed = PreDef { value: preprocessed.0, ..unary.clone() };
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
@@ -688,9 +695,13 @@ impl<C: Core> Elab<C> {
                 Some(m) => m,
                 None => self.guess_lex(preds, &processed, &perms, &ap)?,
             };
-            let rel = self.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
+            // `elabWFRel` and its continuation under `withDeclName` of the unary function.
             let aux0 = self.aux_decls.len();
-            let v = self.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
+            let v = self.with_aux_name_base(unary.name, |me| {
+                let rel = me.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
+                me.fork_on_add_axioms(1);
+                me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)
+            })?;
             // Auxiliary theorems the tactics made are unfolded (`unfoldDeclsFrom`).
             let made: Vec<(Name, Vec<Name>, Expr)> = self.aux_decls.drain(aux0..).map(|d| (d.name, d.lparams, d.value)).collect();
             let mut v = v;
@@ -707,6 +718,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let unary_non_rec = PreDef { value: value?, ..unary.clone() };
+        self.fork_on_add_axioms(1);
         let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
         Ok(WfNonRec { unary_pre: unary, preprocessed, unary: unary_non_rec, preds: preds_non_rec, perms, ap })
     }
@@ -823,6 +835,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
         self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
 
@@ -861,6 +874,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
         self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
 }

@@ -117,7 +117,7 @@ impl<C: Core> Elab<C> {
                 if !p.termination.is_none() {
                     return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
                 }
-                if let Some(e) = self.add_non_rec(p, target, true)? {
+                if let Some(e) = self.add_non_rec(p, target, true, true)? {
                     out = Some(e);
                 }
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
@@ -183,7 +183,7 @@ impl<C: Core> Elab<C> {
             self.rec_eqn_infos.insert(n, info.clone());
         }
         for p in nr.preds {
-            if let Some(e) = self.add_non_rec(p, target, true)? {
+            if let Some(e) = self.add_non_rec(p, target, true, false)? {
                 out = Some(e);
             }
         }
@@ -197,7 +197,7 @@ impl<C: Core> Elab<C> {
             let n = crate::run::name_json(&self.m.st_ref().names, p.name);
             self.new_entries.push(serde_json::json!({ "structuralRec": n, "recArgPos": pos }));
             let su = self.smart_unfolding_pre_def(&p, pos)?;
-            self.add_non_rec(su, target, true)?;
+            self.add_non_rec(su, target, true, false)?;
         }
         Ok(out)
     }
@@ -225,12 +225,12 @@ impl<C: Core> Elab<C> {
         }
         let (unary_name, unary_value) = (nr.unary.name, nr.unary.value);
         let values: Vec<Expr> = nr.preds.iter().map(|p| p.value).collect();
-        if let Some(e) = self.add_decl_non_rec(nr.unary, target)? {
+        if let Some(e) = self.add_decl_non_rec(nr.unary, target, false)? {
             out = Some(e);
         }
         if !single {
             for p in nr.preds {
-                if let Some(e) = self.add_decl_non_rec(p, target)? {
+                if let Some(e) = self.add_decl_non_rec(p, target, false)? {
                     out = Some(e);
                 }
             }
@@ -279,16 +279,16 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `addNonRec` (no code generation): the target is returned, any other definition becomes an auxiliary
-    /// declaration. `heights` overrides the definitional height of constants (`setDefHeightOverride`).
-    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool) -> R<Option<Elaborated>> {
+    /// Lean's `addNonRec`, or with `compile` `addAndCompileNonRec` (code generated unless a theorem or
+    /// `noncomputable`): the target is returned, any other definition becomes an auxiliary declaration.
+    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
-        self.add_decl_non_rec(p, target)
+        self.add_decl_non_rec(p, target, compile)
     }
 
     /// `addNonRec` after `abstractNestedProofs`.
-    fn add_decl_non_rec(&mut self, p: PreDef, target: Name) -> R<Option<Elaborated>> {
+    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, compile: bool) -> R<Option<Elaborated>> {
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
@@ -296,7 +296,9 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
+        let compiled = compile && p.kind != DeclKind::Theorem && !p.modifiers.noncomputable;
         if p.name == target {
+            self.fork_on_add(kind, compiled);
             // The declaration is in Lean's environment from here on: its height counts for what follows it.
             let hints = match kind {
                 AuxKind::Def(h) => {
@@ -310,6 +312,7 @@ impl<C: Core> Elab<C> {
             return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints }));
         }
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: false }, None, None);
+        self.fork_on_add(kind, compiled);
         Ok(None)
     }
 
@@ -341,7 +344,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, true)? {
+            if let Some(e) = self.add_non_rec(q, target, true, false)? {
                 out = Some(e);
             }
         }

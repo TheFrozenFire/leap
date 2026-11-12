@@ -332,8 +332,8 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `evalRecCall`.
-    fn eval_rec_call(&mut self, decr: Option<&Syntax>, caller_m: &BasicMeasure, callee_m: &BasicMeasure, rc: &RecCall) -> R<Rel> {
+    /// Lean's `evalRecCall`, its tactic run under `withDeclName` of the caller `caller`.
+    fn eval_rec_call(&mut self, caller: Name, decr: Option<&Syntax>, caller_m: &BasicMeasure, callee_m: &BasicMeasure, rc: &RecCall) -> R<Rel> {
         let saved = self.m.lctx();
         let s = self.m.save();
         self.m.set_lctx(rc.lctx);
@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
                     let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
                     let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
                     let tac = decr.cloned().unwrap_or(dec);
-                    self.run_tactics_on(vec![g], &[&clean, &tac]).is_ok()
+                    self.with_aux_name_base(caller, |me| me.run_tactics_on(vec![g], &[&clean, &tac])).is_ok()
                 };
                 self.m.restore(s2);
                 if ok {
@@ -483,6 +483,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `guessLex`.
     pub(super) fn guess_lex(&mut self, preds: &[PreDef], unary: &PreDef, perms: &FixedParamPerms, ap: &ArgsPacker) -> R<Vec<TerminationMeasure>> {
+        self.fork_on_add_axioms(1);
         let rcs = self.collect_rec_calls(unary, perms, ap)?;
         let rcs = self.filter_subsumed(rcs);
         let simple = self.simple_measures(preds, perms)?;
@@ -515,7 +516,7 @@ impl<C: Core> Elab<C> {
                             match cache[ci].get(&key) {
                                 Some(&r) => r,
                                 None => {
-                                    let r = self.eval_rec_call(decr[rc.caller].as_ref(), &measuress[rc.caller][key.0], &measuress[rc.callee][key.1], rc)?;
+                                    let r = self.eval_rec_call(preds[rc.caller].name, decr[rc.caller].as_ref(), &measuress[rc.caller][key.0], &measuress[rc.callee][key.1], rc)?;
                                     cache[ci].insert(key, r);
                                     r
                                 }

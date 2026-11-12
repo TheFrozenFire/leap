@@ -397,6 +397,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 todo.insert(at, (c, handler.clone()));
             }
         }
+        e.leave_top_level_command(e.m.project_opts);
     }
     let meta0 = meta_instructions();
     let i0 = crate::instr::raw();

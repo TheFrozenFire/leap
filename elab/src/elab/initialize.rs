@@ -195,6 +195,19 @@ impl<C: Core> Elab<C> {
         self.enter_command_quot_context(hint);
     }
 
+    /// The end of a top-level command (`elabCommandTopLevel`): with `Elab.async` (in the project's options `project`
+    /// or set in the scope), its linters run in a task (`runLintersAsync`'s `wrapAsyncAsSnapshot`), forking the
+    /// command's declaration name generator.
+    pub fn leave_top_level_command(&mut self, project: crate::meta::Opts) {
+        let mut opts = project;
+        for (k, v) in &self.scope.options {
+            opts.set(k, v);
+        }
+        if opts.elab_async {
+            self.command_aux_name_idx += 1;
+        }
+    }
+
     /// A fresh hygienic name `base`, as a quotation in the command's context makes it:
     /// `base._@.<module>.<idx>._hygCtx._hyg.<scope>`.
     fn hygienic(&mut self, base: &str) -> R<Name> {

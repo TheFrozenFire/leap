@@ -236,16 +236,24 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&[name]);
         self.decl_name = name;
-        self.aux_name_base = name;
-        self.aux_name_idx = 1;
-        self.aux_name_parents.clear();
         self.exporting = !private;
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
-        let r = self.elab_declaration(c, &vars);
-        self.scope = scope;
-        let el = r?;
+        // Outside the header and body (`withDeclName`), on the command's name generator.
+        self.with_command_aux_names(|me| {
+            let r = me.elab_declaration(c, &vars);
+            me.scope = scope;
+            me.file_declaration_add(c, name, private, r)
+        })
+    }
+
+    /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
+    /// attributes applied.
+    fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+        let mods = c.arg(0);
+        let k = c.arg(1).kind();
+        let el = el?;
         // `addDecl`'s view for importers that do not see the module's private part.
         let module_file = self.module_file;
         let exported = |thm: bool, exposed: bool| match () {
@@ -366,6 +374,10 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[name]);
         self.decl_name = name;
         self.exporting = !private;
+        // `elabInductiveViews` under `withDeclName`.
+        self.aux_name_base = name;
+        self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -516,6 +528,8 @@ impl<C: Core> Elab<C> {
         };
         let ctor = ctors[0];
         let projs = self.mk_projections(s, class, exported)?;
+        // `prefinalize` runs outside `withDeclName`: each projection's `addDecl` forks the command's generator.
+        self.fork_command_aux_names(projs.len());
         let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
         let subobjects = self.struct_subobjects.clone();
         let mut fields = Vec::new();
@@ -579,6 +593,7 @@ impl<C: Core> Elab<C> {
         }
         let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
         self.add_derived(c, exported, &[])?;
+        self.fork_command_aux_names(1);
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
@@ -604,6 +619,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
             self.add_derived(c, exported, &[])?;
+            self.fork_command_aux_names(1);
         }
         for (field, value) in std::mem::take(&mut self.struct_defaults) {
             let proj = self.m.st().names.append(s, field);
@@ -612,6 +628,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
             self.add_derived(c, exported, &[])?;
+            self.fork_command_aux_names(1);
             let (fj, dj) = (names(self, field), names(self, name));
             if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
                 f["default"] = dj;
@@ -978,7 +995,7 @@ impl<C: Core> Elab<C> {
             // declared anew.
             let vars = self.scope.vars.clone();
             let before = self.aux_decls.len();
-            self.section_var_types(&vars)?;
+            self.with_command_aux_names(|me| me.section_var_types(&vars))?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
             for a in made {
                 let kind = match a.kind {

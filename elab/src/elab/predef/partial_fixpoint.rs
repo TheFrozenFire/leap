@@ -262,6 +262,8 @@ impl<C: Core> Elab<C> {
         }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(clique);
+        // Each `withoutModifyingEnv` block adds the clique as axioms anew (`addAsAxiom`).
+        self.fork_on_add_axioms(clique.len());
         let perms = self.fixed_param_perms(clique)?;
         let n = clique.len();
         let saved = self.m.lctx();
@@ -289,6 +291,7 @@ impl<C: Core> Elab<C> {
             for (i, p) in clique.iter().enumerate() {
                 let body = self.fixed_instantiate_lambda(&perms.perms[i], p.value, &fixed)?;
                 let fname = self.m.fresh_name("f");
+                self.fork_on_add_axioms(n);
                 let lctx = self.m.lctx();
                 let f = self.m.push_local(fname, packed_type, None, BI::Default, false);
                 let r = (|| {
@@ -306,7 +309,11 @@ impl<C: Core> Elab<C> {
                 let goal = self.app_opt_m("Lean.Order.monotone", &[Some(packed_type), Some(packed_po), Some(types[i]), Some(po), Some(fs[i])])?;
                 let hmono = match &hints[i].1 {
                     Some(term) => {
-                        let h = self.with_synthesize(|me| me.elab_ensuring(term, Some(goal)))?;
+                        // The monotonicity proofs are elaborated `withoutExporting`.
+                        let exporting = std::mem::replace(&mut self.exporting, false);
+                        let h = self.with_synthesize(|me| me.elab_ensuring(term, Some(goal)));
+                        self.exporting = exporting;
+                        let h = h?;
                         let h = self.m.instantiate_mvars(h);
                         if self.m.st_ref().ex.has_any_mvar(h) {
                             return err(format!("Could not prove '{}' to be monotone in its recursive calls: unassigned metavariables", self.m.st_ref().names.display(p.name)));
@@ -382,11 +389,11 @@ impl<C: Core> Elab<C> {
         // `Mutual.addPreDefsFromUnary`.
         let mut out = None;
         if non_rec_name == clique[0].name {
-            out = self.add_non_rec(non_rec, target, true)?;
+            out = self.add_non_rec(non_rec, target, true, false)?;
         } else {
-            self.add_non_rec(non_rec, target, true)?;
+            self.add_non_rec(non_rec, target, true, false)?;
             for p in preds_non_rec {
-                if let Some(e) = self.add_non_rec(p, target, true)? {
+                if let Some(e) = self.add_non_rec(p, target, true, false)? {
                     out = Some(e);
                 }
             }

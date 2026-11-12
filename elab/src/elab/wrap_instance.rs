@@ -157,6 +157,8 @@ impl<C: Core> Elab<C> {
         self.exporting &= expose;
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false }, None, Some(red));
+        // `wrapInstance` compiles it after (`compileDecls`).
+        self.fork_on_add(kind, true);
         self.exporting = exporting;
         let f = self.m.st().cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
