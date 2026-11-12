@@ -78,18 +78,22 @@ pub enum Bi {
     Push,
     /// `Array.set` (by a `Nat` index) and `Array.uset` (by a `USize` index).
     Set { usize: bool },
+    /// `Array.swap` and `Array.swapIfInBounds`.
+    Swap,
+    /// `ptrAddrUnsafe`: the address of its (borrowed) argument.
+    PtrAddr,
     RefGet,
 }
 
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. })
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap)
     }
     /// Whether it reads at most its first two arguments and touches no reference counts ([`eval_bi`]), as opposed to
     /// the array and reference forms ([`eval_bi_obj`]).
     pub fn scalar(self) -> bool {
-        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::RefGet)
+        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet)
     }
 }
 
@@ -117,6 +121,8 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Array.push" => Bi::Push,
         "Array.set" | "Array.set!" | "Array.setIfInBounds" => Bi::Set { usize: false },
         "Array.uset" => Bi::Set { usize: true },
+        "Array.swap" | "Array.swapIfInBounds" => Bi::Swap,
+        "ptrAddrUnsafe" => Bi::PtrAddr,
         "ST.Prim.Ref.get" => Bi::RefGet,
         _ => {
             let (t, op) = name.split_once('.')?;
@@ -192,6 +198,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::ToNat(_) => small_nat(a[0]),
         Bi::Trunc(b) => Some(mask(b, a[0])),
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
+        Bi::PtrAddr => Some(a[1]),
         Bi::ExprData => {
             let o = a[0] as O;
             if unsafe { tag(o) } != EXTERNAL { Some(unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) }) } else { None }
@@ -251,6 +258,13 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             *p = v;
             Some(r as u64)
         },
+        Bi::Swap => {
+            let (i, j) = (a[2] as O, a[3] as O);
+            if !is_scalar(i) || !is_scalar(j) {
+                return None;
+            }
+            Some(crate::prims::array::swap_core(a[1] as O, unbx(i), unbx(j)) as u64)
+        }
         Bi::RefGet => {
             let v = unsafe { *cell_val(a[2] as O) };
             inc(v);

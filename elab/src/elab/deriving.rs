@@ -1,10 +1,9 @@
 //! Lean's `deriving` in a file build: `deriving` clauses of inductive types and structures, and the
 //! `deriving instance … for …` command, run through native ports of Lean's deriving handlers
 //! (`Lean.Elab.Deriving`). A handler adds the auxiliary definitions it builds as terms itself, and the commands
-//! Lean's handler elaborates (instances, auxiliary functions) it renders as source text for the build to parse and
-//! elaborate next in the same scope (`CommandEffects::commands`), under the names Lean's handler gives them.
-//! Lean's hygienic names become escaped identifiers named after the instance, so that they are distinct across the
-//! module and capture nothing.
+//! Lean's handler elaborates (instances, auxiliary functions) it builds as syntax (`deriving_stx`) for the build to
+//! elaborate next in the same scope (`CommandEffects::commands`), under the names Lean's handler gives them, its
+//! hygienic names from `mkFreshUserName`.
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -95,21 +94,6 @@ impl<C: Core> Elab<C> {
         Ok(Induct { name: n, lparams: c.lparams.clone(), ty: c.ty, nparams: *nparams as usize, nindices: *nindices as usize, ctors: ctors.clone() })
     }
 
-    /// A constant's name as source text: `_root_.` and its escaped components.
-    pub(super) fn src_name(&self, n: Name) -> R<String> {
-        let names = &self.m.st_ref().names;
-        if names.has_macro_scopes(n) {
-            return err(format!("a deriving handler's command would name {}, which has macro scopes", names.display(n)));
-        }
-        Ok(format!("_root_.{}", crate::pretty::names::to_string(names, n)))
-    }
-
-    /// A hygienic name of a handler's command (`mkFreshUserName base`) as source text: an escaped identifier
-    /// distinct across the module, after the instance it is for.
-    pub(super) fn fresh_src(inst: &str, base: &str, i: usize) -> String {
-        format!("«{base}✝{inst}.{i}»")
-    }
-
     /// `mkInstName`: the name `mkInstanceName` gives the instance `class (@T a₁ … aₙ)` with the arguments implicit.
     pub(super) fn derived_inst_name(&mut self, class: &str, t: &Induct) -> R<Name> {
         let lctx = self.m.lctx();
@@ -174,20 +158,30 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(aux).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         // The instance command (`mkInstanceCmdWith`).
-        let mut binders = String::new();
-        let mut args = String::new();
+        let inhabited = {
+            let n = self.m.n("Inhabited");
+            self.ds_root(n)?
+        };
+        let mut binders = Vec::new();
+        let mut args = Vec::new();
         for i in 0..ind.nparams + ind.nindices {
-            let a = Self::fresh_src(&inst_str, "a", i + 1);
-            binders.push_str(&format!(" {{{a}}}"));
+            let a = self.ds_fresh("a");
+            binders.push(self.ds_implicit_binder(a.clone()));
             if used.contains(&i) {
-                binders.push_str(&format!(" [_root_.Inhabited {a}]"));
+                let t = self.ds_app(inhabited.clone(), vec![a.clone()]);
+                binders.push(self.ds_inst_binder(t));
             }
-            args.push(' ');
-            args.push_str(&a);
+            args.push(a);
         }
-        let inst_id = crate::pretty::names::to_string(&self.m.st_ref().names, inst);
-        let cmd = format!("instance {inst_id}{binders} : _root_.Inhabited (@{}{args}) := ⟨{}⟩", self.src_name(ind.name)?, self.src_name(aux)?);
-        self.effects.commands.push(cmd);
+        let t = self.ds_root(ind.name)?;
+        let t = self.ds_explicit(t);
+        let t = self.ds_app(t, args);
+        let t = self.ds_paren(t);
+        let ty = self.ds_app(inhabited, vec![t]);
+        let v = self.ds_root(aux)?;
+        let v = self.ds_anon_ctor(v);
+        let cmd = self.ds_instance(Some(inst), binders, ty, v);
+        self.ds_command(cmd);
         Ok(true)
     }
 
@@ -303,8 +297,8 @@ impl<C: Core> Elab<C> {
 /// A handler's view of a constructor's fields: per field (in order) its name in the patterns of the two sides, and
 /// what comparing it takes.
 pub(super) struct FieldView {
-    pub a: String,
-    pub b: String,
+    pub a: Syntax,
+    pub b: Syntax,
     /// The field occurs in the constructor's result type (or a type of one that does): the second side's pattern is
     /// `.(a)`.
     pub dependent: bool,
@@ -318,32 +312,30 @@ pub(super) struct FieldView {
 /// `mkHeader className arity`: the binders `{a₁} … {aₙ}`, `[className aᵢ]` for the parameters where that is
 /// type-correct, and `(x₁ : T a₁ … aₙ) …`; the argument names and target names.
 pub(super) struct Header {
-    pub binders: String,
-    pub args: Vec<String>,
-    pub targets: Vec<String>,
-    pub target_type: String,
+    pub binders: Vec<Syntax>,
+    pub args: Vec<Syntax>,
+    pub targets: Vec<Syntax>,
 }
 
 impl<C: Core> Elab<C> {
-    pub(super) fn header(&mut self, class: &str, arity: usize, ind: &Induct, inst: &str) -> R<Header> {
-        let mut fresh = 0;
-        let mut next = |base: &str| {
-            fresh += 1;
-            Self::fresh_src(inst, base, fresh)
-        };
-        let args: Vec<String> = (0..ind.nparams + ind.nindices).map(|_| next("a")).collect();
-        let mut binders: String = args.iter().map(|a| format!(" {{{a}}}")).collect();
+    pub(super) fn header(&mut self, class: &str, arity: usize, ind: &Induct) -> R<Header> {
+        let args: Vec<Syntax> = (0..ind.nparams + ind.nindices).map(|_| self.ds_fresh("a")).collect();
+        let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
         let cls = self.m.n(class);
-        let cls_src = self.src_name(cls)?;
+        let cls_id = self.ds_root(cls)?;
         for i in self.inst_implicit_params(class, ind)? {
-            binders.push_str(&format!(" [{cls_src} {}]", args[i]));
+            let t = self.ds_app(cls_id.clone(), vec![args[i].clone()]);
+            binders.push(self.ds_inst_binder(t));
         }
-        let target_type = format!("(@{} {})", self.src_name(ind.name)?, args.join(" "));
-        let targets: Vec<String> = (0..arity).map(|_| next("x")).collect();
+        let t = self.ds_root(ind.name)?;
+        let t = self.ds_explicit(t);
+        let t = self.ds_app(t, args.clone());
+        let target_type = self.ds_paren(t);
+        let targets: Vec<Syntax> = (0..arity).map(|_| self.ds_fresh("x")).collect();
         for t in &targets {
-            binders.push_str(&format!(" ({t} : {target_type})"));
+            binders.push(self.ds_explicit_binder(t.clone(), target_type.clone()));
         }
-        Ok(Header { binders, args, targets, target_type })
+        Ok(Header { binders, args, targets })
     }
 
     /// `mkInstImplicitBinders`: the parameters `p` for which `class p` is type-correct.
@@ -366,7 +358,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The fields of constructor `ctor` of `ind`, named for patterns.
-    pub(super) fn field_views(&mut self, ind: &Induct, ctor: Name, inst: &str, k: &mut usize) -> R<Vec<FieldView>> {
+    pub(super) fn field_views(&mut self, ind: &Induct, ctor: Name) -> R<Vec<FieldView>> {
         let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
         let lctx = self.m.lctx();
         let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
@@ -385,9 +377,8 @@ impl<C: Core> Elab<C> {
                     used_later = true;
                 }
             }
-            *k += 1;
-            let a = Self::fresh_src(inst, "a", *k);
-            let b = Self::fresh_src(inst, "b", *k);
+            let a = self.ds_fresh("a");
+            let b = self.ds_fresh("b");
             out.push(FieldView { a, b, dependent, prop, recursive, used_later });
         }
         self.m.set_lctx(lctx);
@@ -433,22 +424,23 @@ impl<C: Core> Elab<C> {
     }
 
     /// The `instance` command of `mkInstanceCmds`: `instance inst {a…} [class aᵢ]… : class (@T a…) := ⟨fn⟩`.
-    pub(super) fn instance_cmd(&mut self, class: &str, ind: &Induct, inst: Name, aux: Name, anon_ctor: bool) -> R<String> {
-        let inst_str = self.m.st_ref().names.display(inst);
-        let mut binders = String::new();
-        let args: Vec<String> = (0..ind.nparams + ind.nindices).map(|i| Self::fresh_src(&format!("{inst_str}.inst"), "a", i + 1)).collect();
-        for a in &args {
-            binders.push_str(&format!(" {{{a}}}"));
-        }
+    pub(super) fn instance_cmd(&mut self, class: &str, ind: &Induct, inst: Name, aux: Name, anon_ctor: bool) -> R<Syntax> {
+        let args: Vec<Syntax> = (0..ind.nparams + ind.nindices).map(|_| self.ds_fresh("a")).collect();
+        let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
         let cls = self.m.n(class);
-        let cls_src = self.src_name(cls)?;
+        let cls_id = self.ds_root(cls)?;
         for i in self.inst_implicit_params(class, ind)? {
-            binders.push_str(&format!(" [{cls_src} {}]", args[i]));
+            let t = self.ds_app(cls_id.clone(), vec![args[i].clone()]);
+            binders.push(self.ds_inst_binder(t));
         }
-        let inst_id = crate::pretty::names::to_string(&self.m.st_ref().names, inst);
-        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
-        let val = if anon_ctor { format!("⟨{aux_id}⟩") } else { aux_id };
-        Ok(format!("instance {inst_id}{binders} : {cls_src} (@{} {}) := {val}", self.src_name(ind.name)?, args.join(" ")))
+        let t = self.ds_root(ind.name)?;
+        let t = self.ds_explicit(t);
+        let t = self.ds_app(t, args);
+        let t = self.ds_paren(t);
+        let ty = self.ds_app(cls_id, vec![t]);
+        let v = Syntax::ident(aux);
+        let v = if anon_ctor { self.ds_anon_ctor(v) } else { v };
+        Ok(self.ds_instance(Some(inst), binders, ty, v))
     }
 
     /// Lean's `BEq` handler (`mkBEqInstance`): the auxiliary function `instBEqT.beq` comparing constructor by
@@ -457,66 +449,98 @@ impl<C: Core> Elab<C> {
         let ind = self.induct(t)?;
         self.plain_inductive(&ind, "BEq")?;
         let inst = self.derived_inst_name("BEq", &ind)?;
-        let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
             let n = self.m.n("beq");
             self.m.st().names.append(inst, n)
         };
-        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let bool_ = {
+            let n = self.m.n("Bool");
+            self.ds_root(n)?
+        };
+        let ctor_idx = self.m.n("ctorIdx");
         let def = if self.is_enum_type(ind.name) {
-            let (x, y) = (Self::fresh_src(&inst_str, "x", 1), Self::fresh_src(&inst_str, "y", 1));
-            format!("def {aux_id} ({x} {y} : {}) : _root_.Bool := {x}.ctorIdx == {y}.ctorIdx", self.src_name(ind.name)?)
+            let (x, y) = (self.ds_fresh("x"), self.ds_fresh("y"));
+            let ty = self.ds_root(ind.name)?;
+            let binder = self.stx(
+                r#"(Lean.Parser.Term.explicitBinder "(" (null $x $y) (null ":" $t) (null) ")")"#,
+                &[("x", super::stx_tmpl::Bind::One(x.clone())), ("y", super::stx_tmpl::Bind::One(y.clone())), ("t", super::stx_tmpl::Bind::One(ty))],
+            );
+            let (xi, yi) = (self.ds_field(&x, ctor_idx), self.ds_field(&y, ctor_idx));
+            let body = self.ds_binop("term_==_", "==", xi, yi);
+            self.ds_def(false, aux, vec![binder], bool_, body, None)
         } else {
             if ind.ctors.len() >= 10 {
                 return err("deriving BEq for a type of ten or more constructors (mkMatchNew) not supported yet");
             }
-            let h = self.header("BEq", 2, &ind, &inst_str)?;
-            let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+            let h = self.header("BEq", 2, &ind)?;
+            let mut discrs: Vec<Syntax> = h.args[ind.nparams..].to_vec();
             discrs.extend(h.targets.iter().cloned());
-            let holes = |n: usize| vec!["_".to_string(); n];
-            let mut alts = String::new();
-            let mut k = 0;
+            let (tru, fls) = (self.ds_id("true"), self.ds_id("false"));
+            let eq_of_beq = {
+                let n = self.m.n("LawfulBEq.eq_of_beq");
+                self.ds_root(n)?
+            };
+            let mut alts = Vec::new();
             for &ctor in &ind.ctors.clone() {
-                let fields = self.field_views(&ind, ctor, &inst_str, &mut k)?;
-                let mut rhs: Option<String> = None;
+                let fields = self.field_views(&ind, ctor)?;
+                let mut rhs: Option<Syntax> = None;
                 for f in fields.iter().rev() {
                     if f.dependent || f.prop {
                         continue;
                     }
-                    let cmp = if f.recursive { format!("{aux_id} {} {}", f.a, f.b) } else { format!("{} == {}", f.a, f.b) };
+                    let cmp = if f.recursive {
+                        let fun = Syntax::ident(aux);
+                        self.ds_app(fun, vec![f.a.clone(), f.b.clone()])
+                    } else {
+                        self.ds_binop("term_==_", "==", f.a.clone(), f.b.clone())
+                    };
                     rhs = Some(if f.used_later && !f.recursive {
-                        let inner = rhs.unwrap_or_else(|| "true".into());
-                        let h = Self::fresh_src(&inst_str, "h", k);
-                        k += 1;
-                        format!("if {h} : {} == {} then (by cases (_root_.LawfulBEq.eq_of_beq {h}); exact ({inner})) else false", f.a, f.b)
+                        let inner = rhs.unwrap_or_else(|| tru.clone());
+                        let hh = self.ds_fresh("h");
+                        let c = self.ds_binop("term_==_", "==", f.a.clone(), f.b.clone());
+                        let e = self.ds_app(eq_of_beq.clone(), vec![hh.clone()]);
+                        let e = self.ds_paren(e);
+                        let cases = self.ds_tac_cases(e);
+                        let inner = self.ds_paren(inner);
+                        let exact = self.ds_tac_exact(inner);
+                        let by = self.ds_by(vec![cases, exact]);
+                        let by = self.ds_paren(by);
+                        self.ds_dep_if(hh, c, by, fls.clone())
                     } else {
                         match rhs {
                             None => cmp,
-                            Some(r) => format!("{cmp} && ({r})"),
+                            Some(r) => {
+                                let r = self.ds_paren(r);
+                                self.ds_binop("term_&&_", "&&", cmp, r)
+                            }
                         }
                     });
                 }
-                let rhs = rhs.unwrap_or_else(|| "true".into());
-                let c = self.src_name(ctor)?;
-                let mut p1 = holes(ind.nparams);
-                let mut p2 = holes(ind.nparams);
+                let rhs = rhs.unwrap_or_else(|| tru.clone());
+                let mut p1: Vec<Syntax> = (0..ind.nparams).map(|_| self.ds_hole()).collect();
+                let mut p2 = p1.clone();
                 for f in &fields {
                     p1.push(f.a.clone());
-                    p2.push(if f.dependent { format!(".({})", f.a) } else { f.b.clone() });
+                    p2.push(if f.dependent { self.ds_inaccessible(f.a.clone()) } else { f.b.clone() });
                 }
-                let mut pats = holes(ind.nindices);
-                pats.push(format!("@{c} {}", p1.join(" ")));
-                pats.push(format!("@{c} {}", p2.join(" ")));
-                alts.push_str(&format!("\n  | {} => {rhs}", pats.join(", ")));
+                let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
+                let c = self.ds_root(ctor)?;
+                let c = self.ds_explicit(c);
+                pats.push(self.ds_app(c.clone(), p1));
+                pats.push(self.ds_app(c, p2));
+                alts.push((pats, rhs));
             }
-            let mut pats = holes(ind.nindices);
-            pats.extend(["_".to_string(), "_".to_string()]);
-            alts.push_str(&format!("\n  | {} => false", pats.join(", ")));
-            format!("set_option match.ignoreUnusedAlts true in\ndef {aux_id}{} : _root_.Bool :=\n  match {} with{alts}", h.binders, discrs.join(", "))
+            let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
+            pats.push(self.ds_hole());
+            pats.push(self.ds_hole());
+            alts.push((pats, fls));
+            let body = self.ds_match(discrs, alts);
+            let def = self.ds_def(false, aux, h.binders, bool_, body, None);
+            self.ds_ignore_unused_alts_in(def)
         };
-        self.effects.commands.push(def);
+        self.ds_command(def);
         let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
-        self.effects.commands.push(cmd);
+        self.ds_command(cmd);
         Ok(())
     }
 }
@@ -550,67 +574,97 @@ impl<C: Core> Elab<C> {
             return err("deriving DecidableEq for an indexed family (compatibleCtors) not supported yet");
         }
         let inst = self.derived_inst_name("DecidableEq", &ind)?;
-        let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
             let n = self.m.n("decEq");
             self.m.st().names.append(inst, n)
         };
-        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
-        let h = self.header("DecidableEq", 2, &ind, &inst_str)?;
-        let is_true = "_root_.Decidable.isTrue";
-        let is_false = "_root_.Decidable.isFalse";
-        let mut alts = String::new();
-        let mut k = 0;
+        let h = self.header("DecidableEq", 2, &ind)?;
+        let root = |me: &mut Self, s: &str| -> R<Syntax> {
+            let n = me.m.n(s);
+            me.ds_root(n)
+        };
+        let is_true = root(self, "Decidable.isTrue")?;
+        let is_false = root(self, "Decidable.isFalse")?;
+        let rfl = root(self, "rfl")?;
+        let mut alts = Vec::new();
         let ctors = ind.ctors.clone();
         for &c1 in &ctors {
             for &c2 in &ctors {
                 if c1 != c2 {
-                    let hh = Self::fresh_src(&inst_str, "h", { k += 1; k });
-                    alts.push_str(&format!("\n  | {} .., {} .. => {is_false} (by intro {hh}; injection {hh})", self.src_name(c1)?, self.src_name(c2)?));
+                    let hh = self.ds_fresh("h");
+                    let intro = self.ds_tac_intro(hh.clone());
+                    let inj = self.ds_tac_injection(hh);
+                    let by = self.ds_by(vec![intro, inj]);
+                    let by = self.ds_paren(by);
+                    let rhs = self.ds_app(is_false.clone(), vec![by]);
+                    let (a, b) = (self.ds_root(c1)?, self.ds_root(c2)?);
+                    let pats = vec![self.ds_ellipsis_app(a), self.ds_ellipsis_app(b)];
+                    alts.push((pats, rhs));
                     continue;
                 }
-                let fields = self.field_views(&ind, c1, &inst_str, &mut k)?;
-                let mut p1 = vec!["_".to_string(); ind.nparams];
+                let fields = self.field_views(&ind, c1)?;
+                let mut p1: Vec<Syntax> = (0..ind.nparams).map(|_| self.ds_hole()).collect();
                 let mut p2 = p1.clone();
                 let mut todo = Vec::new();
                 for f in &fields {
                     p1.push(f.a.clone());
                     if f.dependent {
-                        p2.push(format!(".({})", f.a));
+                        p2.push(self.ds_inaccessible(f.a.clone()));
                     } else {
                         p2.push(f.b.clone());
                         todo.push(f);
                     }
                 }
                 // `mkSameCtorRhs`, from the last field in.
-                let mut rhs = format!("{is_true} _root_.rfl");
+                let mut rhs = self.ds_app(is_true.clone(), vec![rfl.clone()]);
                 for f in todo.iter().rev() {
-                    k += 1;
-                    let (hh, n) = (Self::fresh_src(&inst_str, "h", k), Self::fresh_src(&inst_str, "n", k));
+                    let (hh, n) = (self.ds_fresh("h"), self.ds_fresh("n"));
+                    let (ea, eb) = (self.ds_explicit(f.a.clone()), self.ds_explicit(f.b.clone()));
+                    let eq = self.ds_binop("term_=_", "=", ea.clone(), eb.clone());
+                    let subst = self.ds_tac_subst(hh.clone());
+                    let inner = self.ds_paren(rhs);
+                    let exact = self.ds_tac_exact(inner);
+                    let by = self.ds_by(vec![subst, exact]);
+                    let by = self.ds_paren(by);
                     let mut r = if f.prop {
-                        format!("have {hh} : @{} = @{} := _root_.rfl; (by subst {hh}; exact ({rhs}))", f.a, f.b)
+                        self.ds_have(hh, eq, rfl.clone(), by)
                     } else {
-                        format!("if {hh} : @{} = @{} then (by subst {hh}; exact ({rhs})) else {is_false} (by intro {n}; injection {n}; apply {hh} _; assumption)", f.a, f.b)
+                        let intro = self.ds_tac_intro(n.clone());
+                        let inj = self.ds_tac_injection(n);
+                        let hole = self.ds_hole();
+                        let ap = self.ds_app(hh.clone(), vec![hole]);
+                        let apply = self.ds_tac_apply(ap);
+                        let assumption = self.ds_tac_assumption();
+                        let no = self.ds_by(vec![intro, inj, apply, assumption]);
+                        let no = self.ds_paren(no);
+                        let no = self.ds_app(is_false.clone(), vec![no]);
+                        self.ds_dep_if(hh, eq, by, no)
                     };
                     if f.recursive {
-                        let i = Self::fresh_src(&inst_str, "inst", k);
-                        r = format!("let {i} := {aux_id} @{} @{}; {r}", f.a, f.b);
+                        let i = self.ds_fresh("inst");
+                        let fun = Syntax::ident(aux);
+                        let v = self.ds_app(fun, vec![ea, eb]);
+                        r = self.ds_let(i, v, r);
                     }
                     rhs = r;
                 }
-                let c = self.src_name(c1)?;
-                alts.push_str(&format!("\n  | @{c} {}, @{c} {} => {rhs}", p1.join(" "), p2.join(" ")));
+                let c = self.ds_root(c1)?;
+                let c = self.ds_explicit(c);
+                let pats = vec![self.ds_app(c.clone(), p1), self.ds_app(c, p2)];
+                alts.push((pats, rhs));
             }
         }
         let rec = matches!(self.m.find(t).map(|c| &c.kind), Some(crate::env::Kind::Induct { is_rec: true, .. }));
-        let term = if rec { format!("\ntermination_by structural {}", h.targets[0]) } else { String::new() };
-        let def = format!(
-            "def {aux_id}{} : _root_.Decidable ({} = {}) :=\n  match {} with{alts}{term}",
-            h.binders, h.targets[0], h.targets[1], h.targets.join(", ")
-        );
-        self.effects.commands.push(def);
+        let structural = rec.then(|| h.targets[0].clone());
+        let decidable = root(self, "Decidable")?;
+        let eq = self.ds_binop("term_=_", "=", h.targets[0].clone(), h.targets[1].clone());
+        let eq = self.ds_paren(eq);
+        let ty = self.ds_app(decidable, vec![eq]);
+        let body = self.ds_match(h.targets.clone(), alts);
+        let def = self.ds_def(false, aux, h.binders, ty, body, structural);
+        self.ds_command(def);
         let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
-        self.effects.commands.push(cmd);
+        self.ds_command(cmd);
         Ok(())
     }
 
@@ -679,34 +733,51 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let thm = self.m.st().names.str(ind.name, "ofNat_ctorIdx");
         self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
-        let inst_str = format!("{}.decEqEnum", self.m.st_ref().names.display(ind.name));
-        let f = |b: &str| Self::fresh_src(&inst_str, b, 1);
-        let (x, y, h, aux, h2) = (f("x"), f("y"), f("h"), f("aux"), Self::fresh_src(&inst_str, "h", 2));
-        let (t, of_nat_s, thm_s) = (self.src_name(ind.name)?, self.src_name(of_nat)?, self.src_name(thm)?);
-        let cmd = format!(
-            "instance : _root_.DecidableEq {t} :=\n  fun {x} {y} =>\n    if {h} : {x}.ctorIdx = {y}.ctorIdx then\n      _root_.Decidable.isTrue (by first | (have {aux} := _root_.congrArg {of_nat_s} {h}; rw [{thm_s}, {thm_s}] at {aux}; assumption) | rfl)\n    else\n      _root_.Decidable.isFalse fun {h2} => by subst {h2}; contradiction"
+        let (x, y, h, aux, h2) = (self.ds_fresh("x"), self.ds_fresh("y"), self.ds_fresh("h"), self.ds_fresh("aux"), self.ds_fresh("h"));
+        let (t, of_nat_s, thm_s) = (self.ds_root(ind.name)?, self.ds_root(of_nat)?, self.ds_root(thm)?);
+        let congr_arg = {
+            let n = self.m.n("congrArg");
+            self.ds_root(n)?
+        };
+        let by_cases = self.stx(
+            r#"(Lean.Parser.Tactic.first "first" (null (group "|" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null (Lean.Parser.Tactic.paren "(" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null (Lean.Parser.Tactic.tacticHave__ "have" (Lean.Parser.Term.letConfig (null)) (Lean.Parser.Term.letDecl (Lean.Parser.Term.letIdDecl (Lean.Parser.Term.letId $aux) (null) (null) ":=" (Lean.Parser.Term.app $congr (null $ofnat $h))))) ";" (Lean.Parser.Tactic.rwSeq "rw" (Lean.Parser.Tactic.optConfig (null)) (Lean.Parser.Tactic.rwRuleSeq "[" (null (Lean.Parser.Tactic.rwRule (null) $thm) "," (Lean.Parser.Tactic.rwRule (null) $thm)) "]") (null (Lean.Parser.Tactic.location "at" (Lean.Parser.Tactic.locationHyp (null $aux))))) ";" (Lean.Parser.Tactic.assumption "assumption")))) ")"))))) (group "|" (Lean.Parser.Tactic.tacticSeq (Lean.Parser.Tactic.tacticSeq1Indented (null (Lean.Parser.Tactic.tacticRfl "rfl")))))))"#,
+            &[
+                ("aux", super::stx_tmpl::Bind::One(aux)),
+                ("congr", super::stx_tmpl::Bind::One(congr_arg)),
+                ("ofnat", super::stx_tmpl::Bind::One(of_nat_s)),
+                ("h", super::stx_tmpl::Bind::One(h.clone())),
+                ("thm", super::stx_tmpl::Bind::One(thm_s)),
+            ],
         );
-        self.effects.commands.push(cmd);
+        let root = |me: &mut Self, s: &str| -> R<Syntax> {
+            let n = me.m.n(s);
+            me.ds_root(n)
+        };
+        let is_true = root(self, "Decidable.isTrue")?;
+        let is_false = root(self, "Decidable.isFalse")?;
+        let dec_eq = root(self, "DecidableEq")?;
+        let seq = self.ds_tactic_seq(vec![by_cases]);
+        let by = self.stx(r#"(Lean.Parser.Term.byTactic "by" $seq)"#, &[("seq", super::stx_tmpl::Bind::One(seq))]);
+        let by = self.ds_paren(by);
+        let yes = self.ds_app(is_true, vec![by]);
+        let subst = self.ds_tac_subst(h2.clone());
+        let contradiction = self.stx(r#"(Lean.Parser.Tactic.contradiction "contradiction")"#, &[]);
+        let by = self.ds_by(vec![subst, contradiction]);
+        let no = self.ds_fun(vec![h2], by);
+        let no = self.ds_app(is_false, vec![no]);
+        let ctor_idx = self.m.n("ctorIdx");
+        let (xi, yi) = (self.ds_field(&x, ctor_idx), self.ds_field(&y, ctor_idx));
+        let cond = self.ds_binop("term_=_", "=", xi, yi);
+        let body = self.ds_dep_if(h, cond, yes, no);
+        let val = self.ds_fun(vec![x, y], body);
+        let ty = self.ds_app(dec_eq, vec![t]);
+        let cmd = self.ds_instance(None, Vec::new(), ty, val);
+        self.ds_command(cmd);
         Ok(())
     }
 }
 
 impl<C: Core> Elab<C> {
-    /// A Lean string literal of `s`.
-    fn lean_str_lit(s: &str) -> String {
-        let mut out = String::from("\"");
-        for c in s.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-        out
-    }
-
     /// `getStructureFields`: the fields of structure `t`, also when its command's records are still pending (a
     /// `deriving` clause runs in the command); none when `t` is no structure.
     fn structure_fields(&mut self, t: Name) -> Option<Vec<Name>> {
@@ -742,16 +813,26 @@ impl<C: Core> Elab<C> {
         let ind = self.induct(t)?;
         self.plain_inductive(&ind, "Repr")?;
         let inst = self.derived_inst_name("Repr", &ind)?;
-        let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
             let n = self.m.n("repr");
             self.m.st().names.append(inst, n)
         };
-        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
-        let h = self.header("Repr", 1, &ind, &inst_str)?;
-        let prec = Self::fresh_src(&inst_str, "prec", 1);
-        let fmt = "_root_.Std.Format";
-        let target = &h.targets[0];
+        let h = self.header("Repr", 1, &ind)?;
+        let prec = self.ds_fresh("prec");
+        let root = |me: &mut Self, s: &str| -> R<Syntax> {
+            let n = me.m.n(s);
+            me.ds_root(n)
+        };
+        let fmt = root(self, "Std.Format")?;
+        let line = root(self, "Std.Format.line")?;
+        let group = root(self, "Std.Format.group")?;
+        let nest = root(self, "Std.Format.nest")?;
+        let target = h.targets[0].clone();
+        let concat = |me: &mut Self, xs: Vec<Syntax>| -> Syntax {
+            let mut it = xs.into_iter();
+            let first = it.next().expect("a concatenation's first part");
+            it.fold(first, |acc, x| me.ds_binop("term_++_", "++", acc, x))
+        };
         let body = if let Some(field_names) = self.structure_fields(t) {
             let ctor = self.m.find(ind.ctors[0]).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
@@ -760,73 +841,107 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(lctx);
                 return err("'deriving Repr' failed, unexpected number of fields in structure");
             }
-            let mut fields = format!("{fmt}.nil");
+            let mut fields = root(self, "Std.Format.nil")?;
             for (i, &f) in field_names.iter().enumerate() {
-                let fname = self.m.st_ref().names.display(f);
-                let lit = Self::lean_str_lit(&fname);
+                let fname = self.m.st_ref().names.display(f).to_string();
+                let lit = self.ds_str(&fname);
                 if i != 0 {
-                    fields = format!("({fields}) ++ \",\" ++ {fmt}.line");
+                    let p = self.ds_paren(fields);
+                    let comma = self.ds_str(",");
+                    fields = concat(self, vec![p, comma, line.clone()]);
                 }
                 let x = xs[ind.nparams + i];
-                if self.type_or_proof(x) {
-                    fields = format!("({fields}) ++ {lit} ++ \" := \" ++ \"_\"");
+                let p = self.ds_paren(fields);
+                let assign = self.ds_str(" := ");
+                fields = if self.type_or_proof(x) {
+                    let u = self.ds_str("_");
+                    concat(self, vec![p, lit, assign, u])
                 } else {
-                    let indent = fname.chars().count() + 4;
-                    let fid = crate::pretty::names::to_string(&self.m.st_ref().names, f);
-                    fields = format!("({fields}) ++ {lit} ++ \" := \" ++ ({fmt}.group ({fmt}.nest {indent} (_root_.repr ({target}.{fid}))))");
-                }
+                    let indent = self.ds_num((fname.chars().count() + 4) as u64);
+                    let fx = self.ds_field(&target, f);
+                    let fx = self.ds_paren(fx);
+                    let repr = root(self, "repr")?;
+                    let r = self.ds_app(repr, vec![fx]);
+                    let r = self.ds_paren(r);
+                    let n = self.ds_app(nest.clone(), vec![indent, r]);
+                    let n = self.ds_paren(n);
+                    let g = self.ds_app(group.clone(), vec![n]);
+                    let g = self.ds_paren(g);
+                    concat(self, vec![p, lit, assign, g])
+                };
             }
             self.m.set_lctx(lctx);
-            format!("{fmt}.bracket \"{{ \" ({fields}) \" }}\"")
+            let bracket = root(self, "Std.Format.bracket")?;
+            let (open, close) = (self.ds_str("{ "), self.ds_str(" }"));
+            let fields = self.ds_paren(fields);
+            self.ds_app(bracket, vec![open, fields, close])
         } else {
-            let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+            let mut discrs: Vec<Syntax> = h.args[ind.nparams..].to_vec();
             discrs.push(target.clone());
-            let mut alts = String::new();
-            let mut k = 0;
+            let text = root(self, "Std.Format.text")?;
+            let repr_arg = root(self, "reprArg")?;
+            let add_app_paren = root(self, "Repr.addAppParen")?;
+            let mut alts = Vec::new();
             for &ctor in &ind.ctors.clone() {
                 let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
                 let lctx = self.m.lctx();
                 let (xs, _) = self.m.forall_telescope_reducing(c.ty);
                 let cname = crate::pretty::names::to_string(&self.m.st_ref().names, ctor);
-                let mut rhs = format!("{fmt}.text {}", Self::lean_str_lit(&cname));
+                let lit = self.ds_str(&cname);
+                let mut rhs = self.ds_app(text.clone(), vec![lit]);
                 let mut args = Vec::new();
                 for (i, &x) in xs.iter().enumerate() {
-                    let a = if i < ind.nparams {
-                        h.args[i].clone()
-                    } else {
-                        k += 1;
-                        Self::fresh_src(&inst_str, "a", k)
-                    };
-                    args.push(if i < ind.nparams { "_".to_string() } else { a.clone() });
+                    if i < ind.nparams {
+                        args.push(self.ds_hole());
+                        continue;
+                    }
+                    let a = self.ds_fresh("a");
+                    args.push(a.clone());
                     let xi = match self.m.st_ref().get(x) {
                         E::FVar(i) => i,
                         _ => unreachable!("a telescope's local"),
                     };
                     if self.m.fdecl(xi).bi == BI::Default {
                         let xt = self.m.infer(x)?;
-                        rhs = if self.m.st_ref().head_const(xt) == Some(t) {
-                            format!("({rhs}) ++ {fmt}.line ++ {aux_id} {a} 1024")
+                        let p = self.ds_paren(rhs);
+                        let last = if self.m.st_ref().head_const(xt) == Some(t) {
+                            let max = self.ds_num(1024);
+                            self.ds_app(Syntax::ident(aux), vec![a, max])
                         } else if self.type_or_proof(x) {
-                            format!("({rhs}) ++ {fmt}.line ++ \"_\"")
+                            self.ds_str("_")
                         } else {
-                            format!("({rhs}) ++ {fmt}.line ++ _root_.reprArg {a}")
+                            self.ds_app(repr_arg.clone(), vec![a])
                         };
+                        rhs = concat(self, vec![p, line.clone(), last]);
                     }
                 }
                 self.m.set_lctx(lctx);
-                let mut pats = vec!["_".to_string(); ind.nindices];
-                pats.push(format!("@{} {}", self.src_name(ctor)?, args.join(" ")));
-                alts.push_str(&format!(
-                    "\n  | {} => _root_.Repr.addAppParen ({fmt}.group ({fmt}.nest (if {prec} >= 1024 then 1 else 2) ({rhs}))) {prec}",
-                    pats.join(", ")
-                ));
+                let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
+                let c = self.ds_root(ctor)?;
+                let c = self.ds_explicit(c);
+                pats.push(self.ds_app(c, args));
+                let max = self.ds_num(1024);
+                let cond = self.ds_binop("term_≥_", ">=", prec.clone(), max);
+                let (one, two) = (self.ds_num(1), self.ds_num(2));
+                let ite = self.ds_if(cond, one, two);
+                let ite = self.ds_paren(ite);
+                let r = self.ds_paren(rhs);
+                let n = self.ds_app(nest.clone(), vec![ite, r]);
+                let n = self.ds_paren(n);
+                let g = self.ds_app(group.clone(), vec![n]);
+                let g = self.ds_paren(g);
+                let rhs = self.ds_app(add_app_paren.clone(), vec![g, prec.clone()]);
+                alts.push((pats, rhs));
             }
-            format!("match {} with{alts}", discrs.join(", "))
+            self.ds_match(discrs, alts)
         };
-        let def = format!("@[no_expose] def {aux_id}{} ({prec} : _root_.Nat) : {fmt} :=\n  {body}", h.binders);
-        self.effects.commands.push(def);
+        let nat = root(self, "Nat")?;
+        let mut binders = h.binders;
+        binders.push(self.ds_explicit_binder(prec, nat));
+        let def = self.ds_def(true, aux, binders, fmt, body, None);
+        self.ds_command(def);
         let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
-        self.effects.commands.push(cmd);
+        self.ds_command(cmd);
         Ok(())
     }
 
@@ -836,44 +951,52 @@ impl<C: Core> Elab<C> {
         let ind = self.induct(t)?;
         self.plain_inductive(&ind, "Hashable")?;
         let inst = self.derived_inst_name("Hashable", &ind)?;
-        let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
             let n = self.m.n("hash");
             self.m.st().names.append(inst, n)
         };
-        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
-        let h = self.header("Hashable", 1, &ind, &inst_str)?;
-        let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+        let h = self.header("Hashable", 1, &ind)?;
+        let mut discrs: Vec<Syntax> = h.args[ind.nparams..].to_vec();
         discrs.push(h.targets[0].clone());
-        let mut alts = String::new();
-        let mut k = 0;
+        let root = |me: &mut Self, s: &str| -> R<Syntax> {
+            let n = me.m.n(s);
+            me.ds_root(n)
+        };
+        let mix = root(self, "mixHash")?;
+        let hash = root(self, "Hashable.hash")?;
+        let mut alts = Vec::new();
         for (idx, &ctor) in ind.ctors.clone().iter().enumerate() {
             let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
             let (xs, _) = self.m.forall_telescope_reducing(c.ty);
-            let mut rhs = idx.to_string();
-            let mut args = vec!["_".to_string(); ind.nparams];
+            let mut rhs = self.ds_num(idx as u64);
+            let mut args: Vec<Syntax> = (0..ind.nparams).map(|_| self.ds_hole()).collect();
             for &x in &xs[ind.nparams..] {
-                k += 1;
-                let a = Self::fresh_src(&inst_str, "a", k);
+                let a = self.ds_fresh("a");
                 args.push(a.clone());
                 let xt = self.m.infer(x)?;
                 let xt = self.m.whnf(xt);
-                rhs = if self.m.st_ref().head_const(xt) == Some(t) {
-                    format!("_root_.mixHash ({rhs}) ({aux_id} {a})")
+                let h = if self.m.st_ref().head_const(xt) == Some(t) {
+                    self.ds_app(Syntax::ident(aux), vec![a])
                 } else {
-                    format!("_root_.mixHash ({rhs}) (_root_.Hashable.hash {a})")
+                    self.ds_app(hash.clone(), vec![a])
                 };
+                let (r, h) = (self.ds_paren(rhs), self.ds_paren(h));
+                rhs = self.ds_app(mix.clone(), vec![r, h]);
             }
             self.m.set_lctx(lctx);
-            let mut pats = vec!["_".to_string(); ind.nindices];
-            pats.push(format!("@{} {}", self.src_name(ctor)?, args.join(" ")));
-            alts.push_str(&format!("\n  | {} => {rhs}", pats.join(", ")));
+            let mut pats: Vec<Syntax> = (0..ind.nindices).map(|_| self.ds_hole()).collect();
+            let c = self.ds_root(ctor)?;
+            let c = self.ds_explicit(c);
+            pats.push(self.ds_app(c, args));
+            alts.push((pats, rhs));
         }
-        let def = format!("@[no_expose] def {aux_id}{} : _root_.UInt64 :=\n  match {} with{alts}", h.binders, discrs.join(", "));
-        self.effects.commands.push(def);
+        let ty = root(self, "UInt64")?;
+        let body = self.ds_match(discrs, alts);
+        let def = self.ds_def(true, aux, h.binders, ty, body, None);
+        self.ds_command(def);
         let cmd = self.instance_cmd("Hashable", &ind, inst, aux, true)?;
-        self.effects.commands.push(cmd);
+        self.ds_command(cmd);
         Ok(())
     }
 }

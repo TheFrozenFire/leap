@@ -12,6 +12,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+mod deriving_stx;
 pub mod do_elab;
 pub mod dep_rw;
 pub mod elim;
@@ -55,6 +56,7 @@ pub mod tactic;
 pub mod tactic_basic;
 pub mod unsafe_partial;
 mod wrap_instance;
+mod stx_tmpl;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};

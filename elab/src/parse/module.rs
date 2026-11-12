@@ -204,27 +204,6 @@ impl Frontend {
         }
     }
 
-    /// The commands of `text` (ones a deriving handler makes) parsed in the parser state in force, or the position
-    /// of the first one that does not parse.
-    pub fn commands_of(&self, ps: &Parsers, src: &mut Src, ns: &dyn NsScope, text: &str) -> Result<Vec<Stx>, u32> {
-        let mut file = File::new(text);
-        let scope = self.scope().clone();
-        let mut out = Vec::new();
-        loop {
-            let stx = {
-                let mut rt = Rt::new(src.names, src.ex, src.env, &ps.k, file.src.clone(), ns, ps.command_memo());
-                file.command(ps, &mut rt, &scope)
-            };
-            if file.recovering || !file.needed.is_empty() || !file.unsupported.is_empty() {
-                return Err(file.pos);
-            }
-            if Frontend::is_eoi(ps, &stx) {
-                return Ok(out);
-            }
-            out.push(stx);
-        }
-    }
-
     /// Whether `stx` ends the file (Lean's `isTerminalCommand` for the end of input).
     pub fn is_eoi(ps: &Parsers, stx: &Stx) -> bool {
         stx.node_kind() == Some(ps.k.eoi)

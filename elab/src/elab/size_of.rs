@@ -404,8 +404,9 @@ impl<C: Core> Elab<C> {
         let simp = self.m.n("simp");
         self.add_simp_theorem(simp, name, true, false, 1000, super::instances::AttrKind::Global)?;
         if !private {
-            let shown = self.m.st_ref().names.display(name);
-            self.effects.commands.push(format!("attribute [grind =] _root_.{shown}"));
+            let c = self.ds_root(name)?;
+            let cmd = self.ds_grind_eq_attribute(c);
+            self.ds_command(cmd);
             self.realizations_off.insert(name, block.clone());
         }
         Ok(())

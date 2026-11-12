@@ -24,8 +24,8 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
-    /// Commands the command elaborates next, as source text in its scope (a deriving handler's `elabCommand`).
-    pub commands: Vec<String>,
+    /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`).
+    pub commands: Vec<crate::parse::stx::Stx>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
