@@ -821,13 +821,22 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
+    Ok(match lean_module_idx(rt, a[1] as O)? {
+        Some(k) => some(bx(k)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
+/// The `ModuleIdx` of the module that declares constant `n` (a Lean name, borrowed) among the current module's
+/// imports, as Lean's `getModuleIdxFor?` gives it: `None` for one of the current module.
+fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     let module = rt.host.elab().module;
     imported(rt, module)?;
-    let k = match module_of_const(rt, a[1] as O)? {
+    Ok(match module_of_const(rt, n)? {
         Some(i) => rt.host.exts.headers[&module.0].image_pos.get(&i).copied(),
         // A constant of an imported build module.
         None => {
-            let n = native_name(&mut rt.host, a[1] as O);
+            let n = native_name(&mut rt.host, n);
             match rt.host.elab().m.module_of(n) {
                 Some(m) => {
                     let m = rt.host.elab().m.st_ref().names.display(m);
@@ -836,10 +845,6 @@ fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 None => None,
             }
         }
-    };
-    Ok(match k {
-        Some(k) => some(bx(k)) as u64,
-        None => bx(0) as u64,
     })
 }
 
@@ -1752,7 +1757,7 @@ fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Imported declaration extensions search the declaring module's immutable, sorted entries.
 fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<O>>> {
     check_env(env)?;
-    let Some(i) = module_of_const(rt, name)? else { return Ok(None); };
+    let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
     let s = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(exts)?)?;
     let modules = unsafe { ctor_get(s, 0) };
