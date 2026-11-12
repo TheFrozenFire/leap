@@ -336,12 +336,6 @@ impl<C: Core> Elab<C> {
             let _ = expected;
             return Ok(self.m.st().app(cat, x));
         }
-        if k == kk.eventually_eq || k == kk.eventually_le {
-            let f = self.n(if k == kk.eventually_eq { "Filter.EventuallyEq" } else { "Filter.EventuallyLE" });
-            let f = self.mk_const(f, &[])?;
-            let args = vec![Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(0)), Arg::Stx(stx.arg(4))];
-            return self.elab_app_args(f, Vec::new(), args, expected, false, false, true);
-        }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
             let v = self.elab(&stx.arg(4), None)?;
