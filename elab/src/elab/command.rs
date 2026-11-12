@@ -141,6 +141,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.async_realized.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();

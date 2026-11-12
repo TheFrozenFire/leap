@@ -881,9 +881,10 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = super::options::with_core(rt, a[3] as O, a[4] as O, |e| {
         let base = e.mk_private_name(n);
         let splitter = e.m.st().names.str(base, "splitter");
-        let fresh = e.m.find(splitter).is_none();
+        let fresh = e.realizes(splitter);
         let r = e.match_eqns(n)?;
         if fresh {
+            e.note_realized(splitter);
             e.aux_name_idx += 1;
         }
         Ok(r)

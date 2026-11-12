@@ -17,6 +17,7 @@ impl<C: Core> Elab<C> {
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
+        self.note_realized(c.name);
         if !self.in_file {
             self.add_realized(c);
             return Ok(());
@@ -49,6 +50,22 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
         Ok(())
+    }
+
+    /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
+    /// realized only on an earlier declaration's asynchronous proof branch.
+    pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
+        self.m.find(n).is_none() || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
+    }
+
+    /// `n` realized on the current branch.
+    pub(in crate::elab) fn note_realized(&mut self, n: Name) {
+        self.branch_realized.insert(n);
+        if self.async_proof {
+            self.async_realized.insert(n);
+        } else {
+            self.async_realized.remove(&n);
+        }
     }
 
     /// Nested realizations merge their public constant views. Private reserved names escaping a realization,
