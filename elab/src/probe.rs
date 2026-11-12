@@ -24,7 +24,6 @@ pub fn run(m: &mut Meta) {
         let cls = m.st.cnst(cn, &us);
         let ty = m.st.cnst(tn, &[]);
         let goal = m.st.app(cls, ty);
-        m.caches.fuel = crate::meta::inst::FUEL;
         let before = crate::instr::count();
         let r = m.synth_instance(goal);
         let after = crate::instr::count();

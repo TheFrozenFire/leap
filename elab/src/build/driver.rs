@@ -232,6 +232,12 @@ fn profile_module(module: &str, entering: bool) {
     eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
+fn profile_command(module: &str, line: usize, entering: bool) {
+    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+}
+
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
@@ -323,6 +329,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     e.new_file(name, header.to_syntax().has_atom("module"));
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
+    let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
@@ -355,11 +362,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
+            if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             let r = e.elab_command(&stx);
             stages.elaborated(i0, meta0);
+            if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
                 let mut reason = message(e, x);
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
@@ -377,7 +386,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                             Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },
                         };
                         // What importers see: the global and scoped entries.
-                        for entry in added {
+                        for (entry, scope) in added {
                             match scope {
                                 crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
                                 crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
@@ -545,7 +554,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
     match x {
         _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
         // A spent heartbeat budget, which a step that cannot fail (`whnf`) met first, as Lean's `checkSystem "whnf"`.
-        Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.fuel_error("whnf") {
+        Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.limit_error("whnf") {
             Ex::Error(t) => t,
             _ => unreachable!(),
         },
@@ -583,7 +592,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
-        "stockVisibility": stock_visibility, "visibility": our_visibility});
+        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
     let first_difference = if let Some(n) = r.missing.first() {
         Some(format!("missing {}", st.names.display(*n)))

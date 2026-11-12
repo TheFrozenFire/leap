@@ -84,6 +84,7 @@ pub struct MetaHost<C: Core> {
     sync: state::Sync<C>,
     fns: HostFns,
     exts: env::Exts,
+    reducibility: boundary::Reducibility,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
     /// The images the interpreter's objects live in.
@@ -327,6 +328,7 @@ impl<C: Core> Meta<C> {
             sync: state::Sync::new(state::Fns::default()),
             fns: HostFns::default(),
             exts: env::Exts::default(),
+            reducibility: boundary::Reducibility::default(),
             runs: 0,
             im: Images::new(Vec::new()),
             simp_counts: simp::Counts::default(),
@@ -1046,6 +1048,7 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
         report_profile_of(m);
+        m.rt.host.reducibility.clear();
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;

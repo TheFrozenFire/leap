@@ -27,7 +27,35 @@ impl<C: Core> Elab<C> {
 
     /// Whether `e` mentions the free variable `x`.
     pub(super) fn depends_on(&mut self, e: Expr, x: u32) -> bool {
-        self.fvars_of(e).contains(&x)
+        let mut seen = self.m.st().pool.take();
+        let mut todo = vec![e];
+        let mut found = false;
+        while let Some(e) = todo.pop() {
+            if !self.m.st_ref().has_mvar(e) {
+                if self.m.st().contains_fvar(e, x) { found = true; break; }
+                continue;
+            }
+            if seen.get(e, 0).is_some() { continue; }
+            seen.put(e, 0, e);
+            match self.m.st_ref().get(e) {
+                E::MVar(m) => todo.extend(self.m.assignment(m)),
+                E::App(f, a) => {
+                    // Instantiation beta-reduces assigned metavariable heads, which can discard arguments.
+                    let head = self.m.st_ref().app_fn(e);
+                    if matches!(self.m.st_ref().get(head), E::MVar(_)) {
+                        let instantiated = self.m.instantiate_mvars(e);
+                        if instantiated != e { todo.push(instantiated); continue; }
+                    }
+                    todo.extend([a, f]);
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        self.m.st().pool.give(seen);
+        found
     }
 
     /// Lean's `localDeclDependsOn`: nondependent `have` values are generalized, while
@@ -672,6 +700,51 @@ impl<C: Core> Elab<C> {
                 let c = self.m.is_constructor_app(e)?;
                 Some((c, self.m.st_ref().app_args(e).1.to_vec()))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod dependency_tests {
+    use super::*;
+
+    #[test]
+    fn dependency_queries_match_collecting_instantiated_free_variables() {
+        use crate::{env::{Store, Env}, meta::Meta};
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let ty = e.m.st.prop();
+        let mut terms = vec![ty];
+        let mut xs = Vec::new();
+        for i in 0..16 {
+            let v = e.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+            xs.push(e.m.fvar_id(v));
+            let app = e.m.st.app(terms[i], v);
+            let binder = e.m.st.lam(Name::ANON, BI::Default, v, app);
+            let let_ = e.m.st.mk(E::Let(Name::ANON, ty, v, binder, false));
+            let projection = e.m.st.mk(E::Proj(Name::ANON, 0, let_));
+            terms.extend([app, binder, let_, projection]);
+            let mv = e.m.new_mvar(ty, MKind::Natural);
+            let id = e.mvar_id(mv);
+            e.m.assign(id, projection);
+            terms.push(mv);
+        }
+        let argument = e.m.st.fvar(xs[0]);
+        let bvar = e.m.st.bvar(0);
+        let identity = e.m.st.lam(Name::ANON, BI::Default, ty, bvar);
+        let constant = e.m.st.lam(Name::ANON, BI::Default, ty, ty);
+        for body in [identity, constant] {
+            let mv = e.m.new_mvar(ty, MKind::Natural);
+            let id = e.mvar_id(mv);
+            let app = e.m.st.app(mv, argument);
+            terms.push(app);
+            e.m.assign(id, body);
+        }
+        let open = e.m.new_mvar(ty, MKind::Natural);
+        terms.push(open);
+        terms.push(e.m.st.app(open, argument));
+        for term in terms {
+            let free = e.fvars_of(term);
+            for &x in &xs { assert_eq!(e.depends_on(term, x), free.contains(&x)); }
         }
     }
 }

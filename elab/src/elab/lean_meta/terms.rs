@@ -12,10 +12,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 mod levels;
 mod constructors;
+mod queries;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
     constructors::register(rt);
+    queries::register(rt);
 }
 
 type H<C> = MetaHost<C>;

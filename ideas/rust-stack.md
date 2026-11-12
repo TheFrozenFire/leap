@@ -62,7 +62,7 @@ Every extern is in one table: symbol, Lean model, implementation, status. A comp
 
 leap-kernel is the only trusted component. It checks each declaration once, out of process and in the background while elaboration continues; any Lean Kernel Arena checker can check the same export. The elaborator, compiled tactics and the LLVM backend produce terms the kernel checks, so they are untrusted.
 
-`native_decide` and `bv_decide` call `Lean.Meta.nativeEqTrue`, which compiles a Boolean computation, runs it and, when it returns `true`, adds an axiom `e = true`. On the stack that computation runs on the verified backend and verified externs, so the axiom rests on verified code.
+`native_decide` and `bv_decide` call `Lean.Meta.nativeEqTrue`, which compiles a Boolean computation, runs it and, when it returns `true`, adds an axiom `e = true`. A kernel cannot validate these axioms by reduction: their statements reach `partial` definitions (the LRAT certificate parser) and `System.Platform.numBits` (through `USize`, under `HashMap`), which the kernel cannot unfold, so stock's kernel and leap-kernel both get stuck on all six in Aeneas. On the stack the computation runs on the verified backend and verified externs, so the axiom rests on verified code.
 
 ### Compatibility with stock
 

@@ -9,6 +9,31 @@ use smallvec::SmallVec;
 pub type Args = SmallVec<[Expr; 8]>;
 
 impl Store {
+    /// Whether `e` structurally contains the free variable `x`, without following metavariable assignments.
+    pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
+        if !self.ex.has_fvar(e) { return false; }
+        let target = self.fvar(x);
+        // Free variables cannot be persisted. A local node precedes every local node containing it.
+        if e.0 < target.0 { return false; }
+        let mut seen = self.pool.take();
+        let mut todo = vec![e];
+        let mut found = false;
+        while let Some(e) = todo.pop() {
+            if e.0 < target.0 || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
+            if e == target { found = true; break; }
+            seen.put(e, 0, e);
+            match self.get(e) {
+                E::App(f, a) => todo.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        self.pool.give(seen);
+        found
+    }
+
     /// `e` copied into the persistent segment, with its levels, big numbers and strings: the result stays valid
     /// for the rest of the process, and interning a term equal to it gives it back. `None` when the segment is
     /// full. Terms with free variables, metavariables or universe metavariables are per-declaration and must not
@@ -665,7 +690,6 @@ impl Store {
         cache.put(e, off | 1 << 31, r);
         r
     }
-    /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).
     /// `beta` of `f` with its universe parameters `ps` replaced by `us`, substituting both in one pass.
     pub fn beta_lparams(&mut self, f: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
         let mut body = f;
@@ -679,12 +703,17 @@ impl Store {
         let f = self.instantiate_rev_lparams(body, &args[..k], ps, us);
         self.beta(f, &args[k..])
     }
+    /// Beta-reduce `f` applied to `args`, substituting each consecutive lambda prefix in one traversal.
     pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         let mut i = 0;
         while i < args.len() {
-            let E::Lam(_, _, _, body) = self.get(f) else { break };
-            f = self.instantiate1(body, args[i]);
-            i += 1;
+            let start = i;
+            while i < args.len() && let E::Lam(_, _, _, body) = self.get(f) {
+                f = body;
+                i += 1;
+            }
+            if i == start { break; }
+            f = self.instantiate_rev(f, &args[start..i]);
         }
         self.apps(f, &args[i..])
     }
@@ -751,6 +780,41 @@ mod tests {
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st
+    }
+
+    #[test]
+    fn batched_beta_matches_successive_substitutions() {
+        let mut st = store();
+        let p = st.prop();
+        let x = st.fvar(0);
+        let zero = st.bvar(0);
+        let one = st.bvar(1);
+        let identity = st.lam(crate::name::Name::ANON, BI::Default, p, zero);
+        let args: Vec<_> = (0..24).map(|i| [p, x, zero, one, identity][i % 5]).collect();
+        for depth in 1..20 {
+            let mut body = st.bvar(depth - 1);
+            for i in 0..depth {
+                let v = st.bvar(i);
+                body = st.app(body, v);
+            }
+            let mut terms = vec![body, zero, identity];
+            for term in &mut terms {
+                for _ in 0..depth { *term = st.lam(crate::name::Name::ANON, BI::Default, p, *term); }
+            }
+            for f in terms {
+                for n in 0..=args.len() {
+                    let mut expected = f;
+                    let mut used = 0;
+                    while used < n {
+                        let E::Lam(_, _, _, body) = st.get(expected) else { break; };
+                        expected = st.instantiate1(body, args[used]);
+                        used += 1;
+                    }
+                    expected = st.apps(expected, &args[used..n]);
+                    assert_eq!(st.beta(f, &args[..n]), expected, "{depth} {n}");
+                }
+            }
+        }
     }
 
     #[test]
