@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod fun_ind;
+mod grind;
 mod handles;
 mod options;
 pub mod parser;
@@ -67,6 +68,9 @@ pub struct HostFns {
     classify: [u32; 5],
     whnf_core_queries: [u32; 2],
     grind_classify: [u32; 4],
+    head_beta: u32,
+    ematch: [u32; 8],
+    grind_root: u32,
 }
 
 /// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
@@ -394,6 +398,7 @@ impl<C: Core> Meta<C> {
             simp::register(rt);
             env::register(rt);
             fun_ind::register(rt);
+            grind::register(rt);
             parser::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
@@ -439,6 +444,18 @@ impl<C: Core> Meta<C> {
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
+            head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
+            grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
+            ematch: [
+                "Lean.Meta.Grind.isPatternDontCare",
+                "Lean.Meta.Grind.groundPattern?",
+                "Lean.Meta.Grind.isOffsetPattern?",
+                "Lean.Meta.Grind.isGenPattern?",
+                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource",
+                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
+                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
+                "Lean.Meta.Grind.GenPatternInfo.assign?",
+            ].map(|n| fun(&mut rt, n)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
