@@ -168,7 +168,7 @@ impl ToKernel {
                 E::App(f, a) => [Some(f), Some(a), None],
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => [Some(t), Some(b), None],
                 E::Let(_, t, v, b, _) => [Some(t), Some(v), Some(b)],
-                E::Proj(_, _, y) => [Some(y), None, None],
+                E::Proj(_, _, y) | E::MData(_, y) => [Some(y), None, None],
                 _ => [None; 3],
             };
             if !done && kids.iter().flatten().any(|&c| self.get(st, c).is_none()) {
@@ -177,6 +177,12 @@ impl ToKernel {
                 continue;
             }
             let at = |me: &Self, c: Expr| me.get(st, c).expect("child converted first");
+            // The kernel sees through metadata (the borrowed annotations): the annotated term.
+            if let E::MData(_, y) = st.get(x) {
+                let h = at(self, y);
+                self.put(st, x, h);
+                continue;
+            }
             let n = match st.get(x) {
                 E::BVar(i) => Node::Bound(i),
                 E::Sort(l) => Node::Sort(self.level(st, k, l)),
@@ -194,7 +200,7 @@ impl ToKernel {
                 E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
                 E::Str(i) => Node::Str(std::sync::Arc::new(st.ex.strs[i as usize].to_string())),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in a term for the kernel"),
-                E::MData(..) => panic!("metadata in a term for the kernel"),
+                E::MData(..) => unreachable!("metadata seen through"),
             };
             let h = k.t.node(n);
             self.put(st, x, h);
