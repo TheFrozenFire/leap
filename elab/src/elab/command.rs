@@ -146,6 +146,7 @@ impl<C: Core> Elab<C> {
         self.new_namespaces.clear();
         self.new_entries.clear();
         self.module_matchers.clear();
+        self.module_macros.clear();
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
     }

@@ -131,12 +131,25 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             }
             let mut q = Q { h: &mut *h };
             let mut compiled = Vec::new();
+            // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
+            let mut pure = Some(Vec::new());
             for alt in &alts {
                 let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-                let rhs = q.conv(&arg(alt, 3))?;
+                let rhs_stx = arg(alt, 3);
+                pure = match (pure, pats.as_slice()) {
+                    (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
+                        v.push((p.clone(), q.quot_content_pub(&rhs_stx)));
+                        Some(v)
+                    }
+                    _ => None,
+                };
+                let rhs = q.conv(&rhs_stx)?;
                 compiled.push((pats, rhs));
             }
             let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
+            if let Some(alts) = pure {
+                native(h, kind, k, &alts, out);
+            }
             out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
             Ok(())
         })();
@@ -168,4 +181,25 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
 pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs: &Stx) -> R<Vec<(Const, Exported)>> {
     let ty = h.st().names.of(ty);
     h.elab_value(value, ty, name, attrs)
+}
+
+/// The macro of kind `k` whose alternatives are `alts` (a pattern and its quotation's content), for native expansion
+/// (`native_macro`) when each alternative is covered and its quotation's variables are its pattern's.
+pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, alts: &[(Pat, Stx)], out: &mut Out) {
+    let built = (|| {
+        let mut q = Q { h: &mut *h };
+        let mut native = Vec::new();
+        for (p, t) in alts {
+            let p = q.native_pattern(p)?;
+            let t = q.native_template(t)?;
+            if !super::native_macro::closed(&p, &t) {
+                return Err("native macro: a quotation variable the pattern does not bind".to_string());
+            }
+            native.push((p, t));
+        }
+        Ok(native)
+    })();
+    if let Ok(alts) = built {
+        out.native_macros.push((kind, super::native_macro::NativeMacro { kind: k, alts }));
+    }
 }

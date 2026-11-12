@@ -8,6 +8,7 @@ pub mod cmd;
 pub mod descr;
 pub mod elab_host;
 pub mod lean_parsers;
+pub mod native_macro;
 pub mod notation;
 pub mod quot;
 pub mod rules;
@@ -76,6 +77,8 @@ pub struct Out {
     pub errors: Vec<String>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
+    /// Those of them whose alternatives' right sides are syntax quotations, for native expansion.
+    pub native_macros: Vec<(Kind, native_macro::NativeMacro)>,
 }
 
 impl Out {

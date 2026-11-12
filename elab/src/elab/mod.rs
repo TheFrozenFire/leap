@@ -89,6 +89,8 @@ pub struct Scope {
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
+    /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
+    pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
@@ -271,6 +273,10 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<Name>,
+    /// The module's global and scoped (with their namespace) native macros, by declaration order.
+    pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    /// The declaration order of the module's native macros.
+    pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
     pub module_aux_lemmas: Vec<AuxLemma>,
@@ -372,6 +378,8 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            module_macros: Vec::new(),
+            macro_seq: 0,
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),

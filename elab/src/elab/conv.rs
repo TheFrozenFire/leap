@@ -277,6 +277,10 @@ impl<C: Core> Elab<C> {
             return self.conv_update_lhs(lhs2, prf, goals);
         }
         // A conv tactic written in Lean (Mathlib's conv `norm_num`, …) runs on the meta layer.
+        // `expandEval`: the module's own tactic macros are the latest of their kinds.
+        if let Some(x) = self.module_macro_expand(stx) {
+            return self.eval_tactic(&x, goals);
+        }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }
