@@ -176,6 +176,12 @@ pub fn name_append(names: &mut Names, a: Name, b: Name) -> Name {
     names.append(a, b)
 }
 
+/// Lean's `appendTag`: `suffix` without its macro scopes appended to `tag`'s base name (`Name.modifyBase`).
+pub(super) fn append_tag(names: &mut Names, tag: Name, suffix: Name) -> Name {
+    let suffix = names.erase_macro_scopes(suffix);
+    name_append(names, tag, suffix)
+}
+
 /// Lean's `MacroScopesView`.
 struct MacroScopes {
     name: Name,

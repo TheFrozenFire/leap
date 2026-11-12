@@ -188,6 +188,9 @@ impl<C: Core> Elab<C> {
                 }
                 Some(n)
             }
+            // `at *` (`Location.wildcard`): the first non-dependent propositional hypothesis that splits, else
+            // the target.
+            None => self.split_wildcard_hyp(g),
             _ => return err("split: one hypothesis or the target expected"),
         };
         let e = match hyp {
@@ -237,6 +240,20 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, out);
         Ok(())
+    }
+
+    /// The hypothesis `split at *` splits: the first of `getNondepPropHyps` with an `if` or a `match` to split,
+    /// named by its user name.
+    fn split_wildcard_hyp(&mut self, g: u32) -> Option<crate::name::Name> {
+        for x in self.nondep_prop_hyps(g) {
+            let n = self.m.fdecl(x).name;
+            let t = self.m.fdecl(x).ty;
+            let t = self.m.instantiate_mvars(t);
+            if self.find_split(t).is_some() && self.resolve_local(n).is_some_and(|(e, _)| self.m.fvar_id(e) == x) {
+                return Some(n);
+            }
+        }
+        None
     }
 
     /// Lean's `findSplit?` for `if`s and matches: the first candidate in pre-order whose

@@ -710,12 +710,24 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         if std::env::var_os("LEAP_TRACE_META").is_some() {
             eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
-        for (k, d, old) in ldecls {
-            if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) && !redeclared(old, d, 1) {
-                continue;
+        for (k, d, _) in ldecls {
+            // `LevelMetavarDecl`'s only field is its depth, at which Lean declared it and where it is assignable.
+            let lean_depth = unbx(unsafe { ctor_get(d, 0) });
+            if let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) {
+                let m = &mut rt.host.elab().m;
+                // A name declared again (a restarted name generator, in a context without the earlier declaration)
+                // keeps its unassigned metavariable, declared anew: the engine's terms made through it mean it.
+                if m.lmvar_depth(j) == lean_depth as u32 {
+                    continue;
+                }
+                if m.lassignment(j).is_none() {
+                    m.redeclare_lmvar(j, lean_depth as u32);
+                    lmvars.insert(j);
+                    lopen.insert(j);
+                    continue;
+                }
             }
-            // At the depth Lean declared it (`LevelMetavarDecl.depth`), which decides where it is assignable.
-            set_depth(rt, unbx(unsafe { ctor_get(d, 0) }));
+            set_depth(rt, lean_depth);
             let l = rt.host.elab().m.new_lmvar();
             set_depth(rt, depth);
             let j = match rt.host.elab().m.st_ref().lv.get(l) {

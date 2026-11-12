@@ -895,9 +895,9 @@ impl<C: Core> Elab<C> {
                 start = ms.len();
                 t = self.m.whnf(t);
             }
-            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
             let d = self.m.st().instantiate_rev(d, &ms[start..]);
-            let mv = self.m.new_mvar(d, MKind::Natural);
+            let mv = self.m.new_mvar_named(d, MKind::Natural, x);
             ms.push(mv);
             bis.push(bi);
             t = b;
@@ -935,6 +935,7 @@ impl<C: Core> Elab<C> {
         let e = self.m.instantiate_mvars(e);
         let v = self.m.st().apps(e, &ms);
         self.m.assign(g, v);
+        self.append_parent_tag(g, &ms, &bis);
         let ids: Vec<u32> = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
         // `reorderGoals .nonDependentFirst`.
         let mut nondep = Vec::new();
@@ -953,6 +954,33 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(nondep)
+    }
+
+    /// Lean's `appendParentTag`: a single new goal takes the goal's tag; with several, each unassigned one that is
+    /// not an instance has its own tag appended to the goal's, unless that is anonymous.
+    fn append_parent_tag(&mut self, g: u32, ms: &[Expr], bis: &[BI]) {
+        let parent = self.m.mdecl(g).user_name;
+        let set_tag = |me: &mut Self, m: u32, tag: Name| {
+            let d = me.m.mdecl(m).clone();
+            me.m.redeclare_mvar(m, d.ty, d.lctx, d.kind, d.depth, tag);
+        };
+        if ms.len() == 1 {
+            let m = self.mvar_id(ms[0]);
+            set_tag(self, m, parent);
+            return;
+        }
+        if parent == Name::ANON {
+            return;
+        }
+        for (&mv, &bi) in ms.iter().zip(bis) {
+            let m = self.mvar_id(mv);
+            if self.m.is_assigned(m) || bi == BI::Inst {
+                continue;
+            }
+            let cur = self.m.mdecl(m).user_name;
+            let tag = super::hygiene::append_tag(&mut self.m.st().names, parent, cur);
+            set_tag(self, m, tag);
+        }
     }
 
     /// `synthAppInstances`: retry failures when a later instance can determine their inputs
