@@ -305,11 +305,11 @@ impl<C: Core> Elab<C> {
                     refls.push(self.mk_const_app("HEq.refl", &[u], &[tt, t]));
                 }
             }
+            // `withNewEqs`: each equation a local `h`.
             let mut body = goal;
+            let h = self.m.n("h");
             for &e in eqs.iter().rev() {
-                let x = self.m.n("x");
-                let n = self.inaccessible(x);
-                body = self.m.st().pi(n, BI::Default, e, body);
+                body = self.m.st().pi(h, BI::Default, e, body);
             }
             let ty = self.m.mk_forall(&ys, body)?;
             Ok((ty, refls))

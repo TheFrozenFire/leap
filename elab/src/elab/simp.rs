@@ -3510,7 +3510,9 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
-        let v = self.m.st().app(lam, hv);
+        // `replaceLocalDecl`'s `assert` and `intro`: `?new hv`, `?new := fun h => ?ng`, the application beta-reduced
+        // when instantiated.
+        let v = self.m.st().beta(lam, &[hv]);
         self.m.assign(g, v);
         Ok(HypResult::New(self.mvar_id(ng)))
     }
@@ -3644,7 +3646,8 @@ impl<C: Core> Elab<C> {
         let lam = self.m.mk_lambda(&hs, ng)?;
         self.m.set_lctx(saved);
         let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
-        let v = self.m.st().apps(lam, &proofs);
+        // `assertHypotheses` and `introNP`: the application beta-reduced as `instantiateMVars` does it.
+        let v = self.m.st().beta(lam, &proofs);
         self.m.assign(cur, v);
         let mut out = self.mvar_id(ng);
         for x in clear.into_iter().rev() {

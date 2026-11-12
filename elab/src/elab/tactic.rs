@@ -2113,7 +2113,8 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
-        let v = self.m.st().app(lam, hv);
+        // `assert`'s `?new hv` with `?new := fun h => ?ng` (`intro1P`): instantiated, the application beta-reduced.
+        let v = self.m.st().beta(lam, &[hv]);
         self.m.assign(g, v);
         let mut gs = vec![self.mvar_id(ng)];
         gs.extend(new);

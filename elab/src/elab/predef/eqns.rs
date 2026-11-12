@@ -91,6 +91,17 @@ impl<C: Core> Elab<C> {
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
                 let pos = self.m.info().structural_rec[&c] as usize;
+                if self.in_file && !rfl {
+                    // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
+                    // of the matchers it visits are realized within this realization.
+                    let matchers = self.simp_match_visits(v);
+                    self.with_aux_name_base(name, |me| -> R<()> {
+                        for m in matchers {
+                            me.match_eqns(m)?;
+                        }
+                        Ok(())
+                    })?;
+                }
                 if self.in_file && !rfl
                     && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
                 {
@@ -147,6 +158,55 @@ impl<C: Core> Elab<C> {
         let ty = self.let_to_have(ty)?;
         self.realize_eqn(name, p.lparams.clone(), ty, rfl);
         Ok(())
+    }
+
+    /// The matchers whose equations `Split.simpMatch` asks for on `e` (`Simp.simpMatchCore`), in the order it visits
+    /// them: each application of a matcher whose discriminants are not all constructor applications
+    /// (`reduceRecMatcher?` reduces those), first visits only.
+    fn simp_match_visits(&mut self, e: Expr) -> Vec<Name> {
+        let mut out = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::App(..) => {
+                    let (f, args) = self.m.st().app_args(e);
+                    if let Some(c) = self.m.st_ref().const_name(f)
+                        && let Some(mi) = self.m.info().matchers.get(&c).cloned()
+                    {
+                        let first = mi.num_params as usize + 1;
+                        let discrs = args.get(first..first + mi.num_discrs as usize).unwrap_or_default().to_vec();
+                        let reducible = !discrs.is_empty() && discrs.iter().all(|&d| {
+                            let w = self.m.whnf(d);
+                            let h = self.m.st_ref().app_fn(w);
+                            self.m.st_ref().const_name(h).is_some_and(|n| matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })))
+                        });
+                        if !reducible && !out.contains(&c) {
+                            out.push(c);
+                        }
+                    }
+                    for &a in args.iter().rev() {
+                        stack.push(a);
+                    }
+                    stack.push(f);
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    stack.push(b);
+                    stack.push(t);
+                }
+                E::Let(_, t, v, b, _) => {
+                    stack.push(b);
+                    stack.push(v);
+                    stack.push(t);
+                }
+                E::MData(_, x) | E::Proj(_, _, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
