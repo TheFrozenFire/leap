@@ -524,7 +524,8 @@ pub fn mark_persistent(o: O) {
     }
 }
 
-unsafe fn children(o: O, out: &mut Vec<O>) {
+/// The objects `o` points to.
+pub unsafe fn children(o: O, out: &mut Vec<O>) {
     unsafe {
         let t = (*o).tag;
         if t <= MAX_CTOR_TAG {

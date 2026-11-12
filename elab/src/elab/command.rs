@@ -66,7 +66,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        self.elab_command_core(stx)?;
+        let r = self.elab_command_core(stx);
+        if r.is_err() {
+            self.compile_queue.clear();
+        }
+        r?;
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
@@ -77,7 +81,7 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        Ok(())
+        self.lean_meta_compile()
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
@@ -413,6 +417,9 @@ impl<C: Core> Elab<C> {
         // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
         // Private derived definitions use the declaration context above.
         self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
+        // `elabInductiveViews` compiles the types before their constructions.
+        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        self.compile_later(&types);
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
         self.m.set_hidden(&[]);
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();

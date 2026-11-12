@@ -281,6 +281,9 @@ pub struct Elab<C: Core> {
     pub unknown_dotted: Option<String>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
+    /// The definitions Lean's elaboration compiles, a group per `compileDecl`, in order, until the command's constants
+    /// are added.
+    pub compile_queue: Vec<Vec<Name>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -391,6 +394,7 @@ impl<C: Core> Elab<C> {
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
             aux_decls: Vec::new(),
+            compile_queue: Vec::new(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             module_macros: Vec::new(),
