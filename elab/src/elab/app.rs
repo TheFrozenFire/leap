@@ -130,12 +130,6 @@ impl<C: Core> Elab<C> {
         let base = self.save_elab();
         let mut results: Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
-        // A postponing alternative postpones the whole application: `observing` does not catch
-        // postponement.
-        if results.len() > 1 && results.iter().any(|(r, _)| matches!(r, Err(Ex::Postpone))) {
-            self.restore_elab(&base);
-            return Err(Ex::Postpone);
-        }
         if results.len() == 1 {
             let (r, snap) = results.pop().unwrap();
             if let Some(s) = snap {
@@ -212,17 +206,24 @@ impl<C: Core> Elab<C> {
         overloaded: bool,
         results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
-    ) {
+    ) -> R<()> {
         if !overloaded {
             let r = f(self);
             results.push((r, None));
-            return;
+            return Ok(());
         }
         self.restore_elab(base);
         let r = f(self);
+        // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
+        // the alternatives after it untried.
+        if matches!(r, Err(Ex::Postpone)) {
+            self.restore_elab(base);
+            return Err(Ex::Postpone);
+        }
         let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx);
         results.push((r, Some(snap)));
         self.restore_elab(base);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -298,7 +299,7 @@ impl<C: Core> Elab<C> {
                 let fe = me.resolve_dotted(id, expected)?;
                 let e = me.elab_app_lvals(fe, lvals2, named2, args2, expected, explicit, ellipsis)?;
                 if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
-            });
+            })?;
             return Ok(());
         }
         if k == self.k.explicit {
@@ -319,8 +320,7 @@ impl<C: Core> Elab<C> {
                 let e = me.elab_app_lvals(fe, lvals, named2, args2, expected, explicit, ellipsis)?;
                 if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
             }
-        });
-        Ok(())
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -365,7 +365,7 @@ impl<C: Core> Elab<C> {
             self.observe(base, overloaded, results, move |me| {
                 let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
                 if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
-            });
+            })?;
         }
         Ok(())
     }
