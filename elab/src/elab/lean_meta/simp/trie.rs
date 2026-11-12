@@ -5,6 +5,8 @@ use crate::core::Core;
 use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
 
+mod map;
+
 const INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_0";
 
 fn nat_cmp(a: O, b: O) -> std::cmp::Ordering {
@@ -179,6 +181,7 @@ fn insert_aux<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over(INSERT, insert_aux, Own::Decl);
+    map::register(rt);
 }
 
 #[cfg(test)]
@@ -186,7 +189,7 @@ mod tests {
     use super::*;
     use lean_rt::images::mk_name;
 
-    fn test_key(j: usize) -> O {
+    pub(super) fn test_key(j: usize) -> O {
         unsafe {
             let t = j % 7;
             if matches!(t, 0 | 1 | 5) { return bx(t); }
@@ -204,7 +207,7 @@ mod tests {
         }
     }
 
-    unsafe fn same(a: O, b: O) {
+    pub(super) unsafe fn same(a: O, b: O) {
         unsafe {
             let (av, bv, ac, bc) = (ctor_get(a, 0), ctor_get(b, 0), ctor_get(a, 1), ctor_get(b, 1));
             assert_eq!(array_size(av), array_size(bv));
