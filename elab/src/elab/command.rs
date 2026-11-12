@@ -683,14 +683,20 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_decl_attrs(&mut self, decl: Name, attrs: &[Syntax]) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
         let late: Vec<bool> = attrs.iter().map(|a| self.attr_after_compilation(a)).collect();
-        for pass in [false, true] {
-            for (a, &l) in attrs.iter().zip(&late) {
-                if l == pass {
-                    self.apply_attr(decl, a)?;
+        // In the exporting context of a public declaration: what the attributes make for it is public.
+        let exporting = std::mem::replace(&mut self.exporting, !self.m.st_ref().names.is_private(decl));
+        let r = (|| {
+            for pass in [false, true] {
+                for (a, &l) in attrs.iter().zip(&late) {
+                    if l == pass {
+                        self.apply_attr(decl, a)?;
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.exporting = exporting;
+        r
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its

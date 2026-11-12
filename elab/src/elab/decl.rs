@@ -790,9 +790,11 @@ impl<C: Core> Elab<C> {
         // name generator forked (`mkChild`) when the header has no metavariables.
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
-        // The branch's additions to `auxLemmasExt` (`asyncMode := .local`) are discarded with the branch.
+        // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
+        // branch.
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
+        let matchers = self.module_matchers.len();
         let body = self.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
@@ -814,6 +816,7 @@ impl<C: Core> Elab<C> {
         });
         if fork {
             self.module_aux_lemmas.truncate(aux_lemmas);
+            self.module_matchers.truncate(matchers);
         }
         self.m.set_lctx(saved);
         let body = body?;
