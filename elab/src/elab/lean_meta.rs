@@ -37,6 +37,7 @@ pub struct HostFns {
     pub infer_type_imp: u32,
     run_term: u32,
     run_command: u32,
+    compile_command: u32,
     find_ir_decl: u32,
     attribute_kind: u32,
     attribute_ref: u32,
@@ -428,7 +429,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), compile_command: fun(&mut rt, "Leap.compileCommand"), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -1111,6 +1112,41 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare
     /// (the builtin ones are the native elaborator's): the latest macro that does not reject the command expands
     /// it (a native expansion when there is one), and the expansion is elaborated; `None` when the kind has neither.
+    /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
+    /// file build, which runs their code; a corpus run gates declarations without it.
+    pub(super) fn lean_meta_compile(&mut self) -> R<()> {
+        let mut groups = std::mem::take(&mut self.compile_queue);
+        // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
+        // attempt added and then rolled back is not).
+        groups.retain(|g| g.iter().all(|&n| self.m.env().get(n).is_some()));
+        if groups.is_empty() || !file_build() {
+            return Ok(());
+        }
+        let Some(meta) = Meta::<C>::get() else { return err("compileDecls without the meta layer") };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let arr: Vec<O> = groups.iter().map(|g| {
+            let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut meta.rt.host, n)).collect();
+            lean_rt::prims::array::mk_array(&g)
+        }).collect();
+        let arr = lean_rt::prims::array::mk_array(&arr);
+        let f = meta.rt.host.fns.compile_command;
+        let arity = meta.rt.arity(f).expect("Leap.compileCommand's arity");
+        let cmd = unsafe {
+            let c = alloc_closure(f as usize, arity as u16, 1);
+            *closure_args(c) = arr;
+            c
+        };
+        let run = meta.rt.host.fns.run_command;
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        meta.rt.host.elab = saved;
+        match r {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("compileDecls: unsupported syntax"),
+            Err(m) => err(m),
+        }
+    }
+
     pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
         let k = stx.node_kind()?;
         let meta = Meta::<C>::get()?;

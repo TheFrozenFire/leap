@@ -25,6 +25,8 @@ impl<C: Core> Elab<C> {
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
+        let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
+        self.compile_later(&names);
         Ok(out)
     }
 
@@ -46,6 +48,7 @@ impl<C: Core> Elab<C> {
         }
         // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
+        self.compile_later(&recs);
         Ok(())
     }
 }

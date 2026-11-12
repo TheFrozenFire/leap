@@ -790,13 +790,19 @@ matcher record. -/
 def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) : Except String Meta.Match.MatchEqns := do
   return { eqnNames, splitterName, splitterMatchInfo := ← matcherInfoOfJson (← Json.parse record) }
 
+/-- The private extensions that mark sparse `casesOn`s and hold their shape. -/
+def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `Lean.sparseCasesOnExt
+def sparseCasesOnInfoExtName : Name :=
+  Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
+
 /-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
 def decodedExtensions : IO (Array (Name × String)) := do
   return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
     #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
-      (Meta.Match.Extension.extension.name, "matcher")]
+      (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
+      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnInfoExtName, "sparseCasesOn")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -843,6 +849,30 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
           out := out.push (unsafeCast (n, status))
         else if ext == reducibilityExtraExt.ext.name && !core then
           out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
+    else if let some n := attr "auxRecursor" then
+      if ext == auxRecExt.name then
+        if ← exported ["auxRecursor"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "noConfusion" then
+      if ext == noConfusionExt.name then
+        if ← exported ["noConfusion"] then
+          let arity ← IO.ofExcept (j.getObjValAs? Nat "arity")
+          let info : NoConfusionInfo ← match j.getObjValAs? Nat "fields" with
+            | .ok fields => pure (.perCtor arity fields)
+            | .error _ => pure (.regular arity (← IO.ofExcept (j.getObjValAs? Nat "lhs")) (← IO.ofExcept (j.getObjValAs? Nat "rhs")))
+          out := out.push (unsafeCast (n, info))
+    else if let some n := attr "sparseCasesOn" then
+      if ← exported ["sparseCasesOn"] then
+        if ext == sparseCasesOnExtName then
+          out := out.push (unsafeCast n)
+        else if ext == sparseCasesOnInfoExtName then
+          let ctors ← IO.ofExcept do (← j.getObjValAs? (Array Json) "ctors").mapM nameOfJson
+          let info : Meta.SparseCasesOnInfo := {
+            indName := ← IO.ofExcept (nameOfJson (← IO.ofExcept (j.getObjVal? "indName")))
+            majorPos := ← IO.ofExcept (j.getObjValAs? Nat "majorPos")
+            arity := ← IO.ofExcept (j.getObjValAs? Nat "arity")
+            insterestingCtors := ctors }
+          out := out.push (unsafeCast (n, info))
     else if let some n := attr "congrKinds" then
       if ext == congrKindsExt.name && env.contains n then
         let kinds ← IO.ofExcept do
@@ -973,7 +1003,13 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 
-/-! Code generation: the IR the interpreter runs. -/
+/-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
+
+/-- Lean's `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`). -/
+def compileCommand (groups : Array (Array Name)) : Command.CommandElab := fun _ =>
+  Command.liftCoreM do
+    for names in groups do
+      compileDecls names
 
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=

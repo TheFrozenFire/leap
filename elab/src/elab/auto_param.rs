@@ -217,6 +217,7 @@ impl<C: Core> Elab<C> {
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false }, None, None);
         self.fork_on_add(kind, true);
+        self.compile_later(&[name]);
         Ok(())
     }
 
