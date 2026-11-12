@@ -471,6 +471,21 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     let first = meta.env.len();
+    // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
+    // realizes them on demand: a sparse `casesOn`'s `else_eq`.
+    let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    for n in mentioned(&cx.e.m.st, &consts) {
+        let names = &cx.e.m.st.names;
+        if own.contains(&n) || cx.e.m.env.get(n).is_some() || names.last_str(n) != Some("else_eq") {
+            continue;
+        }
+        let s = names.prefix(n);
+        if cx.e.m.info.sparse_cases_on.contains_key(&s) {
+            let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
+            cx.e.m.add_const(c, Exported::AsIs);
+        }
+    }
+    let meta = &mut cx.e.m;
     for c in consts.into_iter().filter(|c| !kept_names.contains(&c.name)) {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
@@ -583,4 +598,28 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     };
     stages.compare += crate::instr::raw() - i0;
     Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference, compatible }
+}
+
+/// The constants the constants `cs` mention, in their types and values.
+fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::name::Name> {
+    use crate::expr::E;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut out = rustc_hash::FxHashSet::default();
+    let mut todo: Vec<crate::expr::Expr> = cs.iter().flat_map(|c| [Some(c.ty), c.value()]).flatten().collect();
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.ex.get(e) {
+            E::Const(c, _) => {
+                out.insert(c);
+            }
+            E::App(f, a) => todo.extend([f, a]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+            E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+            E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+            _ => {}
+        }
+    }
+    out.into_iter().collect()
 }
