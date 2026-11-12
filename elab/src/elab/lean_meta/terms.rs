@@ -11,7 +11,7 @@ use lean_rt::obj::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod levels;
-mod constructors;
+pub(super) mod constructors;
 mod queries;
 mod sharing;
 mod normalize;

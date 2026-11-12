@@ -107,6 +107,7 @@ pub struct MetaHost<C: Core> {
     im: Images,
     /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
     simp_counts: simp::Counts,
+    grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
@@ -357,6 +358,7 @@ impl<C: Core> Meta<C> {
             runs: 0,
             im: Images::new(Vec::new()),
             simp_counts: simp::Counts::default(),
+            grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
             core_state: None,
             realizing: Vec::new(),
@@ -1092,6 +1094,7 @@ pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
         report_profile_of(m);
         m.rt.host.reducibility.clear();
+        m.rt.host.grind_simprocs.clear();
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;
