@@ -55,7 +55,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Name.appendIndexAfter`: `n_i`.
-    fn append_index_after(&mut self, n: Name, i: usize) -> Name {
+    pub(super) fn append_index_after(&mut self, n: Name, i: usize) -> Name {
         let names = &mut self.m.st().names;
         match names.part(n) {
             crate::name::Part::Str(s) => {

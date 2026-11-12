@@ -84,11 +84,11 @@ impl Key {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Node {
-    vals: Vec<u32>,
+    vals: Rc<Vec<u32>>,
     star: Option<u32>,
     children: Rc<Vec<(Key, u32)>>,
     /// `children` by key, kept for nodes with many children.
-    index: im::HashMap<Key, u32, rustc_hash::FxBuildHasher>,
+    index: Option<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>,
 }
 
 /// Nodes with at least this many children also index them by key.
@@ -118,14 +118,14 @@ pub trait TrieRead {
 impl TrieRead for Trie {
     #[inline]
     fn vals(&self, n: u32) -> &[u32] {
-        &self.nodes[n as usize].vals
+        &self.node(n).vals
     }
     #[inline]
     fn star(&self, n: u32) -> Option<u32> {
-        self.nodes[n as usize].star
+        self.node(n).star
     }
     fn children(&self, n: u32) -> impl Iterator<Item = (Key, u32)> + '_ {
-        self.nodes[n as usize].children.iter().copied()
+        self.node(n).children.iter().copied()
     }
     #[inline]
     fn child(&self, n: u32, k: Key) -> Option<u32> {
@@ -133,7 +133,7 @@ impl TrieRead for Trie {
     }
     #[inline]
     fn is_leaf(&self, n: u32) -> bool {
-        let node = &self.nodes[n as usize];
+        let node = self.node(n);
         node.star.is_none() && node.children.is_empty()
     }
 }
@@ -235,6 +235,9 @@ impl TrieRead for FlatTrie<'_> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Trie {
     nodes: im::Vector<Rc<Node>>,
+    /// A replay's contiguous read index, updated with the persistent tree on edits.
+    #[serde(skip)]
+    reads: Option<Rc<Vec<Node>>>,
 }
 
 impl Default for Trie {
@@ -308,14 +311,44 @@ pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint
 
 impl Trie {
     pub fn new() -> Trie {
-        Trie { nodes: std::iter::once(Rc::new(Node::default())).collect() }
+        thread_local! {
+            static EMPTY: Trie = Trie { nodes: std::iter::once(Rc::new(Node::default())).collect(), reads: None };
+        }
+        EMPTY.with(Clone::clone)
+    }
+    /// Materialize node-number reads for declaration replay, which reuses one module view for many queries.
+    /// File builds keep the shared pages so entering a module costs only its additions.
+    pub fn prepare_reads(&mut self) {
+        if self.reads.is_none() {
+            self.reads = Some(Rc::new(self.nodes.iter().map(|node| (**node).clone()).collect()));
+        }
+    }
+    #[inline]
+    fn node(&self, n: u32) -> &Node {
+        match &self.reads {
+            Some(reads) => &reads[n as usize],
+            None => &self.nodes[n as usize],
+        }
+    }
+    fn edit<R>(&mut self, n: u32, f: impl FnOnce(&mut Node) -> R) -> R {
+        let node = Rc::make_mut(&mut self.nodes[n as usize]);
+        let result = f(node);
+        if let Some(reads) = &mut self.reads { Rc::make_mut(reads)[n as usize] = node.clone(); }
+        result
+    }
+    fn push_node(&mut self) -> u32 {
+        let n = self.nodes.len() as u32;
+        let node = Node::default();
+        if let Some(reads) = &mut self.reads { Rc::make_mut(reads).push(node.clone()); }
+        self.nodes.push_back(Rc::new(node));
+        n
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
         for &k in keys {
             n = self.child_or_new(n, k);
         }
-        Rc::make_mut(&mut self.nodes[n as usize]).vals.push(v);
+        self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
     }
     /// Remove `v`, the last value inserted at the leaf of `keys`.
     pub fn pop(&mut self, keys: &[Key], v: u32) {
@@ -323,36 +356,35 @@ impl Trie {
         for &k in keys {
             n = if k == Key::Star { self.nodes[n as usize].star } else { self.child(n, k) }.expect("inserted keys");
         }
-        assert_eq!(Rc::make_mut(&mut self.nodes[n as usize]).vals.pop(), Some(v));
+        assert_eq!(self.edit(n, |node| Rc::make_mut(&mut node.vals).pop()), Some(v));
     }
     fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
         if k == Key::Star {
             if let Some(c) = self.nodes[n as usize].star {
                 return c;
             }
-            let c = self.nodes.len() as u32;
-            self.nodes.push_back(Rc::new(Node::default()));
-            Rc::make_mut(&mut self.nodes[n as usize]).star = Some(c);
+            let c = self.push_node();
+            self.edit(n, |node| node.star = Some(c));
             return c;
         }
         if let Some(c) = self.child(n, k) {
             return c;
         }
-        let c = self.nodes.len() as u32;
-        self.nodes.push_back(Rc::new(Node::default()));
-        let node = Rc::make_mut(&mut self.nodes[n as usize]);
-        Rc::make_mut(&mut node.children).push((k, c));
-        if node.children.len() == INDEX_MIN {
-            node.index = node.children.iter().copied().collect();
-        } else if node.children.len() > INDEX_MIN {
-            node.index.insert(k, c);
-        }
+        let c = self.push_node();
+        self.edit(n, |node| {
+            Rc::make_mut(&mut node.children).push((k, c));
+            if node.children.len() == INDEX_MIN {
+                node.index = Some(node.children.iter().copied().collect());
+            } else if let Some(index) = &mut node.index {
+                index.insert(k, c);
+            }
+        });
         c
     }
     fn child(&self, n: u32, k: Key) -> Option<u32> {
-        let node = &self.nodes[n as usize];
-        if node.children.len() >= INDEX_MIN {
-            return node.index.get(&k).copied();
+        let node = self.node(n);
+        if let Some(index) = &node.index {
+            return index.get(&k).copied();
         }
         node.children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
     }
@@ -763,6 +795,7 @@ mod tests {
         let leaf = |trie: &Trie, i| trie.star(trie.child(0, keys(i)[0]).unwrap()).unwrap();
         let mut base = Trie::new();
         for i in 0..128 { base.insert(&keys(i), i); }
+        base.prepare_reads();
         let mut branch = base.clone();
         branch.insert(&keys(0), 1000);
         branch.insert(&keys(200), 200);
@@ -773,6 +806,7 @@ mod tests {
         let restored: Trie = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
         assert_eq!(restored.children(0).collect::<Vec<_>>(), branch.children(0).collect::<Vec<_>>());
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
+        branch.prepare_reads();
         branch.pop(&keys(0), 1000);
         assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);

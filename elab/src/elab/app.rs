@@ -31,6 +31,8 @@ enum LRes {
     ProjIdx(Name, u32),
     ProjFn(Name, Name, Name, Vec<Level>),
     Const(Name, Name, Name, Vec<Level>),
+    /// A recursive call through the auxiliary local of a definition being defined, with the type's name.
+    LocalRec(Name, Expr),
 }
 
 /// The elaboration state saved for overloaded alternatives.
@@ -482,6 +484,14 @@ impl<C: Core> Elab<C> {
                     let (args2, named2) = self.add_lval_arg(base_s, f3, Vec::new(), Vec::new(), pf, false)?;
                     f = self.elab_app_args(pf, named2, args2, None, false, false, true)?;
                 }
+                LRes::LocalRec(base, fv) => {
+                    if last {
+                        let (args2, named2) = self.add_lval_arg(base, f, args.clone(), named.clone(), fv, explicit)?;
+                        return self.elab_app_args(fv, named2, args2, expected, explicit, ellipsis, true);
+                    }
+                    let (args2, named2) = self.add_lval_arg(base, f, Vec::new(), Vec::new(), fv, false)?;
+                    f = self.elab_app_args(fv, named2, args2, None, false, false, true)?;
+                }
             }
         }
         if n == 0 {
@@ -577,6 +587,18 @@ impl<C: Core> Elab<C> {
                     && let Some(b) = self.find_field(s, *fname)
                 {
                     return Ok(LRes::ProjFn(b, s, *fname, levels.clone()));
+                }
+                // The local context first: field notation making a recursive call of a definition being defined.
+                let user = self.private_to_user(s);
+                let full = self.m.st().names.append(user, *fname);
+                for x in self.m.ctx_fvars(self.m.lctx()) {
+                    let Some(&(_, decl)) = self.aux_rec_decls.iter().find(|&&(y, _)| y == x) else { continue };
+                    if self.private_to_user(decl) == full {
+                        if !levels.is_empty() {
+                            return err("invalid use of explicit universe parameters for a local");
+                        }
+                        return Ok(LRes::LocalRec(s, self.m.st().fvar(x)));
+                    }
                 }
                 if let Some((b, full)) = self.find_method(s, *fname)? {
                     return Ok(LRes::Const(b, s, full, levels.clone()));

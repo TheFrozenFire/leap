@@ -76,6 +76,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         // `.olean`: the declaration starts from an empty cache.
         e.module_aux_lemmas = Vec::new();
         e.m.qlog_start(i);
+        if opts.module_env { e.m.inst_trie.prepare_reads(); }
         let i0 = crate::instr::count();
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;

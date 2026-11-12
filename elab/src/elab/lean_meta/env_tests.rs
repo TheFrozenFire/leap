@@ -62,7 +62,7 @@ fn check_attribute_declarations() {
     assert_eq!(rt.host.exts.added_at.get(&theorem.0), Some(&1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(contains(rt, &[current as u64, name as u64]).unwrap(), 1);
+    assert_eq!(contains(rt, &[current as u64, name as u64, 0]).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();

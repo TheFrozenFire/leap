@@ -393,6 +393,12 @@ impl<C: Core> Elab<C> {
         if k == kk.match_ {
             return self.elab_match(stx, expected);
         }
+        if k == kk.nomatch {
+            return self.elab_no_match(stx, expected);
+        }
+        if k == kk.nofun {
+            return self.elab_no_fun(stx, expected);
+        }
         if k == kk.fbinop {
             return self.elab_fbinop(stx, expected);
         }

@@ -18,6 +18,34 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::ident(names.append(root, c)))
     }
 
+    /// `mkCIdent c`: an identifier of the constant `c` preresolved to it, its name `c` with the reserved macro scope of
+    /// `_internal` (`addMacroScope `_internal c reservedMacroScope`), which no local captures.
+    pub(super) fn ds_cident(&mut self, c: Name) -> Syntax {
+        let names = &mut self.m.st().names;
+        // A name with macro scopes of its own keeps them (no local has them either).
+        let n = if names.has_macro_scopes(c) {
+            c
+        } else {
+            let at = names.str(c, "_@");
+            let internal = names.str(at, "_internal");
+            let hyg = names.str(internal, "_hyg");
+            names.num(hyg, 0)
+        };
+        Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(c, Vec::new())])))
+    }
+
+    /// `()`.
+    pub(super) fn ds_unit(&mut self) -> Syntax {
+        self.stx(r#"(Lean.Parser.Term.tuple "(" (null) ")")"#, &[])
+    }
+
+    /// The pattern `.c x…`.
+    pub(super) fn ds_dot_app(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
+        let c = self.ds_id(c);
+        let d = self.stx(r#"(Lean.Parser.Term.dotIdent "." $c)"#, &[("c", One(c))]);
+        self.ds_app(d, args)
+    }
+
     /// An identifier of `n` as a handler's quotation writes it.
     pub(super) fn ds_id(&mut self, n: &str) -> Syntax {
         Syntax::ident(self.m.st().names.of(n))

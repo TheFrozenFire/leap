@@ -585,7 +585,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `asPrivateAs n1 n2`: `n1` under `n2`'s private prefix, or public when `n2` is.
-    fn as_private_as(&mut self, n1: Name, n2: Name) -> Name {
+    pub(super) fn as_private_as(&mut self, n1: Name, n2: Name) -> Name {
         let parts1 = self.m.st().names.parts(n1);
         let user: Vec<crate::name::Part> = match parts1.iter().position(|p| matches!(p, crate::name::Part::Num(0))) {
             Some(k) if self.m.st_ref().names.display(self.m.st_ref().names.root(n1)) == "_private" => parts1[k + 1..].to_vec(),
@@ -647,7 +647,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `arrowDomainsN n t`: the domains of the first `n` arrows of `t`.
-    fn arrow_domains(&mut self, t: Expr, n: usize) -> R<Vec<Expr>> {
+    pub(super) fn arrow_domains(&mut self, t: Expr, n: usize) -> R<Vec<Expr>> {
         let mut out = Vec::new();
         let mut t = t;
         for _ in 0..n {

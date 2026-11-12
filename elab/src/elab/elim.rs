@@ -315,8 +315,9 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `mkFreshBinderName`: `x` with a fresh macro scope.
     fn fresh_binder_name(&mut self) -> Name {
-        self.m.st().names.of("x")
+        self.macro_scoped("x")
     }
 
     pub fn postpone_elab_pub(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {

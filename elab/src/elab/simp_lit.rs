@@ -58,7 +58,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkNatLit` (`toExpr` on `Nat`).
-    fn nat_expr(&mut self, n: BigUint) -> Expr {
+    pub(super) fn nat_expr(&mut self, n: BigUint) -> Expr {
         let raw = self.m.mk_nat_big(n);
         let n = self.m.k().nat;
         let nat = self.m.st().cnst(n, &[]);
@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `toExpr` on `Int`: `OfNat.ofNat Int n (instOfNat n)`, negated by `Int.instNegInt`.
-    fn int_lit_expr(&mut self, i: BigInt) -> Expr {
+    pub(super) fn int_lit_expr(&mut self, i: BigInt) -> Expr {
         let i_ty = self.m.k().int;
         let int = self.m.st().cnst(i_ty, &[]);
         let raw = self.m.mk_nat_big(i.magnitude().clone());

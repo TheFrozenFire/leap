@@ -445,7 +445,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkEqAndProof`: `lhs = rhs` and `Eq.refl lhs` when the types agree, else `HEq`.
-    fn eq_and_proof(&mut self, lhs: Expr, rhs: Expr) -> R<(Expr, Expr)> {
+    pub(super) fn eq_and_proof(&mut self, lhs: Expr, rhs: Expr) -> R<(Expr, Expr)> {
         let lt = self.m.infer(lhs)?;
         let rt = self.m.infer(rhs)?;
         let u = self.m.get_level(lt)?;

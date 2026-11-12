@@ -636,6 +636,9 @@ pub struct Info {
     pub partial_fixpoint: FxHashSet<Name>,
     /// Priorities of re-registered instances in the active import view.
     view_prio: SharedMap<u32, u32>,
+    /// Instance priorities in the active view, extended with the environment's instance index.
+    #[serde(skip)]
+    priorities: Vec<u32>,
     #[serde(skip)]
     views: Views,
 }
@@ -763,14 +766,37 @@ impl Info {
         self.aliases = view.aliases.clone();
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
+        for &i in self.view_prio.keys() {
+            if let Some(prio) = self.priorities.get_mut(i as usize) { *prio = self.instances[i as usize].prio; }
+        }
+        for (&i, &prio) in &view.view_prio {
+            if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
+        }
         self.view_prio = view.view_prio.clone();
         self.inst_trie = view.trie.clone();
     }
     pub fn instance_priority(&self, i: u32) -> u32 {
+        if let Some(&prio) = self.priorities.get(i as usize) { return prio; }
+        if self.view_prio.is_empty() { return self.instances[i as usize].prio; }
         self.view_prio.get(&i).copied().unwrap_or(self.instances[i as usize].prio)
     }
     pub fn set_instance_priority(&mut self, i: u32, prio: u32) {
-        self.view_prio.insert(i, prio);
+        if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
+        if prio == self.instances[i as usize].prio {
+            self.view_prio.remove(&i);
+        } else {
+            self.view_prio.insert(i, prio);
+        }
+    }
+    /// Cache each environment instance's priority once; module views update only their overrides. Scoped local
+    /// instances are beyond this prefix and read their own priority directly.
+    pub fn prepare_instance_priorities(&mut self) {
+        let first = self.priorities.len();
+        if first == self.instances.len() { return; }
+        self.priorities.extend(self.instances[first..].iter().map(|e| e.prio));
+        for (&i, &prio) in &self.view_prio {
+            if i as usize >= first { self.priorities[i as usize] = prio; }
+        }
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -868,7 +894,7 @@ impl Info {
                     first.insert(n, i as u32);
                     self.inst_trie.insert(&self.inst_keys[i], i as u32);
                 }
-                self.view_prio.insert(first[&n], self.inst_prio[i]);
+                self.set_instance_priority(first[&n], self.inst_prio[i]);
                 self.inst_index.insert(n, i as u32);
             }
             layer = views.layers.len();

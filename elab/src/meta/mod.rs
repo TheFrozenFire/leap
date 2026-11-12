@@ -207,6 +207,7 @@ enum Undo {
     Reassign(u32, Expr),
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
+    LRedeclare(u32, u32),
 }
 
 /// Assignments made since a saved state, to re-establish it later
@@ -233,6 +234,7 @@ enum SnapEntry {
     Reassign(u32, Expr),
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
+    LRedeclare(u32, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -805,6 +807,14 @@ impl Meta {
     }
     /// Declare metavariable `m` anew, as Lean code that declares its name again does: its type, context, kind, depth
     /// and user name are the new declaration's.
+    /// Declare universe metavariable `m` anew at `depth` (where it is assignable).
+    pub fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
+        let old = std::mem::replace(&mut self.lmvars[m as usize].depth, depth);
+        self.trail.push(Undo::LRedeclare(m, old));
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.mark_l(m);
+    }
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
@@ -881,6 +891,10 @@ impl Meta {
                     self.mvars[m as usize] = *d;
                     self.mark_m(m);
                 }
+                Undo::LRedeclare(m, depth) => {
+                    self.lmvars[m as usize].depth = depth;
+                    self.mark_l(m);
+                }
             }
         }
         self.postponed = s.postponed;
@@ -897,6 +911,7 @@ impl Meta {
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
                 Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
+                Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
             });
         }
         entries
@@ -973,6 +988,7 @@ impl Meta {
                 self.mark_l(*m);
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
+            SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {

@@ -204,6 +204,79 @@ impl<C: Core> Elab<C> {
         self.elab_let(&stx, expected, false)
     }
 
+    /// Lean's `waitExpectedType`.
+    fn wait_expected_type(&mut self, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        Ok(match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        })
+    }
+
+    /// Lean's `elabNoMatch`: `nomatch d₁, …, dₙ`, the match of the discriminants without alternatives, the
+    /// non-atomic ones bound first by `let_mvar%`.
+    pub(super) fn elab_no_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let discrs: Vec<Syntax> = stx.arg(1).args().iter().filter(|d| d.atom_val() != Some(",")).cloned().collect();
+        if discrs.iter().all(|d| self.is_atomic_discr(d)) {
+            let expected = self.wait_expected_type(expected)?;
+            // Wait for the discriminants' types.
+            for d in &discrs {
+                let e = self.elab(d, None)?;
+                let t = self.m.infer(e)?;
+                self.try_postpone_if_mvar(t)?;
+            }
+            let null = Syntax::node(self.k.null, vec![]);
+            let discrs: Vec<Syntax> = discrs.into_iter().map(|d| Syntax::node(self.k.match_discr, vec![null.clone(), d])).collect();
+            return self.elab_match_aux(None, &discrs, Vec::new(), &null, expected);
+        }
+        let mut new_discrs = Vec::new();
+        let mut lets = Vec::new();
+        for d in discrs {
+            if self.is_atomic_discr(&d) {
+                new_discrs.push(d);
+                continue;
+            }
+            let x = self.macro_scoped("x");
+            new_discrs.push(Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(x)]));
+            lets.push((x, d));
+        }
+        let mut sep = Vec::new();
+        for (i, d) in new_discrs.into_iter().enumerate() {
+            if i > 0 {
+                sep.push(Syntax::atom(","));
+            }
+            sep.push(d);
+        }
+        let mut args = stx.args().to_vec();
+        args[1] = Syntax::node(self.k.null, sep);
+        let mut body = Syntax::node(stx.kind(), args);
+        for (x, t) in lets.into_iter().rev() {
+            body = Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(x), Syntax::atom(":="), t, Syntax::atom(";"), body]);
+        }
+        self.elab_term(&body, expected, true, true)
+    }
+
+    /// Lean's `elabNoFun`: `nofun`, `fun a₁ … aₙ => nomatch a₁, …, aₙ` over the expected type's binders.
+    pub(super) fn elab_no_fun(&mut self, _stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let expected_ty = self.wait_expected_type(expected)?;
+        let lctx = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(expected_ty);
+        self.m.set_lctx(lctx);
+        let binders: Vec<Syntax> = xs.iter().map(|_| Syntax::ident(self.macro_scoped("a"))).collect();
+        let mut sep = Vec::new();
+        for (i, b) in binders.iter().enumerate() {
+            if i > 0 {
+                sep.push(Syntax::atom(","));
+            }
+            sep.push(b.clone());
+        }
+        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let body = Syntax::node(self.k.nomatch, vec![Syntax::atom("nomatch"), null(self, sep)]);
+        let bf = Syntax::node(self.k.basic_fun, vec![null(self, binders), null(self, vec![]), Syntax::atom("=>"), body]);
+        let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
+        self.elab_term(&f, expected, true, true)
+    }
+
     /// Lean's `isAtomicDiscr`.
     fn is_atomic_discr(&self, d: &Syntax) -> bool {
         d.is_ident() || (d.kind() == self.k.explicit && d.arg(1).is_ident()) || d.kind() == self.k.synthetic_hole
@@ -730,6 +803,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(base);
         let mut s = super::goal::FVarSubst::default();
         let mut decls = Vec::new();
+        let mut names = Vec::new();
+        for &p in ps2.iter().rev() {
+            self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
+        }
         for &v in &vars {
             let (name, ty) = match self.m.st_ref().get(v) {
                 E::FVar(x) => {
@@ -738,7 +815,8 @@ impl<C: Core> Elab<C> {
                 }
                 E::MVar(m) => {
                     let d = self.m.mdecl(m);
-                    (d.user_name, d.ty)
+                    let given = names.iter().find(|&&(y, _)| y == v).map(|&(_, n)| n);
+                    (given.unwrap_or(d.user_name), d.ty)
                 }
                 _ => unreachable!(),
             };
@@ -772,6 +850,58 @@ impl<C: Core> Elab<C> {
         let mt = self.fsub_apply(&s, mt);
         let mt = self.erase_pattern_annotations(mt);
         Ok((decls, pats, mt))
+    }
+
+    /// Lean's `setMVarUserNamesAt`: a pattern variable left as an unnamed metavariable, an argument of an
+    /// application `f … ?m`, takes the name of `f`'s parameter there (with a fresh macro scope), the first such
+    /// application found naming it.
+    fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
+        let e = self.m.instantiate_mvars(e);
+        if !seen.insert(e) {
+            return Ok(());
+        }
+        match self.m.st_ref().get(e) {
+            E::App(f, a) => {
+                let (head, args) = self.m.st().app_args(e);
+                for (i, &arg) in args.iter().enumerate() {
+                    let E::MVar(m) = self.m.st_ref().get(arg) else { continue };
+                    if !targets.contains(&arg) || !self.m.mdecl(m).user_name.is_anon() || names.iter().any(|&(y, _)| y == arg) {
+                        continue;
+                    }
+                    // `forallBoundedTelescope (← inferType f) (some (i+1))`.
+                    let mut t = self.m.infer(head)?;
+                    let mut param = None;
+                    for j in 0..=i {
+                        if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                            t = self.m.whnf(t);
+                        }
+                        let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
+                        if j == i {
+                            param = Some(x);
+                            break;
+                        }
+                        t = self.m.st().instantiate1(b, args[j]);
+                    }
+                    if let Some(x) = param {
+                        let n = self.inaccessible(x);
+                        names.push((arg, n));
+                    }
+                }
+                self.set_mvar_user_names_at(f, targets, names, seen)?;
+                self.set_mvar_user_names_at(a, targets, names, seen)
+            }
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                self.set_mvar_user_names_at(d, targets, names, seen)?;
+                self.set_mvar_user_names_at(b, targets, names, seen)
+            }
+            E::Let(_, t, v, b, _) => {
+                self.set_mvar_user_names_at(t, targets, names, seen)?;
+                self.set_mvar_user_names_at(v, targets, names, seen)?;
+                self.set_mvar_user_names_at(b, targets, names, seen)
+            }
+            E::MData(_, x) | E::Proj(_, _, x) => self.set_mvar_user_names_at(x, targets, names, seen),
+            _ => Ok(()),
+        }
     }
 
     fn inaccessible_of(&mut self, e: Expr) -> Option<Expr> {
