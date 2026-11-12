@@ -69,6 +69,8 @@ pub enum Bi {
     /// `Lean.Expr.data` of a constructor object: the `u64` Lean stored after its object fields when it built it, as
     /// the host's override of `Lean.Expr.data` reads it (its first branch); a handle goes to the override.
     ExprData,
+    /// The low 32 bits of `Expr.data`, including native expression views.
+    ExprHash,
     ExprMkAppData,
     /// Lean's application constructor, with its computed data field.
     ExprApp,
@@ -76,6 +78,8 @@ pub enum Bi {
     ExprCleanup,
     ArraySize,
     ArrayUSize,
+    /// `Array.insertIdx.loop`: rotate the element at `j` into position `i`.
+    ArrayInsert,
     /// `Array.getInternal` and `Array.uget` (owned element), their `Borrowed` forms, by a `Nat` or a `USize` index.
     Get { owned: bool, usize: bool },
     /// `Array.get!InternalBorrowed`, and `Array.get!Internal` in bounds.
@@ -93,11 +97,11 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
-        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet)
+        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::ArrayInsert)
     }
 }
 
@@ -116,6 +120,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
         "Lean.Expr.data" => Bi::ExprData,
+        "Lean.Expr.hash" | "Lean.ExprStructEq.hash" => Bi::ExprHash,
         "Lean.Expr.mkAppData" => Bi::ExprMkAppData,
         "Lean.Expr.app._override" => Bi::ExprApp,
         "Lean.Expr.cleanupAnnotations" => Bi::ExprCleanup,
@@ -214,9 +219,12 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::Trunc(b) => Some(mask(b, a[0])),
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
         Bi::PtrAddr => Some(a[1]),
-        Bi::ExprData => {
+        Bi::ExprData | Bi::ExprHash => {
             let o = a[0] as O;
-            if unsafe { tag(o) } != EXTERNAL { Some(unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) }) } else { None }
+            if unsafe { tag(o) } != EXTERNAL {
+                let data = unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) };
+                Some(if bi == Bi::ExprHash { data as u32 as u64 } else { data })
+            } else { None }
         }
         Bi::ExprMkAppData => Some(expr_app_data(a[0], a[1])),
         Bi::ArraySize => Some(bx(unsafe { array_size(a[1] as O) }) as u64),
@@ -281,6 +289,19 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             }
             Some(crate::prims::array::swap_core(a[1] as O, unbx(i), unbx(j)) as u64)
         }
+        Bi::ArrayInsert => unsafe {
+            let (i, arr, j) = (a[0] as O, a[1] as O, a[2] as O);
+            if !is_scalar(i) || !is_scalar(j) { return None; }
+            let (i, j) = (unbx(i), unbx(j));
+            if i >= j { return Some(arr as u64); }
+            if j >= array_size(arr) { return None; }
+            let r = crate::prims::array::exclusive(arr, 0);
+            let data = array_data(r);
+            let value = *data.add(j);
+            std::ptr::copy(data.add(i), data.add(i + 1), j - i);
+            *data.add(i) = value;
+            Some(r as u64)
+        },
         Bi::RefGet => {
             let v = unsafe { *cell_val(a[2] as O) };
             inc(v);
@@ -677,5 +698,54 @@ fn renumber(code: &mut Code) {
     }
     for p in &mut code.params {
         m(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_insertion_preserves_shared_sources_and_suffixes() {
+        for n in 1..16 {
+            for j in 0..n {
+                for i in 0..=n {
+                    let initial: Vec<_> = (0..n).map(bx).collect();
+                    let original = crate::prims::array::mk_array(&initial);
+                    inc(original);
+                    let actual = eval_bi_obj(Bi::ArrayInsert, &[bx(i) as u64, original as u64, bx(j) as u64]).unwrap() as O;
+                    let mut expected = initial.clone();
+                    if i < j { let v = expected.remove(j); expected.insert(i, v); }
+                    unsafe {
+                        assert_eq!(array_size(actual), n);
+                        for k in 0..n {
+                            assert_eq!(array_get(actual, k), expected[k]);
+                            assert_eq!(array_get(original, k), initial[k]);
+                        }
+                    }
+                    dec(actual);
+                    dec(original);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn array_insertion_moves_owned_references_without_releasing_them() {
+        let a = mk_string("a");
+        let b = mk_string("b");
+        inc(a);
+        let original = crate::prims::array::mk_array(&[a, b, a]);
+        inc(original);
+        let actual = eval_bi_obj(Bi::ArrayInsert, &[bx(0) as u64, original as u64, bx(2) as u64]).unwrap() as O;
+        unsafe {
+            assert_eq!([array_get(actual, 0), array_get(actual, 1), array_get(actual, 2)], [a, a, b]);
+            assert_eq!([array_get(original, 0), array_get(original, 1), array_get(original, 2)], [a, b, a]);
+            assert_eq!((*a).rc, 4);
+            assert_eq!((*b).rc, 2);
+        }
+        dec(actual);
+        unsafe { assert_eq!((*a).rc, 2); assert_eq!((*b).rc, 1); }
+        dec(original);
     }
 }
