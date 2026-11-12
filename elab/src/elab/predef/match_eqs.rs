@@ -557,7 +557,22 @@ impl<C: Core> Elab<C> {
             r = self.mk_arrow(e, r)?;
         }
         let used: Vec<Expr> = xs.iter().copied().filter(|&x| self.has_local(r, x)).collect();
-        Ok(Some(self.m.mk_forall(&used, r)?))
+        let r = self.m.mk_forall(&used, r)?;
+        // `simpH` introduces the variables and equations with `introN` (hygienic) and reverts them: each binder takes
+        // a fresh macro scope.
+        Ok(Some(self.scope_binders(r, used.len() + eqs_new.len())))
+    }
+
+    /// The first `n` binders of the `∀` `e`, each named with a fresh macro scope added.
+    fn scope_binders(&mut self, e: Expr, n: usize) -> Expr {
+        if n == 0 {
+            return e;
+        }
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(e) else { return e };
+        let k = self.fresh_macro_scope();
+        let x = self.add_scope(x, k);
+        let b = self.scope_binders(b, n - 1);
+        self.m.st().pi(x, bi, d, b)
     }
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
