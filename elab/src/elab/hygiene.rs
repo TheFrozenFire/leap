@@ -28,6 +28,17 @@ thread_local! {
     static MACRO_KINDS: RefCell<Option<rustc_hash::FxHashSet<Name>>> = const { RefCell::new(None) };
 }
 
+/// The command's macro scope counter (Lean's `Command.State.nextMacroScope`, threaded into `Core` and `Term`): the
+/// next fresh scope. The meta layer's Lean code takes its scopes from it too.
+pub(crate) fn next_scope() -> u64 {
+    QUOT.with(|q| q.borrow().next.max(FIRST_SCOPE))
+}
+
+/// Set the command's macro scope counter to `n` (what Lean code run in the meta layer leaves it at).
+pub(crate) fn set_next_scope(n: u64) {
+    QUOT.with(|q| q.borrow_mut().next = n);
+}
+
 /// The term syntax kinds Lean's builtin macros (`@[builtin_macro]`) expand, which `elabTermAux` tries before their
 /// elaborators, each try with a fresh scope.
 const BUILTIN_TERM_MACROS: &[&str] = &[

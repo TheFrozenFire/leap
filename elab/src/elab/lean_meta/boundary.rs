@@ -746,7 +746,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::parser::decode_stx(&mut rt.host, a[0] as O)?;
     // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
     let next = unbx(unsafe { ctor_get(*cell_val(s_ref), 4) });
-    rt.host.next_scope = rt.host.next_scope.max(next);
+    crate::elab::hygiene::set_next_scope(crate::elab::hygiene::next_scope().max(next as u64));
     let outer = std::mem::take(&mut rt.host.sync.versions);
     rt.host.sync.depth = 0;
     let command = std::mem::replace(&mut rt.host.command, false);
@@ -769,7 +769,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             dec(st);
             st = c;
         }
-        ctor_set(st, 4, bx(rt.host.next_scope));
+        ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
         *cell_val(s_ref) = st;
     }
     match r {
