@@ -121,7 +121,7 @@ pub(crate) struct NsTrack<'a> {
     pub(crate) cur: Name,
     opened: Vec<Name>,
     stack: Vec<(Name, Vec<Name>)>,
-    namespaces: &'a im::HashSet<Name>,
+    namespaces: &'a crate::info::SharedSet<Name>,
 }
 
 impl NsScope for NsTrack<'_> {
@@ -137,7 +137,7 @@ impl NsScope for NsTrack<'_> {
 }
 
 impl<'a> NsTrack<'a> {
-    pub(crate) fn new(namespaces: &'a im::HashSet<Name>) -> NsTrack<'a> {
+    pub(crate) fn new(namespaces: &'a crate::info::SharedSet<Name>) -> NsTrack<'a> {
         NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces }
     }
     pub(crate) fn opened_names(&self) -> Vec<Name> {
@@ -264,7 +264,7 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &im::HashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
+pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &crate::info::SharedSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     let mut ok = true;

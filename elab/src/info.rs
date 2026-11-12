@@ -3,8 +3,11 @@ mod load;
 use crate::expr::BI;
 use crate::meta::discr::{FlatArrays, FlatNode, FlatTrie, Key, KeyRec};
 use crate::name::{Name, Names};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde_json::Value;
+
+type SharedMap<K, V> = im::HashMap<K, V, FxBuildHasher>;
+pub(crate) type SharedSet<T> = im::HashSet<T, FxBuildHasher>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Red {
@@ -13,6 +16,50 @@ pub enum Red {
     Irreducible,
     ImplicitReducible,
     InstanceReducible,
+}
+
+/// Persistent reducibility entries with a small lookup memo local to each view.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Reducibility {
+    entries: SharedMap<Name, Red>,
+    #[serde(skip, default = "red_memo")]
+    memo: [std::cell::Cell<Option<(Name, Red)>>; 64],
+}
+
+fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
+    std::array::from_fn(|_| std::cell::Cell::new(None))
+}
+
+impl Default for Reducibility {
+    fn default() -> Self { Self { entries: SharedMap::default(), memo: red_memo() } }
+}
+
+impl Clone for Reducibility {
+    fn clone(&self) -> Self { Self { entries: self.entries.clone(), memo: red_memo() } }
+}
+
+impl Reducibility {
+    fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 26) as usize }
+    fn lookup(&self, n: Name) -> Red {
+        let memo = &self.memo[Self::slot(n)];
+        if let Some((key, value)) = memo.get() && key == n { return value; }
+        let value = self.get(&n).copied().unwrap_or(Red::Semireducible);
+        memo.set(Some((n, value)));
+        value
+    }
+    pub fn get(&self, n: &Name) -> Option<&Red> { self.entries.get(n) }
+    pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
+        self.memo[Self::slot(n)].set(None);
+        self.entries.insert(n, value)
+    }
+    pub fn remove(&mut self, n: &Name) -> Option<Red> {
+        self.memo[Self::slot(*n)].set(None);
+        self.entries.remove(n)
+    }
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        for slot in &self.memo { slot.set(None); }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -530,7 +577,7 @@ pub struct Info {
     #[serde(skip)]
     simp_data: FxHashMap<Name, SimpSet>,
     pub simprocs: Vec<SimprocEntry>,
-    pub red: im::HashMap<Name, Red>,
+    pub red: Reducibility,
     pub instances: Vec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
     inst_keys: Vec<Vec<crate::meta::discr::Key>>,
@@ -543,8 +590,8 @@ pub struct Info {
     source_order: Vec<u32>,
     /// The instance index: the discrimination tree of `instances` by their keys.
     pub inst_trie: crate::meta::discr::Trie,
-    pub inst_index: im::HashMap<Name, u32>,
-    pub default_instances: im::HashMap<Name, Vec<(Name, u32)>>,
+    pub inst_index: SharedMap<Name, u32>,
+    pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: FxHashMap<Name, ClassInfo>,
     pub structures: FxHashMap<Name, StructInfo>,
     pub projections: FxHashMap<Name, ProjInfo>,
@@ -552,20 +599,20 @@ pub struct Info {
     pub sparse_cases_on: FxHashMap<Name, SparseCasesOnInfo>,
     pub aux_recursors: FxHashSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
-    pub match_patterns: im::HashSet<Name>,
+    pub match_patterns: SharedSet<Name>,
     pub no_confusion: FxHashSet<Name>,
     pub elab_as_elim: FxHashSet<Name>,
     pub elab_without_expected_type: FxHashSet<Name>,
-    pub coes: im::HashMap<Name, CoeInfo>,
+    pub coes: SharedMap<Name, CoeInfo>,
     pub coe_decls: FxHashSet<Name>,
-    pub aliases: im::HashMap<Name, Vec<Name>>,
+    pub aliases: SharedMap<Name, Vec<Name>>,
     pub protected: FxHashSet<Name>,
-    pub namespaces: im::HashSet<Name>,
+    pub namespaces: SharedSet<Name>,
     pub structural_rec: FxHashMap<Name, u32>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
-    pub custom_eliminators: im::HashMap<(bool, Vec<Name>), Name>,
+    pub custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
     /// `@[ext]` theorems (Lean's `extExtension`), in import order.
     pub ext_theorems: im::Vector<ExtEntry>,
     /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
@@ -573,7 +620,7 @@ pub struct Info {
     pub refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
-    pub congr_thms: im::HashMap<Name, Vec<CongrThm>>,
+    pub congr_thms: SharedMap<Name, Vec<CongrThm>>,
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
@@ -582,13 +629,13 @@ pub struct Info {
     pub defeq: FxHashSet<Name>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
-    pub eqns: im::HashMap<Name, Vec<Name>>,
+    pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: FxHashSet<Name>,
     pub partial_fixpoint: FxHashSet<Name>,
     /// Priorities of re-registered instances in the active import view.
-    view_prio: im::HashMap<u32, u32>,
+    view_prio: SharedMap<u32, u32>,
     #[serde(skip)]
     views: Views,
 }
@@ -644,7 +691,7 @@ impl Info {
         info
     }
     pub fn red(&self, n: Name) -> Red {
-        self.red.get(&n).copied().unwrap_or(Red::Semireducible)
+        self.red.lookup(n)
     }
     pub fn is_class(&self, n: Name) -> bool {
         self.classes.contains_key(&n)
@@ -653,21 +700,21 @@ impl Info {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct View {
-    red: im::HashMap<Name, Red>,
-    inst_index: im::HashMap<Name, u32>,
-    default_instances: im::HashMap<Name, Vec<(Name, u32)>>,
-    custom_eliminators: im::HashMap<(bool, Vec<Name>), Name>,
+    red: Reducibility,
+    inst_index: SharedMap<Name, u32>,
+    default_instances: SharedMap<Name, Vec<(Name, u32)>>,
+    custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
     ext_theorems: im::Vector<ExtEntry>,
-    congr_thms: im::HashMap<Name, Vec<CongrThm>>,
+    congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
-    match_patterns: im::HashSet<Name>,
-    coes: im::HashMap<Name, CoeInfo>,
-    aliases: im::HashMap<Name, Vec<Name>>,
-    namespaces: im::HashSet<Name>,
-    eqns: im::HashMap<Name, Vec<Name>>,
-    view_prio: im::HashMap<u32, u32>,
+    match_patterns: SharedSet<Name>,
+    coes: SharedMap<Name, CoeInfo>,
+    aliases: SharedMap<Name, Vec<Name>>,
+    namespaces: SharedSet<Name>,
+    eqns: SharedMap<Name, Vec<Name>>,
+    view_prio: SharedMap<u32, u32>,
     trie: crate::meta::discr::Trie,
-    first: im::HashMap<Name, u32>,
+    first: SharedMap<Name, u32>,
 }
 
 #[derive(Default)]
@@ -684,7 +731,7 @@ struct Views {
 }
 
 impl Info {
-    fn capture_view(&self, first: im::HashMap<Name, u32>) -> View {
+    fn capture_view(&self, first: SharedMap<Name, u32>) -> View {
         View {
             red: self.red.clone(),
             inst_index: self.inst_index.clone(),
@@ -829,5 +876,28 @@ impl Info {
             views.prefixes.insert(key, layer);
         }
         layer
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reducibility_memo_follows_mutations_and_view_forks() {
+        let n = Name(1);
+        let mut base = Reducibility::default();
+        assert_eq!(base.lookup(n), Red::Semireducible);
+        base.insert(n, Red::Reducible);
+        assert_eq!(base.lookup(n), Red::Reducible);
+        let mut branch = base.clone();
+        branch.insert(n, Red::Irreducible);
+        assert_eq!(base.lookup(n), Red::Reducible);
+        assert_eq!(branch.lookup(n), Red::Irreducible);
+        branch.remove(&n);
+        assert_eq!(branch.lookup(n), Red::Semireducible);
+        base.clear();
+        assert_eq!(base.lookup(n), Red::Semireducible);
     }
 }
