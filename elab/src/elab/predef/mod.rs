@@ -110,6 +110,14 @@ impl<C: Core> Elab<C> {
             }
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
+        // `elabMutualDef` tags the `let rec`s of a `meta` definition `meta` too (the declaration itself is tagged
+        // before it is elaborated).
+        for p in &preds {
+            if p.name != target && (p.modifiers.meta || self.scope.meta) {
+                let n = crate::run::name_json(&self.m.st_ref().names, p.name);
+                self.new_entries.push(serde_json::json!({ "meta": n }));
+            }
+        }
         let mut out = None;
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();

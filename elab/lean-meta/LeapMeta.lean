@@ -240,13 +240,14 @@ def nativeParser (id : Nat) : Parser :=
 the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, `none` when it rejects the syntax (`unsupportedSyntax`), or the
 error messages. Fresh names start with `namePrefix`. -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
+    (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) := do
   let ctx : Command.Context := {
     fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
   let s : Command.State := { Command.mkState env {} opts with
-    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true }]
+    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]
     nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
   -- Lean's command elaborator drops an abort, whose error is logged.
   let run : Command.CommandElabM Unit := try cmd stx catch ex =>
@@ -342,7 +343,8 @@ handler names auxiliary declarations with the declaration name generator `auxPre
 declaration's attributes run under its `withDeclName`). -/
 def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name) (auxIdx : Nat)
     (auxParents : List Nat) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
+    (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) :=
   runCommand (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
@@ -350,7 +352,7 @@ def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (a
         unless auxPrefix.isAnonymous do
           setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
         attr.add decl stx kind)
-    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix
+    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix isMeta isNoncomputable
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
