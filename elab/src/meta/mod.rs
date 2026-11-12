@@ -488,6 +488,7 @@ impl Meta {
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
+        self.st.fvar_alias.clear();
         self.ctx_nodes.truncate(1);
         self.lctx = Ctx(0);
         self.mvars.clear();

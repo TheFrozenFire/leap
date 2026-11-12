@@ -427,7 +427,7 @@ impl Store {
             return r;
         }
         let r = match self.get(e) {
-            E::FVar(x) => match xs.iter().rposition(|&y| y == x) {
+            E::FVar(x) => match self.fvar_pos(xs, x) {
                 Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
                 None => e,
             },
@@ -749,7 +749,7 @@ mod tests {
 
     fn store() -> Store {
         let base = Base { nodes: &[], info: &[], table: &[] };
-        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default() };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st

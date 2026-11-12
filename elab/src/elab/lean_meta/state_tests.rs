@@ -124,13 +124,20 @@ fn check_binding_context() {
     to_ctx(rt, contexts[0]).unwrap();
     let x = rt.host.hs.fvar_of[&NameKey(id)];
     assert!(binding_context_matches(rt, contexts[0]).unwrap());
+    // The same ID with another type (`replaceLocalDeclDefEq`) is another declaration in the replaced context.
     to_ctx(rt, contexts[1]).unwrap();
-    assert!(!binding_context_matches(rt, contexts[1]).unwrap());
+    let y = rt.host.hs.fvar_of[&NameKey(id)];
+    assert_ne!(y, x);
+    assert_eq!(elab.m.fdecl(y).ty, ty1);
+    assert!(binding_context_matches(rt, contexts[1]).unwrap());
+    // Each context names its own declaration.
+    to_ctx(rt, contexts[0]).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
-    assert_eq!(elab.m.fdecl(x).ty, ty0);
     assert!(binding_context_matches(rt, contexts[0]).unwrap());
-    // Lean's binding implementation reads the replaced domain from its supplied context.
-    let fvar = elab.m.st.fvar(x);
+    to_ctx(rt, contexts[1]).unwrap();
+    assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], y);
+    // Binding in the replaced context abstracts over its domain.
+    let fvar = elab.m.st.fvar(y);
     let fvar = expr(&mut rt.host, fvar);
     let xs = lean_rt::prims::array::mk_array(&[fvar]);
     let body = expr(&mut rt.host, prop);
@@ -154,7 +161,10 @@ fn check_binding_context() {
     to_ctx(rt, lets[0]).unwrap();
     assert!(binding_context_matches(rt, lets[0]).unwrap());
     to_ctx(rt, lets[1]).unwrap();
-    assert!(!binding_context_matches(rt, lets[1]).unwrap());
+    assert!(binding_context_matches(rt, lets[1]).unwrap());
+    let v = rt.host.hs.fvar_of[&NameKey(let_id)];
+    assert_eq!(elab.m.fdecl(v).val, Some(other));
+    to_ctx(rt, lets[0]).unwrap();
     assert!(binding_context_matches(rt, lets[0]).unwrap());
     for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
     rt.host.sync.end_declaration();
