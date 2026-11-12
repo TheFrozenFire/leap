@@ -295,10 +295,11 @@ impl Meta {
     /// `fun xs => e` (or `∀ xs, e`), eliminating metavariables of `e` whose
     /// context contains some of `xs`.
     pub fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
-        self.mk_binding_ext(lambda, xs, e, used_only, true)
+        self.mk_binding_ext(lambda, xs, e, used_only, true, true)
     }
-    /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders.
-    pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, generalize_nondep: bool) -> R<Expr> {
+    /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders; with `used_let_only`, a let
+    /// variable `e` does not use is left out (`usedLetOnly`).
+    pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, used_let_only: bool, generalize_nondep: bool) -> R<Expr> {
         if xs.is_empty() {
             return Ok(e);
         }
@@ -311,7 +312,7 @@ impl Meta {
             let mut cache = FxHashMap::default();
             match d.val {
                 Some(v) if !d.nondep || !generalize_nondep => {
-                    if !self.st.has_loose_bvar(r, 0) {
+                    if used_let_only && !self.st.has_loose_bvar(r, 0) {
                         r = self.st.lower_loose(r, 1, 1);
                         continue;
                     }

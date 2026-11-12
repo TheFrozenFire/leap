@@ -596,8 +596,47 @@ impl Meta {
         if let Some(s) = trie.star(n) {
             self.dt_all(trie, s, out);
         }
-        for (_, c) in trie.children(n) {
+        for (_, c) in self.dt_sorted_children(trie, n) {
             self.dt_all(trie, c, out);
+        }
+    }
+
+    /// The children of `n` but the star in the order Lean's trie keeps them (`binInsertM` by `Key.lt`), which
+    /// `getUnify` visits when every edge matches.
+    fn dt_sorted_children<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32) -> Vec<(Key, u32)> {
+        let mut cs: Vec<(Key, u32)> = trie.children(n).collect();
+        cs.sort_by(|a, b| self.dt_key_cmp(a.0, b.0));
+        cs
+    }
+
+    /// Lean's `Key.lt`: by constructor (`star`, `other`, `lit`, `fvar`, `const`, `arrow`, `proj`), constants and
+    /// projections by `Name.quickCmp` (hash first), then arity.
+    fn dt_key_cmp(&self, a: Key, b: Key) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        fn rank(k: Key) -> u8 {
+            match k {
+                Key::Star => 0,
+                Key::Other => 1,
+                Key::Lit(_) | Key::BigLit(_) | Key::Str => 2,
+                Key::FVar(..) => 3,
+                Key::Const(..) => 4,
+                Key::Arrow => 5,
+                Key::Proj(..) => 6,
+            }
+        }
+        let names = &self.st.names;
+        let quick = |x: Name, y: Name| -> Ordering {
+            let (hx, hy) = (crate::elab::hygiene::name_hash(names, x), crate::elab::hygiene::name_hash(names, y));
+            hx.cmp(&hy).then_with(|| quick_cmp_aux(names, x, y))
+        };
+        match (a, b) {
+            (Key::Lit(x), Key::Lit(y)) => x.cmp(&y),
+            (Key::Lit(_), Key::BigLit(_) | Key::Str) | (Key::BigLit(_), Key::Str) => Ordering::Less,
+            (Key::Str | Key::BigLit(_), Key::Lit(_)) | (Key::Str, Key::BigLit(_)) => Ordering::Greater,
+            (Key::FVar(x, i), Key::FVar(y, j)) => x.cmp(&y).then(i.cmp(&j)),
+            (Key::Const(x, i), Key::Const(y, j)) => quick(x, y).then(i.cmp(&j)),
+            (Key::Proj(x, i, k), Key::Proj(y, j, l)) => quick(x, y).then(i.cmp(&j)).then(k.cmp(&l)),
+            _ => rank(a).cmp(&rank(b)),
         }
     }
     /// Lean's `getUnify` traversal from node `n`, with `todo` the terms still to match (restored on return).
@@ -606,7 +645,7 @@ impl Meta {
             if let Some(s) = trie.star(n) {
                 self.dt_process(trie, skip - 1, todo, s, out)?;
             }
-            for (k, c) in trie.children(n) {
+            for (k, c) in self.dt_sorted_children(trie, n) {
                 self.dt_process(trie, skip - 1 + k.arity(), todo, c, out)?;
             }
             return Ok(());
@@ -625,7 +664,7 @@ impl Meta {
         }
         if k == Key::Star {
             // The star edge was visited above; now every other edge, skipping its arguments.
-            for (k2, c) in trie.children(n) {
+            for (k2, c) in self.dt_sorted_children(trie, n) {
                 self.dt_process(trie, k2.arity(), todo, c, out)?;
             }
         } else if let Some(c) = trie.child(n, k) {
@@ -811,4 +850,23 @@ mod tests {
         assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
     }
+}
+
+/// Lean's `Name.quickCmpAux`: from the last component, strings and numbers compared by value, numbers first.
+fn quick_cmp_aux(names: &Names, x: Name, y: Name) -> std::cmp::Ordering {
+    use crate::name::Part;
+    use std::cmp::Ordering;
+    match (x.is_anon(), y.is_anon()) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Less,
+        (false, true) => return Ordering::Greater,
+        _ => {}
+    }
+    let o = match (names.part(x), names.part(y)) {
+        (Part::Num(a), Part::Num(b)) => a.cmp(&b),
+        (Part::Num(_), Part::Str(_)) => return Ordering::Less,
+        (Part::Str(_), Part::Num(_)) => return Ordering::Greater,
+        (Part::Str(a), Part::Str(b)) => names.sym_str(a).cmp(names.sym_str(b)),
+    };
+    o.then_with(|| quick_cmp_aux(names, names.prefix(x), names.prefix(y)))
 }
