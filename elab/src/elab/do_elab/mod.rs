@@ -1,8 +1,8 @@
 //! Lean's `do` notation (`Lean.Elab.Do` and `Lean.Elab.BuiltinDo`, the default elaborator): a block elaborated
 //! element by element, each given the continuation that elaborates the rest of the block (`DoElemCont`), with `pure`
 //! and `bind` built directly, join points where branches share a continuation, `mut` variables rebound as `let`s and
-//! carried through loops and handlers in state tuples. A command's macros, `do` elements' included, are expanded
-//! before it elaborates (`expand_command`); the elements this elaborator makes up are expanded as Lean does, here.
+//! carried through loops and handlers in state tuples. The elements' terms are expanded as Lean's `do` elaborator
+//! expands them, after lifting their nested actions (`expand_term_macros`).
 mod control;
 mod control_info;
 mod do_match;

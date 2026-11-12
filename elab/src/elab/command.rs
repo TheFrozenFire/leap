@@ -87,6 +87,33 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.choice) {
             return self.elab_command_core(&stx.args()[0]);
         }
+        // A sequence of commands (a macro's expansion into several) is elaborated command by command.
+        if stx.node_kind() == Some(self.k.null) {
+            for c in stx.args().to_vec() {
+                self.elab_command_core(&c)?;
+            }
+            return Ok(());
+        }
+        // The `Lean.Elab.ConfigEval` commands, ported natively.
+        if let Some(r) = self.config_eval_command(&stx.to_syntax()) {
+            return r;
+        }
+        // `elabCommand`'s `expandMacroImpl?`: a command macro's expansion elaborated in its place. Declarations,
+        // `mutual` blocks, `in` and the scope commands are elaborated as they are.
+        if let Some(k) = stx.node_kind() {
+            let names = &mut self.m.st().names;
+            let own = ["declaration", "mutual", "in", "open", "variable", "universe", "set_option", "include", "omit", "attribute"]
+                .map(|c| names.of(&format!("Lean.Parser.Command.{c}")));
+            if !own.contains(&k) {
+                match self.lean_meta_expand_macro(&stx.to_syntax()) {
+                    Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
+                        return self.elab_command_core(&Stx::of_syntax(&x));
+                    }
+                    Some(Err(m)) => return err(m),
+                    _ => {}
+                }
+            }
+        }
         // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ end_local_scope 1 cmd₂ end`: the local attribute entries
         // `cmd₂` adds reach the enclosing scope too (`ScopedEnvExtension.addLocalEntry` past a non-delimiting scope).
         if stx.node_kind() == Some(self.k.in_cmd) {
@@ -127,9 +154,6 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.grind_pattern {
             return self.lean_meta_grind_pattern(stx);
         }
-        if let Some(r) = self.config_eval_command(&c) {
-            return r;
-        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
@@ -150,6 +174,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.module_matchers.clear();
         self.module_macros.clear();
+        self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
     }
@@ -947,6 +972,20 @@ impl<C: Core> Elab<C> {
                 let r = self.add_variable(&mut vars, b);
                 self.scope.vars = vars;
                 r?;
+            }
+            // `elabVariable`'s `runTermElabM` elaborates every section variable: their tactic defaults' syntax is
+            // declared anew.
+            let vars = self.scope.vars.clone();
+            let before = self.aux_decls.len();
+            self.section_var_types(&vars)?;
+            let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+            for a in made {
+                let kind = match a.kind {
+                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints },
+                    _ => unreachable!("a tactic's syntax is a definition"),
+                };
+                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
+                self.add_derived(c, a.exported, &[])?;
             }
         } else if k == self.k.universe {
             for u in c.arg(1).args() {

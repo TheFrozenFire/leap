@@ -750,14 +750,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer = std::mem::take(&mut rt.host.sync.versions);
     rt.host.sync.depth = 0;
     let command = std::mem::replace(&mut rt.host.command, false);
-    // Its terms' macros expanded first, as the file build expands each command it parses.
     let state = unsafe { *cell_val(s_ref) };
     inc(state);
     let opts = rt.call(rt.host.fns.command_options, &[state as u64])? as O;
-    let r = super::options::with_inherited(rt, opts, |rt| match rt.host.elab().expand_command(&stx) {
-        Ok(stx) => rt.host.elab().elab_command(&stx),
-        Err(m) => Err(crate::meta::Ex::Error(m)),
-    });
+    let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
     // from the engine's state now, so that Lean code using a context from before traps.
