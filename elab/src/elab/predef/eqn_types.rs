@@ -271,13 +271,24 @@ impl<C: Core> Elab<C> {
         let (xs, _) = self.forall_bounded(t0, 1 + nd + ma.alts.len());
         let alt_tys: Vec<Expr> = xs[1 + nd..].iter().map(|&h| self.m.fdecl(self.m.fvar_id(h)).ty).collect();
         let motive = xs[0];
+        let motive_ty = self.m.fdecl(self.m.fvar_id(motive)).ty;
         self.m.set_lctx(saved);
+        // `generalizeTargetsEq` and `introN` take a local per discriminant, named after the motive's binders, before
+        // the alternatives' fields are introduced: the fields' names avoid theirs too.
+        let mut taken: Vec<Name> = g.ctx.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
+        let mut t = motive_ty;
+        for _ in 0..nd {
+            let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
+            let x = self.unused_name(x, &taken);
+            taken.push(x);
+            t = b;
+        }
         let mut out = Vec::new();
         for (i, &alt_ty) in alt_tys.iter().enumerate() {
             let info = eqns.splitter_info.alt_infos[i].clone();
             let n = if info.has_unit_thunk { 1 } else { (info.num_fields + info.num_overlaps) as usize };
             // `introN` without `tactic.hygienic`: the binders' names unused in the goal's context.
-            let mut used: Vec<Name> = g.ctx.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
+            let mut used = taken.clone();
             let mut names = Vec::with_capacity(n);
             let mut t = alt_ty;
             for _ in 0..n {
