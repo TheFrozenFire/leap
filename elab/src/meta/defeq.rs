@@ -1213,7 +1213,9 @@ impl Meta {
         let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
         let (Some(&start), Some(&stop)) = (pos.get(&ids[0]), pos.get(ids.last().unwrap())) else { return self.mk_lambda_eta(xs, v) };
         // `hasLetDeclsInBetween`: none when the first argument does not come before the last.
-        if start >= stop || !all[start + 1..stop].iter().any(|&y| self.fvars[y as usize].val.is_some()) {
+        // `LocalDecl.isLet`: a `have` (`nondep`) is not a `let`.
+        let is_let = |m: &Self, y: u32| m.fvars[y as usize].val.is_some() && !m.fvars[y as usize].nondep;
+        if start >= stop || !all[start + 1..stop].iter().any(|&y| is_let(self, y)) {
             return self.mk_lambda_eta(xs, v);
         }
         let mut set: rustc_hash::FxHashSet<u32> = ids.iter().copied().collect();
@@ -1243,7 +1245,7 @@ impl Meta {
             }
             match self.st.get(e) {
                 E::FVar(y) => {
-                    if self.fvars[y as usize].val.is_some() && pos.get(&y).is_some_and(|&p| p > start) {
+                    if self.fvars[y as usize].val.is_some() && !self.fvars[y as usize].nondep && pos.get(&y).is_some_and(|&p| p > start) {
                         set.insert(y);
                     }
                 }
