@@ -195,6 +195,8 @@ pub struct SimpCtx {
     /// Simp's cache, keyed as Lean's `SExprMap` is, by `Expr.eqv` (up to binder names and annotations): the terms
     /// with their binders anonymous and default (`alpha_keys`).
     cache: FxHashMap<Expr, SRes>,
+    /// `Simp.State.dsimpCache`: structural transformation results shared by this simp run.
+    dsimp_cache: FxHashMap<Expr, Expr>,
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
     steps: u32,
@@ -237,6 +239,7 @@ impl SimpCtx {
             user_congr: true,
             discharge_depth: 0,
             cache: FxHashMap::default(),
+            dsimp_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
             steps: 0,
         }
@@ -1823,6 +1826,7 @@ impl<C: Core> Elab<C> {
         }
         let start = ctx.local.len();
         let cache = std::mem::take(&mut ctx.cache);
+        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
         let mut r = Ok(());
         for &x in xs {
             if self.m.is_proof(x) {
@@ -1840,6 +1844,7 @@ impl<C: Core> Elab<C> {
         }
         ctx.local.truncate(start);
         ctx.cache = cache;
+        ctx.dsimp_cache = dsimp_cache;
         out
     }
 
@@ -2377,8 +2382,10 @@ impl<C: Core> Elab<C> {
         }
         ctx.discharge_depth += 1;
         let cache = std::mem::take(&mut ctx.cache);
+        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
         let r = self.discharge_default(ctx, ty);
         ctx.cache = cache;
+        ctx.dsimp_cache = dsimp_cache;
         ctx.discharge_depth -= 1;
         match r? {
             Some(p) => self.m.is_def_eq(x, p),
@@ -2588,13 +2595,15 @@ impl<C: Core> Elab<C> {
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
-        let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        let mut cache = std::mem::take(&mut ctx.dsimp_cache);
+        let r = self.dsimp_go(ctx, e, 0, &mut cache);
+        ctx.dsimp_cache = cache;
         self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }
-    /// Cached by term within one `dsimp` (`Meta.transform`'s cache): the binders it enters add
-    /// fresh variables, so a term means the same throughout.
+    /// Cached by term (`Meta.transformWithCache`): binders add fresh variables, so their open bodies have
+    /// distinct keys even when the transformation cache is shared by successive `dsimp` calls.
     fn dsimp_go(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&r) = cache.get(&e) {
             return Ok(r);
@@ -3542,11 +3551,13 @@ impl<C: Core> Elab<C> {
             let name = self.m.fdecl(x).name;
             let fresh = ctx.erased.insert(name);
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             let r = self.simp_hyp(ctx, cur, x);
             if fresh {
                 ctx.erased.remove(&name);
             }
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             match r? {
                 HypResult::Closed => {
                     goals.remove(0);
@@ -3699,6 +3710,7 @@ impl<C: Core> Elab<C> {
                 let (id, ty, proof) = (entries[i].id, entries[i].ty, entries[i].proof);
                 let fresh = ctx.erased.insert(id);
                 ctx.cache.clear();
+                ctx.dsimp_cache.clear();
                 self.goal_type(cur);
                 let r = self.simp(&mut ctx, ty);
                 if fresh {
@@ -3730,6 +3742,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             let before = self.m.mdecl(cur).ty;
             match self.simp_target(&mut ctx, cur)? {
                 None => break true,
