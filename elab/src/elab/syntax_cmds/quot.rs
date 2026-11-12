@@ -182,6 +182,13 @@ impl<H: Host> Q<'_, H> {
                 if self.kind(stx) == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
                 }
+                // Equations with quotation patterns become a term `match` (`expandMatchAltsIntoMatch`), a syntax
+                // match there (`expand_syntax_match`): their patterns stay as written.
+                if self.kind(stx) == "Lean.Parser.Term.matchAltsWhereDecls" && arg(&arg(stx, 0), 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
+                    let mut a = vec![self.conv_do_match_alts(&args[0])?];
+                    a.extend(args[1..].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?);
+                    return Ok(Syntax::node(*k, a));
+                }
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
                 let kind = self.kind(stx);

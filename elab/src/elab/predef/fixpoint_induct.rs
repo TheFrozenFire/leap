@@ -1,6 +1,7 @@
-//! Lean's `PartialFixpoint.Induction` for lattice-theoretic fixpoints: the (co)induction principle of predicates
-//! defined by `inductive_fixpoint` (`f.induct`) or `coinductive_fixpoint` (`f.coinduct`), and of a clique of them
-//! (`f.mutual_induct`), from Park induction (`lfp_le_of_le_monotone`).
+//! Lean's `PartialFixpoint.Induction`: the (co)induction principle of predicates defined by `inductive_fixpoint`
+//! (`f.induct`) or `coinductive_fixpoint` (`f.coinduct`), and of a clique of them (`f.mutual_induct`), from Park
+//! induction (`lfp_le_of_le_monotone`); the fixpoint induction principle of functions defined by `partial_fixpoint`
+//! (`f.fixpoint_induct`, `f.mutual_fixpoint_induct`), from `fix_induct` with admissible motives.
 use super::partial_fixpoint::{EqnInfo, FixpointType};
 use super::super::Elab;
 use crate::core::Core;
@@ -11,8 +12,9 @@ use crate::meta::{R, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
-    /// Lean's `isInductName` for lattice-theoretic fixpoints: `f.coinduct` of a `coinductive_fixpoint`, `f.induct` of an
-    /// `inductive_fixpoint`, `f.mutual_induct` of the first function of a clique of them. The name's function and
+    /// Lean's `isInductName` (not `strong`): `f.coinduct` of a `coinductive_fixpoint`, `f.induct` of an
+    /// `inductive_fixpoint`, `f.mutual_induct` of the first function of a clique of them; `f.fixpoint_induct` of a
+    /// clique of `partial_fixpoint`s, `f.mutual_fixpoint_induct` of its first function. The name's function and
     /// whether the principle is the clique's.
     pub(in crate::elab) fn reserved_fixpoint_induct_name(&self, name: Name) -> Option<(Name, bool)> {
         let names = &self.m.st_ref().names;
@@ -24,21 +26,25 @@ impl<C: Core> Elab<C> {
             "coinduct" => (info.types[idx] == FixpointType::Coinductive).then_some((p, false)),
             "induct" => (info.types[idx] == FixpointType::Inductive).then_some((p, false)),
             "mutual_induct" => (info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t != FixpointType::Partial)).then_some((p, true)),
+            "fixpoint_induct" => info.types.iter().all(|&t| t == FixpointType::Partial).then_some((p, false)),
+            "mutual_fixpoint_induct" => (info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t == FixpointType::Partial)).then_some((p, true)),
             _ => None,
         }
     }
 
-    /// Lean's `deriveInduction` (not `strong`) for a lattice-theoretic fixpoint.
+    /// Lean's `deriveInduction` (not `strong`).
     pub(in crate::elab) fn derive_fixpoint_induction(&mut self, name: Name, mutual: bool) -> R<()> {
         let Some(info) = self.pf_eqn_infos.get(&name).cloned() else {
             return err(format!("{} is not defined by partial_fixpoint", self.m.st_ref().names.display(name)));
         };
         let idx = info.decl_names.iter().position(|&d| d == name).expect("a clique function");
+        // `getInductionPrinciplePostfix`.
         let suffix = match (info.types[idx], mutual) {
+            (FixpointType::Partial, true) => "mutual_fixpoint_induct",
             (_, true) => "mutual_induct",
             (FixpointType::Coinductive, false) => "coinduct",
             (FixpointType::Inductive, false) => "induct",
-            (FixpointType::Partial, false) => return err("fixpoint_induct is not supported yet"),
+            (FixpointType::Partial, false) => "fixpoint_induct",
         };
         let induct = self.m.st().names.str(name, suffix);
         self.realize_const(induct, |me| me.fixpoint_induction(&info, idx, induct, mutual))
@@ -54,7 +60,11 @@ impl<C: Core> Elab<C> {
             }
         }
         let saved = self.m.lctx();
-        let r = self.fixpoint_induction_value(info, idx, &infos, mutual);
+        let r = if info.types.iter().all(|&t| t != FixpointType::Partial) {
+            self.fixpoint_induction_value(info, idx, &infos, mutual)
+        } else {
+            self.fix_induction_value(info, idx, &infos, mutual)
+        };
         self.m.set_lctx(saved);
         let value = r.map_err(|e| match e {
             crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{m}")),
@@ -85,19 +95,7 @@ impl<C: Core> Elab<C> {
         let [alpha, inst, f, hmono] = fargs[..] else {
             return err(format!("Unexpected function body {}, not an application of lfp_monotone", self.show(body)));
         };
-        // The definitions of the clique, eta-expanded and folded.
-        let mut finsts = Vec::with_capacity(n);
-        for (i, d) in infos.iter().enumerate() {
-            let us: Vec<_> = d.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-            let c = self.cnst(d.name, &us);
-            let saved = self.m.lctx();
-            let (ys, _) = self.lambda_telescope(d.value().expect("a definition"));
-            let app = self.m.st().apps(c, &ys);
-            let expanded = self.m.mk_lambda(&ys, app);
-            self.m.set_lctx(saved);
-            let fi = self.fixed_instantiate_lambda(&info.perms.perms[i], expanded?, &xs)?;
-            finsts.push(self.eta_expr(fi));
-        }
+        let finsts = self.folded_definitions(info, infos, &xs)?;
         let one = self.m.st().lv.succ(LevelStore::ZERO);
         let packed_conclusion = self.pprod_mk(one, &finsts)?;
         let pred_types = self.pprod_unpack(alpha, n);
@@ -158,6 +156,210 @@ impl<C: Core> Elab<C> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         let e = self.m.mk_binding(true, &ids, e, true)?;
         Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// The definitions of the clique, eta-expanded, folded and instantiated at the fixed parameters `xs`.
+    fn folded_definitions(&mut self, info: &EqnInfo, infos: &[Const], xs: &[Expr]) -> R<Vec<Expr>> {
+        let mut finsts = Vec::with_capacity(infos.len());
+        for (i, d) in infos.iter().enumerate() {
+            let us: Vec<_> = d.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let c = self.cnst(d.name, &us);
+            let saved = self.m.lctx();
+            let (ys, _) = self.lambda_telescope(d.value().expect("a definition"));
+            let app = self.m.st().apps(c, &ys);
+            let expanded = self.m.mk_lambda(&ys, app);
+            self.m.set_lctx(saved);
+            let fi = self.fixed_instantiate_lambda(&info.perms.perms[i], expanded?, xs)?;
+            finsts.push(self.eta_expr(fi));
+        }
+        Ok(finsts)
+    }
+
+    /// The fixpoint induction principle of a `partial_fixpoint` clique: `fix_induct` on the packed fixpoint with a
+    /// motive and an admissibility proof per function, and a step per function over the approximations and
+    /// induction hypotheses its step uses.
+    fn fix_induction_value(&mut self, info: &EqnInfo, idx: usize, infos: &[Const], mutual: bool) -> R<Expr> {
+        let n = infos.len();
+        let xs = self.fixed_forall_telescope(&info.perms.perms[0], infos[0].ty)?;
+        let v0 = infos[0].value().expect("a definition");
+        let body = self.fixed_instantiate_lambda(&info.perms.perms[0], v0, &xs)?;
+        let body = self.eta_expr(body);
+        let body = self.strip_pprod_projs(body);
+        let fix_name = self.m.n("Lean.Order.fix");
+        let Some(fix) = self.whnf_until_head(body, fix_name) else {
+            return err(format!("Unexpected function body {}, could not whnfUntil fix", self.show(body)));
+        };
+        let (_, fargs) = self.m.st_ref().app_args(fix);
+        let [alpha, inst, f, hmono] = fargs[..] else {
+            return err(format!("Unexpected function body {}, not an application of fix", self.show(body)));
+        };
+        let insts = self.ccpo_prod_projs(n, inst)?;
+        let mut types = Vec::with_capacity(n);
+        for (i, d) in infos.iter().enumerate() {
+            types.push(self.fixed_instantiate_forall(&info.perms.perms[i], d.ty, &xs)?);
+        }
+        let packed_type = self.pprod_pack(LevelStore::ZERO, &types)?;
+        let prop = self.m.st().sort(LevelStore::ZERO);
+        let mut motives = Vec::with_capacity(n);
+        for (i, &t) in types.iter().enumerate() {
+            let mt = self.mk_arrow(t, prop)?;
+            let nm = self.number_name(n, i, "motive");
+            motives.push(self.m.push_local(nm, mt, None, BI::Default, false));
+        }
+        let packed_motive = {
+            let saved = self.m.lctx();
+            let xn = self.macro_scoped("x");
+            let x = self.m.push_local(xn, packed_type, None, BI::Default, false);
+            let comps: Vec<Expr> = (0..n).map(|i| {
+                let p = self.pprod_proj(n, i, packed_type, x);
+                self.m.st().app(motives[i], p)
+            }).collect();
+            let r = self.pprod_pack(LevelStore::ZERO, &comps).and_then(|b| self.m.mk_lambda(&[x], b));
+            self.m.set_lctx(saved);
+            r?
+        };
+        let mut adms = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = self.app_opt_m("Lean.Order.admissible", &[Some(types[i]), Some(insts[i]), Some(motives[i])])?;
+            let nm = self.number_name(n, i, "adm");
+            adms.push(self.m.push_local(nm, t, None, BI::Default, false));
+        }
+        let mut adms2 = Vec::with_capacity(n);
+        for (i, &a) in adms.iter().enumerate() {
+            adms2.push(self.mk_adm_proj(inst, i, a)?);
+        }
+        // `PProdN.genMk (mkAdmAnd α instCCPOα)`.
+        let mut packed_adm = *adms2.last().expect("a function");
+        for &a in adms2[..n - 1].iter().rev() {
+            packed_adm = self.app_opt_m("Lean.Order.admissible_and", &[Some(alpha), Some(inst), None, None, Some(a), Some(packed_adm)])?;
+        }
+        let approx_names: Vec<Name> = infos.iter().map(|d| {
+            let names = &self.m.st_ref().names;
+            names.last_str(d.name).map(str::to_string)
+        }).collect::<Vec<_>>().into_iter().map(|s| self.m.n(s.as_deref().unwrap_or("f"))).collect();
+        let ih_name = self.m.n("ih");
+        let mut h_types = Vec::with_capacity(n);
+        let mut masks = Vec::with_capacity(n);
+        for i in 0..n {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let approxs: Vec<Expr> = (0..n).map(|j| self.m.push_local(approx_names[j], types[j], None, BI::Default, false)).collect();
+                let ihs: Vec<Expr> = (0..n).map(|j| {
+                    let t = self.m.st().app(motives[j], approxs[j]);
+                    self.m.push_local(ih_name, t, None, BI::Default, false)
+                }).collect();
+                let fa = self.pprod_mk(LevelStore::ZERO, &approxs)?;
+                let ff = self.m.st().beta(f, &[fa]);
+                let ffi = self.pprod_proj(n, i, packed_type, ff);
+                let t = self.m.st().app(motives[i], ffi);
+                let t = self.reduce_pprod_projs(t);
+                let mask: Vec<bool> = approxs.iter().map(|&a| {
+                    let id = self.m.fvar_id(a);
+                    self.depends_on(t, id)
+                }).collect();
+                let bound: Vec<Expr> = mask_array(&mask, &approxs).into_iter().chain(mask_array(&mask, &ihs)).collect();
+                Ok((self.m.mk_forall(&bound, t)?, mask))
+            })();
+            self.m.set_lctx(saved);
+            let (t, mask) = r?;
+            h_types.push(t);
+            masks.push(mask);
+        }
+        let mut hs = Vec::with_capacity(n);
+        for (i, &t) in h_types.iter().enumerate() {
+            let nm = self.number_name(n, i, "h");
+            hs.push(self.m.push_local(nm, t, None, BI::Default, false));
+        }
+        let packed_h = {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let an = self.m.n("approx");
+                let approx = self.m.push_local(an, packed_type, None, BI::Default, false);
+                let ih_type = self.m.st().beta(packed_motive, &[approx]);
+                let ih = self.m.push_local(ih_name, ih_type, None, BI::Default, false);
+                let approxs: Vec<Expr> = (0..n).map(|i| self.pprod_proj(n, i, packed_type, approx)).collect();
+                let ihs: Vec<Expr> = (0..n).map(|i| self.pprod_proj(n, i, ih_type, ih)).collect();
+                let comps: Vec<Expr> = hs.iter().enumerate().map(|(i, &h)| {
+                    let args: Vec<Expr> = mask_array(&masks[i], &approxs).into_iter().chain(mask_array(&masks[i], &ihs)).collect();
+                    self.m.st().apps(h, &args)
+                }).collect();
+                let e = self.pprod_mk(LevelStore::ZERO, &comps)?;
+                self.m.mk_lambda(&[approx, ih], e)
+            })();
+            self.m.set_lctx(saved);
+            r?
+        };
+        let e = self.app_opt_m("Lean.Order.fix_induct", &[Some(alpha), Some(inst), Some(f), Some(hmono), Some(packed_motive), Some(packed_adm), Some(packed_h)])?;
+        // The type of `e`, with the function definitions folded.
+        let finsts = self.folded_definitions(info, infos, &xs)?;
+        let concl: Vec<Expr> = finsts.iter().zip(&motives).map(|(&fi, &m)| self.m.st().app(m, fi)).collect();
+        let packed_conclusion = self.pprod_pack(LevelStore::ZERO, &concl)?;
+        let mut e = self.fixpoint_type_hint(e, packed_conclusion)?;
+        if !mutual {
+            e = self.pprod_proj_m(n, idx, e)?;
+        }
+        let e = self.m.mk_lambda(&hs, e)?;
+        let e = self.m.mk_lambda(&adms, e)?;
+        let e = self.m.mk_lambda(&motives, e)?;
+        let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let e = self.m.mk_binding(true, &ids, e, true)?;
+        Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// Lean's `CCPOProdProjs`: the `n` component instances of a packed `instCCPOPProd` instance.
+    fn ccpo_prod_projs(&mut self, n: usize, inst: Expr) -> R<Vec<Expr>> {
+        let pp = self.m.n("Lean.Order.instCCPOPProd");
+        let mut insts = vec![inst];
+        while insts.len() < n {
+            let last = insts.pop().expect("an instance");
+            let (h, args) = self.m.st_ref().app_args(last);
+            if self.m.st_ref().const_name(h) != Some(pp) || args.len() != 4 {
+                return err(format!("isOptionFixpoint: unexpected CCPO instance {}", self.show(last)));
+            }
+            insts.push(args[2]);
+            insts.push(args[3]);
+        }
+        Ok(insts)
+    }
+
+    /// Lean's `mkAdmProj`: admissibility of component `i`'s motive as one of the packed fixpoint.
+    fn mk_adm_proj(&mut self, packed_inst: Expr, i: usize, e: Expr) -> R<Expr> {
+        let pp = self.m.n("Lean.Order.instCCPOPProd");
+        let Some(inst) = self.whnf_until_head(packed_inst, pp) else {
+            return Ok(e);
+        };
+        let (_, args) = self.m.st_ref().app_args(inst);
+        let [a, b, ia, ib] = args[..] else { return err(format!("mkAdmProj: unexpected instance {}", self.show(inst))) };
+        if i == 0 {
+            self.app_opt_m("Lean.Order.admissible_pprod_fst", &[Some(a), Some(b), Some(ia), Some(ib), None, Some(e)])
+        } else {
+            let e = self.mk_adm_proj(ib, i - 1, e)?;
+            self.app_opt_m("Lean.Order.admissible_pprod_snd", &[Some(a), Some(b), Some(ia), Some(ib), None, Some(e)])
+        }
+    }
+
+    /// Lean's `PProdN.proj`: component `i` of `e : t` packing `n` components, by primitive projections.
+    fn pprod_proj(&mut self, n: usize, i: usize, t: Expr, e: Expr) -> Expr {
+        let (pprod, and) = (self.m.n("PProd"), self.m.n("And"));
+        let (mut t, mut v) = (t, e);
+        let s_of = |me: &Self, t: Expr| {
+            let (h, args) = me.m.st_ref().app_args(t);
+            match me.m.st_ref().const_name(h) {
+                Some(c) if (c == pprod || c == and) && args.len() == 2 => (c, args[1]),
+                _ => panic!("PProdN.proj: not a PProd or And type"),
+            }
+        };
+        for _ in 0..i {
+            let (s, snd) = s_of(self, t);
+            v = self.m.st().mk(E::Proj(s, 1, v));
+            t = snd;
+        }
+        if i + 1 < n {
+            let (s, _) = s_of(self, t);
+            self.m.st().mk(E::Proj(s, 0, v))
+        } else {
+            v
+        }
     }
 
     /// Lean's `unfoldPredRelMutual`: `PartialOrder.rel α _ lhs rhs` between tuples of predicates as one quantified
@@ -328,4 +530,9 @@ impl<C: Core> Elab<C> {
         cache.insert(e, r);
         r
     }
+}
+
+/// Lean's `maskArray`: the elements of `xs` where `mask` holds.
+fn mask_array(mask: &[bool], xs: &[Expr]) -> Vec<Expr> {
+    xs.iter().zip(mask).filter(|&(_, &b)| b).map(|(&x, _)| x).collect()
 }
