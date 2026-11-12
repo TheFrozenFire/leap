@@ -7,10 +7,7 @@ pub mod sys;
 
 use crate::interp::{Host, Rt};
 
+/// The runtime's externs ([`crate::externs`]).
 pub fn register<H: Host>(rt: &mut Rt<H>) {
-    num::register(rt);
-    string::register(rt);
-    array::register(rt);
-    sys::register(rt);
-    io::register(rt);
+    crate::externs::register(rt);
 }
