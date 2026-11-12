@@ -30,6 +30,10 @@ pub struct Caches {
     /// below a depth, by term, depth and function: syntactic.
     pub rec_arg_bound: FxHashMap<(Expr, u32, Name), bool>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
+    pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
+    /// Instantiated universe-level lists while assignments are unchanged.
+    pub inst_levels: FxHashMap<Levels, (u64, Levels)>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     /// Discrimination-tree keys and arguments of metavariable-free terms, by term, root position, match mode,
     /// transparency and configuration.
@@ -60,7 +64,9 @@ impl Caches {
         self.sunfold_contains.clear();
         self.rec_arg_bound.clear();
         self.defeq.clear();
+        self.binding.clear();
         self.inst_pos.clear();
+        self.inst_levels.clear();
         self.dt_key.clear();
         self.ctor_type.clear();
         self.fuel = FUEL;
@@ -84,7 +90,9 @@ impl Default for Caches {
             sunfold_contains: FxHashMap::default(),
             rec_arg_bound: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            binding: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
+            inst_levels: FxHashMap::default(),
             dt_key: FxHashMap::default(),
             ctor_type: FxHashMap::default(),
             fuel: FUEL,
@@ -124,15 +132,34 @@ impl Meta {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
         }
+        if let Some(&(epoch, r)) = self.caches.inst_levels.get(&us)
+            && epoch == self.assign_epoch
+        {
+            return r;
+        }
         let v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
         let w: SmallVec<[Level; 8]> = v.iter().map(|&l| self.instantiate_level(l)).collect();
-        if w == v { us } else { self.st.lv.list(&w) }
+        let r = if w == v { us } else { self.st.lv.list(&w) };
+        self.caches.inst_levels.insert(us, (self.assign_epoch, r));
+        r
     }
     fn imv(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
         if let Some(r) = cache.get(e, 0) {
+            return r;
+        }
+        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+            cache.put(e, 0, e);
+            return e;
+        }
+        // A shared subterm may already be instantiated by a different traversal in this epoch.
+        let (k, v, epoch, undo) = self.imv_memo[slot];
+        if k == e.0 && epoch == self.assign_epoch && undo == self.undo_epoch {
+            let r = Expr(v);
+            cache.put(e, 0, r);
             return r;
         }
         let r = match self.st.get(e) {
@@ -233,6 +260,7 @@ impl Meta {
             _ => e,
         };
         cache.put(e, 0, r);
+        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
         self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);
         r
@@ -562,5 +590,32 @@ impl Meta {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::level::LNode;
+
+    #[test]
+    fn instantiated_level_lists_follow_assignment_rollback() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let u = m.new_lmvar();
+        let LNode::MVar(id) = m.st.lv.get(u) else { unreachable!() };
+        let us = m.st.lv.list(&[u, u]);
+        assert_eq!(m.instantiate_levels(us), us);
+        let zero = crate::level::LevelStore::ZERO;
+        let one = m.st.lv.succ(zero);
+        for value in [zero, one] {
+            let saved = m.save();
+            m.lassign_set(id, value);
+            let expected = m.st.lv.list(&[value, value]);
+            assert_eq!(m.instantiate_levels(us), expected);
+            assert_eq!(m.instantiate_levels(us), expected);
+            m.restore(saved);
+            assert_eq!(m.instantiate_levels(us), us);
+        }
     }
 }
