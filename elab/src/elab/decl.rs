@@ -477,7 +477,7 @@ impl<C: Core> Elab<C> {
 
     /// `f` on the command's declaration name generator (prefix `_private.M.0`), where a command names auxiliary
     /// declarations outside any declaration's `withDeclName`; its index carried to the rest of the file.
-    pub(in crate::elab) fn with_command_aux_names<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn with_command_aux_names<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let command_prefix = self.mk_private_name(Name::ANON);
         let idx = self.command_aux_name_idx;
         let saved = (

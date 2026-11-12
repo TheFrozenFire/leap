@@ -81,7 +81,13 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;
             e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
-            if v["predefDev"].as_bool() == Some(true) { e.predef_dev(&hidden) } else { e.elab_declaration(&decl, &vars) }
+            if v["predefDev"].as_bool() == Some(true) {
+                e.predef_dev(&hidden)
+            } else {
+                // Outside the header and body, on the command's name generator, as a file build elaborates it.
+                e.command_aux_name_idx = 1;
+                e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars))
+            }
         })();
         let i1 = crate::instr::count();
         let instr = i1 - i0;
