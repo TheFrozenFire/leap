@@ -176,7 +176,8 @@ impl<C: Core> Elab<C> {
     /// skipped for a prefix with fields once a longer prefix named a global constant.
     pub fn resolve_local(&mut self, n: Name) -> Option<(Expr, Vec<Name>)> {
         let (base, scopes) = self.split_macro_scopes(n);
-        let fvars = self.m.ctx_fvars(self.m.lctx());
+        let c = self.m.lctx();
+        let fvars = if self.aux_rec_decls.is_empty() { Vec::new() } else { self.m.ctx_fvars(c) };
         let has_aux = fvars.iter().any(|&x| self.aux_rec_decls.iter().any(|&(y, _)| y == x));
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
@@ -186,7 +187,13 @@ impl<C: Core> Elab<C> {
                 return None;
             }
             let skip_aux = global_found && !projs.is_empty();
-            if let Some(x) = self.find_local_decl(&fvars, cur, scopes, skip_aux) {
+            let local = if self.aux_rec_decls.is_empty() {
+                let given = self.review(cur, scopes);
+                self.m.ctx_find_name(c, given)
+            } else {
+                self.find_local_decl(&fvars, cur, scopes, skip_aux)
+            };
+            if let Some(x) = local {
                 return Some((self.m.st().fvar(x), projs));
             }
             match self.m.st().names.part(cur) {

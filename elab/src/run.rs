@@ -31,6 +31,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
     let mut total_instr = 0u64;
     let mut ok = 0;
     let mut n = 0;
+    let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for (i, line) in lines.iter().enumerate() {
         if i < from || opts.only.as_ref().is_some_and(|only| !only.contains(&i)) {
             continue;
@@ -77,6 +78,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         e.module_aux_lemmas = Vec::new();
         e.m.qlog_start(i);
         if opts.module_env { e.m.inst_trie.prepare_reads(); }
+        if profiling { profile_declaration(i, true); }
         let i0 = crate::instr::count();
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;
@@ -90,6 +92,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
             }
         })();
         let i1 = crate::instr::count();
+        if profiling { profile_declaration(i, false); }
         let instr = i1 - i0;
         total_instr += instr;
         let tname = e.m.st().names.display(target);
@@ -208,6 +211,12 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
     e.m.qlog_finish();
     res.flush().unwrap();
     eprintln!("elaborated {ok} of {n}; {:.3} G instructions", total_instr as f64 / 1e9);
+}
+
+fn profile_declaration(index: usize, entering: bool) {
+    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    eprintln!("declaration profile: {}.{:09} {} {index}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
 /// A name as the JSON array of its components, as the corpus writes names.

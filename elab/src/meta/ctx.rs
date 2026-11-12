@@ -93,4 +93,32 @@ mod tests {
         m.clear();
         assert_eq!(m.get(Ctx(1), 2), None);
     }
+    #[test]
+    fn name_index_preserves_shadowing_erasure_branches_and_reset() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let prop = m.st.prop();
+        let name = m.n("x");
+        let missing = m.n("missing");
+        let mut contexts = vec![Ctx(0)];
+        for i in 0..32 {
+            let name = if i % 3 == 0 { name } else { m.n(&format!("x{i}")) };
+            m.push_local_raw(name, prop, None, BI::Default);
+            contexts.push(m.lctx);
+        }
+        let last = *contexts.last().unwrap();
+        for x in m.ctx_fvars(last) { contexts.push(m.ctx_erase(last, &[x])); }
+        for c in contexts {
+            for query in [name, missing] {
+                let expected = m.ctx_fvars(c).into_iter().rev().find(|&x| m.fdecl(x).name == query);
+                assert_eq!(m.ctx_find_name(c, query), expected);
+                assert_eq!(m.ctx_find_name(c, query), expected);
+            }
+        }
+        m.reset();
+        assert_eq!(m.ctx_find_name(Ctx(0), name), None);
+        let prop = m.st.prop();
+        let v = m.push_local_raw(name, prop, None, BI::Default);
+        assert_eq!(m.ctx_find_name(m.lctx, name), Some(m.fvar_id(v)));
+    }
+
 }

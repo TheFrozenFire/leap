@@ -40,12 +40,9 @@ pub struct Caches {
     pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
     /// The constructor's type instantiated with the parameters, by structure type (of a projected term).
     pub ctor_type: FxHashMap<Expr, Expr>,
-    pub fuel: u64,
+    /// Counter for periodic system checks; it does not limit engine steps.
+    pub ticks: u64,
 }
-
-pub const FUEL: u64 = 20_000_000;
-/// Terms made while elaborating one declaration, at most.
-pub const MAX_LOCAL_NODES: usize = 40_000_000;
 
 impl Caches {
     /// Forget everything, keeping the tables' capacity for the next declaration.
@@ -69,7 +66,7 @@ impl Caches {
         self.inst_levels.clear();
         self.dt_key.clear();
         self.ctor_type.clear();
-        self.fuel = FUEL;
+        self.ticks = 0;
     }
 }
 
@@ -95,7 +92,7 @@ impl Default for Caches {
             inst_levels: FxHashMap::default(),
             dt_key: FxHashMap::default(),
             ctor_type: FxHashMap::default(),
-            fuel: FUEL,
+            ticks: 0,
         }
     }
 }

@@ -620,13 +620,13 @@ impl Meta {
         let decl_lctx = self.mvars[m as usize].lctx;
         let fv: Vec<u32> = fvars.iter().map(|&x| self.fvar_id(x)).collect();
         let has_ctx_locals = fv.iter().any(|&x| self.ctx_contains(decl_lctx, x));
-        let v = self.instantiate_mvars(v);
         let mut seen = self.st.pool.take();
         let quick = self.ca_quick(m, decl_lctx, &fv, has_ctx_locals, v, &mut seen);
         self.st.pool.give(seen);
         let r = if quick {
             Ok(v)
         } else {
+            let v = self.instantiate_mvars(v);
             let mut cache = self.take_map();
             let r = self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache);
             self.give_map(cache);
@@ -887,21 +887,22 @@ impl Meta {
         Ok(nm)
     }
     /// Lean's `LocalContext.isSubPrefixOf`: `a`'s variables, but for `extra`, are in `b` in their order.
-    fn is_sub_prefix(&self, a: super::Ctx, b: super::Ctx, extra: &[u32]) -> bool {
-        // `isSubPrefixOfAux`: `a`'s variables, but for `extra`, found in `b` in their order, others between them.
-        let (av, bv) = (self.ctx_fvars(a), self.ctx_fvars(b));
-        let mut j = 0;
-        for &x in &av {
-            if extra.contains(&x) {
+    fn is_sub_prefix(&self, mut a: super::Ctx, mut b: super::Ctx, extra: &[u32]) -> bool {
+        // Reverse subsequence matching follows the contexts' persistent tails and stops at a shared prefix.
+        while a.0 != 0 && a != b {
+            let an = self.ctx_nodes[a.0 as usize];
+            if extra.contains(&an.fvar) {
+                a = an.prev;
                 continue;
             }
-            while j < bv.len() && bv[j] != x {
-                j += 1;
+            if b.0 < self.fvars[an.fvar as usize].home.0 { return false; }
+            loop {
+                if b.0 == 0 { return false; }
+                let bn = self.ctx_nodes[b.0 as usize];
+                b = bn.prev;
+                if an.fvar == bn.fvar { break; }
             }
-            if j == bv.len() {
-                return false;
-            }
-            j += 1;
+            a = an.prev;
         }
         true
     }
@@ -1453,7 +1454,7 @@ impl Meta {
             return Ok(true);
         }
         if !self.tick() {
-            return Err(self.fuel_error("isDefEq"));
+            return Err(self.limit_error("isDefEq"));
         }
         if self.trace_defeq {
             eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
@@ -2342,4 +2343,41 @@ mod tests {
         assert!(m.is_level_defeq(u, Level(0)));
         assert!(m.defeq(a, b).unwrap());
     }
+    #[test]
+    fn persistent_sub_prefix_matches_ordered_subsequence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let p = m.st.prop();
+        let mut xs = Vec::new();
+        let mut contexts = vec![super::super::Ctx(0)];
+        for _ in 0..4 {
+            let e = m.push_local_raw(Name::ANON, p, None, BI::Default);
+            xs.push(m.fvar_id(e));
+            contexts.push(m.lctx);
+        }
+        for mask in 0..16 {
+            for reverse in [false, true] {
+                let mut c = super::super::Ctx(0);
+                for i in 0..4 {
+                    let i = if reverse { 3 - i } else { i };
+                    if mask & (1 << i) != 0 { c = m.push_node_pub(c, xs[i]); }
+                }
+                contexts.push(c);
+            }
+        }
+        for &a in &contexts {
+            for &b in &contexts {
+                for mask in 0..16 {
+                    let extra: Vec<_> = xs.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, &x)| x).collect();
+                    let av = m.ctx_fvars(a);
+                    let bv = m.ctx_fvars(b);
+                    let mut next = bv.iter();
+                    let expected = av.iter().filter(|x| !extra.contains(x)).all(|x| next.any(|y| x == y));
+                    assert_eq!(m.is_sub_prefix(a, b, &extra), expected, "{av:?} {bv:?} {extra:?}");
+                    let erased = m.ctx_erase(a, &extra);
+                    assert_eq!(m.ctx_fvars(erased), av.iter().copied().filter(|x| !extra.contains(x)).collect::<Vec<_>>());
+                }
+            }
+        }
+    }
+
 }
