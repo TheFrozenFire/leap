@@ -742,17 +742,17 @@ impl<C: Core> Elab<C> {
         Ok((outs, out_levels))
     }
 
-    /// The name of the attribute of the `attrInstance` `inst`: Lean's `elabAttr` reads a simple attribute's name
-    /// without macro scopes (a quotation's `irreducible`).
+    /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
+    /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
+    /// which names the attribute it registers (`rust_type`'s `rustType`).
     fn attr_inst_name(&mut self, inst: &Syntax) -> String {
         let attr = inst.arg(1);
-        match attr.arg(0).ident_name() {
-            Some(n) => {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st_ref().names.display(n)
-            }
-            None => attr.head_token(&self.m.st().names),
+        if attr.kind() == self.m.n("Lean.Parser.Attr.simple") {
+            let n = attr.arg(0).ident_name().unwrap_or(Name::ANON);
+            let n = self.m.st().names.erase_macro_scopes(n);
+            return self.m.st_ref().names.display(n);
         }
+        self.m.st_ref().names.last_str(attr.kind()).unwrap_or_default().to_string()
     }
 
     /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): simp sets, simprocs,

@@ -244,7 +244,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkProjection`: field `field` of `s`, through subobject parents when it is not `s`'s own.
-    fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
+    pub(super) fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
         let t = self.m.infer(s)?;
         let t = self.m.whnf(t);
         let (h, params) = self.m.st().app_args(t);

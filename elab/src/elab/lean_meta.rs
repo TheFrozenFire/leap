@@ -1362,17 +1362,31 @@ impl<C: Core> Elab<C> {
         dep
     }
 
-    /// `lean_meta_expand_macro` by the dependencies' macros only, which take no scope of the elaborator's context.
-    /// Lean's own macros of a kind ported natively expand natively when no dependency declares one for it.
+    /// `lean_meta_expand_macro` by the imported macros: Lean's own macros of a kind ported natively expand natively
+    /// when no dependency declares one for it, taking the elaborator's scope as Lean's macro try does.
     pub(crate) fn lean_meta_expand_imported_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
-        if stx.kind() == self.k.struct_inst && !self.has_dependency_macro_of(stx) {
-            return match self.struct_inst_macro(stx) {
-                Ok(Some(x)) => Some(Ok(x)),
-                Ok(None) => None,
-                Err(crate::meta::Ex::Error(m)) => Some(Err(m)),
-                Err(_) => Some(Err("structure instance macro".into())),
-            };
+        if let Some(r) = self.lean_meta_expand_core_macro(stx) {
+            return r;
         }
+        self.lean_meta_expand_interpreted_macro(stx)
+    }
+
+    /// The native expansion by Lean's own macro of `stx`'s kind, when it is ported and no dependency declares a
+    /// macro for the kind.
+    fn lean_meta_expand_core_macro(&mut self, stx: &Stx) -> Option<Option<Result<Stx, String>>> {
+        if !matches!(&*stx.0, crate::syntax::Node::Node(..)) || self.has_dependency_macro_of(stx) {
+            return None;
+        }
+        Some(match self.core_macro(stx)? {
+            Ok(Some(x)) => Some(Ok(x)),
+            Ok(None) => None,
+            Err(crate::meta::Ex::Error(m)) => Some(Err(m)),
+            Err(_) => Some(Err("core macro".into())),
+        })
+    }
+
+    /// The expansion by the imported macros run by the meta layer.
+    fn lean_meta_expand_interpreted_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
         let meta = Meta::<C>::get()?;
         if let Some(e) = &meta.rt.host.exts.module_error {
             return Some(Err(e.clone()));

@@ -302,7 +302,10 @@ impl Meta {
         let mut fvars: Vec<Expr> = Vec::new();
         let mut lparams: Vec<Name> = Vec::new();
         let saved = self.lctx;
-        let r = self.abst_go(e, &mut emap, &mut lmap, &mut fvars, &mut lparams);
+        // A shared subterm keeps the placeholders assigned on its first visit.
+        let mut seen = self.st.pool.take();
+        let r = self.abst_go(e, &mut emap, &mut lmap, &mut fvars, &mut lparams, &mut seen);
+        self.st.pool.give(seen);
         let r = r.and_then(|body| self.mk_lambda(&fvars, body));
         self.lctx = saved;
         Ok(Cached { expr: r?, num_mvars: fvars.len() as u32, lparams })
@@ -363,11 +366,15 @@ impl Meta {
         lmap: &mut FxHashMap<u32, Level>,
         fvars: &mut Vec<Expr>,
         lparams: &mut Vec<Name>,
+        seen: &mut crate::env::TCache,
     ) -> R<Expr> {
         if !self.st.ex.has_any_mvar(e) {
             return Ok(e);
         }
-        Ok(match self.st.get(e) {
+        if let Some(r) = seen.get(e, 0) {
+            return Ok(r);
+        }
+        let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l = self.abst_level(l, lmap, lparams);
                 self.st.sort(l)
@@ -379,7 +386,7 @@ impl Meta {
             }
             E::MVar(m) => {
                 if let Some(v) = self.assignment(m) {
-                    return self.abst_go(v, emap, lmap, fvars, lparams);
+                    return self.abst_go(v, emap, lmap, fvars, lparams, seen);
                 }
                 if self.mvars[m as usize].depth != self.depth {
                     return Ok(e);
@@ -389,7 +396,7 @@ impl Meta {
                 }
                 let t = self.mvars[m as usize].ty;
                 let t = self.instantiate_mvars(t);
-                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
+                let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
                 let n = self.mvars[m as usize].user_name;
                 let x = self.push_local_raw(n, t, None, BI::Default);
                 fvars.push(x);
@@ -397,36 +404,38 @@ impl Meta {
                 x
             }
             E::App(f, a) => {
-                let f = self.abst_go(f, emap, lmap, fvars, lparams)?;
-                let a = self.abst_go(a, emap, lmap, fvars, lparams)?;
+                let f = self.abst_go(f, emap, lmap, fvars, lparams, seen)?;
+                let a = self.abst_go(a, emap, lmap, fvars, lparams, seen)?;
                 self.st.app(f, a)
             }
             E::Lam(x, bi, t, b) => {
-                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
-                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams, seen)?;
                 self.st.lam(x, bi, t, b)
             }
             E::Pi(x, bi, t, b) => {
-                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
-                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams, seen)?;
                 self.st.pi(x, bi, t, b)
             }
             E::Let(x, t, v, b, nd) => {
-                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
-                let v = self.abst_go(v, emap, lmap, fvars, lparams)?;
-                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
+                let v = self.abst_go(v, emap, lmap, fvars, lparams, seen)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams, seen)?;
                 self.st.mk(E::Let(x, t, v, b, nd))
             }
             E::Proj(s, i, x) => {
-                let x = self.abst_go(x, emap, lmap, fvars, lparams)?;
+                let x = self.abst_go(x, emap, lmap, fvars, lparams, seen)?;
                 self.st.mk(E::Proj(s, i, x))
             }
             E::MData(kv, x) => {
-                let x = self.abst_go(x, emap, lmap, fvars, lparams)?;
+                let x = self.abst_go(x, emap, lmap, fvars, lparams, seen)?;
                 self.st.mdata(kv, x)
             }
             _ => e,
-        })
+        };
+        seen.put(e, 0, r);
+        Ok(r)
     }
 
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
@@ -1079,5 +1088,44 @@ impl Meta {
             Ok(None) | Err(Ex::Stuck) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+
+    #[test]
+    fn abstract_shared_dependent_metavariables_preserves_binder_order() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let u = m.new_lmvar();
+        let sort = m.st.sort(u);
+        let a = m.new_mvar(sort, MKind::Natural);
+        let b = m.new_mvar(a, MKind::Natural);
+        let eq = m.st.cnst(m.k.eq, &[u]);
+        let mut body = m.st.apps(eq, &[a, b, b]);
+        let and = m.n("And");
+        let and = m.st.cnst(and, &[]);
+        for _ in 0..18 {
+            body = m.st.apps(and, &[body, body]);
+        }
+        let ctx = m.lctx;
+        let result = m.abstract_mvars(body).unwrap();
+        assert_eq!(m.lctx, ctx);
+        assert_eq!(result.num_mvars, 2);
+        assert_eq!(result.lparams.len(), 1);
+        let u = m.st.lv.param(result.lparams[0]);
+        let sort = m.st.sort(u);
+        let a = m.st.bvar(1);
+        let b = m.st.bvar(0);
+        let eq = m.st.cnst(m.k.eq, &[u]);
+        let mut expected = m.st.apps(eq, &[a, b, b]);
+        for _ in 0..18 {
+            expected = m.st.apps(and, &[expected, expected]);
+        }
+        let inner = m.st.lam(Name::ANON, BI::Default, b, expected);
+        let expected = m.st.lam(Name::ANON, BI::Default, sort, inner);
+        assert_eq!(result.expr, expected);
     }
 }

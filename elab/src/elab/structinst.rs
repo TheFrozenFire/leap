@@ -354,10 +354,10 @@ impl<C: Core> Elab<C> {
                     }
                     None => None,
                 };
-                if !wanted && let Some(s) = from_src {
-                    s
+                let whole = if !wanted && let Some(s) = from_src {
+                    Some(s)
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
-                    self.ensure_has_type(Some(d), v)?
+                    Some(self.ensure_has_type(Some(d), v)?)
                 } else if !wanted
                     && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
                     && !self.flat_fields(parent).into_iter().any(|f| self.sources_provide(srcs, f))
@@ -365,6 +365,20 @@ impl<C: Core> Elab<C> {
                 {
                     // A class parent none of whose fields are given, explicitly or by a source, is its instance, when
                     // there is one; otherwise its fields take their defaults (Lean's flat constructor).
+                    Some(v)
+                } else {
+                    None
+                };
+                if let Some(v) = whole {
+                    // Lean's field map has every flattened field: those of a whole parent are its projections
+                    // (`mkProjection`, normalized), which the default-value functions read.
+                    for pf in self.flat_fields(parent) {
+                        if values.iter().all(|(n, _)| *n != pf) {
+                            let proj = self.mk_projection(v, pf)?;
+                            let proj = self.reduce_field_projs(proj, &si.resolution_order);
+                            values.push((pf, proj));
+                        }
+                    }
                     v
                 } else {
                     let dt = self.m.whnf(d);

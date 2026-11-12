@@ -128,6 +128,8 @@ kinds! {
     do_have = "Lean.Parser.Term.doHave",
     do_if = "Lean.Parser.Term.doIf",
     do_if_prop = "Lean.Parser.Term.doIfProp",
+    do_if_let = "Lean.Parser.Term.doIfLet",
+    do_if_let_pure = "Lean.Parser.Term.doIfLetPure",
     do_unless = "Lean.Parser.Term.doUnless",
     do_for = "Lean.Parser.Term.doFor",
     do_for_decl = "Lean.Parser.Term.doForDecl",

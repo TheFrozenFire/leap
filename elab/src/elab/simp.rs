@@ -176,8 +176,10 @@ pub struct SimpCtx {
     pub simproc_only: Option<&'static str>,
     /// The tactic of `(disch := tac)`, which discharges side conditions instead of simp.
     pub disch: Option<Syntax>,
-    /// `split_ifs`'s discharger (`SplitIf.mkDischarge?` and `True`), with the hypotheses it uses.
-    pub split_disch: Option<Vec<u32>>,
+    /// `SplitIf.discharge?` with the hypotheses it uses, and whether it discharges `True` too (`split_ifs`'s).
+    pub split_disch: Option<(Vec<u32>, bool)>,
+    /// Whether simplifying a goal's target to `True` or a hypothesis to `False` closes the goal (`mayCloseGoal`).
+    pub may_close_goal: bool,
     /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
     pub lean_disch: Option<super::lean_meta::LeanDisch>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
@@ -190,7 +192,11 @@ pub struct SimpCtx {
     /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
     pub user_congr: bool,
     pub(crate) discharge_depth: u32,
+    /// Simp's cache, keyed as Lean's `SExprMap` is, by `Expr.eqv` (up to binder names and annotations): the terms
+    /// with their binders anonymous and default (`alpha_keys`).
     cache: FxHashMap<Expr, SRes>,
+    /// Each term's key in `cache`.
+    alpha_keys: FxHashMap<Expr, Expr>,
     steps: u32,
 }
 
@@ -222,6 +228,7 @@ impl SimpCtx {
             simproc_only: None,
             disch: None,
             split_disch: None,
+            may_close_goal: true,
             lean_disch: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
@@ -230,6 +237,7 @@ impl SimpCtx {
             user_congr: true,
             discharge_depth: 0,
             cache: FxHashMap::default(),
+            alpha_keys: FxHashMap::default(),
             steps: 0,
         }
     }
@@ -259,6 +267,17 @@ impl<C: Core> Elab<C> {
             Some(p) => Ok(p),
             None => self.mk_refl(r.expr),
         }
+    }
+    /// Lean's `mkOfEqTrue`: `h` of `eq_true h`, else `of_eq_true h` at the left-hand side of `h`'s type.
+    fn mk_of_eq_true(&mut self, h: Expr) -> R<Expr> {
+        let (f, args) = self.m.st_ref().app_args(h);
+        if args.len() == 2 && matches!(self.m.st_ref().get(f), E::Const(n, _) if self.m.st_ref().names.display(n) == "eq_true") {
+            return Ok(args[1]);
+        }
+        let ht = self.m.infer(h)?;
+        let ht = self.m.instantiate_mvars(ht);
+        let Some((_, p, _, _)) = self.eq_parts(ht) else { return err("of_eq_true: equality expected") };
+        Ok(self.mk_const_app("of_eq_true", &[], &[p, h]))
     }
     pub(super) fn mk_eq_trans(&mut self, p1: Expr, p2: Expr) -> R<Expr> {
         let t1 = self.m.infer(p1)?;
@@ -349,7 +368,8 @@ impl<C: Core> Elab<C> {
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
-        if let Some(&r) = ctx.cache.get(&e) {
+        let key = self.alpha_key(&mut ctx.alpha_keys, e);
+        if let Some(&r) = ctx.cache.get(&key) {
             return Ok(r);
         }
         if ctx.steps > ctx.cfg.max_steps {
@@ -374,8 +394,44 @@ impl<C: Core> Elab<C> {
             let bad = self.smallest_ill_typed(p);
             eprintln!("ILL-TYPED proof for {} => {}: smallest {}", self.show(e), self.show(r.expr), self.show(bad));
         }
-        ctx.cache.insert(e, r);
+        ctx.cache.insert(key, r);
         Ok(r)
+    }
+
+    /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
+    fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
+        if let Some(&k) = keys.get(&e) {
+            return k;
+        }
+        let k = match self.m.st_ref().get(e) {
+            E::App(f, a) => {
+                let (f, a) = (self.alpha_key(keys, f), self.alpha_key(keys, a));
+                self.m.st().mk(E::App(f, a))
+            }
+            E::Lam(_, _, t, b) => {
+                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
+                self.m.st().mk(E::Lam(Name::ANON, BI::Default, t, b))
+            }
+            E::Pi(_, _, t, b) => {
+                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
+                self.m.st().mk(E::Pi(Name::ANON, BI::Default, t, b))
+            }
+            E::Let(_, t, v, b, _) => {
+                let (t, v, b) = (self.alpha_key(keys, t), self.alpha_key(keys, v), self.alpha_key(keys, b));
+                self.m.st().mk(E::Let(Name::ANON, t, v, b, false))
+            }
+            E::Proj(n, i, x) => {
+                let x = self.alpha_key(keys, x);
+                self.m.st().mk(E::Proj(n, i, x))
+            }
+            E::MData(kv, x) => {
+                let x = self.alpha_key(keys, x);
+                self.m.st().mk(E::MData(kv, x))
+            }
+            _ => e,
+        };
+        keys.insert(e, k);
+        k
     }
 
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
@@ -1132,60 +1188,81 @@ impl<C: Core> Elab<C> {
         self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, &args, &infos))
     }
 
-    /// `mkCongr'`: `e = f a` from results for `f` and `a`, by `congrFun'`, `congrArg` or `congr` over the types of
-    /// `a` and `e`.
-    fn congr_app_nondep(&mut self, e: Expr, rf: SRes, ra: SRes) -> R<SRes> {
-        let e2 = self.m.st().app(rf.expr, ra.expr);
-        let (hf, ha) = (rf.proof, ra.proof);
-        if hf.is_none() && ha.is_none() {
-            return Ok(SRes { expr: e2, proof: None });
-        }
-        let E::App(f, a) = self.m.st_ref().get(e) else { return err("congr: application expected") };
-        let alpha = self.m.infer(a)?;
-        let u = self.m.get_level(alpha)?;
-        let beta = self.m.infer(e)?;
-        let v = self.m.get_level(beta)?;
-        let proof = match (hf, ha) {
-            (Some(hf), None) => self.mk_const_app("congrFun'", &[u, v], &[alpha, beta, f, rf.expr, hf, ra.expr]),
-            (None, Some(ha)) => self.mk_const_app("congrArg", &[u, v], &[alpha, beta, a, ra.expr, rf.expr, ha]),
-            (Some(hf), Some(ha)) => self.mk_const_app("congr", &[u, v], &[alpha, beta, f, rf.expr, a, ra.expr, hf, ha]),
-            (None, None) => unreachable!("a proof"),
-        };
-        Ok(SRes { expr: e2, proof: Some(proof) })
-    }
-
-    /// `simpAppUsingCongr`: the function and the arguments simplified, combined by `congrArg`/`congrFun'`/`congr`
-    /// (`mkCongr'`) or `congrFun` (`mkCongrFun'`).
+    /// `simpAppUsingCongr`: the function and the arguments simplified, combined by `congrArg`, `congrFun`,
+    /// `congrFun'` and `congr` stated at the original application's function and arguments.
     fn simp_app_using_congr(&mut self, ctx: &mut SimpCtx, f: Expr, args: &[Expr], infos: &[ParamDeps]) -> R<SRes> {
         let mut r = self.simp(ctx, f)?;
         let mut e = f;
-        let fty_arrow = |el: &mut Self, h: Expr| -> R<bool> {
-            let t = el.m.infer(h)?;
+        let fty_arrow = |el: &mut Self, f: Expr| -> R<bool> {
+            let t = el.m.infer(f)?;
             let t = el.m.with_transparency(T::Default, |m| m.whnf(t));
             Ok(matches!(el.m.st_ref().get(t), E::Pi(_, _, _, b) if el.m.st_ref().ex.lbr(b) == 0))
         };
         for (i, &a) in args.iter().enumerate() {
-            e = self.m.st().app(e, a);
-            if i < infos.len() {
+            let fe = e;
+            e = self.m.st().app(fe, a);
+            let simp_arg = if i < infos.len() {
                 let (inst, fwd) = (infos[i].inst, infos[i].fwd);
                 if inst {
-                    r = self.congr_fun_res(r, a)?;
-                } else if !fwd || fty_arrow(self, r.expr)? {
-                    let ra = self.simp(ctx, a)?;
-                    r = self.congr_app_nondep(e, r, ra)?;
+                    None
                 } else {
-                    let a2 = self.dsimp(ctx, a)?;
-                    r = self.congr_fun_res(r, a2)?;
+                    Some(!fwd || fty_arrow(self, fe)?)
                 }
-            } else if fty_arrow(self, r.expr)? {
-                let ra = self.simp(ctx, a)?;
-                r = self.congr_app_nondep(e, r, ra)?;
             } else {
-                let a2 = self.dsimp(ctx, a)?;
-                r = self.congr_fun_res(r, a2)?;
-            }
+                Some(fty_arrow(self, fe)?)
+            };
+            r = match simp_arg {
+                None => self.congr_fun_at(e, r, a)?,
+                Some(true) => {
+                    let ra = self.simp(ctx, a)?;
+                    self.congr_at(e, r, ra)?
+                }
+                Some(false) => {
+                    let a2 = self.dsimp(ctx, a)?;
+                    self.congr_fun_at(e, r, a2)?
+                }
+            };
         }
         Ok(r)
+    }
+
+    /// `mkCongrFun'` of `simpAppUsingCongr`: `e`'s function rewritten by `r`, applied to `a`, by `congrFun` at `e`'s
+    /// function.
+    fn congr_fun_at(&mut self, e: Expr, r: SRes, a: Expr) -> R<SRes> {
+        let E::App(f, _) = self.m.st_ref().get(e) else { unreachable!("an application") };
+        let e2 = self.m.st().app(r.expr, a);
+        let Some(hf) = r.proof else { return Ok(SRes::same(e2)) };
+        let alpha = self.m.infer(a)?;
+        let u = self.m.get_level(alpha)?;
+        let et = self.m.infer(e)?;
+        let v = self.m.get_level(et)?;
+        let ft = self.m.infer(f)?;
+        let ft = self.m.with_transparency(T::Default, |m| m.whnf(ft));
+        let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else { return err("failed to build congruence proof, function expected") };
+        let beta = self.m.st().lam(x, BI::Default, alpha, bx);
+        let proof = self.mk_const_app("congrFun", &[u, v], &[alpha, beta, f, r.expr, hf, a]);
+        Ok(SRes { expr: e2, proof: Some(proof) })
+    }
+
+    /// `mkCongr'` of `simpAppUsingCongr`: `e`'s function and argument rewritten by `rf` and `ra`, by `congrFun'`,
+    /// `congrArg` or `congr` at `e`'s function and argument.
+    fn congr_at(&mut self, e: Expr, rf: SRes, ra: SRes) -> R<SRes> {
+        let e2 = self.m.st().app(rf.expr, ra.expr);
+        if rf.proof.is_none() && ra.proof.is_none() {
+            return Ok(SRes::same(e2));
+        }
+        let E::App(f, a) = self.m.st_ref().get(e) else { unreachable!("an application") };
+        let alpha = self.m.infer(a)?;
+        let u = self.m.get_level(alpha)?;
+        let beta = self.m.infer(e)?;
+        let v = self.m.get_level(beta)?;
+        let proof = match (rf.proof, ra.proof) {
+            (Some(hf), None) => self.mk_const_app("congrFun'", &[u, v], &[alpha, beta, f, rf.expr, hf, ra.expr]),
+            (None, Some(ha)) => self.mk_const_app("congrArg", &[u, v], &[alpha, beta, a, ra.expr, rf.expr, ha]),
+            (Some(hf), Some(ha)) => self.mk_const_app("congr", &[u, v], &[alpha, beta, f, rf.expr, a, ra.expr, hf, ha]),
+            (None, None) => unreachable!(),
+        };
+        Ok(SRes { expr: e2, proof: Some(proof) })
     }
 
     /// Lean's `tryAutoCongrTheorem?`: fixed arguments `dsimp`ed, `eq` arguments simplified,
@@ -1809,7 +1886,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `funext (fun x => h)` for `h : f x = g x`.
+    /// `funext (fun x => h)` for `h : f x = g x` (`mkFunExt`, which is `mkAppM`: `β`, `f` and `g` are assigned by
+    /// unifying with `funext`'s `∀ x, f x = g x`, as functions of its binder `x`).
     fn mk_funext(&mut self, lam: Expr) -> R<Expr> {
         let E::Lam(x, bi, d, hb) = self.m.st_ref().get(lam) else { return err("funext: lambda expected") };
         let saved = self.m.lctx();
@@ -1817,9 +1895,15 @@ impl<C: Core> Elab<C> {
         let h = self.m.st().instantiate1(hb, xv);
         let ht = self.m.infer(h)?;
         let Some((bt, fx, gx, _)) = self.eq_parts(ht) else { return err("funext: equality expected") };
-        let f = self.m.mk_lambda(&[xv], fx)?;
-        let g = self.m.mk_lambda(&[xv], gx)?;
-        let beta = self.m.mk_lambda(&[xv], bt)?;
+        let lemma_x = self.m.n("x");
+        let motive = |me: &mut Self, e: Expr| -> R<Expr> {
+            let l = me.m.mk_lambda(&[xv], e)?;
+            let E::Lam(_, _, t, b) = me.m.st_ref().get(l) else { unreachable!("a lambda") };
+            Ok(me.m.st().lam(lemma_x, BI::Default, t, b))
+        };
+        let f = motive(self, fx)?;
+        let g = motive(self, gx)?;
+        let beta = motive(self, bt)?;
         self.m.set_lctx(saved);
         let u = self.m.get_level(d)?;
         let saved = self.m.lctx();
@@ -1868,8 +1952,16 @@ impl<C: Core> Elab<C> {
             match rb.proof {
                 None => Ok(SRes { expr: e_new, proof: None }),
                 Some(h) => {
-                    let p = self.m.mk_lambda(&[xv], body)?;
-                    let q = self.m.mk_lambda(&[xv], rb.expr)?;
+                    // `mkForallCongr` is `mkAppM`: `p` and `q` are assigned by unifying with `forall_congr`'s
+                    // `∀ a, p a = q a`, as functions of its binder `a`.
+                    let a = self.m.n("a");
+                    let motive = |me: &mut Self, e: Expr| -> R<Expr> {
+                        let l = me.m.mk_lambda(&[xv], e)?;
+                        let E::Lam(_, _, t, b) = me.m.st_ref().get(l) else { unreachable!("a lambda") };
+                        Ok(me.m.st().lam(a, BI::Default, t, b))
+                    };
+                    let p = motive(self, body)?;
+                    let q = motive(self, rb.expr)?;
                     let hl = self.m.mk_lambda(&[xv], h)?;
                     let u = self.m.get_level(d)?;
                     Ok(SRes { expr: e_new, proof: Some(self.mk_const_app("forall_congr", &[u], &[d, p, q, hl])) })
@@ -2303,8 +2395,8 @@ impl<C: Core> Elab<C> {
         if let Some(h) = ctx.lean_disch.clone() {
             return self.lean_meta_discharge(&h, ctx.discharge_depth, ty);
         }
-        if let Some(hs) = ctx.split_disch.clone() {
-            // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True`.
+        if let Some((hs, true_)) = ctx.split_disch.clone() {
+            // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True` for `split_ifs`.
             let prop = self.m.instantiate_mvars(ty);
             let (nf, na) = self.m.st_ref().app_args(prop);
             let not = self.m.n("Not");
@@ -2326,7 +2418,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
                 }
             }
-            if self.is_true(prop) {
+            if true_ && self.is_true(prop) {
                 return Ok(Some(self.mk_const_app("True.intro", &[], &[])));
             }
             return Ok(None);
@@ -2353,7 +2445,7 @@ impl<C: Core> Elab<C> {
         let r = self.simp(ctx, ty)?;
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
-            return Ok(Some(self.mk_const_app("of_eq_true", &[], &[ty, h])));
+            return Ok(Some(self.mk_of_eq_true(h)?));
         }
         Ok(None)
     }
@@ -2780,9 +2872,11 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Some(g));
         }
-        if self.is_true(r.expr) {
-            let h = self.get_proof(r)?;
-            let v = self.mk_const_app("of_eq_true", &[], &[t, h]);
+        if ctx.may_close_goal && self.is_true(r.expr) {
+            let v = match r.proof {
+                Some(h) => self.mk_of_eq_true(h)?,
+                None => self.mk_const_app("True.intro", &[], &[]),
+            };
             self.m.assign(g, v);
             return Ok(None);
         }
@@ -3495,6 +3589,15 @@ impl<C: Core> Elab<C> {
 
     /// Simplify hypothesis `x` of goal `g`: `False` closes the goal, otherwise the goal continues
     /// with the new hypothesis (`Eq.mp`).
+    /// `simpLocalDecl`: the goal with the hypothesis `x` simplified, `None` when it closed.
+    pub(super) fn simp_hyp_open(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<Option<u32>> {
+        Ok(match self.simp_hyp(ctx, g, x)? {
+            HypResult::Closed => None,
+            HypResult::Same => Some(g),
+            HypResult::New(ng) => Some(ng),
+        })
+    }
+
     fn simp_hyp(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<HypResult> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
@@ -3516,7 +3619,7 @@ impl<C: Core> Elab<C> {
                 self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe])
             }
         };
-        if self.is_false(r.expr) {
+        if ctx.may_close_goal && self.is_false(r.expr) {
             let u = self.m.get_level(target)?;
             let v = self.mk_const_app("False.elim", &[u], &[target, hv]);
             self.m.assign(g, v);
@@ -3529,7 +3632,7 @@ impl<C: Core> Elab<C> {
         });
         let c = if depends { lctx } else { self.m.ctx_erase(lctx, &[x]) };
         self.m.set_lctx(c);
-        let true_ = self.is_true(r.expr);
+        let true_ = ctx.may_close_goal && self.is_true(r.expr);
         if true_ && !depends {
             // A hypothesis that became `True` is cleared.
             let ng = self.new_goal_of(g, target);

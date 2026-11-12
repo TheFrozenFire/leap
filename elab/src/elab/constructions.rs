@@ -894,8 +894,8 @@ impl<C: Core> Elab<C> {
 
 impl<C: Core> Elab<C> {
     /// Lean's `mkNoConfusionEnum` for an enumeration `ind`: `noConfusionType P x y` by `noConfusionTypeEnum` on
-    /// `ctorIdx` (`P → P` with one constructor) and `noConfusion` by `noConfusionEnum` (`fun p => p`), both at a fresh
-    /// universe `v` before the type's.
+    /// `ctorIdx` (`P → P` with one constructor) and `noConfusion` by `noConfusionEnum` (`fun p => p`), each at a fresh
+    /// universe `v` of its own before the type's.
     pub fn mk_no_confusion_enum(&mut self, ind: Name) -> R<(Const, Const)> {
         let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
@@ -927,8 +927,13 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[p, x, y], body)?;
         self.m.set_lctx(lctx);
         let nct = self.m.st().names.str(ind, "noConfusionType");
-        let nct_c = Const { name: nct, lparams: lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let nct_c = Const { name: nct, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
         // `noConfusion`.
+        let vn = self.macro_scoped("v");
+        let v = self.m.st().lv.param(vn);
+        let mut lparams = vec![vn];
+        lparams.extend(&info.lparams);
+        let sort_v = self.m.st().sort(v);
         let p = self.m.push_local(pn, sort_v, None, crate::expr::BI::Implicit, false);
         let x = self.m.push_local(xn, enum_ty, None, crate::expr::BI::Implicit, false);
         let y = self.m.push_local(yn, enum_ty, None, crate::expr::BI::Implicit, false);
