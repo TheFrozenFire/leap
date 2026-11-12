@@ -95,9 +95,20 @@ pub struct Sync<C: Core> {
     /// Lean local contexts of engine contexts, and back (Lean objects held).
     lctx_of: FxHashMap<u32, O>,
     ctx_of: FxHashMap<usize, Ctx>,
+    /// The declarations converted into Lean local contexts, each with the one before it, by variable: an engine
+    /// context extends the longest converted prefix it agrees with.
+    converted: Vec<Converted>,
+    converted_by_fvar: FxHashMap<u32, Vec<usize>>,
     insts_of: FxHashMap<u32, O>,
     /// IR functions building Lean's objects.
     pub f: Fns,
+}
+
+/// A declaration as converted, the Lean local context ending with it (held), and the entry before it.
+struct Converted {
+    decl: (u32, crate::name::Name, Expr, Option<Expr>, crate::expr::BI, bool),
+    prev: Option<usize>,
+    lctx: O,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -117,7 +128,16 @@ pub struct Fns {
 
 impl<C: Core> Sync<C> {
     pub fn new(f: Fns) -> Self {
-        Sync { versions: Vec::new(), depth: 0, lctx_of: FxHashMap::default(), ctx_of: FxHashMap::default(), insts_of: FxHashMap::default(), f }
+        Sync {
+            versions: Vec::new(),
+            depth: 0,
+            lctx_of: FxHashMap::default(),
+            ctx_of: FxHashMap::default(),
+            converted: Vec::new(),
+            converted_by_fvar: FxHashMap::default(),
+            insts_of: FxHashMap::default(),
+            f,
+        }
     }
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
@@ -127,6 +147,10 @@ impl<C: Core> Sync<C> {
         for (_, o) in self.lctx_of.drain() {
             dec(o);
         }
+        for c in self.converted.drain(..) {
+            dec(c.lctx);
+        }
+        self.converted_by_fvar.clear();
         for (_, o) in self.insts_of.drain() {
             dec(o);
         }
@@ -159,9 +183,44 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         return Ok(o);
     }
     let f = rt.host.sync.f;
-    let mut l = call(rt, f.lctx_empty, &[])?;
     let xs = rt.host.elab().m.ctx_fvars(c);
-    for x in xs {
+    let decls: Vec<_> = xs.iter().map(|&x| {
+        let d = rt.host.elab().m.fdecl(x);
+        (x, d.name, d.ty, d.val, d.bi, d.nondep)
+    }).collect();
+    // The longest prefix of the declarations converted before, as they are now.
+    let sync = &rt.host.sync;
+    let matches = |mut e: usize, i: usize| -> bool {
+        for k in (0..i).rev() {
+            let cv = &sync.converted[e];
+            if cv.decl != decls[k] {
+                return false;
+            }
+            match (cv.prev, k) {
+                (None, 0) => return true,
+                (Some(p), k) if k > 0 => e = p,
+                _ => return false,
+            }
+        }
+        false
+    };
+    let mut start = (0, None);
+    'find: for i in (1..=decls.len()).rev() {
+        if let Some(es) = sync.converted_by_fvar.get(&decls[i - 1].0) {
+            for &e in es {
+                if matches(e, i) {
+                    start = (i, Some(e));
+                    break 'find;
+                }
+            }
+        }
+    }
+    let (from, mut prev) = start;
+    let mut l = match prev {
+        Some(e) => rt.host.sync.converted[e].lctx,
+        None => call(rt, f.lctx_empty, &[])?,
+    };
+    for &(x, ..) in &decls[from..] {
         let d = rt.host.elab().m.fdecl(x).clone();
         let id = fvar_name(&mut rt.host, x);
         let un = lean_name(&mut rt.host, d.name);
@@ -180,7 +239,13 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
                 call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
             }
         };
+        inc(l);
+        let e = rt.host.sync.converted.len();
+        rt.host.sync.converted.push(Converted { decl: (x, d.name, d.ty, d.val, d.bi, d.nondep), prev, lctx: l });
+        rt.host.sync.converted_by_fvar.entry(x).or_default().push(e);
+        prev = Some(e);
     }
+    inc(l);
     rt.host.sync.lctx_of.insert(c.0, l);
     rt.host.sync.ctx_of.insert(l as usize, c);
     Ok(l)

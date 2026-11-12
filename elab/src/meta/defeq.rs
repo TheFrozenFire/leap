@@ -886,10 +886,24 @@ impl Meta {
         self.assign(n, nm);
         Ok(nm)
     }
-    /// Whether every variable of `a` is in `b` or in `extra`.
+    /// Lean's `LocalContext.isSubPrefixOf`: `a`'s variables, but for `extra`, are in `b` in their order.
     fn is_sub_prefix(&self, a: super::Ctx, b: super::Ctx, extra: &[u32]) -> bool {
-        let av = self.ctx_fvars(a);
-        av.iter().all(|&x| extra.contains(&x) || self.ctx_contains(b, x))
+        // `isSubPrefixOfAux`: `a`'s variables, but for `extra`, found in `b` in their order, others between them.
+        let (av, bv) = (self.ctx_fvars(a), self.ctx_fvars(b));
+        let mut j = 0;
+        for &x in &av {
+            if extra.contains(&x) {
+                continue;
+            }
+            while j < bv.len() && bv[j] != x {
+                j += 1;
+            }
+            if j == bv.len() {
+                return false;
+            }
+            j += 1;
+        }
+        true
     }
     fn ca_app(
         &mut self,
