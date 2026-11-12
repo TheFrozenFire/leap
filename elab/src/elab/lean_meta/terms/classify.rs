@@ -403,25 +403,27 @@ mod tests {
                     }
                 }
             }
-            let whnf = super::super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
-            let Kind::Prim(native, ownership) = rt.fns[whnf as usize].kind else { panic!("native WHNF handler"); };
-            let native_host = rt.fns[whnf as usize].host;
-            for &e in &pool {
-                if tag_of(rt, e).unwrap() != CONST { continue; }
-                inc(e); inc(ty);
-                let app = build(rt, APP, &[e as u64, ty as u64]).unwrap();
-                let args = [app as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
-                rt.fns[whnf as usize].kind = Kind::Ir;
-                rt.fns[whnf as usize].host = false;
-                let expected = rt.call_borrowing(whnf, &args).unwrap() as O;
-                rt.fns[whnf as usize].kind = Kind::Prim(native, ownership);
-                rt.fns[whnf as usize].host = native_host;
-                let actual = rt.call_borrowing(whnf, &args).unwrap() as O;
-                unsafe {
-                    assert_eq!(tag(actual), 0);
-                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+            for entry in ["Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3", "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go"] {
+                let whnf = super::super::super::fun(rt, entry);
+                let Kind::Prim(native, ownership) = rt.fns[whnf as usize].kind else { panic!("native WHNF handler"); };
+                let native_host = rt.fns[whnf as usize].host;
+                for &e in &pool {
+                    if tag_of(rt, e).unwrap() != CONST { continue; }
+                    inc(e); inc(ty);
+                    let app = build(rt, APP, &[e as u64, ty as u64]).unwrap();
+                    let args = [app as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                    rt.fns[whnf as usize].kind = Kind::Ir;
+                    rt.fns[whnf as usize].host = false;
+                    let expected = rt.call_borrowing(whnf, &args).unwrap() as O;
+                    rt.fns[whnf as usize].kind = Kind::Prim(native, ownership);
+                    rt.fns[whnf as usize].host = native_host;
+                    let actual = rt.call_borrowing(whnf, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(actual), 0);
+                        assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                    }
+                    dec(expected); dec(actual); dec(app);
                 }
-                dec(expected); dec(actual); dec(app);
             }
             for e in pool { dec(e); }
             for u in levels { dec(u); }

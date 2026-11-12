@@ -175,7 +175,7 @@ fn map_insert<K: MapKey>(node: O, h: usize, depth: usize, key: O, value: O) -> O
 
 /// The simp callback always returns a trie. Collision hits move the key to the end;
 /// missing keys use `insertAux`, including its depth-limited collision expansion.
-fn alter<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth: usize, key: O) -> R<O> {
+fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth: usize, key: O) -> R<O> {
     unsafe {
         if tag(node) == 1 {
             let old_keys = ctor_get(node, 0);
@@ -191,7 +191,7 @@ fn alter<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth
                 inc(key);
                 *array_data(old_keys).add(n - 1) = key;
                 *array_data(values).add(n - 1) = bx(0);
-                *array_data(values).add(n - 1) = insert(rt, keys, value, 1, child)?;
+                *array_data(values).add(n - 1) = insert::<C, SIMPROC>(rt, keys, value, 1, child)?;
                 return Ok(collision(cell, old_keys, values));
             }
             inc(key);
@@ -207,7 +207,7 @@ fn alter<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth
             join(bx(0), key, create(keys, value, 1))
         } else if tag(entry) == 1 {
             let (cell, child) = take_one(entry);
-            let child = alter(rt, keys, value, child, h >> 5, depth + 1, key)?;
+            let child = alter::<C, SIMPROC>(rt, keys, value, child, h >> 5, depth + 1, key)?;
             if let Some(entry) = unary(child) {
                 dec(child);
                 dec(cell);
@@ -220,7 +220,7 @@ fn alter<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth
             inc(key);
             if key_eq(key, old_key) {
                 dec(old_key);
-                join(cell, key, insert(rt, keys, value, 1, child)?)
+                join(cell, key, insert::<C, SIMPROC>(rt, keys, value, 1, child)?)
             } else {
                 dec(cell);
                 one(bx(0), 1, collision(bx(0), lean_rt::prims::array::mk_array(&[old_key, key]), lean_rt::prims::array::mk_array(&[child, create(keys, value, 1)])))
@@ -231,8 +231,8 @@ fn alter<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth
     }
 }
 
-fn alter_aux<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = alter(rt, a[0] as O, a[1] as O, a[2] as O, a[3] as usize, a[4] as usize, a[5] as O);
+fn alter_aux<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let r = alter::<C, SIMPROC>(rt, a[0] as O, a[1] as O, a[2] as O, a[3] as usize, a[4] as usize, a[5] as O);
     dec(a[1] as O);
     dec(a[5] as O);
     r.map(|o| o as u64)
@@ -280,7 +280,7 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]))
         } else {
             let key = array_get(keys, 0);
-            alter(rt, keys, e, root, DiscrKey::hash(key) as usize, 1, key)?
+            alter::<C, false>(rt, keys, e, root, DiscrKey::hash(key) as usize, 1, key)?
         };
         ctor_set(d, which, root);
         let names = ctor_get(d, 2);
@@ -293,7 +293,8 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over(ALTER, alter_aux, Own::Decl);
+    rt.over(ALTER, alter_aux::<C, false>, Own::Decl);
+    rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, true>, Own::Decl);
     rt.over("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem, Own::Decl);
 }
 
@@ -439,50 +440,70 @@ mod tests {
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut e;
             let rt = &mut layer.rt;
-            let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == ALTER).unwrap() as u32;
-            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-            rt.fns[f as usize].host = false;
-            let hash = rt.find(mk_name("Lean.Meta.DiscrTree.Key.hash")).unwrap();
-            unsafe {
-                let mut keys = Vec::new();
-                for j in 0..350 {
-                    let key = alloc_ctor(4, 2, 0);
-                    let name = mk_name(&format!("MapTest.n{j}"));
-                    // Exact full-hash collisions exercise maxDepth, as well as ordinary root collisions.
-                    if j < 30 { *(ctor_scalar(name, 2, 0) as *mut u64) = 42; }
-                    ctor_set(key, 0, name);
-                    ctor_set(key, 1, bx(0));
-                    keys.push(lean_rt::prims::array::mk_array(&[key, bx(j % 2)]));
+            for simproc in [false, true] {
+                let alter_name = if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
+                let insert_name = if simproc { "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0" } else { INSERT };
+                let insert = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == insert_name).unwrap();
+                rt.fns[insert].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[insert].host = false;
+                let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == alter_name).unwrap() as u32;
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+                let hash = rt.find(mk_name("Lean.Meta.DiscrTree.Key.hash")).unwrap();
+                unsafe {
+                    let mut keys = Vec::new();
+                    for j in 0..350 {
+                        let key = alloc_ctor(4, 2, 0);
+                        let name = mk_name(&format!("MapTest.n{j}"));
+                        // Exact full-hash collisions exercise maxDepth, as well as ordinary root collisions.
+                        if j < 30 { *(ctor_scalar(name, 2, 0) as *mut u64) = 42; }
+                        ctor_set(key, 0, name);
+                        ctor_set(key, 1, bx(0));
+                        keys.push(lean_rt::prims::array::mk_array(&[key, bx(j % 2)]));
+                    }
+                    for j in 0..35 {
+                        keys.push(lean_rt::prims::array::mk_array(&[super::super::tests::test_key(j), bx(0)]));
+                    }
+                    let mut a = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
+                    let mut b = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
+                    let mut versions = Vec::new();
+                    for j in 0..900 {
+                        let ks = keys[j % keys.len()];
+                        let k = array_get(ks, 0);
+                        let h = rt.call_borrowing(hash, &[k as u64]).unwrap();
+                        let proof = alloc_ctor(4, 2, 8);
+                        ctor_set(proof, 0, mk_name(&format!("MapTest.p{}", j % 3)));
+                        ctor_set(proof, 1, bx(0));
+                        *(ctor_scalar(proof, 2, 0) as *mut u64) = 0;
+                        let v = if simproc {
+                            dec(proof);
+                            let entry = alloc_ctor(0, 2, 1);
+                            ctor_set(entry, 0, mk_name(&format!("MapTest.proc{}", j % 3)));
+                            inc(ks); ctor_set(entry, 1, ks);
+                            *ctor_scalar(entry, 2, 0) = (j % 2) as u8;
+                            let value = alloc_ctor(0, 2, 0);
+                            ctor_set(value, 0, entry); ctor_set(value, 1, bx(j));
+                            value
+                        } else {
+                            let value = alloc_ctor(0, 5, 6);
+                            for (i, x) in [bx(0), bx(0), proof, bx(j), bx(0)].into_iter().enumerate() { ctor_set(value, i, x); }
+                            std::ptr::write_bytes(ctor_scalar(value, 5, 0), 0, 6);
+                            value
+                        };
+                        inc(v);
+                        inc(k);
+                        a = rt.call(f, &[ks as u64, v as u64, a as u64, h, 1, k as u64]).unwrap() as O;
+                        inc(k);
+                        let native = if simproc { alter_aux::<Native, true> } else { alter_aux::<Native, false> };
+                        b = native(rt, &[ks as u64, v as u64, b as u64, h, 1, k as u64]).unwrap() as O;
+                        same(a, b);
+                        if j % 71 == 0 { inc(a); inc(b); versions.push((a, b)); }
+                    }
+                    for (a, b) in versions { same(a, b); dec(a); dec(b); }
+                    dec(a);
+                    dec(b);
+                    for ks in keys { dec(ks); }
                 }
-                for j in 0..35 {
-                    keys.push(lean_rt::prims::array::mk_array(&[super::super::tests::test_key(j), bx(0)]));
-                }
-                let mut a = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
-                let mut b = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
-                let mut versions = Vec::new();
-                for j in 0..900 {
-                    let ks = keys[j % keys.len()];
-                    let k = array_get(ks, 0);
-                    let h = rt.call_borrowing(hash, &[k as u64]).unwrap();
-                    let proof = alloc_ctor(4, 2, 8);
-                    ctor_set(proof, 0, mk_name(&format!("MapTest.p{}", j % 3)));
-                    ctor_set(proof, 1, bx(0));
-                    *(ctor_scalar(proof, 2, 0) as *mut u64) = 0;
-                    let v = alloc_ctor(0, 5, 6);
-                    for (i, x) in [bx(0), bx(0), proof, bx(j), bx(0)].into_iter().enumerate() { ctor_set(v, i, x); }
-                    std::ptr::write_bytes(ctor_scalar(v, 5, 0), 0, 6);
-                    inc(v);
-                    inc(k);
-                    a = rt.call(f, &[ks as u64, v as u64, a as u64, h, 1, k as u64]).unwrap() as O;
-                    inc(k);
-                    b = alter_aux(rt, &[ks as u64, v as u64, b as u64, h, 1, k as u64]).unwrap() as O;
-                    same(a, b);
-                    if j % 71 == 0 { inc(a); inc(b); versions.push((a, b)); }
-                }
-                for (a, b) in versions { same(a, b); dec(a); dec(b); }
-                dec(a);
-                dec(b);
-                for ks in keys { dec(ks); }
             }
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
