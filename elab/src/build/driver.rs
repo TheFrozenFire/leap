@@ -377,7 +377,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                             Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },
                         };
                         // What importers see: the global and scoped entries.
-                        for entry in added {
+                        for (entry, scope) in added {
                             match scope {
                                 crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
                                 crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
@@ -568,7 +568,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
-        "stockVisibility": stock_visibility, "visibility": our_visibility});
+        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
     let first_difference = if let Some(n) = r.missing.first() {
         Some(format!("missing {}", st.names.display(*n)))
