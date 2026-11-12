@@ -90,7 +90,6 @@ impl<C: Core> Elab<C> {
                 let lparams = self.m.find(c).unwrap().lparams.clone();
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
-                let pos = self.m.info().structural_rec[&c] as usize;
                 if self.in_file && !rfl {
                     // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
                     // of the matchers it visits are realized within this realization.
@@ -103,7 +102,7 @@ impl<C: Core> Elab<C> {
                     })?;
                 }
                 if self.in_file && !rfl
-                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
+                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
                 {
                     self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
                     return Ok(Some(name));
