@@ -7,7 +7,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
-use crate::meta::{R, err};
+use crate::meta::{R, Transparency, err};
 use crate::modules::Exported;
 use crate::name::Name;
 
@@ -520,74 +520,104 @@ impl<C: Core> Elab<C> {
     /// argument (at `pos`) proves: its `casesOn`, each case by `Eq.refl` (the left side unrolls `brecOn` on the
     /// constructor, the right side reduces on it). `None` where a case is not definitional, or the argument's type
     /// has indices.
-    pub(in crate::elab) fn structural_unfold_proof(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+    /// Lean's structural `mkProof` of `c`'s unfolding equation `ty` (`∀ xs, c xs = body`): reflexivity, or `c`
+    /// unfolded on the left, its `.brecOn` application rewritten once by `brecOn.eq`, and the goal that leaves proved
+    /// by cases (`prove_by_cases`).
+    pub(in crate::elab) fn structural_unfold_proof(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let saved = self.m.lctx();
-        let r = self.structural_unfold_proof_core(ty, pos);
+        let r = self.structural_unfold_proof_core(c, ty);
         self.m.set_lctx(saved);
         r
     }
 
-    fn structural_unfold_proof_core(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+    fn structural_unfold_proof_core(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let (xs, goal) = self.m.forall_telescope(ty);
-        if pos >= xs.len() {
+        let Some((alpha, lhs, rhs)) = self.match_eq(goal) else { return Ok(None) };
+        // `tryURefl`.
+        let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs))).unwrap_or(false);
+        if refl {
+            let u = self.m.get_level(alpha)?;
+            let p = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
+            return Ok(Some(self.m.mk_lambda(&xs, p)?));
+        }
+        // `deltaLHS`.
+        let (f, args) = self.m.st_ref().app_args(lhs);
+        let args = args.to_vec();
+        let E::Const(n, us) = self.m.st_ref().get(f) else { return Ok(None) };
+        if n != c {
             return Ok(None);
         }
-        let x = xs[pos];
-        let xt = self.m.infer(x)?;
-        let xt = self.m.whnf(xt);
-        let (ih, iargs) = self.m.st_ref().app_args(xt);
-        let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
-        let Some(Kind::Induct { nparams, nindices, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
-        if nindices != 0 || iargs.len() != nparams as usize {
+        let Some(v) = self.m.instantiate_value(c, us) else { return Ok(None) };
+        let lhs = self.m.st().beta(v, &args);
+        // `findBRecOnLHS`: the `.brecOn` application under projections, with extra arguments.
+        let Some((brec, wrap)) = self.find_brecon(lhs) else { return Ok(None) };
+        let (bf, bargs) = self.m.st_ref().app_args(brec);
+        let bargs = bargs.to_vec();
+        let E::Const(bn, bus) = self.m.st_ref().get(bf) else { return Ok(None) };
+        let eq_name = self.m.st().names.str(bn, "eq");
+        if self.m.find(eq_name).is_none() {
             return Ok(None);
         }
-        let ius = self.m.st_ref().lv.list_get(ius).to_vec();
-        let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(co) = self.m.find(cases_on).cloned() else { return Ok(None) };
-        let mut levels = Vec::new();
-        if co.lparams.len() > ius.len() {
-            levels.push(LevelStore::ZERO);
+        let thm = self.m.st().cnst_l(eq_name, bus);
+        let thm = self.m.st().apps(thm, &bargs);
+        let tt = self.m.infer(thm)?;
+        let Some((bt, _, rw_rhs)) = self.match_eq(tt) else { return Ok(None) };
+        // The goal with the application rewritten, proved by cases; the original from it through `congrArg`.
+        let new_lhs = self.rewrap(&wrap, rw_rhs);
+        let new_goal = self.mk_eq(new_lhs, rhs)?;
+        let new_ty = self.m.mk_forall(&xs, new_goal)?;
+        let Some(p2) = self.prove_by_cases(new_ty, 0)? else { return Ok(None) };
+        let p2 = self.m.st().apps(p2, &xs);
+        let x = self.m.n("x");
+        let xv = self.m.push_local(x, bt, None, crate::expr::BI::Default, false);
+        let ctx_lhs = self.rewrap(&wrap, xv);
+        let ctx_body = self.mk_eq(ctx_lhs, rhs)?;
+        let ctx = self.m.mk_lambda(&[xv], ctx_body)?;
+        let u = self.m.get_level(bt)?;
+        let one = self.m.st().lv.succ(LevelStore::ZERO);
+        let prop = self.m.st().sort(LevelStore::ZERO);
+        let congr = self.mk_const_app("congrArg", &[u, one], &[bt, prop, brec, rw_rhs, ctx, thm]);
+        let old_goal = self.mk_eq(lhs, rhs)?;
+        let p = self.mk_const_app("Eq.mpr", &[LevelStore::ZERO], &[old_goal, new_goal, congr, p2]);
+        Ok(Some(self.m.mk_lambda(&xs, p)?))
+    }
+
+    /// Lean's `findBRecOnLHS.go`: the `.brecOn` application `e` reaches through projections and applications, and
+    /// the projections and extra arguments around it, innermost first.
+    fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, u32)>, Vec<Expr>)>)> {
+        let (f, xs) = self.m.st_ref().app_args(e);
+        let xs = xs.to_vec();
+        if let E::Proj(t, i, b) = self.m.st_ref().get(f) {
+            let (brec, mut wrap) = self.find_brecon(b)?;
+            wrap.push((Some((t, i)), xs));
+            return Some((brec, wrap));
         }
-        levels.extend(&ius);
-        let later = xs[pos + 1..].to_vec();
-        let body = self.m.mk_forall(&later, goal)?;
-        let motive = self.m.mk_lambda(&[x], body)?;
-        let xid = self.m.fvar_id(x);
-        let body_abs = self.m.st().abstract_fvars(body, &[xid]);
-        let co_c = self.m.st().cnst(cases_on, &levels);
-        let mut proof = self.m.st().apps(co_c, &iargs);
-        proof = self.m.st().apps(proof, &[motive, x]);
-        for ctor in ctors {
-            let Some(ck) = self.m.find(ctor).cloned() else { return Ok(None) };
-            let s = self.m.lctx();
-            let minor = (|| {
-                let mut t = self.m.st().instantiate_lparams(ck.ty, &ck.lparams, &ius);
-                for &p in &iargs {
-                    let tw = self.m.whnf(t);
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return Ok(None) };
-                    t = self.m.st().instantiate1(b, p);
-                }
-                let (fields, _) = self.m.forall_telescope(t);
-                let cc = self.m.st().cnst(ctor, &ius);
-                let mut e = self.m.st().apps(cc, &iargs);
-                e = self.m.st().apps(e, &fields);
-                let case = self.m.st().instantiate1(body_abs, e);
-                let (later2, goal2) = self.m.forall_telescope(case);
-                let Some((alpha, lhs, rhs)) = self.match_eq(goal2) else { return Ok(None) };
-                if !self.m.is_def_eq(lhs, rhs)? {
-                    return Ok(None);
-                }
-                let u = self.m.get_level(alpha)?;
-                let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
-                let inner = self.m.mk_lambda(&later2, refl)?;
-                Ok(Some(self.m.mk_lambda(&fields, inner)?))
-            })();
-            self.m.set_lctx(s);
-            let Some(minor) = minor? else { return Ok(None) };
-            proof = self.m.st().app(proof, minor);
+        let E::Const(n, _) = self.m.st_ref().get(f) else { return None };
+        if self.m.st_ref().names.last_str(n) != Some("brecOn") {
+            return None;
         }
-        proof = self.m.st().apps(proof, &later);
-        Ok(Some(self.m.mk_lambda(&xs, proof)?))
+        let ft = self.m.infer(f).ok()?;
+        let saved = self.m.lctx();
+        let (ps, _) = self.m.forall_telescope(ft);
+        self.m.set_lctx(saved);
+        let arity = ps.len();
+        if arity > xs.len() {
+            return None;
+        }
+        let brec = self.m.st().apps(f, &xs[..arity]);
+        Some((brec, vec![(None, xs[arity..].to_vec())]))
+    }
+
+    /// `x` put back in the projections and arguments `find_brecon` found around the `.brecOn` application.
+    fn rewrap(&mut self, wrap: &[(Option<(Name, u32)>, Vec<Expr>)], x: Expr) -> Expr {
+        let mut e = x;
+        for (proj, args) in wrap {
+            if let Some((t, i)) = proj {
+                e = self.m.st().mk(E::Proj(*t, *i, e));
+            }
+            e = self.m.st().apps(e, args);
+        }
+        e
     }
 }
 
@@ -606,7 +636,8 @@ impl<C: Core> Elab<C> {
     fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
         let (xs, body) = self.m.forall_telescope(ty);
         let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
-        if self.m.is_def_eq(lhs, rhs)? {
+        // `tryURefl`.
+        if self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs)))? {
             let u = self.m.get_level(alpha)?;
             let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
             return Ok(Some(self.m.mk_lambda(&xs, refl)?));

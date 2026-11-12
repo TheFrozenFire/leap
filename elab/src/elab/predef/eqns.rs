@@ -90,7 +90,6 @@ impl<C: Core> Elab<C> {
                 let lparams = self.m.find(c).unwrap().lparams.clone();
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
-                let pos = self.m.info().structural_rec[&c] as usize;
                 if self.in_file && !rfl {
                     // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
                     // of the matchers it visits are realized within this realization.
@@ -103,7 +102,7 @@ impl<C: Core> Elab<C> {
                     })?;
                 }
                 if self.in_file && !rfl
-                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
+                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
                 {
                     self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
                     return Ok(Some(name));
@@ -406,8 +405,11 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(lhs, unfolded_lhs)? {
                 return Ok(None);
             }
+            // Proved over the equation's variables, which the cases split and whose hypotheses refute overlaps.
             let target = self.mk_eq(unfolded, rhs)?;
+            let target = self.m.mk_forall(&xs, target)?;
             let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
+            let h2 = self.m.st().apps(h2, &xs);
             let u = self.m.get_level(alpha)?;
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
             Ok(Some(self.m.mk_lambda(&xs, proof)?))
