@@ -226,7 +226,7 @@ impl Meta {
             }
             let t = self.st.instantiate_rev(body, &xs);
             let ty = self.infer(t)?;
-            self.mk_binding_ext(false, &ids, ty, false, false)
+            self.mk_binding_ext(false, &ids, ty, false, true, false)
         })();
         self.lctx = saved;
         r
