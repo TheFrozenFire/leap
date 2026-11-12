@@ -1,6 +1,6 @@
 //! The environment: constants with their kernel data, the store holding
 //! their terms, and the snapshot that maps it from disk.
-use crate::expr::{self, Base, Expr, Exprs, Info, Node};
+use crate::expr::{self, Base, Expr, Exprs, Info, KVal, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
@@ -87,7 +87,7 @@ impl Store {
     }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
-        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
+        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
         Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
@@ -225,6 +225,27 @@ impl Env {
 }
 
 // Snapshot format: little-endian u32 streams.
+
+/// The metadata maps `env.bin` ends with.
+fn read_kvs(r: &mut R<'_>) -> Vec<Box<[(Name, KVal)]>> {
+    (0..r.u32())
+        .map(|_| {
+            (0..r.u32())
+                .map(|_| {
+                    let k = Name(r.u32());
+                    let v = match r.u32() {
+                        0 => KVal::Str(std::str::from_utf8(r.bytes()).expect("UTF-8").into()),
+                        1 => KVal::Bool(r.u32() != 0),
+                        2 => KVal::Name(Name(r.u32())),
+                        3 => KVal::Nat(BigUint::from_bytes_le(r.bytes())),
+                        _ => KVal::Int(num_bigint::BigInt::from_signed_bytes_le(r.bytes())),
+                    };
+                    (k, v)
+                })
+                .collect()
+        })
+        .collect()
+}
 
 struct W(Vec<u8>);
 impl W {
@@ -375,13 +396,14 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     }
     let mut bignats: Vec<BigUint> = (0..r.u32()).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
     let mut lit_strs: Vec<Box<str>> = (0..r.u32()).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
+    let kvs = read_kvs(&mut r);
     bignats.truncate(nbig);
     lit_strs.truncate(nstr);
     assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
     let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
     let info: &'static [Info] = &bytemuck::cast_slice(map(&dir.join("info.bin")))[..nodes];
     let table = Vec::leak(prefix_table(dir, nodes));
-    let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs);
+    let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
     let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
@@ -458,6 +480,21 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     w.u32(st.ex.strs.len() as u32);
     for s in &st.ex.strs {
         w.bytes(s.as_bytes());
+    }
+    // Metadata maps.
+    w.u32(st.ex.kvs.len() as u32);
+    for kv in &st.ex.kvs {
+        w.u32(kv.len() as u32);
+        for (k, v) in kv.iter() {
+            w.u32(k.0);
+            match v {
+                KVal::Str(s) => { w.u32(0); w.bytes(s.as_bytes()) }
+                KVal::Bool(b) => { w.u32(1); w.u32(*b as u32) }
+                KVal::Name(n) => { w.u32(2); w.u32(n.0) }
+                KVal::Nat(n) => { w.u32(3); w.bytes(&n.to_bytes_le()) }
+                KVal::Int(i) => { w.u32(4); w.bytes(&i.to_signed_bytes_le()) }
+            }
+        }
     }
     replace(&dir.join("env.bin"), &w.0)?;
     // Constants and the constant of each name.
@@ -567,11 +604,12 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let bignats = (0..nb).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
     let ns = r.u32();
     let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
+    let kvs = read_kvs(&mut r);
     assert!(r.done());
     let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
-    let mut ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
+    let mut ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs, kvs);
     // What the environment's terms can mention, so that interning probes the environment's table only for nodes
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
