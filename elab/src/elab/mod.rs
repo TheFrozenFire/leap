@@ -100,6 +100,8 @@ pub struct Scope {
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
     pub meta: bool,
+    /// An enclosing `noncomputable section` (Lean's `Scope.isNoncomputable`).
+    pub noncomputable: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
     /// The `variable`s in scope.
@@ -281,9 +283,9 @@ pub struct Elab<C: Core> {
     pub unknown_dotted: Option<String>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The definitions Lean's elaboration compiles, a group per `compileDecl`, in order, until the command's constants
-    /// are added.
-    pub compile_queue: Vec<Vec<Name>>,
+    /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
+    /// section`, in order, until the command's constants are added.
+    pub compile_queue: Vec<(Vec<Name>, bool)>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local

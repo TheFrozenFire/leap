@@ -988,6 +988,9 @@ impl<C: Core> Elab<C> {
                 if c.arg(0).arg(3).has_atom("meta") {
                     self.scope.meta = true;
                 }
+                if k == self.k.noncomputable_section {
+                    self.scope.noncomputable = true;
+                }
                 // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
                 if c.arg(0).arg(1).has_atom("public") {
                     self.scope.public = true;

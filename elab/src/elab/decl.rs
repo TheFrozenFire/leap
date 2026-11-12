@@ -627,6 +627,13 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             attrs,
         };
+        // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
+        let n = crate::run::name_json(&self.m.st_ref().names, self.decl_name);
+        if modifiers.meta || self.scope.meta {
+            self.new_entries.push(serde_json::json!({ "meta": n }));
+        } else if modifiers.noncomputable {
+            self.new_entries.push(serde_json::json!({ "noncomputable": n }));
+        }
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, attr_expose, termination, modifiers);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
@@ -995,7 +1002,7 @@ impl<C: Core> Elab<C> {
     /// the generator (`wrapAsync`'s `mkChild`).
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push(names.to_vec());
+        self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
     }
 
     pub(in crate::elab) fn fork_on_add(&mut self, kind: AuxKind, compiled: bool) {

@@ -1,6 +1,7 @@
 module
 
 public import Lean
+public import Lean.Compiler.Options
 
 /-!
 Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
@@ -792,6 +793,7 @@ def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) 
 
 /-- The private extensions that mark sparse `casesOn`s and hold their shape. -/
 def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `Lean.sparseCasesOnExt
+def metaExtName : Name := Name.mkNum `_private.Lean.Compiler.MetaAttr 0 ++ `Lean.metaExt
 def sparseCasesOnInfoExtName : Name :=
   Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
 
@@ -802,7 +804,8 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
       (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
-      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnInfoExtName, "sparseCasesOn")]
+      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
+      (noncomputableExt.name, "noncomputable")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -849,6 +852,14 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
           out := out.push (unsafeCast (n, status))
         else if ext == reducibilityExtraExt.ext.name && !core then
           out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
+    else if let some n := attr "meta" then
+      if ext == metaExtName then
+        if ← exported ["meta"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "noncomputable" then
+      if ext == noncomputableExt.name then
+        if ← exported ["noncomputable"] then
+          out := out.push (unsafeCast n)
     else if let some n := attr "auxRecursor" then
       if ext == auxRecExt.name then
         if ← exported ["auxRecursor"] then
@@ -1005,11 +1016,21 @@ def sourceText : String := include_str "LeapMeta.lean"
 
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
 
-/-- Lean's `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`). -/
-def compileCommand (groups : Array (Array Name)) : Command.CommandElab := fun _ =>
-  Command.liftCoreM do
-    for names in groups do
-      compileDecls names
+/-- Lean's `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
+`noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). A
+`module` file's build postpones what is not `meta` to the module's end, as Lake's build does for `leanir`. -/
+def compileCommand (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+  Command.liftCoreM <| withOptions (Lean.Compiler.compiler.postponeCompile.set · true) do
+    for (names, noncomputableSection) in groups do
+      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+
+/-- What `leanir` does after the module: the postponed definitions compiled in their order (`resumeCompilation`),
+as code generation run apart from elaboration (`compiler.inLeanIR`). -/
+def compilePostponedCommand : Command.CommandElab := fun _ =>
+  Command.liftCoreM <| withOptions (Lean.Compiler.compiler.inLeanIR.set · true) do
+    for decls in (Lean.Compiler.LCNF.postponedCompileDeclsExt.getEntries (← getEnv)).reverse do
+      for n in decls.declNames do
+        Lean.Compiler.LCNF.resumeCompilation n (← getOptions)
 
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=

@@ -130,6 +130,19 @@ mod tests {
     }
 
     #[test]
+    fn a_module_reached_again_passes_on_its_own_import_flags() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let mid = modules.add_module(st.names.of("Mid"), &[(dep, true, false, false)], true);
+        // `public meta import Mid`, then `public import Mid`: `Dep` is needed at run time too.
+        let root = modules.add_module(st.names.of("Root"), &[(mid, true, false, true), (mid, true, false, false)], true);
+        let got: Vec<_> = modules.effective_imports(root).iter().map(|e| (e.module, e.ir_phases)).collect();
+        assert_eq!(got, vec![(dep, IrPhases::All), (mid, IrPhases::All)]);
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
@@ -587,8 +600,8 @@ impl Modules {
                     != (e.import_all, e.is_exported, e.needs_ir_trans, e.has_data, e.ir_phases)
                 {
                     out[k] = bumped;
-                    self.import_go(i.module, bumped.import_all, bumped.is_exported, bumped.has_data, bumped.needs_ir_trans,
-                        private_level, out, at);
+                    // Lean's `goRec` closes over this import's own flags, not the bumped ones.
+                    self.import_go(i.module, import_all, is_exported, needs_data, needs_ir_trans, private_level, out, at);
                 }
                 continue;
             }
