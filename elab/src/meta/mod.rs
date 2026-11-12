@@ -257,6 +257,7 @@ pub struct Meta {
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
+    ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     pub lctx: Ctx,
     pub mvars: Vec<MVarDecl>,
     pub massign: Vec<Option<Expr>>,
@@ -414,6 +415,7 @@ impl Meta {
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0) }],
             ctx_membership: Default::default(),
+            ctx_names: Default::default(),
             lctx: Ctx(0),
             mvars: Vec::new(),
             massign: Vec::new(),
@@ -496,6 +498,7 @@ impl Meta {
         self.st.fvar_alias.clear();
         self.ctx_nodes.truncate(1);
         self.clear_ctx_membership();
+        self.ctx_names.clear();
         self.lctx = Ctx(0);
         self.mvars.clear();
         self.massign.clear();
@@ -691,6 +694,30 @@ impl Meta {
         }
         false
     }
+    /// The newest declaration named `name`, indexed over persistent context prefixes.
+    pub fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
+        if c.0 == 0 { return None; }
+        if let Some(index) = self.ctx_names.get(&c.0) { return index.get(&name).copied(); }
+        let mut suffix = Vec::new();
+        let mut prefix = c;
+        while prefix.0 != 0 && !self.ctx_names.contains_key(&prefix.0) {
+            let node = self.ctx_nodes[prefix.0 as usize];
+            suffix.push(node.fvar);
+            prefix = node.prev;
+        }
+        let mut index = self.ctx_names.get(&prefix.0).cloned().unwrap_or_default();
+        for x in suffix.into_iter().rev() { index.insert(self.fvars[x as usize].name, x); }
+        let result = index.get(&name).copied();
+        self.ctx_names.insert(c.0, index);
+        result
+    }
+
+    /// The last declaration of a nonempty context and its persistent prefix.
+    pub fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)> {
+        if c.0 == 0 { return None; }
+        let node = self.ctx_nodes[c.0 as usize];
+        Some((node.prev, node.fvar))
+    }
     /// The fvars of a context, oldest first.
     pub fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         let mut v = Vec::with_capacity(self.ctx_len(c) as usize);
@@ -715,13 +742,19 @@ impl Meta {
     }
     /// A context with the given fvars removed.
     pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
-        let all = self.ctx_fvars(c);
-        let mut n = Ctx(0);
-        for x in all {
-            if !xs.contains(&x) {
-                n = self.push_node(n, x);
-            }
+        let Some(first) = xs.iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
+        let mut n = c;
+        let mut suffix = Vec::new();
+        let mut changed = false;
+        // A prefix older than every erased variable cannot contain any of them.
+        while n.0 != 0 && n.0 >= first {
+            let node = self.ctx_nodes[n.0 as usize];
+            if xs.contains(&node.fvar) { changed = true; }
+            else { suffix.push(node.fvar); }
+            n = node.prev;
         }
+        if !changed { return c; }
+        for x in suffix.into_iter().rev() { n = self.push_node(n, x); }
         n
     }
 
@@ -1126,9 +1159,9 @@ impl Meta {
             true => self.zeta_stash[on as usize].take().unwrap_or_else(fresh),
             false => fresh(),
         };
-        let fuel = self.caches.fuel;
+        let ticks = self.caches.ticks;
         let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
-        self.caches.fuel = fuel;
+        self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
         let held = if keep && set.is_empty() {
@@ -1144,9 +1177,9 @@ impl Meta {
             Some(c) => c,
             None => self.zeta_stash[saved.on as usize].take().expect("the stashed caches of the outer setting"),
         };
-        let fuel = self.caches.fuel;
+        let ticks = self.caches.ticks;
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
-        self.caches.fuel = fuel;
+        self.caches.ticks = ticks;
         if saved.keep && self.zeta_delta_set.is_empty() {
             self.zeta_stash[self.zeta_delta as usize] = Some(mine);
         }
@@ -1156,9 +1189,9 @@ impl Meta {
     /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables `whnf` unfolded in it, on fresh caches so
     /// that no cached result hides an unfolding.
     pub fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, FxHashSet<u32>) {
-        let fuel = self.caches.fuel;
+        let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
-        self.caches.fuel = fuel;
+        self.caches.ticks = ticks;
         let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
         let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
         let outer = self.zeta_tracked.replace(FxHashSet::default());
@@ -1167,9 +1200,9 @@ impl Meta {
         if let Some(o) = &mut self.zeta_tracked {
             o.extend(set.iter().copied());
         }
-        let fuel = self.caches.fuel;
+        let ticks = self.caches.ticks;
         self.caches = caches;
-        self.caches.fuel = fuel;
+        self.caches.ticks = ticks;
         self.whnf_memo = memo;
         self.infer_memo = infer_memo;
         (r, set)

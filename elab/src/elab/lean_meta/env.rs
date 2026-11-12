@@ -1417,6 +1417,24 @@ fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(s as u64)
 }
 
+/// `PersistentEnvExtension.getState._redArg`: the persistent state's payload, at this environment version.
+fn persistent_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let ext = unsafe { ctor_get(a[1] as O, 0) };
+    let v = exts_version(env_exts(a[2] as O)?)?;
+    let s = state(rt, ext, v)?;
+    let value = unsafe { ctor_get(s, 1) };
+    inc(value);
+    Ok(value as u64)
+}
+
+fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let pair = persistent_state(rt, a)? as O;
+    let value = unsafe { ctor_get(pair, 1) };
+    inc(value);
+    dec(pair);
+    Ok(value as u64)
+}
+
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
@@ -1761,6 +1779,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
+        ("Lean.PersistentEnvExtension.getState._redArg", persistent_state),
+        ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state),
         ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),
         ("_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", eval_check_meta),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),

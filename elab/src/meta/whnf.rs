@@ -1269,26 +1269,14 @@ impl Meta {
         v
     }
 
-    /// Consume fuel; false when exhausted.
+    /// Check Lean's heartbeat budget and the native recursion stack periodically.
     pub fn tick(&mut self) -> bool {
-        if self.caches.fuel == 0 {
-            return false;
-        }
-        self.caches.fuel -= 1;
-        // All periodic checks fall on the stack check's 64-tick boundary.
-        if self.caches.fuel & 0x3f == 0 {
-            if self.caches.fuel & 0xfff == 0 && self.st.ex.local_len() > super::inst::MAX_LOCAL_NODES {
-                self.caches.fuel = 0;
-                return false;
-            }
-            // Recursion near the end of the stack spends the fuel, failing the declaration.
+        self.caches.ticks = self.caches.ticks.wrapping_add(1);
+        if self.caches.ticks & 0x3f == 0 {
             if !crate::stack::ok() {
-                self.caches.fuel = 0;
                 return false;
             }
-            // Lean's `checkSystem`: past a heartbeat budget, the declaration fails with the timeout.
-            if self.caches.fuel & 0xff == 0 && self.over_heartbeats() {
-                self.caches.fuel = 0;
+            if self.caches.ticks & 0xff == 0 && self.over_heartbeats() {
                 return false;
             }
         }
@@ -1328,12 +1316,12 @@ impl Meta {
         false
     }
 
-    /// The error of a step that ran out of fuel at `site`: Lean's timeout when a heartbeat budget is spent.
-    pub fn fuel_error(&self, site: &str) -> super::Ex {
+    /// Lean's timeout when a heartbeat budget is spent, or the native recursion limit.
+    pub fn limit_error(&self, site: &str) -> super::Ex {
         super::Ex::Error(match self.hb.timeout {
             Some(super::Timeout::Synth) => super::timeout_message("typeclass", "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
             Some(super::Timeout::Core) => super::timeout_message(site, "maxHeartbeats", self.opts.max_heartbeats),
-            None => format!("{site}: out of fuel"),
+            None => format!("{site}: maximum recursion depth reached"),
         })
     }
 }
@@ -1382,6 +1370,17 @@ mod tests {
     }
 
     #[test]
+    fn engine_steps_are_unbounded_without_a_heartbeat_budget() {
+        let (mut m, _) = nat_variable();
+        m.opts.max_heartbeats = 0;
+        m.opts.synth_max_heartbeats = 0;
+        m.caches.ticks = u64::MAX;
+        assert!(m.tick());
+        assert_eq!(m.caches.ticks, 0);
+        assert!(m.tick());
+    }
+
+    #[test]
     fn heartbeat_budgets_use_the_256_tick_boundary() {
         let before = lean_rt::obj::heartbeats();
         for synth in [false, true] {
@@ -1392,15 +1391,15 @@ mod tests {
             let start = m.heartbeats();
             m.hb.synth_init = synth.then_some(start);
             lean_rt::obj::add_heartbeats(1000);
-            m.caches.fuel = 257;
+            m.caches.ticks = 255;
             assert!(m.tick());
             lean_rt::obj::add_heartbeats(1);
-            m.caches.fuel = 321;
+            m.caches.ticks = 447;
             for _ in 0..64 {
                 assert!(m.tick());
             }
             assert!(!m.tick());
-            assert_eq!(m.caches.fuel, 0);
+            assert_eq!(m.caches.ticks, 512);
             assert!(matches!(
                 (synth, m.hb.timeout),
                 (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))

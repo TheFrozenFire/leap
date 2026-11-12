@@ -95,19 +95,17 @@ pub struct Sync<C: Core> {
     /// Lean local contexts of engine contexts, and back (Lean objects held).
     lctx_of: FxHashMap<u32, O>,
     ctx_of: FxHashMap<usize, Ctx>,
-    /// The declarations converted into Lean local contexts, each with the one before it, by variable: an engine
-    /// context extends the longest converted prefix it agrees with.
+    /// Converted context prefixes, shared by their predecessor and immutable declaration ID.
     converted: Vec<Converted>,
-    converted_by_fvar: FxHashMap<u32, Vec<usize>>,
+    converted_step: FxHashMap<(Option<usize>, u32), usize>,
+    converted_ctx: FxHashMap<u32, Option<usize>>,
     insts_of: FxHashMap<u32, O>,
     /// IR functions building Lean's objects.
     pub f: Fns,
 }
 
-/// A declaration as converted, the Lean local context ending with it (held), and the entry before it.
+/// A converted persistent context prefix (one Lean reference held).
 struct Converted {
-    decl: (u32, crate::name::Name, Expr, Option<Expr>, crate::expr::BI, bool),
-    prev: Option<usize>,
     lctx: O,
 }
 
@@ -134,7 +132,8 @@ impl<C: Core> Sync<C> {
             lctx_of: FxHashMap::default(),
             ctx_of: FxHashMap::default(),
             converted: Vec::new(),
-            converted_by_fvar: FxHashMap::default(),
+            converted_step: FxHashMap::default(),
+            converted_ctx: FxHashMap::default(),
             insts_of: FxHashMap::default(),
             f,
         }
@@ -150,7 +149,8 @@ impl<C: Core> Sync<C> {
         for c in self.converted.drain(..) {
             dec(c.lctx);
         }
-        self.converted_by_fvar.clear();
+        self.converted_step.clear();
+        self.converted_ctx.clear();
         for (_, o) in self.insts_of.drain() {
             dec(o);
         }
@@ -183,44 +183,27 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         return Ok(o);
     }
     let f = rt.host.sync.f;
-    let xs = rt.host.elab().m.ctx_fvars(c);
-    let decls: Vec<_> = xs.iter().map(|&x| {
-        let d = rt.host.elab().m.fdecl(x);
-        (x, d.name, d.ty, d.val, d.bi, d.nondep)
-    }).collect();
-    // The longest prefix of the declarations converted before, as they are now.
-    let sync = &rt.host.sync;
-    let matches = |mut e: usize, i: usize| -> bool {
-        for k in (0..i).rev() {
-            let cv = &sync.converted[e];
-            if cv.decl != decls[k] {
-                return false;
-            }
-            match (cv.prev, k) {
-                (None, 0) => return true,
-                (Some(p), k) if k > 0 => e = p,
-                _ => return false,
-            }
-        }
-        false
-    };
-    let mut start = (0, None);
-    'find: for i in (1..=decls.len()).rev() {
-        if let Some(es) = sync.converted_by_fvar.get(&decls[i - 1].0) {
-            for &e in es {
-                if matches(e, i) {
-                    start = (i, Some(e));
-                    break 'find;
-                }
-            }
-        }
+    let mut suffix = Vec::new();
+    let mut prefix = c;
+    while !rt.host.sync.converted_ctx.contains_key(&prefix.0) {
+        let Some((prev, x)) = rt.host.elab().m.ctx_tail(prefix) else { break; };
+        suffix.push((prefix, x));
+        prefix = prev;
     }
-    let (from, mut prev) = start;
+    let mut prev = rt.host.sync.converted_ctx.get(&prefix.0).copied().flatten();
     let mut l = match prev {
-        Some(e) => rt.host.sync.converted[e].lctx,
+        Some(e) => { let l = rt.host.sync.converted[e].lctx; inc(l); l },
         None => call(rt, f.lctx_empty, &[])?,
     };
-    for &(x, ..) in &decls[from..] {
+    for (ctx, x) in suffix.into_iter().rev() {
+        if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x)) {
+            dec(l);
+            l = rt.host.sync.converted[e].lctx;
+            inc(l);
+            prev = Some(e);
+            rt.host.sync.converted_ctx.insert(ctx.0, prev);
+            continue;
+        }
         let d = rt.host.elab().m.fdecl(x).clone();
         let id = fvar_name(&mut rt.host, x);
         let un = lean_name(&mut rt.host, d.name);
@@ -231,7 +214,6 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::StrictImplicit => 2,
             crate::expr::BI::Inst => 3,
         };
-        inc(l);
         l = match d.val {
             None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
             Some(v) => {
@@ -241,11 +223,11 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         };
         inc(l);
         let e = rt.host.sync.converted.len();
-        rt.host.sync.converted.push(Converted { decl: (x, d.name, d.ty, d.val, d.bi, d.nondep), prev, lctx: l });
-        rt.host.sync.converted_by_fvar.entry(x).or_default().push(e);
+        rt.host.sync.converted.push(Converted { lctx: l });
+        rt.host.sync.converted_step.insert((prev, x), e);
         prev = Some(e);
+        rt.host.sync.converted_ctx.insert(ctx.0, prev);
     }
-    inc(l);
     rt.host.sync.lctx_of.insert(c.0, l);
     rt.host.sync.ctx_of.insert(l as usize, c);
     Ok(l)
@@ -256,7 +238,8 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     if let Some(&o) = rt.host.sync.insts_of.get(&c.0) {
         return Ok(o);
     }
-    let xs = rt.host.elab().m.ctx_fvars(c);
+    let mut xs = rt.host.elab().m.ctx_insts(c);
+    xs.reverse();
     let mut v = Vec::new();
     for x in xs {
         let d = rt.host.elab().m.fdecl(x).clone();
@@ -509,12 +492,16 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 /// The engine's metavariables Lean code reaches from `roots` and from the values of `fresh` (new assignments):
 /// through occurrences, assignments, types, local contexts and delayed assignments.
 fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> FxHashSet<u32> {
+    let version = rt.host.sync.versions.last().expect("synchronized context");
+    let (known, skipped) = (version.mvars, version.skipped.clone());
     let m = &mut rt.host.elab().m;
     let mut stack: Vec<Expr> = roots.to_vec();
     let mut out = FxHashSet::default();
+    // Declared metavariables' types and contexts are already in the Lean state. Only new assignments can
+    // introduce further declarations through them.
     for &i in fresh {
-        let e = m.st().mvar(i);
-        stack.push(e);
+        stack.extend(m.assignment(i));
+        if let Some(p) = m.delayed(i).map(|d| d.pending) { stack.push(m.st().mvar(p)); }
     }
     let mut seen = FxHashSet::default();
     let mut ctxs = FxHashSet::default();
@@ -524,15 +511,15 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
         }
         match m.st_ref().get(e) {
             E::MVar(j) => {
-                if out.insert(j) {
-                    let (ty, c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
+                if (j as usize >= known || skipped.contains(&j)) && out.insert(j) {
+                    let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
                     stack.push(ty);
-                    if ctxs.insert(c.0) {
-                        for x in m.ctx_fvars(c) {
-                            let d = m.fdecl(x);
-                            stack.push(d.ty);
-                            stack.extend(d.val);
-                        }
+                    while ctxs.insert(c.0) {
+                        let Some((prev, x)) = m.ctx_tail(c) else { break; };
+                        let d = m.fdecl(x);
+                        stack.push(d.ty);
+                        stack.extend(d.val);
+                        c = prev;
                     }
                     if let Some(v) = m.assignment(j) {
                         stack.push(v);
@@ -1048,3 +1035,51 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
 #[cfg(test)]
 #[path = "state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn persistent_local_context_prefixes_match_lean() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let empty = lean_lctx(rt, Ctx(0)).unwrap();
+            assert!(local_decls(empty).is_empty());
+            let mut xs = Vec::new();
+            let mut contexts = Vec::new();
+            for i in 0..64 {
+                let ty = rt.host.elab().m.st.sort(crate::level::Level(0));
+                let name = rt.host.elab().m.n(&format!("x{i}"));
+                let v = rt.host.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
+                xs.push(rt.host.elab().m.fvar_id(v));
+                let c = rt.host.elab().m.lctx;
+                contexts.push(c);
+                let l = lean_lctx(rt, c).unwrap();
+                let decls = local_decls(l);
+                assert_eq!(decls.len(), xs.len());
+                for (&d, &x) in decls.iter().zip(&xs) {
+                    assert!(unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, x)) });
+                }
+                assert_eq!(to_ctx(rt, l).unwrap(), c);
+                assert_eq!(rt.host.sync.converted.len(), xs.len());
+            }
+            let mut c = Ctx(0);
+            for &x in &xs { c = rt.host.elab().m.ctx_push(c, x); }
+            assert_eq!(lean_lctx(rt, c).unwrap(), lean_lctx(rt, *contexts.last().unwrap()).unwrap());
+            assert_eq!(rt.host.sync.converted.len(), xs.len());
+            let c = rt.host.elab().m.ctx_erase(c, &[xs[20]]);
+            let l = lean_lctx(rt, c).unwrap();
+            let ds = local_decls(l);
+            assert_eq!(ds.len(), 63);
+            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, xs[20])) }));
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+}

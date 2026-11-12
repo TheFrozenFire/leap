@@ -219,7 +219,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
                 ParserEffect::Register(entry, scope) => {
                     match f.register(ps, &mut src, &entry, scope) {
                         Ok(added) => {
-                            for entry in added {
+                            for (entry, scope) in added {
                                 match scope {
                                     Kind::Global => parser_entries.push((None, entry)),
                                     Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),

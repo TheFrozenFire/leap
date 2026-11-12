@@ -63,14 +63,23 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
-        } else {
-            self.async_realized.remove(&n);
+        } else if self.async_realized.remove(&n) {
+            // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
+            // found before the asynchronous one's original info (`allRealizations`).
+            if self.in_file
+                && self.module_file
+                && !self.m.st_ref().names.is_private(n)
+                && let Some(c) = self.m.env().get(n).cloned()
+                && matches!(c.kind, Kind::Thm { .. })
+            {
+                self.m.adopt_const(&c, Exported::Axiom);
+            }
         }
     }
 
-    /// Nested realizations merge their public constant views. Private reserved names escaping a realization,
-    /// and reserved names escaping an asynchronous theorem proof, use original info through `allRealizations`.
-    /// Non-reserved realizations made in an asynchronous proof stay on that proof branch.
+    /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
+    /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
+    /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
     fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
@@ -83,7 +92,7 @@ impl<C: Core> Elab<C> {
                 && self.m.st_ref().names.prefix(c.name) == for_const
                 && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = if private { self.async_branch } else { self.async_proof };
+        let original_view = private || self.async_proof;
         if self.async_proof && !reserved {
             Exported::Absent
         } else if original_view && reserved {

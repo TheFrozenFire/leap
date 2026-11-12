@@ -1,7 +1,73 @@
 //! Lean's binding constructors, including their computed `Expr.data` fields.
 use super::*;
 use lean_rt::interp::Own;
-use lean_rt::name::mix_hash;
+use lean_rt::name::{mix_hash, name_hash};
+
+fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<u64> {
+    if is_scalar(u) { return Ok(2221); }
+    if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, u) }
+    else { Ok(unsafe { *(ctor_scalar(u, ctor_num_objs(u), 0) as *const u64) }) }
+}
+
+fn object(kind: usize, fields: &[u64], data: u64) -> O {
+    unsafe {
+        let out = alloc_ctor(kind as u8, fields.len(), 8);
+        for (i, &a) in fields.iter().enumerate() { ctor_set(out, i, a as O); }
+        *(ctor_scalar(out, fields.len(), 0) as *mut u64) = data;
+        out
+    }
+}
+
+fn sort<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let u = level_bits(rt, a[0] as O)?;
+    Ok(object(SORT, a, (mix_hash(11, u as u32 as u64) as u32 as u64) | ((u & (3 << 32)) << 10)) as u64)
+}
+
+fn variable<C: Core>(_: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
+    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, unsafe { name_hash(a[0] as O) }));
+    Ok(object(kind, a, (h as u32 as u64) | (1 << if kind == FVAR { 40 } else { 41 })) as u64)
+}
+fn fvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, FVAR) }
+fn mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, MVAR) }
+
+fn constant<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut us = a[1] as O;
+    let mut hash = 7;
+    let mut flags = 0;
+    while !is_scalar(us) {
+        let data = level_bits(rt, unsafe { ctor_get(us, 0) })?;
+        hash = mix_hash(hash, data as u32 as u64);
+        flags |= data;
+        us = unsafe { ctor_get(us, 1) };
+    }
+    let hash = mix_hash(5, mix_hash(unsafe { name_hash(a[0] as O) }, hash));
+    Ok(object(CONST, a, (hash as u32 as u64) | ((flags & (3 << 32)) << 10)) as u64)
+}
+
+fn level_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
+    let (hash, depth, flags) = match kind {
+        4 => (mix_hash(2239, unsafe { name_hash(a[0] as O) }), 0, 1 << 33),
+        5 => (mix_hash(2237, mix_hash(0, unsafe { name_hash(a[0] as O) })), 0, 1 << 32),
+        1 => {
+            let u = level_bits(rt, a[0] as O)?;
+            (mix_hash(2243, u as u32 as u64), (u >> 40) + 1, u & (3 << 32))
+        }
+        2 | 3 => {
+            let u = level_bits(rt, a[0] as O)?;
+            let v = level_bits(rt, a[1] as O)?;
+            (mix_hash(if kind == 2 { 2251 } else { 2267 }, mix_hash(u as u32 as u64, v as u32 as u64)),
+                (u >> 40).max(v >> 40) + 1, (u | v) & (3 << 32))
+        }
+        _ => unreachable!("nonzero level constructor"),
+    };
+    if depth >= 1 << 24 { return lean_rt::interp::trap("universe level depth is too big"); }
+    Ok(object(kind, a, (hash as u32 as u64) | (depth << 40) | flags) as u64)
+}
+fn level_succ<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 1) }
+fn level_max<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 2) }
+fn level_imax<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 3) }
+fn level_param<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 4) }
+fn level_mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 5) }
 
 fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
     let n = if kind == LET { 4 } else { 3 };
@@ -35,7 +101,28 @@ fn lam<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, LAM) }
 fn forall<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, FORALL) }
 fn let_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, LET) }
 
+fn app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let data = lean_rt::prog::expr_app_data(expr_data(rt, a[0] as O)?, expr_data(rt, a[1] as O)?);
+    unsafe {
+        let out = alloc_ctor(APP as u8, 2, 8);
+        ctor_set(out, 0, a[0] as O);
+        ctor_set(out, 1, a[1] as O);
+        *(ctor_scalar(out, 2, 0) as *mut u64) = data;
+        Ok(out as u64)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Expr.sort._override", sort, Own::Decl);
+    rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
+    rt.over("Lean.Expr.mvar._override", mvar, Own::Decl);
+    rt.over("Lean.Expr.const._override", constant, Own::Decl);
+    rt.over("Lean.Level.succ._override", level_succ, Own::Decl);
+    rt.over("Lean.Level.max._override", level_max, Own::Decl);
+    rt.over("Lean.Level.imax._override", level_imax, Own::Decl);
+    rt.over("Lean.Level.param._override", level_param, Own::Decl);
+    rt.over("Lean.Level.mvar._override", level_mvar, Own::Decl);
+    rt.over("Lean.Expr.app._override", app, Own::Decl);
     rt.over("Lean.Expr.lam._override", lam, Own::Decl);
     rt.over("Lean.Expr.forallE._override", forall, Own::Decl);
     rt.over("Lean.Expr.letE._override", let_expr, Own::Decl);
@@ -44,6 +131,85 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn atomic_and_level_constructors_equal_lean() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+            }
+            let name = lean_rt::images::mk_name("Level.name");
+            let n = name as u64;
+            let mut levels = vec![bx(0)];
+            for k in [4, 5] { levels.push(rt.call_borrowing(rt.host.hs.level_ctor[k], &[n]).unwrap() as O); }
+            for _ in 0..3 {
+                let u = *levels.last().unwrap();
+                levels.push(rt.call_borrowing(rt.host.hs.level_ctor[1], &[u as u64]).unwrap() as O);
+            }
+            for k in [2, 3] {
+                levels.push(rt.call_borrowing(rt.host.hs.level_ctor[k], &[levels[1] as u64, levels[3] as u64]).unwrap() as O);
+            }
+            let equal_data = |rt: &mut Rt<H<Native>>, expected: O, actual: O| {
+                unsafe {
+                    assert_eq!(tag(expected), tag(actual));
+                    assert_eq!(ctor_num_objs(expected), ctor_num_objs(actual));
+                    let count = ctor_num_objs(expected);
+                    for i in 0..count { assert_eq!(ctor_get(expected, i), ctor_get(actual, i)); }
+                    assert_eq!(*(ctor_scalar(expected, count, 0) as *const u64), *(ctor_scalar(actual, count, 0) as *const u64));
+                }
+                dec(expected); dec(actual);
+                let _ = rt;
+            };
+            for kind in 1..6 {
+                let args: Vec<Vec<u64>> = if kind >= 4 { vec![vec![n]] }
+                    else if kind == 1 { levels.iter().map(|&u| vec![u as u64]).collect() }
+                    else { levels.iter().flat_map(|&u| levels.iter().map(move |&v| vec![u as u64, v as u64])).collect() };
+                for args in args {
+                    let expected = rt.call_borrowing(rt.host.hs.level_ctor[kind], &args).unwrap() as O;
+                    for &arg in &args { inc(arg as O); }
+                    let actual = level_node(rt, &args, kind).unwrap() as O;
+                    equal_data(rt, expected, actual);
+                }
+            }
+            let mut lists = vec![bx(0)];
+            for &u in &levels {
+                let cell = unsafe { alloc_ctor(1, 2, 0) };
+                inc(u); inc(*lists.last().unwrap());
+                unsafe { ctor_set(cell, 0, u); ctor_set(cell, 1, *lists.last().unwrap()); }
+                lists.push(cell);
+                let args = [u as u64];
+                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &args).unwrap() as O;
+                inc(u);
+                let actual = sort(rt, &args).unwrap() as O;
+                equal_data(rt, expected, actual);
+            }
+            for &us in &lists {
+                let args = [n, us as u64];
+                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[CONST], &args).unwrap() as O;
+                inc(name); inc(us);
+                let actual = constant(rt, &args).unwrap() as O;
+                equal_data(rt, expected, actual);
+            }
+            for kind in [FVAR, MVAR] {
+                let expected = rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[n]).unwrap() as O;
+                inc(name);
+                let actual = variable(rt, &[n], kind).unwrap() as O;
+                equal_data(rt, expected, actual);
+            }
+            for a in lists { dec(a); }
+            for a in levels { dec(a); }
+            dec(name);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

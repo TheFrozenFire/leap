@@ -71,10 +71,10 @@ pub trait Core: 'static {
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
-    /// Fuel for the current declaration; false when it is spent.
+    /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
-    /// The error of a step that ran out of fuel at `site` (Lean's heartbeat timeout when a budget is spent).
-    fn fuel_error(&self, site: &str) -> crate::meta::Ex;
+    /// The error of a heartbeat or recursion check at `site`.
+    fn limit_error(&self, site: &str) -> crate::meta::Ex;
     /// `IO.getNumHeartbeats`, and the start of a command's heartbeat budget.
     fn heartbeats(&mut self) -> u64;
     fn begin_heartbeats(&mut self);
@@ -89,6 +89,10 @@ pub trait Core: 'static {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
+    fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
+    /// The last declaration of `c` and its persistent prefix.
+    fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
+    fn ctx_insts(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
     /// The context `c` extended by the existing fvar `x`.
     fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx;
@@ -317,8 +321,8 @@ impl Core for Meta {
     fn tick(&mut self) -> bool {
         Meta::tick(self)
     }
-    fn fuel_error(&self, site: &str) -> crate::meta::Ex {
-        Meta::fuel_error(self, site)
+    fn limit_error(&self, site: &str) -> crate::meta::Ex {
+        Meta::limit_error(self, site)
     }
     fn heartbeats(&mut self) -> u64 {
         Meta::heartbeats(self)
@@ -350,6 +354,15 @@ impl Core for Meta {
     }
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
+    }
+    fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
+        Meta::ctx_find_name(self, c, name)
+    }
+    fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)> {
+        Meta::ctx_tail(self, c)
+    }
+    fn ctx_insts(&self, c: Ctx) -> Vec<u32> {
+        Meta::ctx_insts(self, c)
     }
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)

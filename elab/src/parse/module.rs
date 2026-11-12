@@ -210,17 +210,25 @@ impl Frontend {
     }
 
     /// Register an entry a command adds (`parserExtension.add`), as Lean's parser attribute does for a parser: its
-    /// tokens first (`addToken`, each an entry of its own), then the parser. A parser's declaration must be in the
-    /// environment first. The entries registered, in order.
-    pub fn register(&mut self, ps: &mut Parsers, src: &mut Src, e: &Entry, kind: Kind) -> Result<Vec<Entry>, String> {
+    /// tokens first (`addToken`, each an entry of its own, of the attribute's kind), its node kinds (`collectKinds`,
+    /// each by `addSyntaxNodeKind`, global), then the parser. A parser's declaration must be in the environment first.
+    /// A command's node kind on its own is among its parser's. The entries registered, in order, with their kinds.
+    pub fn register(&mut self, ps: &mut Parsers, src: &mut Src, e: &Entry, kind: Kind) -> Result<Vec<(Entry, Kind)>, String> {
         let cats = self.scope().cats.keys().copied().collect();
         let mut entries = Vec::new();
-        if let Entry::Parser { decl, .. } = e {
-            let (_, p) = ps.parser_of_decl(src, &cats, *decl)?;
-            entries.extend(ps.g.info(p).tokens.iter().map(|t| Entry::Token(t.clone())));
+        match e {
+            Entry::Kind(_) => return Ok(entries),
+            Entry::Parser { decl, .. } => {
+                let (_, p) = ps.parser_of_decl(src, &cats, *decl)?;
+                let info = ps.g.info(p);
+                entries.extend(info.tokens.iter().map(|t| (Entry::Token(t.clone()), kind)));
+                entries.extend(super::kind_set::order(src.names, &info.kinds).into_iter().map(|k| (Entry::Kind(k), Kind::Global)));
+            }
+            _ => {}
         }
-        entries.push(e.clone());
-        for en in &entries {
+        entries.push((e.clone(), kind));
+        for (en, kind) in &entries {
+            let kind = *kind;
             let x = ps.read(src, &cats, en)?;
             let n = self.scopes.len();
             for (i, s) in self.scopes.iter_mut().enumerate() {
