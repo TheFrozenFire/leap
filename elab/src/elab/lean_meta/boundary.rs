@@ -515,9 +515,17 @@ fn same_level(lv: &crate::level::LevelStore, a: crate::level::Level, b: crate::l
     }
 }
 fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
-    match known(rt, &[a[0] as O, a[1] as O])? {
-        Some(v) => Ok(eq_terms(rt, v[0], v[1], binders) as u64),
-        None => Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64),
+    if a[0] == a[1] {
+        return Ok(1);
+    }
+    let x = handles::try_expr(&mut rt.host, a[0] as O)?;
+    let y = match x {
+        Some(_) => handles::try_expr(&mut rt.host, a[1] as O)?,
+        None => None,
+    };
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(eq_terms(rt, x, y, binders) as u64),
+        _ => Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64),
     }
 }
 fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -942,14 +950,15 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
 /// (`attribute [local reducible] n`), which Lean keeps in `reducibilityExtraExt`'s state and the engine in the scope.
 fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = super::syntax::native_name(&mut rt.host, a[1] as O);
-    if let Some(&(_, r)) = rt.host.elab().scope.local_red.iter().rev().find(|(m, _)| *m == n) {
-        return Ok(r as u8 as u64);
+    if !rt.host.elab().scope.local_red.is_empty() {
+        let n = super::syntax::native_name(&mut rt.host, a[1] as O);
+        if let Some(&(_, r)) = rt.host.elab().scope.local_red.iter().rev().find(|(m, _)| *m == n) {
+            return Ok(r as u8 as u64);
+        }
     }
     let f = rt.current();
-    let owned: Vec<bool> = rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().map(|p| !p.borrow && p.ty.is_obj()).collect();
-    for (&x, owned) in a.iter().zip(owned) {
-        if owned {
+    for (p, &x) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if !p.borrow && p.ty.is_obj() {
             inc(x as O);
         }
     }
