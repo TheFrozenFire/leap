@@ -4,6 +4,7 @@ use super::{Ex, MKind, Meta, R, Transparency as T};
 use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 /// The order in which a depth-first `getMatch` over one tree visits two matched paths: at their
 /// first difference, the wildcard first.
@@ -85,9 +86,9 @@ impl Key {
 struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
-    children: im::Vector<(Key, u32)>,
+    children: Rc<Vec<(Key, u32)>>,
     /// `children` by key, kept for nodes with many children.
-    index: im::HashMap<Key, u32>,
+    index: im::HashMap<Key, u32, rustc_hash::FxBuildHasher>,
 }
 
 /// Nodes with at least this many children also index them by key.
@@ -233,7 +234,7 @@ impl TrieRead for FlatTrie<'_> {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Trie {
-    nodes: im::Vector<Node>,
+    nodes: im::Vector<Rc<Node>>,
 }
 
 impl Default for Trie {
@@ -307,14 +308,14 @@ pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint
 
 impl Trie {
     pub fn new() -> Trie {
-        Trie { nodes: std::iter::once(Node::default()).collect() }
+        Trie { nodes: std::iter::once(Rc::new(Node::default())).collect() }
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
         for &k in keys {
             n = self.child_or_new(n, k);
         }
-        self.nodes[n as usize].vals.push(v);
+        Rc::make_mut(&mut self.nodes[n as usize]).vals.push(v);
     }
     /// Remove `v`, the last value inserted at the leaf of `keys`.
     pub fn pop(&mut self, keys: &[Key], v: u32) {
@@ -322,7 +323,7 @@ impl Trie {
         for &k in keys {
             n = if k == Key::Star { self.nodes[n as usize].star } else { self.child(n, k) }.expect("inserted keys");
         }
-        assert_eq!(self.nodes[n as usize].vals.pop(), Some(v));
+        assert_eq!(Rc::make_mut(&mut self.nodes[n as usize]).vals.pop(), Some(v));
     }
     fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
         if k == Key::Star {
@@ -330,17 +331,17 @@ impl Trie {
                 return c;
             }
             let c = self.nodes.len() as u32;
-            self.nodes.push_back(Node::default());
-            self.nodes[n as usize].star = Some(c);
+            self.nodes.push_back(Rc::new(Node::default()));
+            Rc::make_mut(&mut self.nodes[n as usize]).star = Some(c);
             return c;
         }
         if let Some(c) = self.child(n, k) {
             return c;
         }
         let c = self.nodes.len() as u32;
-        self.nodes.push_back(Node::default());
-        let node = &mut self.nodes[n as usize];
-        node.children.push_back((k, c));
+        self.nodes.push_back(Rc::new(Node::default()));
+        let node = Rc::make_mut(&mut self.nodes[n as usize]);
+        Rc::make_mut(&mut node.children).push((k, c));
         if node.children.len() == INDEX_MIN {
             node.index = node.children.iter().copied().collect();
         } else if node.children.len() > INDEX_MIN {
@@ -749,5 +750,31 @@ impl Meta {
             return false;
         }
         self.is_proof(e2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_trie_forks_preserve_children_and_leaf_values() {
+        let keys = |i| [Key::Const(Name(i), 0), Key::Star];
+        let leaf = |trie: &Trie, i| trie.star(trie.child(0, keys(i)[0]).unwrap()).unwrap();
+        let mut base = Trie::new();
+        for i in 0..128 { base.insert(&keys(i), i); }
+        let mut branch = base.clone();
+        branch.insert(&keys(0), 1000);
+        branch.insert(&keys(200), 200);
+        assert_eq!(base.vals(leaf(&base, 0)), &[0]);
+        assert_eq!(branch.vals(leaf(&branch, 0)), &[0, 1000]);
+        assert!(base.child(0, keys(200)[0]).is_none());
+        assert_eq!(branch.vals(leaf(&branch, 200)), &[200]);
+        let restored: Trie = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
+        assert_eq!(restored.children(0).collect::<Vec<_>>(), branch.children(0).collect::<Vec<_>>());
+        assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
+        branch.pop(&keys(0), 1000);
+        assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
+        assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
     }
 }

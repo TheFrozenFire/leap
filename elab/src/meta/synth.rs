@@ -1038,15 +1038,15 @@ impl Meta {
         if n == 0 {
             return e;
         }
-        let E::Lam(x, bi, t, b) = self.st.get(e) else { return e };
-        let b = self.eta_binders(b, n - 1);
+        let E::Lam(x, bi, t, old_body) = self.st.get(e) else { return e };
+        let b = self.eta_binders(old_body, n - 1);
         if let E::App(f, a) = self.st.get(b)
             && matches!(self.st.get(a), E::BVar(0))
             && !self.st.has_loose_bvar(f, 0)
         {
             return self.st.lower_loose(f, 0, 1);
         }
-        self.st.lam(x, bi, t, b)
+        if b == old_body { e } else { self.st.lam(x, bi, t, b) }
     }
 
     /// Lean's `synthPending`: try to synthesize the instance metavariable `m` now.
