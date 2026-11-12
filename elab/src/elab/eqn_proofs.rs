@@ -750,6 +750,8 @@ pub(in crate::elab) enum Reserved {
     MatchCongrEq(Name),
     FunInd(Name, bool),
     FunCases(Name, bool),
+    /// A lattice-theoretic fixpoint's (co)induction principle, the clique's when `true`.
+    FixpointInduct(Name, bool),
 }
 
 impl<C: Core> Elab<C> {
@@ -758,6 +760,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
         if let Some(r) = self.reserved_fun_ind_name(n) {
             return Some(r);
+        }
+        if let Some((d, mutual)) = self.reserved_fixpoint_induct_name(n) {
+            return Some(Reserved::FixpointInduct(d, mutual));
         }
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
@@ -818,6 +823,9 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::FunCases(d, unfolding)) => {
                 self.derive_cases(unfolding, d)?;
+            }
+            Some(Reserved::FixpointInduct(d, mutual)) => {
+                self.derive_fixpoint_induction(d, mutual)?;
             }
             None => {}
         }

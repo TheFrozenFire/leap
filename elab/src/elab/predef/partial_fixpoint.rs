@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkAppOptM`: `c` applied to its arguments, the given ones unified with their parameters and the others
     /// new metavariables (instances synthesized), its universe levels inferred.
-    fn app_opt_m(&mut self, c: &str, args: &[Option<Expr>]) -> R<Expr> {
+    pub(super) fn app_opt_m(&mut self, c: &str, args: &[Option<Expr>]) -> R<Expr> {
         let n = self.m.n(c);
         let Some((lparams, ty)) = self.m.find(n).map(|k| (k.lparams.clone(), k.ty)) else { return err(format!("unknown constant {c}")) };
         let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
@@ -146,7 +146,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.proj n i t e`.
-    fn pf_proj(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
+    pub(super) fn pf_proj(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
         if n == 1 { Ok(e) } else { self.pprod_proj_m(n, i, e) }
     }
 
