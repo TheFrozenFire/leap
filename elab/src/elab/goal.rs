@@ -133,7 +133,7 @@ impl<C: Core> Elab<C> {
             let name = match given {
                 Some(m) if m != underscore => m,
                 _ if preserve => bn,
-                _ => self.inaccessible(bn),
+                _ => self.fresh_binder_name_for_tactic(bn),
             };
             let x = match self.m.st_ref().get(t) {
                 E::Pi(_, bi, d, b) => {
@@ -157,6 +157,41 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, v);
         let ids = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         Ok((ids, self.mvar_id(ng)))
+    }
+
+    /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
+    /// `n` without macro scopes made unused in the local context (`getUnusedName`).
+    pub(super) fn fresh_binder_name_for_tactic(&mut self, n: Name) -> Name {
+        if self.tactic_hygienic || n.is_anon() {
+            return self.inaccessible(n);
+        }
+        let used: Vec<Name> = self.m.ctx_fvars(self.m.lctx()).iter().map(|&f| self.m.fdecl(f).name).collect();
+        self.unused_name(n, &used)
+    }
+
+    /// Lean's `LocalContext.getUnusedName`: `n` without macro scopes, or with the first index `_i` making it not
+    /// among `used`.
+    pub(super) fn unused_name(&mut self, n: Name, used: &[Name]) -> Name {
+        let base = self.m.st().names.erase_macro_scopes(n);
+        if !used.contains(&base) {
+            return base;
+        }
+        let mut i = 1;
+        loop {
+            let c = self.append_index_after(base, i);
+            if !used.contains(&c) {
+                return c;
+            }
+            i += 1;
+        }
+    }
+
+    /// Lean's `withOptions (tactic.hygienic.set · false)`.
+    pub(super) fn without_tactic_hygiene<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.tactic_hygienic, false);
+        let r = f(self);
+        self.tactic_hygienic = saved;
+        r
     }
 
     /// `x._@._hyg.N`: an inaccessible name based on a binder name (Lean's `mkFreshUserName`).

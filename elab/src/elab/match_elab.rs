@@ -730,6 +730,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(base);
         let mut s = super::goal::FVarSubst::default();
         let mut decls = Vec::new();
+        let mut names = Vec::new();
+        for &p in ps2.iter().rev() {
+            self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
+        }
         for &v in &vars {
             let (name, ty) = match self.m.st_ref().get(v) {
                 E::FVar(x) => {
@@ -738,7 +742,8 @@ impl<C: Core> Elab<C> {
                 }
                 E::MVar(m) => {
                     let d = self.m.mdecl(m);
-                    (d.user_name, d.ty)
+                    let given = names.iter().find(|&&(y, _)| y == v).map(|&(_, n)| n);
+                    (given.unwrap_or(d.user_name), d.ty)
                 }
                 _ => unreachable!(),
             };
@@ -772,6 +777,58 @@ impl<C: Core> Elab<C> {
         let mt = self.fsub_apply(&s, mt);
         let mt = self.erase_pattern_annotations(mt);
         Ok((decls, pats, mt))
+    }
+
+    /// Lean's `setMVarUserNamesAt`: a pattern variable left as an unnamed metavariable, an argument of an
+    /// application `f … ?m`, takes the name of `f`'s parameter there (with a fresh macro scope), the first such
+    /// application found naming it.
+    fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
+        let e = self.m.instantiate_mvars(e);
+        if !seen.insert(e) {
+            return Ok(());
+        }
+        match self.m.st_ref().get(e) {
+            E::App(f, a) => {
+                let (head, args) = self.m.st().app_args(e);
+                for (i, &arg) in args.iter().enumerate() {
+                    let E::MVar(m) = self.m.st_ref().get(arg) else { continue };
+                    if !targets.contains(&arg) || !self.m.mdecl(m).user_name.is_anon() || names.iter().any(|&(y, _)| y == arg) {
+                        continue;
+                    }
+                    // `forallBoundedTelescope (← inferType f) (some (i+1))`.
+                    let mut t = self.m.infer(head)?;
+                    let mut param = None;
+                    for j in 0..=i {
+                        if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                            t = self.m.whnf(t);
+                        }
+                        let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
+                        if j == i {
+                            param = Some(x);
+                            break;
+                        }
+                        t = self.m.st().instantiate1(b, args[j]);
+                    }
+                    if let Some(x) = param {
+                        let n = self.inaccessible(x);
+                        names.push((arg, n));
+                    }
+                }
+                self.set_mvar_user_names_at(f, targets, names, seen)?;
+                self.set_mvar_user_names_at(a, targets, names, seen)
+            }
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                self.set_mvar_user_names_at(d, targets, names, seen)?;
+                self.set_mvar_user_names_at(b, targets, names, seen)
+            }
+            E::Let(_, t, v, b, _) => {
+                self.set_mvar_user_names_at(t, targets, names, seen)?;
+                self.set_mvar_user_names_at(v, targets, names, seen)?;
+                self.set_mvar_user_names_at(b, targets, names, seen)
+            }
+            E::MData(_, x) | E::Proj(_, _, x) => self.set_mvar_user_names_at(x, targets, names, seen),
+            _ => Ok(()),
+        }
     }
 
     fn inaccessible_of(&mut self, e: Expr) -> Option<Expr> {

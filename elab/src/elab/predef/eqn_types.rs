@@ -276,7 +276,18 @@ impl<C: Core> Elab<C> {
         for (i, &alt_ty) in alt_tys.iter().enumerate() {
             let info = eqns.splitter_info.alt_infos[i].clone();
             let n = if info.has_unit_thunk { 1 } else { (info.num_fields + info.num_overlaps) as usize };
-            let (ys, body) = self.forall_bounded(alt_ty, n);
+            // `introN` without `tactic.hygienic`: the binders' names unused in the goal's context.
+            let mut used: Vec<Name> = g.ctx.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
+            let mut names = Vec::with_capacity(n);
+            let mut t = alt_ty;
+            for _ in 0..n {
+                let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
+                let x = self.unused_name(x, &used);
+                used.push(x);
+                names.push(x);
+                t = b;
+            }
+            let (ys, body) = self.forall_bounded_named(alt_ty, n, &names);
             let (f, pats) = self.m.st_ref().app_args(body);
             if f != motive || pats.len() != nd {
                 return err("unexpected splitter alternative");

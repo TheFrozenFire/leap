@@ -481,7 +481,14 @@ impl<C: Core> Elab<C> {
                     };
                     v = self.m.st().instantiate1(b, arg);
                 }
-                _ => return Ok(Some(v)),
+                // The `id` the structure command wraps a default value in (`instantiateStructDefaultValueFn?`).
+                _ => {
+                    let (f, args) = self.m.st_ref().app_args(v);
+                    if args.len() == 2 && self.m.st_ref().const_name(f) == Some(self.m.k().id) {
+                        return Ok(Some(args[1]));
+                    }
+                    return Ok(Some(v));
+                }
             }
         }
     }

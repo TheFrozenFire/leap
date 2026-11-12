@@ -469,10 +469,16 @@ impl<C: Core> Elab<C> {
             let body = self.ds_binop("term_==_", "==", xi, yi);
             self.ds_def(false, aux, vec![binder], bool_, body, None)
         } else {
-            if ind.ctors.len() >= 10 {
-                return err("deriving BEq for a type of ten or more constructors (mkMatchNew) not supported yet");
-            }
             let h = self.header("BEq", 2, &ind)?;
+            if ind.ctors.len() >= 10 {
+                let body = self.beq_match_new(&ind, &h, aux)?;
+                let def = self.ds_def(false, aux, h.binders, bool_, body, None);
+                let def = self.ds_ignore_unused_alts_in(def);
+                self.ds_command(def);
+                let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
+                self.ds_command(cmd);
+                return Ok(());
+            }
             let mut discrs: Vec<Syntax> = h.args[ind.nparams..].to_vec();
             discrs.extend(h.targets.iter().cloned());
             let (tru, fls) = (self.ds_id("true"), self.ds_id("false"));
@@ -567,9 +573,6 @@ impl<C: Core> Elab<C> {
             return self.dec_eq_enum(&ind);
         }
         self.plain_inductive(&ind, "DecidableEq")?;
-        if ind.ctors.len() >= 10 {
-            return err("deriving DecidableEq for a type of ten or more constructors (mkMatchNew) not supported yet");
-        }
         if ind.nindices > 0 {
             return err("deriving DecidableEq for an indexed family (compatibleCtors) not supported yet");
         }
@@ -583,6 +586,21 @@ impl<C: Core> Elab<C> {
             let n = me.m.n(s);
             me.ds_root(n)
         };
+        let rec = matches!(self.m.find(t).map(|c| &c.kind), Some(crate::env::Kind::Induct { is_rec: true, .. }));
+        let structural = rec.then(|| h.targets[0].clone());
+        let decidable = root(self, "Decidable")?;
+        let eq = self.ds_binop("term_=_", "=", h.targets[0].clone(), h.targets[1].clone());
+        let eq = self.ds_paren(eq);
+        let ty = self.ds_app(decidable, vec![eq]);
+        // `deriving.decEq.linear_construction_threshold`.
+        if ind.ctors.len() >= 10 {
+            let body = self.dec_eq_match_new(&ind, &h, aux)?;
+            let def = self.ds_def(false, aux, h.binders, ty, body, structural);
+            self.ds_command(def);
+            let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
+            self.ds_command(cmd);
+            return Ok(());
+        }
         let is_true = root(self, "Decidable.isTrue")?;
         let is_false = root(self, "Decidable.isFalse")?;
         let rfl = root(self, "rfl")?;
@@ -654,18 +672,221 @@ impl<C: Core> Elab<C> {
                 alts.push((pats, rhs));
             }
         }
-        let rec = matches!(self.m.find(t).map(|c| &c.kind), Some(crate::env::Kind::Induct { is_rec: true, .. }));
-        let structural = rec.then(|| h.targets[0].clone());
-        let decidable = root(self, "Decidable")?;
-        let eq = self.ds_binop("term_=_", "=", h.targets[0].clone(), h.targets[1].clone());
-        let eq = self.ds_paren(eq);
-        let ty = self.ds_app(decidable, vec![eq]);
         let body = self.ds_match(h.targets.clone(), alts);
         let def = self.ds_def(false, aux, h.binders, ty, body, structural);
         self.ds_command(def);
         let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
         self.ds_command(cmd);
         Ok(())
+    }
+
+    /// `mkMatchNew` of `DecidableEq`: the constructor indices compared, then the constructors' fields by the
+    /// matcher `mkCasesOnSameCtor` makes, linear in the constructors.
+    /// BEq's `mkMatchNew` (ten or more constructors): the constructor indices compared, then `x1` and `x2` split
+    /// by `mkCasesOnSameCtor`, each alternative comparing the fields from the last in.
+    fn beq_match_new(&mut self, ind: &Induct, h: &Header, aux: Name) -> R<Syntax> {
+        let (x1, x2) = (h.targets[0].clone(), h.targets[1].clone());
+        let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
+        let base = self.m.st().names.str(ind.name, "match_on_same_ctor");
+        let k = self.fresh_macro_scope();
+        let cases = self.add_scope(base, k);
+        self.mk_cases_on_same_ctor(cases, ind)?;
+        let (tru, fls) = (self.ds_id("true"), self.ds_id("false"));
+        let eq_of_beq = {
+            let n = self.m.n("LawfulBEq.eq_of_beq");
+            self.ds_root(n)?
+        };
+        let mut alts = Vec::new();
+        for &ctor in &ind.ctors {
+            let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+            let lctx = self.m.lctx();
+            let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+            let ty = self.m.st().head_beta(ty);
+            let mut args1 = Vec::new();
+            let mut args2 = Vec::new();
+            let mut rhs: Option<Syntax> = None;
+            let fields = &xs[ind.nparams..];
+            for (pos, &x) in fields.iter().enumerate().rev() {
+                if self.uses_local(ty, x) {
+                    args1.push(self.ds_hole());
+                    continue;
+                }
+                let user = self.m.fdecl(self.m.fvar_id(x)).name;
+                let user = self.m.st().names.display(user);
+                let (a, b) = (self.ds_fresh(&user), self.ds_fresh(&format!("{user}'")));
+                args1.push(a.clone());
+                args2.push(b.clone());
+                let xt = self.m.infer(x)?;
+                if self.m.is_prop(xt) {
+                    continue;
+                }
+                let mut used_later = false;
+                for &y in &fields[pos + 1..] {
+                    let yt = self.m.infer(y)?;
+                    used_later |= self.uses_local(yt, x);
+                }
+                rhs = Some(if self.m.st_ref().head_const(xt) == Some(ind.name) {
+                    let cmp = self.ds_app(Syntax::ident(aux), vec![a, b]);
+                    match rhs {
+                        None => cmp,
+                        Some(r) => self.ds_binop("term_&&_", "&&", cmp, r),
+                    }
+                } else if used_later {
+                    let hh = self.ds_fresh("h");
+                    let c = self.ds_binop("term_==_", "==", a, b);
+                    let e = self.ds_app(eq_of_beq.clone(), vec![hh.clone()]);
+                    let e = self.ds_paren(e);
+                    let cases = self.ds_tac_cases(e);
+                    let exact = self.ds_tac_exact(rhs.unwrap_or_else(|| tru.clone()));
+                    let by = self.ds_by(vec![cases, exact]);
+                    self.ds_dep_if(hh, c, by, fls.clone())
+                } else {
+                    let cmp = self.ds_binop("term_==_", "==", a, b);
+                    match rhs {
+                        None => cmp,
+                        Some(r) => self.ds_binop("term_&&_", "&&", cmp, r),
+                    }
+                });
+            }
+            self.m.set_lctx(lctx);
+            if args1.is_empty() {
+                args1.push(self.ds_unit());
+            }
+            args1.reverse();
+            args2.reverse();
+            let mut binders = args1;
+            binders.extend(args2);
+            let f = self.ds_fun(binders, rhs.unwrap_or_else(|| tru.clone()));
+            alts.push(self.ds_explicit(f));
+        }
+        let cases = self.ds_cident(cases);
+        if ind.ctors.len() == 1 {
+            let rfl = {
+                let n = self.m.n("rfl");
+                self.ds_root(n)?
+            };
+            let mut cargs = vec![x1, x2, rfl];
+            cargs.extend(alts);
+            return Ok(self.ds_app(cases, cargs));
+        }
+        let ci = self.ds_cident(ctor_idx);
+        let dec_eq = {
+            let n = self.m.n("Nat.decEq");
+            self.ds_root(n)?
+        };
+        let (i1, i2) = (self.ds_app(ci.clone(), vec![x1.clone()]), self.ds_app(ci, vec![x2.clone()]));
+        let (i1, i2) = (self.ds_paren(i1), self.ds_paren(i2));
+        let discr = self.ds_app(dec_eq, vec![i1, i2]);
+        let hh = self.ds_fresh("h");
+        let yes_pat = self.ds_dot_app("isTrue", vec![hh.clone()]);
+        let mut cargs = vec![x1, x2, hh];
+        cargs.extend(alts);
+        let yes = self.ds_app(cases, cargs);
+        let hole = self.ds_hole();
+        let no_pat = self.ds_dot_app("isFalse", vec![hole]);
+        Ok(self.ds_match(vec![discr], vec![(vec![yes_pat], yes), (vec![no_pat], fls)]))
+    }
+
+    fn dec_eq_match_new(&mut self, ind: &Induct, h: &Header, aux: Name) -> R<Syntax> {
+        let (x1, x2) = (h.targets[0].clone(), h.targets[1].clone());
+        let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
+        // `mkFreshUserName (indVal.name ++ `match_on_same_ctor)`.
+        let base = self.m.st().names.str(ind.name, "match_on_same_ctor");
+        let k = self.fresh_macro_scope();
+        let cases = self.add_scope(base, k);
+        self.mk_cases_on_same_ctor(cases, ind)?;
+        let root = |me: &mut Self, s: &str| -> R<Syntax> {
+            let n = me.m.n(s);
+            me.ds_root(n)
+        };
+        let is_true = root(self, "Decidable.isTrue")?;
+        let is_false = root(self, "Decidable.isFalse")?;
+        let rfl = root(self, "rfl")?;
+        let mut alts = Vec::new();
+        for &ctor in &ind.ctors {
+            let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+            let lctx = self.m.lctx();
+            let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+            let ty = self.m.st().head_beta(ty);
+            let mut args1 = Vec::new();
+            let mut args2 = Vec::new();
+            let mut todo = Vec::new();
+            for &x in &xs[ind.nparams..] {
+                if self.uses_local(ty, x) {
+                    args1.push(self.ds_hole());
+                    continue;
+                }
+                let (a, b) = (self.ds_fresh("a"), self.ds_fresh("b"));
+                args1.push(a.clone());
+                args2.push(b.clone());
+                let xt = self.m.infer(x)?;
+                let recursive = self.m.st_ref().head_const(xt) == Some(ind.name);
+                let prop = self.m.is_prop(xt);
+                todo.push((a, b, recursive, prop));
+            }
+            self.m.set_lctx(lctx);
+            if args1.is_empty() {
+                args1.push(self.ds_unit());
+            }
+            // `mkSameCtorRhs`, from the last field in.
+            let mut rhs = self.ds_app(is_true.clone(), vec![rfl.clone()]);
+            for (a, b, recursive, prop) in todo.into_iter().rev() {
+                let hh = self.ds_fresh("h");
+                let (ea, eb) = (self.ds_explicit(a), self.ds_explicit(b));
+                let eq = self.ds_binop("term_=_", "=", ea.clone(), eb.clone());
+                let subst = self.ds_tac_subst(hh.clone());
+                let exact = self.ds_tac_exact(rhs);
+                let by = self.ds_by(vec![subst, exact]);
+                let mut r = if prop {
+                    self.ds_have(hh, eq, rfl.clone(), by)
+                } else {
+                    let n = self.ds_fresh("n");
+                    let intro = self.ds_tac_intro(n.clone());
+                    let inj = self.ds_tac_injection(n);
+                    let hole = self.ds_hole();
+                    let ap = self.ds_app(hh.clone(), vec![hole]);
+                    let apply = self.ds_tac_apply(ap);
+                    let assumption = self.ds_tac_assumption();
+                    let no = self.ds_by(vec![intro, inj, apply, assumption]);
+                    let no = self.ds_paren(no);
+                    let no = self.ds_app(is_false.clone(), vec![no]);
+                    self.ds_dep_if(hh, eq, by, no)
+                };
+                if recursive {
+                    let i = self.ds_fresh("inst");
+                    let v = self.ds_app(Syntax::ident(aux), vec![ea, eb]);
+                    r = self.ds_let(i, v, r);
+                }
+                rhs = r;
+            }
+            let mut binders = args1;
+            binders.extend(args2);
+            let f = self.ds_fun(binders, rhs);
+            alts.push(self.ds_explicit(f));
+        }
+        let ci = self.ds_cident(ctor_idx);
+        let dec_eq = self.m.n("decEq");
+        let dec_eq = self.ds_cident(dec_eq);
+        let (i1, i2) = (self.ds_app(ci.clone(), vec![x1.clone()]), self.ds_app(ci.clone(), vec![x2.clone()]));
+        let (i1, i2) = (self.ds_paren(i1), self.ds_paren(i2));
+        let discr = self.ds_app(dec_eq, vec![i1, i2]);
+        let hh = self.ds_fresh("h");
+        let yes_pat = self.ds_dot_app("isTrue", vec![hh.clone()]);
+        let cases = self.ds_cident(cases);
+        let mut cargs = vec![x1, x2, hh.clone()];
+        cargs.extend(alts);
+        let yes = self.ds_app(cases, cargs);
+        let no_pat = self.ds_dot_app("isFalse", vec![hh.clone()]);
+        let h2 = self.ds_fresh("h'");
+        let congr = self.m.n("congrArg");
+        let congr = self.ds_cident(congr);
+        let ca = self.ds_app(congr, vec![ci, h2.clone()]);
+        let ca = self.ds_paren(ca);
+        let app = self.ds_app(hh, vec![ca]);
+        let lam = self.ds_fun(vec![h2], app);
+        let lam = self.ds_paren(lam);
+        let no = self.ds_app(is_false, vec![lam]);
+        Ok(self.ds_match(vec![discr], vec![(vec![yes_pat], yes), (vec![no_pat], no)]))
     }
 
     /// `mkDecEqEnum`: `T.ofNat` (`mkEnumOfNat`, a binary search on the constructor index), the theorem

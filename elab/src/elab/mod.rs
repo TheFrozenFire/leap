@@ -6,6 +6,7 @@ mod auto_param;
 pub mod binders;
 pub mod command;
 pub mod constructions;
+mod cases_on_same_ctor;
 mod inductive;
 pub mod congr;
 pub mod congr_simp;
@@ -188,6 +189,9 @@ pub struct Elab<C: Core> {
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
     pub aux_rec_decls: Vec<(u32, Name)>,
+    /// The option `tactic.hygienic`: whether introduced binders without a given name get fresh macro scopes, or
+    /// else an accessible name unused in the local context. Equation lemmas are made with it off.
+    pub tactic_hygienic: bool,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -344,6 +348,7 @@ impl<C: Core> Elab<C> {
             struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
+            tactic_hygienic: true,
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,

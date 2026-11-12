@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
-        let r = self.unfold_eqn_for_core(c, non_rec)?;
+        let r = self.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))?;
         if realizes && r.is_some() {
             self.realized_on_branch(name);
         }
@@ -238,6 +238,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkEqns` up to the statements: the unfolding equation split into one equation per case.
     pub fn eqn_statements(&mut self, c: Name) -> R<Vec<Expr>> {
+        self.without_tactic_hygiene(|me| me.eqn_statements_core(c))
+    }
+
+    fn eqn_statements_core(&mut self, c: Name) -> R<Vec<Expr>> {
         let target = match self.unfold_eqn_for(c, false)? {
             Some(u) => self.m.find(u).unwrap().ty,
             None => {
@@ -262,7 +266,7 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
-        let r = self.eqns_for_core(c)?;
+        let r = self.without_tactic_hygiene(|me| me.eqns_for_core(c))?;
         if realizes && let Some(eqs) = &r {
             for &n in eqs {
                 self.realized_on_branch(n);
