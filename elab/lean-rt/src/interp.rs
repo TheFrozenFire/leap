@@ -229,6 +229,8 @@ impl Profile {
         if let Some(&f) = frames.last() {
             *self.own.entry(f).or_default() += d;
         }
+        // Attribution walks the stack and updates maps. Keep those instructions out of the next sample.
+        self.last = (self.clock)();
     }
     /// Restart the clock (after time spent outside the interpreter).
     pub fn reset(&mut self) {
@@ -1084,11 +1086,34 @@ impl<H: Host> Rt<H> {
                 }
             }};
         }
-        let mut pc = 0usize;
+        let mut pc = ops;
         loop {
-            let op = unsafe { &*ops.add(pc) };
-            pc += 1;
+            let op = unsafe { &*pc };
+            pc = unsafe { pc.add(1) };
             match *op {
+                Op::Tail { x, f: g, a, n } => {
+                    #[cfg(not(feature = "rc-check"))]
+                    if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                        && !self.trace
+                    {
+                        self.calls += 1;
+                        if let Some(pr) = &mut self.profile && self.calls % pr.every == 0 { pr.sample(&self.frames); }
+                        // Arguments can overlap the replacement frame. Its return words remain below fp.
+                        let nfp = unsafe { with_vals(fp, sl!(a, n), |values| {
+                            self.stack.pop(fp);
+                            let nfp = self.stack.frame(q, 0)?;
+                            std::ptr::copy_nonoverlapping(values.as_ptr(), nfp, values.len());
+                            Ok::<_, Trap>(nfp)
+                        }) }?;
+                        *self.frames.last_mut().expect("IR tail caller") = g;
+                        (f, p, fp) = (g, q, nfp);
+                        (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                        pc = ops;
+                        continue;
+                    }
+                    let v = self.invoke(g, fp, sl!(a, n))?;
+                    wr!(x, v);
+                }
                 Op::Fap { x, f: g, a, n } => {
                     #[cfg(not(feature = "rc-check"))]
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
@@ -1107,11 +1132,12 @@ impl<H: Host> Rt<H> {
                             let r = nfp.sub(RET as usize);
                             *r = p as *const Prog as u64;
                             *r.add(1) = fp as u64;
-                            *r.add(2) = pc as u64 | (x as u64) << 32;
+                            *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
                         }
                         depth += 1;
-                        (f, p, fp, pc) = (g, q, nfp, 0);
+                        (f, p, fp) = (g, q, nfp);
                         (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                        pc = ops;
                         continue;
                     }
                     if let Entry::Const(v) = unsafe { *self.entry.get_unchecked(g as usize) } {
@@ -1161,7 +1187,7 @@ impl<H: Host> Rt<H> {
                     if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(f)));
                     }
-                    pc = e as usize;
+                    pc = unsafe { ops.add(e as usize) };
                 }
                 Op::CaseU { y, t, len } => {
                     let tg = unsafe { *fp.add(y as usize) } as usize;
@@ -1169,7 +1195,7 @@ impl<H: Host> Rt<H> {
                     if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(f)));
                     }
-                    pc = e as usize;
+                    pc = unsafe { ops.add(e as usize) };
                 }
                 Op::Ret { y } => {
                     let v = unsafe { val(fp, y) };
@@ -1183,8 +1209,9 @@ impl<H: Host> Rt<H> {
                     self.frames.pop();
                     // The caller is the innermost frame again.
                     f = *self.frames.last().expect("IR caller frame");
-                    (p, fp, pc) = (q, cfp, w as u32 as usize);
+                    (p, fp) = (q, cfp);
                     (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                    pc = unsafe { ops.add(w as u32 as usize) };
                     wr!((w >> 32) as u32, v);
                 }
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
@@ -1203,7 +1230,7 @@ impl<H: Host> Rt<H> {
                             }
                         })
                     };
-                    pc = to as usize;
+                    pc = unsafe { ops.add(to as usize) };
                 }
                 Op::Bi { x, bi, a, n, f: g } => {
                     #[cfg(feature = "rc-check")]
@@ -1249,7 +1276,7 @@ impl<H: Host> Rt<H> {
                             }
                         })
                     };
-                    pc = 0;
+                    pc = ops;
                 }
                 Op::Reset { x, n, y } => unsafe {
                     let o = rd!(y);
@@ -1348,11 +1375,12 @@ impl<H: Host> Rt<H> {
                                     let r = nfp.sub(RET as usize);
                                     *r = p as *const Prog as u64;
                                     *r.add(1) = fp as u64;
-                                    *r.add(2) = pc as u64 | (x as u64) << 32;
+                                    *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
                                 }
                                 depth += 1;
-                                (f, p, fp, pc) = (g, q, nfp, 0);
+                                (f, p, fp) = (g, q, nfp);
                                 (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                                pc = ops;
                                 continue;
                             }
                         }
@@ -1597,6 +1625,87 @@ mod tests {
         assert_eq!(rt.meter.as_ref().unwrap().totals(), [14, 66]);
         assert!(matches!(rt.entry[host as usize], Entry::Prim(..)));
         assert!(rt.profile.is_none());
+    }
+
+    #[test]
+    fn mutual_tail_calls_reuse_frames_and_preserve_the_callers_return() {
+        let mut rt = Rt::new(TestHost);
+        fn check(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            #[cfg(not(feature = "rc-check"))]
+            { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 7); }
+            Ok(42)
+        }
+        let leaf = ir(&mut rt, "tail_leaf", 0, vec![Op::Ret { y: 0 }], vec![]);
+        rt.fns[leaf as usize].kind = Kind::Prim(check, Own::Borrow);
+        let a = named(&mut rt, "tail_a");
+        let b = named(&mut rt, "tail_b");
+        for (name, other) in [("tail_a", b), ("tail_b", a)] {
+            let f = ir(&mut rt, name, 1, vec![
+                Op::CaseU { y: 0, t: 0, len: 1 },
+                Op::Val { x: 1, v: 1 },
+                Op::Bi2 { x: 0, bi: Bi::Sub(64), y: 0, z: 1, n: 2, f: leaf },
+                Op::Tail { x: 0, f: other, a: 0, n: 1 },
+                Op::Ret { y: 0 },
+                Op::Fap { x: 0, f: leaf, a: 0, n: 0 },
+                Op::Ret { y: 0 },
+            ], vec![0]);
+            let old = rt.fns[f as usize].code.unwrap();
+            let p = Box::leak(Box::new(Prog { tables: vec![5, 1], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased }));
+            rt.fns[f as usize].code = Some(p);
+            rt.entry[f as usize] = Entry::Ir(p);
+        }
+        let root = ir(&mut rt, "tail_root", 1, vec![
+            Op::Fap { x: 0, f: a, a: 0, n: 1 },
+            Op::Val { x: 1, v: 2 },
+            Op::Bi2 { x: 0, bi: Bi::Mul(64), y: 0, z: 1, n: 2, f: leaf },
+            Op::Ret { y: 0 },
+        ], vec![0]);
+        assert_eq!(rt.call(root, &[100_000]).unwrap(), 84);
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn tail_calls_replace_different_frames_with_reordered_owned_and_erased_arguments() {
+        let mut rt = Rt::new(TestHost);
+        fn check(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            assert_eq!(a[0], 17);
+            assert_eq!(a[2], bx(0) as u64);
+            unsafe { assert_eq!(ctor_get(a[1] as O, 0), bx(42)); }
+            dec(a[1] as O);
+            Ok(42)
+        }
+        let leaf = ir(&mut rt, "tail_owned_check", 3, vec![], vec![]);
+        rt.fns[leaf as usize].kind = Kind::Prim(check, Own::Borrow);
+        rt.entry[leaf as usize] = Entry::Slow;
+        let b = ir(&mut rt, "tail_owned_b", 3, vec![
+            Op::Fap { x: 6, f: leaf, a: 0, n: 3 },
+            Op::Ret { y: 6 },
+        ], vec![0, 1, 2]);
+        let old = rt.fns[b as usize].code.unwrap();
+        let p = Box::leak(Box::new(Prog { nvars: 7, erased: true, ops: old.ops.clone(), args: old.args.clone(), tables: vec![], np: 3 }));
+        rt.fns[b as usize].code = Some(p);
+        rt.entry[b as usize] = Entry::Ir(p);
+        let a = ir(&mut rt, "tail_owned_a", 1, vec![
+            Op::Val { x: 1, v: 17 },
+            Op::Tail { x: 0, f: b, a: 0, n: 3 },
+            Op::Ret { y: 0 },
+        ], vec![1, 0, 2]);
+        let old = rt.fns[a as usize].code.unwrap();
+        let p = Box::leak(Box::new(Prog { erased: true, ops: old.ops.clone(), args: old.args.clone(), tables: vec![], nvars: 3, np: 1 }));
+        rt.fns[a as usize].code = Some(p);
+        rt.entry[a as usize] = Entry::Ir(p);
+        let root = ir(&mut rt, "tail_owned_root", 1, vec![
+            Op::Fap { x: 0, f: a, a: 0, n: 1 },
+            Op::Ret { y: 0 },
+        ], vec![0]);
+        let object = unsafe { let o = alloc_ctor(0, 1, 0); ctor_set(o, 0, bx(42)); o };
+        inc(object);
+        assert_eq!(rt.call(root, &[object as u64]).unwrap(), 42);
+        unsafe { assert!(is_exclusive(object)); }
+        dec(object);
+        assert!(rt.frames.is_empty());
+        assert_eq!(rt.stack.top, 0);
     }
 
     #[test]

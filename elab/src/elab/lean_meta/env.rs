@@ -89,10 +89,12 @@ impl RecordDecoder {
 #[derive(Default)]
 pub struct Exts {
     pub base: FxHashMap<usize, O>,
-    /// The environment headers by module, with whether the module's import closure loads each image.
-    headers: FxHashMap<u32, (O, Vec<bool>)>,
-    /// The IR extension states (`irBaseExts`), by extension index.
-    ir_states: FxHashMap<usize, O>,
+    /// The imports of each module's environment, with its header.
+    headers: FxHashMap<u32, Imported>,
+    /// The `ModuleData` of build modules, at the private level or the exported one.
+    build_data: FxHashMap<(u32, bool), O>,
+    /// The IR extension states (`irBaseExts`), by module and extension index.
+    ir_states: FxHashMap<(u32, usize), O>,
     pub versions: Vec<im::HashMap<usize, O>>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
@@ -246,32 +248,60 @@ fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     &rt.host.exts.module_indices
 }
 
-/// The `EnvironmentHeader` of module `module`'s environment (persistent): its imports, and as `modules` and
-/// `moduleData` the modules Lean's import loads for it (`importModulesCore`), the main data of each. A `ModuleIdx`
-/// is an image's index, shared by the build's modules, so the images outside the module's import closure are listed
-/// too, without data and IR of their own. Without modules, every image is loaded entirely.
-fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
-    if let Some(&(h, _)) = rt.host.exts.headers.get(&module.0) {
-        return Ok(h);
-    }
-    // Import work, as mapping the modules' parts for their names (`index_owners`).
-    let (h, d) = crate::instr::excluding(|| build_header(rt, module));
-    rt.host.exts.excluded += d;
-    h
+/// Where an imported module's data comes from: a dependency's image, or a module of the build.
+#[derive(Clone, Copy)]
+enum Src {
+    Image(usize),
+    Build(Name),
 }
-fn build_header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
+
+/// The modules module `module`'s environment imports, as Lean's `importModules` gives them (`header.modules`): their
+/// positions are the `ModuleIdx`s Lean code sees. Extension states are shared across a build underneath; what an
+/// index reaches is translated here.
+pub(super) struct Imported {
+    header: O,
+    /// Each module, and whether its data is imported (else only its IR).
+    srcs: Vec<(Src, bool)>,
+    image_pos: FxHashMap<usize, usize>,
+    by_name: FxHashMap<String, usize>,
+}
+
+/// The imports of module `module`'s environment (built once, as import work).
+fn imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<&Imported> {
+    if !rt.host.exts.headers.contains_key(&module.0) {
+        let (h, d) = crate::instr::excluding(|| build_imported(rt, module));
+        rt.host.exts.excluded += d;
+        let h = h?;
+        rt.host.exts.headers.insert(module.0, h);
+    }
+    Ok(&rt.host.exts.headers[&module.0])
+}
+
+/// The `EnvironmentHeader` of module `module`'s environment (persistent): its imports, and as `modules` and
+/// `moduleData` the modules Lean's import loads for it (`importModulesCore`), the main data of each. Without modules,
+/// every image is loaded entirely.
+fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
+    Ok(imported(rt, module)?.header)
+}
+
+fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     use crate::modules::IrPhases;
-    let n = rt.host.im.modules.len();
-    // Per image: import all, exported, meta, IR phases, data.
-    let mut flags = vec![(false, false, false, IrPhases::Runtime, false); n];
+    // Per module: its source, name, import all, exported, meta, IR phases, data.
+    let mut mods: Vec<(Src, O, bool, bool, bool, IrPhases, bool)> = Vec::new();
     let known = rt.host.elab().m.module_header(module);
     let (is_module, imports) = match &known {
         Some(h) => {
             for (name, e) in &h.modules {
-                let name = rt.host.elab().m.st_ref().names.display(*name);
-                if let Some(&i) = module_indices(rt).get(&name) {
-                    flags[i] = (e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data);
-                }
+                let text = rt.host.elab().m.st_ref().names.display(*name);
+                let src = match module_indices(rt).get(&text) {
+                    Some(&i) => Src::Image(i),
+                    None => Src::Build(*name),
+                };
+                let n = match src {
+                    Src::Image(i) => rt.host.im.modules[i].name,
+                    Src::Build(n) => lean_name(&mut rt.host, n),
+                };
+                mods.push((src, n, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
             }
             let imports: Vec<O> = h.imports.iter().map(|&(m, public, all, meta)| {
                 let m = lean_name(&mut rt.host, m);
@@ -280,13 +310,16 @@ fn build_header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
             (h.is_module, imports)
         }
         None => {
-            flags.fill((true, true, false, IrPhases::All, true));
+            for i in 0..rt.host.im.modules.len() {
+                mods.push((Src::Image(i), rt.host.im.modules[i].name, true, true, false, IrPhases::All, true));
+            }
             (true, Vec::new())
         }
     };
-    let (mut modules, mut all, mut data) = (Vec::with_capacity(n), Vec::new(), Vec::with_capacity(n));
-    for (i, &(import_all, exported, meta, phases, has_data)) in flags.iter().enumerate() {
-        let name = rt.host.im.modules[i].name;
+    let (mut modules, mut all, mut data) = (Vec::with_capacity(mods.len()), Vec::new(), Vec::with_capacity(mods.len()));
+    let (mut image_pos, mut by_name) = (FxHashMap::default(), FxHashMap::default());
+    for (k, &(src, name, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
+        by_name.insert(lean_rt::name::name_string(name), k);
         let import = import_obj(name, import_all, exported, meta);
         let e = mk(0, &[import], 2);
         unsafe {
@@ -299,14 +332,19 @@ fn build_header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
         }
         modules.push(e);
         // `ImportedModule.mainModule?`: the data part at the level imported, or the IR.
-        data.push(if has_data {
-            let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-            parts[if import_all { 2 } else { 0 }].root
-        } else {
-            rt.host.im.modules[i].ir.root
+        data.push(match src {
+            Src::Image(i) => {
+                image_pos.insert(i, k);
+                if has_data {
+                    let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+                    parts[if import_all { 2 } else { 0 }].root
+                } else {
+                    rt.host.im.modules[i].ir.root
+                }
+            }
+            Src::Build(n) => build_module_data(rt, n, import_all)?,
         });
     }
-    let loaded = flags.iter().map(|f| f.4 || f.0 || f.3 != IrPhases::Runtime).collect();
     let main = lean_name(&mut rt.host, module);
     let empty = lean_rt::prims::array::mk_array(&[]);
     let arr = lean_rt::prims::array::mk_array;
@@ -318,21 +356,79 @@ fn build_header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
         *ctor_scalar(h, 7, 4) = is_module as u8;
     }
     mark_persistent(h);
-    rt.host.exts.headers.insert(module.0, (h, loaded));
-    Ok(h)
+    let srcs = mods.iter().map(|m| (m.0, m.6)).collect();
+    Ok(Imported { header: h, srcs, image_pos, by_name })
 }
 
-// `Environment.getModuleIdx? (env) (moduleName)`: the image of that name, when the environment's import closure
-// loads it.
+/// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
+/// entries it exports to extensions without records (persistent).
+fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O> {
+    if let Some(&d) = rt.host.exts.build_data.get(&(m.0, private)) {
+        return Ok(d);
+    }
+    let h = rt.host.elab().m.module_header(m).expect("a build module's header");
+    let imports: Vec<O> = h.imports.iter().map(|&(i, public, all, meta)| {
+        let i = lean_name(&mut rt.host, i);
+        import_obj(i, all, public, meta)
+    }).collect();
+    let (mut names, mut consts) = (Vec::new(), Vec::new());
+    for n in rt.host.elab().m.module_constants(m, private) {
+        if let Some(c) = constant_info(&mut rt.host, n) {
+            inc(c);
+            consts.push(c);
+            names.push(lean_name(&mut rt.host, n));
+        }
+    }
+    let text = rt.host.elab().m.st_ref().names.display(m);
+    let mut entries = Vec::new();
+    if let Some(parts) = rt.host.exts.module_entries.get(&text) {
+        let mut exts: Vec<(&String, &O)> = parts[private as usize].iter().collect();
+        exts.sort();
+        for (ext, &es) in exts {
+            inc(es);
+            entries.push(mk(0, &[lean_rt::images::mk_name(ext), es], 0));
+        }
+    }
+    let arr = lean_rt::prims::array::mk_array;
+    // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
+    let d = mk(0, &[arr(&imports), arr(&names), arr(&consts), arr(&[]), arr(&entries)], 1);
+    unsafe { *ctor_scalar(d, 5, 0) = h.is_module as u8 };
+    mark_persistent(d);
+    rt.host.exts.build_data.insert((m.0, private), d);
+    Ok(d)
+}
+
+/// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
+/// entries at the level imported (from `per_image`, by image) or, imported without data, its IR's; a build module's
+/// from `build` (by name), else none.
+fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image: impl Fn(usize) -> Option<O>,
+    build: &FxHashMap<String, O>) -> R<O> {
+    let srcs = imported(rt, module)?.srcs.clone();
+    let mut out = Vec::with_capacity(srcs.len());
+    for (src, has_data) in srcs {
+        let es = match src {
+            Src::Image(i) if has_data => per_image(i),
+            Src::Image(i) => lean_rt::images::Images::entries(rt.host.im.modules[i].ir.root, name),
+            Src::Build(n) => build.get(&rt.host.elab().m.st_ref().names.display(n)).copied(),
+        };
+        out.push(match es {
+            Some(es) => {
+                inc(es);
+                es
+            }
+            None => lean_rt::prims::array::mk_array(&[]),
+        });
+    }
+    Ok(lean_rt::prims::array::mk_array(&out))
+}
+
+// `Environment.getModuleIdx? (env) (moduleName)`: its position among the environment's imports.
 fn module_idx_of_name<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let module = rt.host.elab().module;
-    header(rt, module)?;
     let name = lean_rt::name::name_string(a[1] as O);
-    let i = module_indices(rt).get(&name).copied();
-    let loaded = &rt.host.exts.headers[&module.0].1;
-    Ok(match i.filter(|&i| loaded[i]) {
-        Some(i) => some(bx(i)) as u64,
+    Ok(match imported(rt, module)?.by_name.get(&name) {
+        Some(&k) => some(bx(k)) as u64,
         None => bx(0) as u64,
     })
 }
@@ -725,10 +821,30 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
-    let i = module_of_const(rt, a[1] as O)?;
-    Ok(match i {
-        Some(i) => some(bx(i)) as u64,
+    Ok(match lean_module_idx(rt, a[1] as O)? {
+        Some(k) => some(bx(k)) as u64,
         None => bx(0) as u64,
+    })
+}
+
+/// The `ModuleIdx` of the module that declares constant `n` (a Lean name, borrowed) among the current module's
+/// imports, as Lean's `getModuleIdxFor?` gives it: `None` for one of the current module.
+fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
+    let module = rt.host.elab().module;
+    imported(rt, module)?;
+    Ok(match module_of_const(rt, n)? {
+        Some(i) => rt.host.exts.headers[&module.0].image_pos.get(&i).copied(),
+        // A constant of an imported build module.
+        None => {
+            let n = native_name(&mut rt.host, n);
+            match rt.host.elab().m.module_of(n) {
+                Some(m) => {
+                    let m = rt.host.elab().m.st_ref().names.display(m);
+                    rt.host.exts.headers[&module.0].by_name.get(&m).copied()
+                }
+                None => None,
+            }
+        }
     })
 }
 
@@ -1312,16 +1428,24 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         entries
     };
     let mut source_arrays = Vec::new();
+    // Each build module's entries, by name.
+    let mut build: FxHashMap<String, O> = FxHashMap::default();
     if from_records {
         let current = rt.host.elab().m.st_ref().names.display(module);
         let mut held = 0;
         for (m, private) in rt.host.exts.project.clone() {
             let count = record_count(&m);
             if m == current { held = count; }
-            source_arrays.push(source_entries(rt, p, env, &m, private, count)?);
+            let es = source_entries(rt, p, env, &m, private, count)?;
+            build.insert(m, es);
+            source_arrays.push(es);
         }
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) { dec(old); }
+    }
+    let project = rt.host.exts.project.clone();
+    for ((m, _), &es) in project.iter().zip(&module_arrays) {
+        build.insert(m.clone(), es);
     }
     source_arrays.extend(module_arrays.iter().copied().filter(|_| !module_arrays_empty));
     let entries = if source_arrays.is_empty() {
@@ -1392,7 +1516,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         st
     };
     dec(ctx);
-    Ok(mk(0, &[entries, st], 0))
+    // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
+    dec(entries);
+    let lean = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
+    Ok(mk(0, &[lean, st], 0))
 }
 
 /// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
@@ -1545,18 +1672,20 @@ fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
 /// each imported module's `.ir` (`setImportedEntries` on the IR data, read by `getModuleIREntries`).
 fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let i = ext_idx(ext);
-    if let Some(&s) = rt.host.exts.ir_states.get(&i) {
+    let module = rt.host.elab().module;
+    if let Some(&s) = rt.host.exts.ir_states.get(&(module.0, i)) {
         return Ok(s);
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-    let per_module: Vec<O> = (0..rt.host.im.modules.len())
-        .map(|m| match lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name) {
-            Some(es) => es,
-            None => lean_rt::prims::array::mk_array(&[]),
-        })
-        .collect();
-    let entries = lean_rt::prims::array::mk_array(&per_module);
+    // An image's entries in its `.ir`; a build module's are those it exports at the private level.
+    let mut build = FxHashMap::default();
+    for (m, _) in rt.host.exts.project.clone() {
+        let es = module_entries(rt, &m, true, &name);
+        build.insert(m, es);
+    }
+    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
+    let entries = lean_entries(rt, module, &name, |m| ir[m], &build)?;
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
     let out = rt.apply(init, &[bx(0)])?;
@@ -1566,7 +1695,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     dec(initial);
     let s = mk(0, &[entries, st], 0);
     mark_persistent(s);
-    rt.host.exts.ir_states.insert(i, s);
+    rt.host.exts.ir_states.insert((module.0, i), s);
     Ok(s)
 }
 
@@ -1628,7 +1757,7 @@ fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Imported declaration extensions search the declaring module's immutable, sorted entries.
 fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<O>>> {
     check_env(env)?;
-    let Some(i) = module_of_const(rt, name)? else { return Ok(None); };
+    let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
     let s = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(exts)?)?;
     let modules = unsafe { ctor_get(s, 0) };

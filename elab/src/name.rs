@@ -36,6 +36,8 @@ struct BNode {
 struct Base {
     name_table: &'static [u32],
     sym_table: &'static [u32],
+    names: usize,
+    symbols: usize,
 }
 
 /// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
@@ -199,7 +201,7 @@ impl Names {
     /// The base's name `pre.p`.
     fn base_find(&self, pre: Name, p: Part) -> Option<Name> {
         let t = self.base.name_table;
-        if t.is_empty() {
+        if pre.0 as usize >= self.base.names || matches!(p, Part::Str(s) if s as usize >= self.base.symbols) {
             return None;
         }
         let mut i = slot(part_hash(pre, p), t.len());
@@ -308,6 +310,9 @@ impl Names {
     }
     /// `a ++ b`: the components of `b` after those of `a`.
     pub fn append(&mut self, a: Name, b: Name) -> Name {
+        if a.is_anon() {
+            return b;
+        }
         if b.is_anon() {
             return a;
         }
@@ -474,21 +479,25 @@ impl Names {
         n.sym_bytes.len = if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize };
         n.sym_end.len = syms;
         let (name_table, sym_table) = n.tables();
-        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table) };
+        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table), names, symbols: syms };
         n
     }
     /// The names `save` wrote to `dir`, mapped.
     pub fn map_base(dir: &Path) -> Names {
+        let nodes = MapVec::of_file(&dir.join("name_nodes.bin"));
+        let sym_end = MapVec::of_file(&dir.join("sym_end.bin"));
         let base = Base {
             name_table: bytemuck::cast_slice(map(&dir.join("name_table.bin"))),
             sym_table: bytemuck::cast_slice(map(&dir.join("sym_table.bin"))),
+            names: nodes.len(),
+            symbols: sym_end.len(),
         };
         Names {
             base,
-            nodes: MapVec::of_file(&dir.join("name_nodes.bin")),
+            nodes,
             depth: MapVec::of_file(&dir.join("name_depth.bin")),
             sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
-            sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
+            sym_end,
             ..Default::default()
         }
     }
@@ -517,5 +526,40 @@ impl NameDelta {
             let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
             assert_eq!(n.0 as usize, first + i, "cached name table");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapped_names_and_prefixes_intern_identically_with_appended_components() {
+        let dir = std::env::temp_dir().join(format!("leap-names-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut names = Names::new();
+        let a = names.of("Base.child");
+        let count = names.len();
+        let symbols = names.sym_end.len();
+        names.of("Future.only");
+        names.save(&dir).unwrap();
+        for mut mapped in [Names::map_base(&dir), Names::map_prefix(&dir, count, symbols)] {
+            assert_eq!(mapped.of("Base.child"), a);
+            let extension = mapped.of("Added.child");
+            let numbered = mapped.num(extension, 73);
+            assert_eq!(mapped.append(Name::ANON, numbered), numbered);
+            assert_eq!(mapped.append(extension, Name::ANON), extension);
+            let tail = mapped.of("Tail.more");
+            let appended = mapped.append(extension, tail);
+            assert_eq!(mapped.display(appended), "Added.child.Tail.more");
+            for name in [a, extension, numbered, appended] {
+                assert_eq!(mapped.mk(mapped.prefix(name), mapped.part(name)), name);
+                assert_eq!(mapped.find(mapped.prefix(name), mapped.part(name)), Some(name));
+            }
+            let first = mapped.len();
+            assert_eq!(mapped.append(extension, tail), appended);
+            assert_eq!(mapped.len(), first);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
