@@ -303,11 +303,7 @@ fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok((a[0] as u32 as u64) + (depth << 32) + (a[3] << 40) + (a[4] << 41) + (a[5] << 42) + (a[6] << 43) + ((unbx(range) as u64) << 44))
 }
 fn mk_app_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (f, x) = (a[0], a[1]);
-    let depth = (((f >> 32) & 255).max((x >> 32) & 255) + 1).min(255);
-    let range = (f >> 44).max(x >> 44);
-    let h = lean_rt::name::mix_hash(f, x) as u32 as u64;
-    Ok(((f | x) & (15 << 40)) | h | (depth << 32) | (range << 44))
+    Ok(lean_rt::prog::expr_app_data(a[0], a[1]))
 }
 /// `lean_level_mk_data (hash) (depth) (hasMVar) (hasParam)`.
 fn level_mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {

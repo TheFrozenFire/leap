@@ -69,6 +69,11 @@ pub enum Bi {
     /// `Lean.Expr.data` of a constructor object: the `u64` Lean stored after its object fields when it built it, as
     /// the host's override of `Lean.Expr.data` reads it (its first branch); a handle goes to the override.
     ExprData,
+    ExprMkAppData,
+    /// Lean's application constructor, with its computed data field.
+    ExprApp,
+    /// `Expr.cleanupAnnotations`, using the runtime's expression views.
+    ExprCleanup,
     ArraySize,
     ArrayUSize,
     /// `Array.getInternal` and `Array.uget` (owned element), their `Borrowed` forms, by a `Nat` or a `USize` index.
@@ -88,11 +93,10 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup)
     }
-    /// Whether it reads at most its first two arguments and touches no reference counts ([`eval_bi`]), as opposed to
-    /// the array and reference forms ([`eval_bi_obj`]).
-    pub fn scalar(self) -> bool {
+    /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
+    pub fn two_args(self) -> bool {
         !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet)
     }
 }
@@ -112,6 +116,9 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
         "Lean.Expr.data" => Bi::ExprData,
+        "Lean.Expr.mkAppData" => Bi::ExprMkAppData,
+        "Lean.Expr.app._override" => Bi::ExprApp,
+        "Lean.Expr.cleanupAnnotations" => Bi::ExprCleanup,
         "Array.getInternal" => Bi::Get { owned: true, usize: false },
         "Array.getInternalBorrowed" => Bi::Get { owned: false, usize: false },
         "Array.uget" => Bi::Get { owned: true, usize: true },
@@ -158,6 +165,14 @@ pub fn builtin(name: &str) -> Option<Bi> {
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
+/// `lean_expr_mk_app_data`: the computed data of `Expr.app f a`.
+pub fn expr_app_data(f: u64, a: u64) -> u64 {
+    let depth = (((f >> 32) & 255).max((a >> 32) & 255) + 1).min(255);
+    let range = (f >> 44).max(a >> 44);
+    let h = crate::name::mix_hash(f, a) as u32 as u64;
+    ((f | a) & (15 << 40)) | h | (depth << 32) | (range << 44)
+}
+
 /// `mk_nat_u64` where it gives a boxed scalar.
 #[inline(always)]
 fn small_nat(r: u64) -> Option<u64> {
@@ -203,6 +218,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
             let o = a[0] as O;
             if unsafe { tag(o) } != EXTERNAL { Some(unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) }) } else { None }
         }
+        Bi::ExprMkAppData => Some(expr_app_data(a[0], a[1])),
         Bi::ArraySize => Some(bx(unsafe { array_size(a[1] as O) }) as u64),
         Bi::ArrayUSize => Some(unsafe { array_size(a[1] as O) } as u64),
         _ => unreachable!("{bi:?} is not a scalar inline form"),
@@ -314,7 +330,7 @@ pub enum Op {
     CaseU { y: u32, t: u32, len: u32 },
     /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
     Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
-    /// The same for a scalar form, with its `n` arguments `y` and `z` (`y` again for one argument).
+    /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
     Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
     /// A call of the function itself in tail position: rebind the parameters and start over.
     TailSelf { a: u32, n: u32 },
@@ -544,7 +560,7 @@ impl Fl<'_> {
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
                 match (self.bi)(*g) {
-                    Some(bi) if bi.scalar() && (1..=2).contains(&ys.len()) => {
+                    Some(bi) if bi.two_args() && (1..=2).contains(&ys.len()) => {
                         let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
                         Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
                     }
