@@ -45,8 +45,9 @@ pub trait Host {
     fn source(&self) -> &str;
     /// A fresh hygienic name for a variable an expansion binds.
     fn fresh_name(&mut self, base: &str) -> Name;
-    /// The hygienic name of the variables a quotation's expansion binds (`info`, `scp`, `quotCtx`).
-    fn quot_var(&mut self, base: &str) -> Name;
+    /// The variables a quotation's expansion binds, `info`, `scp` and `quotCtx`: hygienic names in the macro scope
+    /// the expansion runs in, fresh for each expansion.
+    fn quot_vars(&mut self) -> [Name; 3];
     /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
     fn is_node_kind(&self, n: Name) -> bool;
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations its

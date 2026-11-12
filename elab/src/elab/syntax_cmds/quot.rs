@@ -12,11 +12,13 @@ use std::rc::Rc;
 
 /// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
 pub fn to_syntax<H: Host>(h: &mut H, stx: &Stx) -> R<Syntax> {
-    Q { h }.conv(stx)
+    Q::new(h).conv(stx)
 }
 
 pub struct Q<'a, H: Host> {
     pub h: &'a mut H,
+    /// The variables of the quotation being expanded (`Host::quot_vars`).
+    qvars: [Name; 3],
 }
 
 /// A pattern of a syntax match: a quotation's content, `_`, a variable, or `x@p`.
@@ -34,7 +36,10 @@ fn s_ident(n: Name) -> Syntax {
     Syntax::ident(n)
 }
 
-impl<H: Host> Q<'_, H> {
+impl<'a, H: Host> Q<'a, H> {
+    pub fn new(h: &'a mut H) -> Self {
+        Q { h, qvars: [Name::ANON; 3] }
+    }
     fn n(&mut self, s: &str) -> Name {
         self.h.st().names.of(s)
     }
@@ -262,13 +267,15 @@ impl<H: Host> Q<'_, H> {
         let stx = if stx.args().len() == 1 { arg(stx, 0) } else { stx.clone() };
         let kind = self.quot_kind(&stx)?;
         let content = self.quot_content(&stx);
-        let body = self.quote_syntax(&content)?;
-        self.mk_syntax_quotation(body, kind)
+        let outer = std::mem::replace(&mut self.qvars, self.h.quot_vars());
+        let r = self.quote_syntax(&content).and_then(|body| self.mk_syntax_quotation(body, kind));
+        self.qvars = outer;
+        r
     }
 
     /// `mkSyntaxQuotation`.
     fn mk_syntax_quotation(&mut self, stx: Syntax, kind: Name) -> R<Syntax> {
-        let (info, scp, ctx) = (self.h.quot_var("info"), self.h.quot_var("scp"), self.h.quot_var("quotCtx"));
+        let [info, scp, ctx] = self.qvars;
         let k = self.q_name(kind);
         let mk = self.explicit("Lean.TSyntax.mk");
         let t = self.app(mk, vec![k, stx]);
@@ -484,7 +491,7 @@ impl<H: Host> Q<'_, H> {
     }
 
     fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
-        let info = Syntax::ident(self.h.quot_var("info"));
+        let info = Syntax::ident(self.qvars[0]);
         match stx {
             Stx::Ident(_, (a, b), val, own) => {
                 let raw = self.h.source()[*a as usize..*b as usize].to_string();
@@ -507,7 +514,7 @@ impl<H: Host> Q<'_, H> {
                 let raw = self.str_lit(&raw);
                 let raw = self.capp("String.toRawSubstring'", vec![raw]);
                 let v = self.q_name(*val);
-                let (ctx, scp) = (Syntax::ident(self.h.quot_var("quotCtx")), Syntax::ident(self.h.quot_var("scp")));
+                let (ctx, scp) = (Syntax::ident(self.qvars[2]), Syntax::ident(self.qvars[1]));
                 let scoped = self.capp("Lean.addMacroScope", vec![ctx, v, scp]);
                 let pre = self.q_list(pre);
                 Ok(self.capp("Lean.Syntax.ident", vec![info, raw, scoped, pre]))

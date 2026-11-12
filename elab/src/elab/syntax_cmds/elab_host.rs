@@ -71,9 +71,12 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn fresh_name(&mut self, base: &str) -> Name {
         self.e.macro_scoped(base)
     }
-    fn quot_var(&mut self, base: &str) -> Name {
-        let m = self.e.module;
-        hygienic(&mut self.e.m.st().names, base, m, 0)
+    fn quot_vars(&mut self) -> [Name; 3] {
+        let k = self.e.fresh_macro_scope();
+        ["info", "scp", "quotCtx"].map(|b| {
+            let b = self.e.m.st().names.of(b);
+            self.e.add_scope(b, k)
+        })
     }
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
@@ -187,7 +190,7 @@ impl<C: Core> Elab<C> {
     /// written, its right-hand sides as they are.
     pub(crate) fn expand_syntax_match(&mut self, m: &crate::syntax::Syntax) -> crate::meta::R<crate::syntax::Syntax> {
         let mut h = self.host()?;
-        super::quot::Q { h: &mut h }.match_syntax_of(m).map_err(crate::meta::Ex::Error)
+        super::quot::Q::new(&mut h).match_syntax_of(m).map_err(crate::meta::Ex::Error)
     }
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
