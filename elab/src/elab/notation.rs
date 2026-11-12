@@ -243,13 +243,16 @@ impl<C: Core> Elab<C> {
             return self.elab_dep_arrow(stx);
         }
         if k == kk.let_ {
-            return self.elab_let(stx, expected, false);
+            return self.elab_let(stx, expected, false, false);
+        }
+        if k == kk.let_delayed {
+            return self.elab_let(stx, expected, false, true);
         }
         if k == kk.have_ {
-            return self.elab_let(stx, expected, true);
+            return self.elab_let(stx, expected, true, false);
         }
         if k == kk.let_i || k == kk.have_i {
-            let e = self.elab_let(stx, expected, k == self.k.have_i)?;
+            let e = self.elab_let(stx, expected, k == self.k.have_i, false)?;
             // `letI`/`haveI` inline their value.
             if let E::Let(_, _, v, b, _) = self.m.st().get(e) {
                 return Ok(self.m.st().instantiate1(b, v));

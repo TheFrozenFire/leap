@@ -260,10 +260,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `let`/`have` (nondependent when `have`).
-    pub fn elab_let(&mut self, stx: &Syntax, expected: Option<Expr>, nondep: bool) -> R<Expr> {
-        let decl = stx.arg(2);
-        let body = stx.arg(4);
+    /// Lean's `elabLetDeclCore`: `let`/`have` (nondependent when `have`), the value elaborated after the body when
+    /// `postpone_value` (`let_delayed`). The declaration follows the `letConfig` when there is one.
+    pub fn elab_let(&mut self, stx: &Syntax, expected: Option<Expr>, nondep: bool, postpone_value: bool) -> R<Expr> {
+        let decl_idx = if stx.arg(1).kind() == self.k.let_decl { 1 } else { 2 };
+        let decl = stx.arg(decl_idx);
+        let body = stx.arg(decl_idx + 2);
         let d = decl.arg(0);
         if d.kind() == self.k.let_pat_decl {
             let pat = d.arg(0);
@@ -274,8 +276,11 @@ impl<C: Core> Elab<C> {
                 let id_decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(self.k.let_id, vec![id]), d.arg(1), d.arg(2), d.arg(3), d.arg(4)]);
                 let decl = Syntax::node(stx.arg(2).kind(), vec![id_decl]);
                 let mut args = stx.args().to_vec();
-                args[2] = decl;
-                return self.elab_let(&Syntax::node(stx.kind(), args), expected, nondep);
+                args[decl_idx] = decl;
+                return self.elab_let(&Syntax::node(stx.kind(), args), expected, nondep, postpone_value);
+            }
+            if postpone_value {
+                return err("`+deferValue` with patterns is not allowed");
             }
             let val = if d.arg(2).nargs() > 0 {
                 let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
@@ -303,6 +308,11 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
                 let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+                if postpone_value {
+                    let ty = self.m.mk_forall(&xs, ty)?;
+                    let val = self.m.new_mvar(ty, crate::meta::MKind::Natural);
+                    return Ok((ty, val));
+                }
                 let val = self.elab_ensuring(&val_stx, Some(ty))?;
                 let val = self.m.mk_lambda(&xs, val)?;
                 let ty = self.m.mk_forall(&xs, ty)?;
@@ -322,7 +332,32 @@ impl<C: Core> Elab<C> {
             Ok(self.m.st().mk(E::Let(id, ty, val, ab, nondep)))
         })();
         self.m.set_lctx(saved);
-        r
+        let r = r?;
+        if postpone_value {
+            // The value at the binders (`forallBoundedTelescope` with annotations cleaned up), then unified with the
+            // value's metavariable.
+            let r2 = (|| {
+                let mut t = ty;
+                let mut xs = Vec::new();
+                for _ in 0..binders.len() {
+                    let tw = self.m.whnf(t);
+                    let E::Pi(n, bi, d, b) = self.m.st().get(tw) else { return err("let_delayed: binder expected") };
+                    let d = self.cleanup_annotations(d);
+                    let x = self.m.push_local(n, d, None, bi, false);
+                    t = self.m.st().instantiate1(b, x);
+                    xs.push(x);
+                }
+                let v = self.elab_ensuring(&val_stx, Some(t))?;
+                let v = self.m.mk_lambda(&xs, v)?;
+                if !self.m.is_def_eq(val, v)? {
+                    return err("unexpected error when elaborating 'let'");
+                }
+                Ok(())
+            })();
+            self.m.set_lctx(saved);
+            r2?;
+        }
+        Ok(r)
     }
 
     /// `fun p₁ ... pₙ => b` with anonymous-constructor patterns: binders

@@ -945,6 +945,8 @@ enum Head {
     Antiquot(Vec<Name>, Bind),
     /// A node of `kind` with the argument patterns, an identifier or a literal (`lit`).
     Node { quoted: Stx, kind: Name, args: Vec<Stx>, ident: bool, lit: bool },
+    /// An optional splice `$[contents]?` as the whole node (`quoted`), binding the antiquotations `ids` in it.
+    OptSplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name> },
 }
 
 enum MatchResult {
@@ -962,7 +964,7 @@ impl<H: Host> Q<'_, H> {
             Pat::At(x, p) => Ok(match self.head(p)? {
                 Head::Unconditional(b) => Head::Unconditional(Bind::At(*x, Box::new(b))),
                 Head::Antiquot(ks, b) => Head::Antiquot(ks, Bind::At(*x, Box::new(b))),
-                Head::Node { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
+                Head::Node { .. } | Head::OptSplice { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
             }),
             Pat::Quot(quoted) => {
                 if matches!(quoted, Stx::Atom(..)) || kind_is(self.h, quoted, "patternIgnore") {
@@ -1005,8 +1007,14 @@ impl<H: Host> Q<'_, H> {
                         _ => return Err("unsupported antiquotation kind in pattern".into()),
                     }));
                 }
-                if quoted.args().len() == 1 && self.splice_kind(&arg(quoted, 0)).is_some() {
-                    return Err("match (syntax) : antiquotation splice `$[...]` pattern".into());
+                if quoted.args().len() == 1 && let Some(k) = self.splice_kind(&arg(quoted, 0)) {
+                    if self.h.st_ref().names.display(k) != "optional" {
+                        return Err("match (syntax) : antiquotation splice `$[...]` pattern".into());
+                    }
+                    let splice = arg(quoted, 0);
+                    let contents = arg(&splice, 3).args().to_vec();
+                    let ids = self.antiquotation_ids(&splice)?;
+                    return Ok(Head::OptSplice { quoted: quoted.clone(), contents, ids });
                 }
                 if quoted.args().iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some()) {
                     return Err("match (syntax) : a pattern with a splice among other arguments".into());
@@ -1038,8 +1046,10 @@ impl<H: Host> Q<'_, H> {
             Head::Node { quoted, kind, args, ident, lit } => {
                 if *ident || *lit { Check::Other(quoted.clone()) } else { Check::Shape(vec![*kind], Some(args.len())) }
             }
+            Head::OptSplice { quoted, .. } => Check::Other(quoted.clone()),
         }
     }
+
 
     /// `noOpMatchAdaptPats`.
     fn adapt(taken: &Check, mut alt: Alt) -> Alt {
@@ -1133,6 +1143,10 @@ impl<H: Host> Q<'_, H> {
                 }
                 Check::Unconditional => MatchResult::Undecided,
             },
+            Head::OptSplice { quoted, .. } => match taken {
+                Check::Other(stx2) if quoted.struct_eq(stx2) => MatchResult::Covered(rest, true),
+                _ => MatchResult::Undecided,
+            },
         }
     }
 
@@ -1212,6 +1226,40 @@ impl<H: Host> Q<'_, H> {
                 let tru = self.cid("Bool.true");
                 let eq = self.capp("Eq", vec![cond, tru]);
                 self.capp("ite", vec![eq, y, n])
+            }
+            Head::OptSplice { contents, ids, .. } => {
+                // `let_delayed yes _ ids* := yes; if __discr.isNone then yes () none… else match __discr with
+                // | `(contents) => yes () (some ids)… | _ => no`.
+                let contents = contents.clone();
+                let ids = ids.clone();
+                let y = self.compile(rest, yes)?;
+                let n = self.compile(discrs.clone(), non_exhaustive)?;
+                let yes_id = Syntax::ident(self.fresh("yes"));
+                let unit = self.cid("Unit.unit");
+                let mut nones = vec![unit.clone()];
+                let mut somes = vec![unit];
+                for &x in &ids {
+                    nones.push(self.cid("Option.none"));
+                    somes.push(self.capp("Option.some", vec![Syntax::ident(x)]));
+                }
+                let call_none = self.app(yes_id.clone(), nones);
+                let call_some = self.app(yes_id.clone(), somes);
+                let null = self.n("null");
+                let inner = self.compile(vec![d.clone()], vec![(vec![Pat::Quot(Stx::node(null, contents))], call_some), (vec![Pat::Hole], n)])?;
+                let is_none = self.capp("Lean.Syntax.isNone", vec![d.clone()]);
+                let tru = self.cid("Bool.true");
+                let eq = self.capp("Eq", vec![is_none, tru]);
+                let body = self.capp("ite", vec![eq, call_none, inner]);
+                let hole = self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")]);
+                let mut binders = vec![hole];
+                binders.extend(ids.iter().map(|&x| Syntax::ident(x)));
+                let let_id = self.node("Lean.Parser.Term.letId", vec![yes_id]);
+                let bs = self.null(binders);
+                let ty = self.null(Vec::new());
+                let decl = self.node("Lean.Parser.Term.letIdDecl", vec![let_id, bs, ty, Syntax::atom(":="), y]);
+                let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
+                let semi = self.null(vec![Syntax::atom(";")]);
+                self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
             }
         };
         Ok(self.have(d, discrs[0].clone(), body))

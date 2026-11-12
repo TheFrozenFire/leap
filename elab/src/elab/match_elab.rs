@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
         let decl = Syntax::node(self.k.let_id_decl, vec![id, null(self, vec![]), null(self, vec![]), Syntax::atom(":="), d.clone()]);
         let decl = Syntax::node(self.k.let_decl, vec![decl]);
         let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), rhs.clone()]);
-        self.elab_let(&stx, expected, false)
+        self.elab_let(&stx, expected, false, false)
     }
 
     /// Lean's `waitExpectedType`.
