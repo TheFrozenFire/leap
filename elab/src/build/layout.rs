@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 pub struct Layout {
     /// The modules in build order.
     pub names: Vec<String>,
-    /// Each module's imports, as build-order indices with `imports.txt`'s flags (`p` public, `a` import all).
+    /// Each module's imports, as build-order indices with `imports.txt`'s flags (`p` public, `a` import all, `m` meta).
     pub imports: Vec<Vec<(usize, String)>>,
     /// Each module's index in the stock export.
     pub stock: Vec<usize>,
@@ -25,7 +25,7 @@ impl Layout {
             .map(|l| {
                 (l.split_whitespace())
                     .map(|t| {
-                        let k = t.trim_end_matches(['p', 'a']);
+                        let k = t.trim_end_matches(['p', 'a', 'm']);
                         (k.parse().expect("imports.txt"), t[k.len()..].to_string())
                     })
                     .collect()

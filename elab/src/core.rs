@@ -229,6 +229,8 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
+    /// The header Lean's import gives module `module`, when the modules are known.
+    fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -643,6 +645,10 @@ impl Core for Meta {
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
+    }
+    fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
+        let modules = self.modules.as_ref()?;
+        Some(modules.header(modules.index(module)?))
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;

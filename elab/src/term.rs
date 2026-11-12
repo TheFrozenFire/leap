@@ -154,6 +154,17 @@ impl Store {
     pub fn kv_get(&self, kv: KV, k: Name) -> Option<&KVal> {
         self.kv_entries(kv).iter().find(|(x, _)| *x == k).map(|(_, v)| v)
     }
+    /// Whether `kv` is the compiler's `borrowed` annotation (`@&`), as Lean's `isMarkedBorrowed` reads it.
+    pub fn is_borrowed(&self, kv: KV) -> bool {
+        matches!(self.kv_entries(kv), [(k, KVal::Bool(true))]
+            if self.names.prefix(*k).is_anon() && self.names.last_str(*k) == Some("borrowed"))
+    }
+    /// `e` with the compiler's `borrowed` annotation (Lean's `markBorrowed`).
+    pub fn mark_borrowed(&mut self, e: Expr) -> Expr {
+        let k = self.names.of("borrowed");
+        let kv = self.kv(&[(k, KVal::Bool(true))]);
+        self.mdata(kv, e)
+    }
     /// `e` annotated with the metadata `kv`.
     pub fn mdata(&mut self, kv: KV, e: Expr) -> Expr {
         self.mk(E::MData(kv, e))
@@ -776,7 +787,7 @@ mod tests {
 
     fn store() -> Store {
         let base = Base { nodes: &[], info: &[], table: &[] };
-        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st

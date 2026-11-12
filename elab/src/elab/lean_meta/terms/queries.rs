@@ -6,7 +6,7 @@ fn level_list_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(levels_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
 
-fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: O) -> R<bool> {
         loop {
             if is_scalar(u) { return Ok(true); }
@@ -53,7 +53,7 @@ fn parent_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(0)
 }
 
-fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (x, y) = (a[0] as O, a[1] as O);
     if x == y { return Ok(1); }
     let t = tag_of(rt, x)?;
@@ -77,7 +77,7 @@ fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(same as u64)
 }
 
-fn alpha_find<C: Core>(rt: &mut Rt<H<C>>, node: O, hash: u64, key: O) -> R<Option<(O, O)>> {
+pub(super) fn alpha_find<C: Core>(rt: &mut Rt<H<C>>, node: O, hash: u64, key: O) -> R<Option<(O, O)>> {
     unsafe { super::super::phm::phm_find(node, hash, |other| alpha_eq(rt, &[key as u64, other as u64]).map(|v| v != 0)) }
 }
 
