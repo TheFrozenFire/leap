@@ -672,8 +672,8 @@ impl<H: Host> Rt<H> {
             return None;
         }
         let bi = builtin(&name_string(fun.name))?;
-        // Host replacements stay calls, except `Lean.Expr.data`, whose inline form is the replacement's own read.
-        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData) {
+        // These inline forms implement the corresponding host replacement with the same ownership ABI.
+        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp) {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
@@ -1055,8 +1055,8 @@ impl<H: Host> Rt<H> {
     fn run(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64) -> R<u64> {
         let mut depth = 0usize;
         let (mut ops, mut args, mut tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
-        // Inline primitives run unless calls are traced or sampled (set when the layer loads, constant during a run).
-        let inline = !self.trace && self.profile.is_none();
+        // Sampling charges inline primitives to their caller, as it does inlined IR bodies.
+        let inline = !self.trace;
         // Argument list `n` from `a` of the side array.
         macro_rules! sl {
             ($a:expr, $n:expr) => {{

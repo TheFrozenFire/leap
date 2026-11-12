@@ -1201,7 +1201,7 @@ impl<C: Core> Elab<C> {
     fn app_main(&mut self, s: &mut AppState) -> R<Expr> {
         loop {
             if !self.m.tick() {
-                return Err(self.m.fuel_error("elaborator"));
+                return Err(self.m.limit_error("elaborator"));
             }
             if self.ftype_is_forall(s)? {
                 let E::Pi(x, bi, _, _) = self.m.st().get(s.ftype) else { unreachable!() };

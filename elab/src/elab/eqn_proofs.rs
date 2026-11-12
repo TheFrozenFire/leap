@@ -792,6 +792,8 @@ pub(in crate::elab) enum Reserved {
     FunCases(Name, bool),
     /// A lattice-theoretic fixpoint's (co)induction principle, the clique's when `true`.
     FixpointInduct(Name, bool),
+    /// A sparse `casesOn`'s `else_eq` (`SparseCasesOnEq.isName`).
+    SparseCasesOnEq(Name),
 }
 
 impl<C: Core> Elab<C> {
@@ -807,6 +809,9 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
         let p = names.prefix(n);
+        if s == "else_eq" {
+            return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
+        }
         if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
             return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
         }
@@ -866,6 +871,17 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::FixpointInduct(d, mutual)) => {
                 self.derive_fixpoint_induction(d, mutual)?;
+            }
+            Some(Reserved::SparseCasesOnEq(s)) => {
+                // `getSparseCasesOnEq`'s `realizeConst`.
+                self.realize_const(n, |me| {
+                    let c = me.sparse_cases_on_eq_decl(s)?;
+                    let crate::env::Kind::Thm { value } = c.kind else { unreachable!("a theorem") };
+                    let kind = super::decl::AuxKind::Thm;
+                    let d = super::decl::AuxDecl { name: c.name, lparams: c.lparams, ty: c.ty, value, kind, exported: me.aux_export(c.name, kind), unsafe_: false };
+                    me.add_aux_decl(d, None, None);
+                    Ok(())
+                })?;
             }
             None => {}
         }

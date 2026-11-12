@@ -232,6 +232,12 @@ fn profile_module(module: &str, entering: bool) {
     eprintln!("module profile: {}.{:09} {} {module}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
+fn profile_command(module: &str, line: usize, entering: bool) {
+    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
+    eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+}
+
 /// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
 /// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
 /// stock's.
@@ -323,6 +329,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     e.new_file(name, header.to_syntax().has_atom("module"));
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
+    let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
@@ -355,11 +362,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
+            if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             let r = e.elab_command(&stx);
             stages.elaborated(i0, meta0);
+            if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
                 let mut reason = message(e, x);
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
@@ -471,6 +480,21 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     let first = meta.env.len();
+    // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
+    // realizes them on demand: a sparse `casesOn`'s `else_eq`.
+    let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    for n in mentioned(&cx.e.m.st, &consts) {
+        let names = &cx.e.m.st.names;
+        if own.contains(&n) || cx.e.m.env.get(n).is_some() || names.last_str(n) != Some("else_eq") {
+            continue;
+        }
+        let s = names.prefix(n);
+        if cx.e.m.info.sparse_cases_on.contains_key(&s) {
+            let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
+            cx.e.m.add_const(c, Exported::AsIs);
+        }
+    }
+    let meta = &mut cx.e.m;
     for c in consts.into_iter().filter(|c| !kept_names.contains(&c.name)) {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
@@ -530,7 +554,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
     match x {
         _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
         // A spent heartbeat budget, which a step that cannot fail (`whnf`) met first, as Lean's `checkSystem "whnf"`.
-        Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.fuel_error("whnf") {
+        Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.limit_error("whnf") {
             Ex::Error(t) => t,
             _ => unreachable!(),
         },
@@ -583,4 +607,28 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     };
     stages.compare += crate::instr::raw() - i0;
     Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference, compatible }
+}
+
+/// The constants the constants `cs` mention, in their types and values.
+fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::name::Name> {
+    use crate::expr::E;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut out = rustc_hash::FxHashSet::default();
+    let mut todo: Vec<crate::expr::Expr> = cs.iter().flat_map(|c| [Some(c.ty), c.value()]).flatten().collect();
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.ex.get(e) {
+            E::Const(c, _) => {
+                out.insert(c);
+            }
+            E::App(f, a) => todo.extend([f, a]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+            E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+            E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+            _ => {}
+        }
+    }
+    out.into_iter().collect()
 }

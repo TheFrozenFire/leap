@@ -16,6 +16,25 @@ use lean_rt::prims::sys::io_ok;
 
 type H<C> = MetaHost<C>;
 
+/// Reducibility queries of one immutable Lean environment. Owning the keys keeps pointer identities valid.
+#[derive(Default)]
+pub(super) struct Reducibility {
+    env: Option<O>,
+    values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
+    get_status: Option<u32>,
+}
+
+impl Reducibility {
+    pub fn clear(&mut self) {
+        if let Some(env) = self.env.take() { dec(env); }
+        for (name, _) in self.values.drain() { dec(name.0); }
+    }
+}
+
+impl Drop for Reducibility {
+    fn drop(&mut self) { self.clear(); }
+}
+
 /// `Meta.Context`'s fields.
 const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
@@ -536,9 +555,16 @@ fn same_level(lv: &crate::level::LevelStore, a: crate::level::Level, b: crate::l
         (x, y) => x == y,
     }
 }
-fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
+pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     if a[0] == a[1] {
         return Ok(1);
+    }
+    // Lean rejects unequal cached hashes before traversing either expression.
+    if handles::expr_data(rt, a[0] as O)? as u32 != handles::expr_data(rt, a[1] as O)? as u32 {
+        return Ok(0);
+    }
+    if terms::tag_of(rt, a[0] as O)? <= 4 {
+        return Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64);
     }
     let x = handles::try_expr(&mut rt.host, a[0] as O)?;
     let y = match x {
@@ -974,13 +1000,52 @@ fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             return Ok(r as u8 as u64);
         }
     }
+    let env = a[0] as O;
+    let name = lean_rt::name::NameKey(a[1] as O);
+    if rt.host.reducibility.env != Some(env) {
+        rt.host.reducibility.clear();
+        inc(env);
+        rt.host.reducibility.env = Some(env);
+    }
+    if let Some(&value) = rt.host.reducibility.values.get(&name) { return Ok(value); }
     let f = rt.current();
     for (p, &x) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
         if !p.borrow && p.ty.is_obj() {
             inc(x as O);
         }
     }
-    rt.call_ir(f, a)
+    let value = rt.call_ir(f, a)?;
+    inc(name.0);
+    rt.host.reducibility.values.insert(name, value);
+    Ok(value)
+}
+
+/// Lean's default transparency hierarchy, without rebuilding its monadic branches for each query.
+fn can_unfold_default<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mode = unsafe { *ctor_scalar(a[0] as O, 0, 9) };
+    if mode == 0 { return ok(bx(1)); }
+    if mode == 4 { return ok(bx(0)); }
+    let name = unsafe { ctor_get(ctor_get(ctor_get(a[1] as O, 0), 0), 0) };
+    let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+    let f = match rt.host.reducibility.get_status {
+        Some(f) => f,
+        None => {
+            let n = lean_rt::images::mk_name("Lean.getReducibilityStatusCore");
+            let f = rt.find(n).expect("reducibility query");
+            dec(n);
+            rt.host.reducibility.get_status = Some(f);
+            f
+        }
+    };
+    let status = rt.call_borrowing(f, &[env as u64, name as u64])?;
+    let result = match mode {
+        1 => status != 2,
+        2 => status == 0,
+        3 => status == 0 || status == 4,
+        5 => status == 0 || status == 4 || status == 3,
+        _ => return trap("transparency mode"),
+    };
+    ok(bx(result as usize))
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -990,6 +1055,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnf", whnf),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
+        ("Lean.Meta.canUnfoldDefault", can_unfold_default),
         ("Leap.initHeartbeats", init_heartbeats),
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
@@ -1042,6 +1108,58 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn transparency_hierarchy_equals_lean_across_local_reducibility_changes() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let n = rt.host.elab().n("Reducibility.fixture");
+            let name = super::super::syntax::lean_name(&mut rt.host, n);
+            let prop = rt.host.elab().m.st().prop();
+            let ty = expr(&mut rt.host, prop);
+            let mk = |fields: &[O], scalar| unsafe {
+                let o = alloc_ctor(0, fields.len(), scalar);
+                for (i, &a) in fields.iter().enumerate() { ctor_set(o, i, a); }
+                o
+            };
+            let cv = mk(&[name, bx(0), ty], 0);
+            let ax = mk(&[cv], 1);
+            unsafe { *ctor_scalar(ax, 1, 0) = 0; }
+            let info = mk(&[ax], 0);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            inc(env);
+            let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
+            let cfg = mk(&[], 16);
+            let f_name = lean_rt::images::mk_name("Lean.Meta.canUnfoldDefault");
+            let f = rt.find(f_name).unwrap();
+            dec(f_name);
+            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[f as usize].host = false;
+            for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
+                crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
+                rt.host.elab().scope.local_red = vec![(n, status)];
+                for mode in 0..6 {
+                    unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
+                    let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
+                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                    let actual = can_unfold_default(rt, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(actual), tag(expected));
+                        assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0), "{status:?}, mode {mode}");
+                    }
+                    dec(actual); dec(expected);
+                }
+            }
+            dec(info); dec(cfg); dec(state);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
