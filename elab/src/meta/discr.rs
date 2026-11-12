@@ -571,7 +571,7 @@ impl Meta {
         }
     }
 
-    /// Candidates of the trie that may unify with `e`, in Lean's traversal order.
+    /// Candidates of the instance trie that may unify with `e`, in Lean's traversal order.
     pub fn dt_get_unify<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         self.with_transparency(T::Reducible, |m| {
             let (k, args) = m.dt_key_args(e, true)?;
@@ -698,7 +698,7 @@ impl Meta {
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
             if let Some(s) = trie.star(0) {
-                m.dt_push_leaf(trie.vals(s), &mut out);
+                out.extend_from_slice(trie.vals(s));
             }
             let (k, args) = m.dt_key_args_mode(e, true, true)?;
             if k != Key::Star && let Some(c) = trie.child(0, k) {
@@ -710,7 +710,7 @@ impl Meta {
     }
     fn dt_match_loop<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         if todo.is_empty() {
-            self.dt_push_leaf(trie.vals(n), out);
+            out.extend_from_slice(trie.vals(n));
             return Ok(());
         }
         if trie.is_leaf(n) {
