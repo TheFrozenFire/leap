@@ -1238,10 +1238,11 @@ impl<C: Core> Elab<C> {
         }
         let (hd, _) = self.head_args(ty);
         if matches!(self.m.st_ref().get(ty), E::Pi(..)) || hd == "Not" {
-            // At default transparency, as Lean's does (for a `simp` discharger's reducible one).
+            // `intro1P` (the binder's name kept), at default transparency, as Lean's does (for a `simp`
+            // discharger's reducible one).
             let old = self.m.transparency();
             self.m.set_transparency(crate::meta::Transparency::Default);
-            let r = self.intro_n(g, 1, &[], false, false);
+            let r = self.intro_n(g, 1, &[], false, true);
             self.m.set_transparency(old);
             let (_, g2) = r?;
             return self.false_or_by_contra(g2);
