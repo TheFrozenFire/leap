@@ -5,6 +5,70 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
+/// The completed grind simproc table, keyed by its immutable environment inputs.
+#[derive(Default)]
+pub(super) struct Simprocs {
+    helpers: Option<[u32; 3]>,
+    last: Option<SimprocTable>,
+}
+
+struct SimprocTable {
+    inputs: [O; 5],
+    result: O,
+}
+
+impl Drop for SimprocTable {
+    fn drop(&mut self) {
+        for o in self.inputs { dec(o); }
+        dec(self.result);
+    }
+}
+
+impl Simprocs {
+    pub fn clear(&mut self) { self.last = None; }
+}
+
+fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let helpers = match rt.host.grind_simprocs.helpers {
+        Some(fs) => fs,
+        None => {
+            let fs = ["Lean.Meta.Simp.getSEvalSimprocs", "Lean.Meta.Simp.simprocDeclExt", "Lean.Meta.Simp.builtinSimprocDeclsRef"].map(|n| super::fun(rt, n));
+            rt.host.grind_simprocs.helpers = Some(fs);
+            fs
+        }
+    };
+    let seval = rt.call_borrowing(helpers[0], a)? as O;
+    unsafe {
+        if tag(seval) != 0 { return Ok(seval as u64); }
+        let compute = (|| {
+            let env = ctor_get(*cell_val(a[1] as O), 0);
+            let decl_ext = rt.call(helpers[1], &[])? as O;
+            let Some(declarations) = super::env::built_state(rt, ctor_get(decl_ext, 0), env)? else {
+                return rt.fallback(a);
+            };
+            let builtin_ref = rt.call(helpers[2], &[])? as O;
+            let builtin = *cell_val(builtin_ref);
+            let options = ctor_get(ctor_get(a[0] as O, 0), 2);
+            let inputs = [ctor_get(seval, 0), declarations, env, builtin, options];
+            if let Some(table) = &rt.host.grind_simprocs.last && table.inputs == inputs {
+                inc(table.result);
+                let out = lean_rt::prims::sys::io_ok(table.result);
+                return Ok(out as u64);
+            }
+            let out = rt.fallback(a)? as O;
+            if tag(out) == 0 {
+                let result = ctor_get(out, 0);
+                for o in inputs { inc(o); }
+                inc(result);
+                rt.host.grind_simprocs.last = Some(SimprocTable { inputs, result });
+            }
+            Ok(out as u64)
+        })();
+        dec(seval);
+        compute
+    }
+}
+
 fn call<C: Core>(rt: &mut Rt<H<C>>, index: usize, values: &[u64], context: &[u64]) -> R<O> {
     let mut args = [0; 14];
     args[..values.len()].copy_from_slice(values);
@@ -182,6 +246,7 @@ fn register_parent<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.Grind.getSimprocs._redArg", get_simprocs, Own::Borrow);
     rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", match_arg, Own::Borrow);
     rt.over("Lean.Meta.Grind.registerParent._redArg", register_parent, Own::Borrow);
 }
@@ -198,12 +263,80 @@ mod tests {
             if tag(a) == ARRAY {
                 assert_eq!(array_size(a), array_size(b));
                 for j in 0..array_size(a) { same(array_get(a, j), array_get(b, j)); }
+            } else if tag(a) == CLOSURE {
+                assert_eq!(closure_fun(a), closure_fun(b));
+                assert_eq!(closure_arity(a), closure_arity(b));
+                assert_eq!(closure_fixed(a), closure_fixed(b));
+                for j in 0..closure_fixed(a) { same(*closure_args(a).add(j), *closure_args(b).add(j)); }
+            } else if tag(a) == STRING {
+                assert_eq!(str_bytes(a), str_bytes(b));
             } else {
                 assert!(tag(a) <= MAX_CTOR_TAG);
                 assert_eq!(ctor_num_objs(a), ctor_num_objs(b));
                 for j in 0..ctor_num_objs(a) { same(ctor_get(a, j), ctor_get(b, j)); }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn completed_simprocs_match_lean_and_follow_environment_inputs() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let f = super::super::fun(rt, "Lean.Meta.Grind.getSimprocs._redArg");
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            unsafe {
+                let state = alloc_ctor(0, 9, 0);
+                for i in 0..9 { ctor_set(state, i, bx(0)); }
+                inc(env); ctor_set(state, 0, env);
+                let core_state = alloc_cell(REF, state, bx(0));
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options); ctor_set(cold, 3, bx(1000));
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                let args = [ctx as u64, core_state as u64, 0];
+                let expected = rt.call_ir(f, &args).unwrap() as O;
+                assert_eq!(tag(expected), 0);
+                let first = rt.call_borrowing(f, &args).unwrap() as O;
+                same(expected, first);
+                let repeated = rt.call_borrowing(f, &args).unwrap() as O;
+                assert_eq!(ctor_get(first, 0), ctor_get(repeated, 0));
+                dec(repeated);
+                let mut previous = first;
+                for change in 0..4 {
+                    match change {
+                        0 => { let old = ctor_get(cold, 2); ctor_set(cold, 2, copy_ctor(old)); dec(old); }
+                        1 => { let old = ctor_get(state, 0); ctor_set(state, 0, copy_ctor(old)); dec(old); }
+                        2 => {
+                            let helper = rt.host.grind_simprocs.helpers.unwrap()[2];
+                            let cell = rt.call(helper, &[]).unwrap() as O;
+                            let old = *cell_val(cell); *cell_val(cell) = copy_ctor(old); dec(old);
+                        }
+                        _ => {
+                            let old = rt.host.grind_simprocs.last.as_ref().unwrap().inputs[1];
+                            let copy = copy_ctor(old); mark_persistent(copy);
+                            let idx = *rt.host.exts.base.iter().find(|(_, value)| **value == old).unwrap().0;
+                            rt.host.exts.base.insert(idx, copy);
+                        }
+                    }
+                    let next = rt.call_borrowing(f, &args).unwrap() as O;
+                    same(expected, next);
+                    assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "input {change}");
+                    let repeated = rt.call_borrowing(f, &args).unwrap() as O;
+                    assert_eq!(ctor_get(next, 0), ctor_get(repeated, 0));
+                    dec(repeated); dec(previous); previous = next;
+                }
+                rt.host.grind_simprocs.clear();
+                dec(previous); dec(expected); dec(ctx); dec(core_state);
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]

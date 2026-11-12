@@ -355,6 +355,8 @@ pub enum Op {
     Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
     /// A call of the function itself in tail position: rebind the parameters and start over.
     TailSelf { a: u32, n: u32 },
+    /// A call followed immediately by returning its result.
+    Tail { x: u32, f: u32, a: u32, n: u32 },
     Unreachable,
 }
 
@@ -407,19 +409,35 @@ impl Fl<'_> {
     fn block(&mut self, b: &Block) -> u32 {
         let start = self.p.ops.len() as u32;
         let n = b.instrs.len();
+        // An inlined function can forward its result through a return-only join point.
+        let returned = match &*b.term {
+            Term::Ret(a) => Some(a),
+            Term::Jmp(j, args) => {
+                let jp = &self.code.jps[*j as usize];
+                if jp.body.instrs.is_empty() {
+                    match &*jp.body.term {
+                        Term::Ret(Arg::Var(v)) => jp.params.iter().position(|p| p.x == *v).map(|i| &args[i]),
+                        Term::Ret(a @ Arg::Erased) => Some(a),
+                        _ => None,
+                    }
+                } else { None }
+            }
+            _ => None,
+        };
         for (k, ins) in b.instrs.iter().enumerate() {
             match ins {
                 Instr::VDecl(x, ty, e) => {
                     if let Expr::Fap(g, ys) = e
                         && *g == self.f
                         && k + 1 == n
-                        && matches!(&*b.term, Term::Ret(Arg::Var(r)) if r == x)
+                        && matches!(returned, Some(Arg::Var(r)) if r == x)
                     {
                         let a = self.args(ys);
                         self.op(Op::TailSelf { a, n: ys.len() as u32 });
                         return start;
                     }
-                    self.vdecl(*x, ty, e);
+                    let tail = k + 1 == n && matches!(returned, Some(Arg::Var(r)) if r == x);
+                    self.vdecl(*x, ty, e, tail);
                 }
                 Instr::Set(x, i, y) => {
                     let y = match y {
@@ -446,6 +464,14 @@ impl Fl<'_> {
                     self.op(Op::Del { x: *x });
                 }
             }
+        }
+        if let Some(a) = returned {
+            let y = match a {
+                Arg::Var(v) => *v,
+                Arg::Erased => { self.p.erased = true; self.code.nvars }
+            };
+            self.op(Op::Ret { y });
+            return start;
         }
         match &*b.term {
             Term::Ret(a) => {
@@ -560,7 +586,7 @@ impl Fl<'_> {
         s
     }
 
-    fn vdecl(&mut self, x: u32, ty: &Ty, e: &Expr) {
+    fn vdecl(&mut self, x: u32, ty: &Ty, e: &Expr, tail: bool) {
         let o = match e {
             Expr::Ctor(info, ys) => {
                 if info.size == 0 && info.usize == 0 && info.ssize == 0 {
@@ -586,6 +612,7 @@ impl Fl<'_> {
                         Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
                     }
                     Some(bi) => Op::Bi { x, bi, a, n: ys.len() as u32, f: *g },
+                    None if tail && !ys.is_empty() => Op::Tail { x, f: *g, a, n: ys.len() as u32 },
                     None => Op::Fap { x, f: *g, a, n: ys.len() as u32 },
                 }
             }
@@ -704,6 +731,25 @@ fn renumber(code: &mut Code) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn return_only_join_points_preserve_tail_calls() {
+        let code = Code {
+            params: vec![0], nvars: 3,
+            body: Block {
+                instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Fap(42, vec![Arg::Var(0)]))],
+                term: Box::new(Term::Jmp(0, vec![Arg::Var(1)])),
+            },
+            jps: vec![JoinPoint {
+                params: vec![Param { x: 2, borrow: true, ty: Ty::U64 }],
+                body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) },
+            }],
+        };
+        let p = flatten(7, code, &|_| None);
+        assert!(matches!(p.ops[0], Op::Tail { f: 42, .. }));
+        assert!(matches!(p.ops[1], Op::Ret { y: 1 }));
+        assert_eq!(p.ops.len(), 2);
+    }
 
     #[test]
     fn array_insertion_preserves_shared_sources_and_suffixes() {

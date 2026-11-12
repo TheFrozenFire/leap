@@ -18,33 +18,73 @@ fn object(kind: usize, fields: &[u64], data: u64) -> O {
     }
 }
 
+fn variable_data(name: O, kind: usize) -> u64 {
+    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, unsafe { name_hash(name) }));
+    (h as u32 as u64) | (1 << if kind == FVAR { 40 } else { 41 })
+}
+
+/// Computed fields shared by expression constructors and the native term views.
+pub(crate) fn expression_data<C: Core>(rt: &mut Rt<H<C>>, kind: usize, a: &[u64]) -> R<u64> {
+    match kind {
+        SORT => {
+            let u = level_bits(rt, a[0] as O)?;
+            Ok((mix_hash(11, u as u32 as u64) as u32 as u64) | ((u & (3 << 32)) << 10))
+        }
+        FVAR | MVAR => Ok(variable_data(a[0] as O, kind)),
+        CONST => {
+            let mut us = a[1] as O;
+            let mut hash = 7;
+            let mut flags = 0;
+            while !is_scalar(us) {
+                let data = level_bits(rt, unsafe { ctor_get(us, 0) })?;
+                hash = mix_hash(hash, data as u32 as u64);
+                flags |= data;
+                us = unsafe { ctor_get(us, 1) };
+            }
+            let hash = mix_hash(5, mix_hash(unsafe { name_hash(a[0] as O) }, hash));
+            Ok((hash as u32 as u64) | ((flags & (3 << 32)) << 10))
+        }
+        APP => Ok(lean_rt::prog::expr_app_data(expr_data(rt, a[0] as O)?, expr_data(rt, a[1] as O)?)),
+        LAM | FORALL | LET => {
+            let n = if kind == LET { 4 } else { 3 };
+            let ty = expr_data(rt, a[1] as O)?;
+            let body = expr_data(rt, a[n - 1] as O)?;
+            let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
+            let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
+            let mut flags = ty | body;
+            let mut hash = body as u32 as u64;
+            if kind == LET {
+                let value = expr_data(rt, a[2] as O)?;
+                depth = depth.max((value >> 32) & 255);
+                range = range.max(value >> 44);
+                flags |= value;
+                hash = mix_hash(value as u32 as u64, hash);
+            }
+            depth += 1;
+            // The hash uses the depth before `mkData` clamps its stored approximation to 255.
+            hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
+            Ok((hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44))
+        }
+        _ => unreachable!("expression computed field"),
+    }
+}
+
 fn sort<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let u = level_bits(rt, a[0] as O)?;
-    Ok(object(SORT, a, (mix_hash(11, u as u32 as u64) as u32 as u64) | ((u & (3 << 32)) << 10)) as u64)
+    Ok(object(SORT, a, expression_data(rt, SORT, a)?) as u64)
 }
 
 fn variable<C: Core>(_: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
-    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, unsafe { name_hash(a[0] as O) }));
-    Ok(object(kind, a, (h as u32 as u64) | (1 << if kind == FVAR { 40 } else { 41 })) as u64)
+    let h = variable_data(a[0] as O, kind);
+    Ok(object(kind, a, h) as u64)
 }
 fn fvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, FVAR) }
 fn mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { variable(rt, a, MVAR) }
 
 fn constant<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut us = a[1] as O;
-    let mut hash = 7;
-    let mut flags = 0;
-    while !is_scalar(us) {
-        let data = level_bits(rt, unsafe { ctor_get(us, 0) })?;
-        hash = mix_hash(hash, data as u32 as u64);
-        flags |= data;
-        us = unsafe { ctor_get(us, 1) };
-    }
-    let hash = mix_hash(5, mix_hash(unsafe { name_hash(a[0] as O) }, hash));
-    Ok(object(CONST, a, (hash as u32 as u64) | ((flags & (3 << 32)) << 10)) as u64)
+    Ok(object(CONST, a, expression_data(rt, CONST, a)?) as u64)
 }
 
-fn level_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
+pub(crate) fn level_node_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
     let (hash, depth, flags) = match kind {
         4 => (mix_hash(2239, unsafe { name_hash(a[0] as O) }), 0, 1 << 33),
         5 => (mix_hash(2237, mix_hash(0, unsafe { name_hash(a[0] as O) })), 0, 1 << 32),
@@ -61,7 +101,10 @@ fn level_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
         _ => unreachable!("nonzero level constructor"),
     };
     if depth >= 1 << 24 { return lean_rt::interp::trap("universe level depth is too big"); }
-    Ok(object(kind, a, (hash as u32 as u64) | (depth << 40) | flags) as u64)
+    Ok((hash as u32 as u64) | (depth << 40) | flags)
+}
+fn level_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
+    Ok(object(kind, a, level_node_data(rt, a, kind)?) as u64)
 }
 fn level_succ<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 1) }
 fn level_max<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, a, 2) }
@@ -71,23 +114,7 @@ fn level_mvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { level_node(rt, 
 
 fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], kind: usize) -> R<u64> {
     let n = if kind == LET { 4 } else { 3 };
-    let ty = expr_data(rt, a[1] as O)?;
-    let body = expr_data(rt, a[n - 1] as O)?;
-    let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
-    let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
-    let mut flags = ty | body;
-    let mut hash = body as u32 as u64;
-    if kind == LET {
-        let value = expr_data(rt, a[2] as O)?;
-        depth = depth.max((value >> 32) & 255);
-        range = range.max(value >> 44);
-        flags |= value;
-        hash = mix_hash(value as u32 as u64, hash);
-    }
-    depth += 1;
-    // The hash uses the depth before `mkData` clamps its stored approximation to 255.
-    hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
-    let data = (hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44);
+    let data = expression_data(rt, kind, a)?;
     unsafe {
         let out = alloc_ctor(kind as u8, n, 9);
         for (i, &arg) in a[..n].iter().enumerate() { ctor_set(out, i, arg as O); }
