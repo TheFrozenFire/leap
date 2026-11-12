@@ -101,6 +101,12 @@ impl MapKey for DiscrKey {
     }
 }
 
+struct NameKey;
+impl MapKey for NameKey {
+    fn eq(a: O, b: O) -> bool { unsafe { lean_rt::name::name_eq(a, b) } }
+    fn hash(a: O) -> u64 { unsafe { lean_rt::name::name_hash(a) } }
+}
+
 struct OriginKey;
 
 impl MapKey for OriginKey {
@@ -254,6 +260,76 @@ fn contains<K: MapKey>(mut node: O, mut h: usize, key: O) -> bool {
     }
 }
 
+/// Lean's `eraseAux`, preserving collision order and collapsing unary references.
+fn erase<K: MapKey>(node: O, h: usize, key: O) -> O {
+    unsafe {
+        if tag(node) == 1 {
+            let keys = ctor_get(node, 0);
+            let Some(j) = (0..array_size(keys)).find(|&j| K::eq(key, array_get(keys, j))) else { return node; };
+            let (cell, keys, values) = split(node);
+            let remove = |a: O| {
+                let a = lean_rt::prims::array::exclusive(a, 0);
+                let n = array_size(a);
+                dec(array_get(a, j));
+                std::ptr::copy(array_data(a).add(j + 1), array_data(a).add(j), n - j - 1);
+                set_array_size(a, n - 1);
+                a
+            };
+            return collision(cell, remove(keys), remove(values));
+        }
+        let entry = array_get(ctor_get(node, 0), h & 31);
+        if is_scalar(entry) || (tag(entry) == 0 && !K::eq(key, ctor_get(entry, 0))) { return node; }
+        let (cell, entries) = take_one(node);
+        let entries = lean_rt::prims::array::exclusive(entries, 0);
+        let j = h & 31;
+        let entry = array_get(entries, j);
+        *array_data(entries).add(j) = bx(2);
+        if tag(entry) == 0 { dec(entry); }
+        else {
+            let (ref_cell, child) = take_one(entry);
+            let child = erase::<K>(child, h >> 5, key);
+            *array_data(entries).add(j) = if let Some(entry) = unary(child) {
+                dec(child); dec(ref_cell); entry
+            } else { one(ref_cell, 1, child) };
+        }
+        one(cell, 0, entries)
+    }
+}
+
+/// Lean's pure simproc insertion: register the name, clear erasure, then update one trie.
+fn add_simproc<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (mut state, keys, name, proc) = (a[0] as O, a[1] as O, a[2] as O, a[4] as O);
+        if !is_exclusive(state) { let copy = copy_ctor(state); dec(state); state = copy; }
+        let hash = NameKey::hash(name) as usize;
+        let names = ctor_get(state, 2);
+        ctor_set(state, 2, bx(0));
+        inc(name);
+        ctor_set(state, 2, map_insert::<NameKey>(names, hash, 1, name, bx(0)));
+        let erased = ctor_get(state, 3);
+        ctor_set(state, 3, bx(0));
+        ctor_set(state, 3, erase::<NameKey>(erased, hash, name));
+        let olean = alloc_ctor(0, 2, 1);
+        ctor_set(olean, 0, name); ctor_set(olean, 1, keys);
+        *ctor_scalar(olean, 2, 0) = a[3] as u8;
+        let entry = join(bx(0), olean, proc);
+        let which = usize::from(a[3] != 0);
+        let root = ctor_get(state, which);
+        ctor_set(state, which, bx(0));
+        let root = if array_size(keys) == 0 {
+            eprintln!("PANIC: invalid key sequence");
+            dec(root);
+            one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]))
+        } else {
+            let key = array_get(keys, 0);
+            alter::<C, true>(rt, keys, entry, root, DiscrKey::hash(key) as usize, 1, key)?
+        };
+        ctor_set(state, which, root);
+        dec(entry);
+        Ok(state as u64)
+    }
+}
+
 /// Lean's `addSimpTheorem`: erase the converse, update one trie, and register the origin.
 fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe {
@@ -293,6 +369,7 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.Simp.Simprocs.addCore", add_simproc, Own::Decl);
     rt.over(ALTER, alter_aux::<C, false>, Own::Decl);
     rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, true>, Own::Decl);
     rt.over("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem, Own::Decl);
@@ -349,6 +426,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn simproc_insertion_equals_lean_with_erasure_collisions_and_shared_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = rt.find(mk_name("Lean.Meta.Simp.Simprocs.addCore")).unwrap();
+            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[f as usize].host = false;
+            let init = rt.find(mk_name("Lean.Meta.Simp.instInhabitedSimprocs")).unwrap();
+            let erase_fn = rt.find(mk_name("Lean.Meta.Simp.Simprocs.erase")).unwrap();
+            unsafe {
+                let mut expected = rt.call(init, &[]).unwrap() as O;
+                inc(expected);
+                let mut actual = expected;
+                let names: Vec<_> = (0..80).map(|j| {
+                    let n = mk_name(&format!("SimprocTest.n{j}"));
+                    if j < 30 { *(ctor_scalar(n, 2, 0) as *mut u64) = 42; }
+                    n
+                }).collect();
+                let keys: Vec<_> = (0..35).map(|j| lean_rt::prims::array::mk_array(&[super::super::tests::test_key(j), bx(j % 2)])).collect();
+                let mut versions = Vec::new();
+                for j in 0..500 {
+                    let name = names[j % names.len()];
+                    if j % 7 == 0 {
+                        let out = rt.call_borrowing(erase_fn, &[expected as u64, name as u64]).unwrap() as O;
+                        dec(expected); expected = out;
+                        let out = rt.call_borrowing(erase_fn, &[actual as u64, name as u64]).unwrap() as O;
+                        dec(actual); actual = out;
+                    }
+                    let ks = keys[j % keys.len()];
+                    let proc = one(bx(0), (j % 2) as u8, alloc_closure(j % 5, 2, 0));
+                    let args = [expected as u64, ks as u64, name as u64, (j % 2) as u64, proc as u64];
+                    expected = rt.call_borrowing(f, &args).unwrap() as O;
+                    dec(args[0] as O);
+                    for o in [ks, name, proc] { inc(o); }
+                    actual = add_simproc(rt, &[actual as u64, ks as u64, name as u64, (j % 2) as u64, proc as u64]).unwrap() as O;
+                    objects_same(expected, actual);
+                    if j % 53 == 0 { inc(expected); inc(actual); versions.push((expected, actual)); }
+                    dec(proc);
+                }
+                for (a, b) in versions { objects_same(a, b); dec(a); dec(b); }
+                for k in keys { dec(k); }
+                for n in names { dec(n); }
+                dec(expected); dec(actual);
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]
