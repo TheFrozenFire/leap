@@ -10,6 +10,10 @@ use lean_rt::name::name_eq;
 use lean_rt::obj::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod levels;
+
+pub fn register<C: Core>(rt: &mut Rt<H<C>>) { levels::register(rt); }
+
 type H<C> = MetaHost<C>;
 
 const BVAR: usize = 0;
