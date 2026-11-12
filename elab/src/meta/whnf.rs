@@ -1203,7 +1203,16 @@ impl Meta {
                                 if !self.st.has_mvar(e) {
                                     return None;
                                 }
-                                let pi = *self.info.projections.get(&c)?;
+                                let Some(&pi) = self.info.projections.get(&c) else {
+                                    // An auxiliary parent projection, made for a parent that is not a subobject.
+                                    let (nparams, from_class) = self.aux_parent_projection(c)?;
+                                    if !from_class {
+                                        return None;
+                                    }
+                                    let major = *args.get(nparams as usize)?;
+                                    let major = self.whnf(major);
+                                    return self.get_stuck_mvar(major);
+                                };
                                 if !pi.from_class {
                                     return None;
                                 }
@@ -1236,6 +1245,15 @@ impl Meta {
             }
             _ => None,
         }
+    }
+
+    /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
+    /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
+    pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
+        let s = self.st.names.prefix(c);
+        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
+        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
+        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
     }
 
     /// Binder infos of the first `n` binders of a function type.
