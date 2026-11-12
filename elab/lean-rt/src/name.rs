@@ -41,6 +41,35 @@ unsafe fn nat_eq(x: O, y: O) -> bool {
     if is_scalar(x) || is_scalar(y) { x == y } else { unsafe { mpz_value(x) == mpz_value(y) } }
 }
 
+/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
+pub unsafe fn name_quick_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    unsafe {
+        if a == b { return Equal; }
+        let cmp = name_hash(a).cmp(&name_hash(b));
+        if cmp != Equal { return cmp; }
+        loop {
+            if a == b { return Equal; }
+            if is_scalar(a) { return Less; }
+            if is_scalar(b) { return Greater; }
+            let cmp = match (tag(a), tag(b)) {
+                (2, 2) => {
+                    let (a, b) = (ctor_get(a, 1), ctor_get(b, 1));
+                    if is_scalar(a) && is_scalar(b) { a.cmp(&b) }
+                    else { crate::prims::num::big(a).cmp(&crate::prims::num::big(b)) }
+                }
+                (2, 1) => Less,
+                (1, 2) => Greater,
+                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
+                _ => unreachable!("a name component"),
+            };
+            if cmp != Equal { return cmp; }
+            a = ctor_get(a, 0);
+            b = ctor_get(b, 0);
+        }
+    }
+}
+
 /// The components of a name, outermost last.
 pub enum Comp<'a> {
     Str(&'a str),

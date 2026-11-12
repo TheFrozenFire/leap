@@ -143,6 +143,7 @@ fn expr_assoc_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(a[0] as O, a[1] as O).is_lt() } as u64), Own::Borrow);
     rt.over("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized, Own::Borrow);
     rt.over("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq, Own::Borrow);
     rt.over("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0", parent_contains, Own::Borrow);
