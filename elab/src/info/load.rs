@@ -51,6 +51,8 @@ impl Info {
     /// has a private name or not: Lean exports an instance on a private name only at the private level, and a default
     /// instance only when its constant is at the exported level, which an instance is when its name is not private.
     pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
+        self.priorities.clear();
+        self.view_prio.clear();
         self.red.clear();
         self.default_instances.clear();
         self.custom_eliminators.clear();

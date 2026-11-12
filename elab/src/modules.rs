@@ -128,6 +128,7 @@ mod tests {
                 info = Info::default();
                 for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
             }
+            info.prepare_instance_priorities();
             info.cache_views(&cache);
             for m in [b, c, a, b, c] {
                 let visible = modules.visible(m);
