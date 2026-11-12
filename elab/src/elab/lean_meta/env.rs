@@ -1888,10 +1888,11 @@ fn map_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn tag_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, false)? {
+    let r = match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, false)? {
         Some(found) => Ok(found.is_some() as u64),
         None => original_declaration_query(rt, a),
-    }
+    };
+    r
 }
 
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
