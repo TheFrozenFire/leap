@@ -466,9 +466,10 @@ impl<C: Core> Meta<C> {
                 ctor_set(methods, i, alloc_closure(f as usize, arity, 0));
             }
             let module = self.rt.host.elab().module;
+            let qctx = crate::elab::hygiene::quot_context(&mut self.rt.host.elab().m.st().names, module);
             let ctx = alloc_ctor(0, 6, 0);
             ctor_set(ctx, 0, methods);
-            ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, module));
+            ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, qctx));
             ctor_set(ctx, 2, bx(crate::elab::hygiene::next_scope() as usize));
             ctor_set(ctx, 3, bx(0));
             ctor_set(ctx, 4, bx(512));
@@ -629,7 +630,9 @@ impl<C: Core> Meta<C> {
         let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
-        let module = syntax::lean_name(&mut rt.host, module_n);
+        // Lean code's `mainModule` argument is its quotation context.
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let env0 = env::environment(rt, module_n).map_err(tr)?;
         let scope = crate::elab::hygiene::next_scope() as usize;
@@ -723,7 +726,9 @@ impl<C: Core> Meta<C> {
         let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
-        let module = syntax::lean_name(&mut rt.host, module_n);
+        // Lean code's `mainModule` argument is its quotation context.
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let env = env::environment(rt, module_n).map_err(tr)?;
         let scope = crate::elab::hygiene::next_scope() as usize;
@@ -785,7 +790,8 @@ impl<C: Core> Meta<C> {
         let e = rt.host.elab();
         let module = e.module;
         let ns = e.scope.ns;
-        let module = syntax::lean_name(&mut rt.host, module);
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let module_n = rt.host.elab().module;
         let env = env::environment(rt, module_n).map_err(tr)?;
