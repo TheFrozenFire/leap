@@ -1644,19 +1644,20 @@ fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
 /// declaration or the closure of a function, from its IR.
 fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a[3] as O;
-    let Some(f) = rt.find(n).filter(|&f| rt.arity(f).is_some()) else {
-        // A declaration of the build's modules: its code waits for the compiler.
-        let c = native_name(&mut rt.host, n);
-        let msg = if rt.host.elab().m.find(c).is_some() && module_of_const(rt, n)?.is_none() {
-            format!("compiled code for {} (compiler session)", lean_rt::name::name_string(n))
-        } else {
-            format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))
-        };
-        let msg = mk_string(&msg);
+    let (env, n) = (a[1] as O, a[3] as O);
+    // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
+    rt.host.eval_envs.push(env);
+    let r = eval_const_in(rt, n);
+    rt.host.eval_envs.pop();
+    r
+}
+fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
+    let f = rt.fun_id(n);
+    if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
+        let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
         return Ok(mk(0, &[msg], 0) as u64);
-    };
-    let v = match rt.arity(f).unwrap() {
+    }
+    let v = match rt.arity(f).expect("a function with IR") {
         0 => {
             let v = rt.call(f, &[])? as O;
             inc(v);
@@ -1779,18 +1780,6 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     added_constants(rt, &names, a[3] as O);
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
-}
-
-// `compileDecl (decl) (logErrors)` and `compileDecls (decls) (logErrors)`: a file build compiles no declaration, the
-// native elaborator's included; a command that runs a declaration's code fails at `evalConst`.
-fn compile_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
-}
-
-// `hasCompileError (env) (constName)`: `false`: compiling nothing is no compile error, and `evalConst` then says
-// whose code is missing.
-fn has_compile_error<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(0)
 }
 
 // `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
@@ -1964,9 +1953,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
         ("Lean.addDecl", add_decl),
-        ("Lean.compileDecl", compile_decl),
-        ("Lean.compileDecls", compile_decl),
-        ("Lean.hasCompileError", has_compile_error),
         ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
