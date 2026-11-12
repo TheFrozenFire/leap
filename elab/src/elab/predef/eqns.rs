@@ -349,9 +349,13 @@ impl<C: Core> Elab<C> {
         if !self.should_generate_eqn_thms(c) {
             return Ok(None);
         }
-        // `alreadyGenerated?`.
+        // `alreadyGenerated?`. Equations an earlier declaration's asynchronous proof realized are not on this branch:
+        // `mkEqns` runs again, realizing the unfolding lemma and the matchers' equations here.
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
+            if self.realizes(eq1) {
+                self.eqn_realization_value(|me| me.eqn_statements(c))?;
+            }
             let mut eqs = vec![eq1];
             loop {
                 let n = self.eq_like_name(c, &format!("eq_{}", eqs.len() + 1));

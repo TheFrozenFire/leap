@@ -197,6 +197,8 @@ pub struct SimpCtx {
     /// Simp's cache, keyed as Lean's `SExprMap` is, by `Expr.eqv` (up to binder names and annotations): the terms
     /// with their binders anonymous and default (`alpha_keys`).
     cache: FxHashMap<Expr, SRes>,
+    /// `Simp.State.dsimpCache`: structural transformation results shared by this simp run.
+    dsimp_cache: FxHashMap<Expr, Expr>,
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
     steps: u32,
@@ -240,6 +242,7 @@ impl SimpCtx {
             user_congr: true,
             discharge_depth: 0,
             cache: FxHashMap::default(),
+            dsimp_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
             steps: 0,
         }
@@ -447,6 +450,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations.
+    fn eqv(&mut self, ctx: &mut SimpCtx, a: Expr, b: Expr) -> bool {
+        a == b || self.alpha_key(&mut ctx.alpha_keys, a) == self.alpha_key(&mut ctx.alpha_keys, b)
+    }
+
     /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
     fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
         if let Some(&k) = keys.get(&e) {
@@ -485,7 +493,7 @@ impl<C: Core> Elab<C> {
 
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
         let e_new = self.reduce_step(ctx, r.expr)?;
-        if e_new != r.expr {
+        if !self.eqv(ctx, e_new, r.expr) {
             let r = SRes { expr: e_new, proof: r.proof };
             let r2 = self.simp_loop(ctx, e_new)?;
             return self.trans(r, r2);
@@ -497,7 +505,7 @@ impl<C: Core> Elab<C> {
             Step::Continue(None) => r,
             Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
         };
-        if e != r.expr {
+        if !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
             return self.trans(r, r2);
         }
@@ -1112,13 +1120,19 @@ impl<C: Core> Elab<C> {
             }
             let mut proof = self.get_proof(r)?;
             if is_iff {
-                proof = self.mk_const_app("iff_of_eq", &[], &[lhs, r.expr, proof]);
+                // `mkIffOfEq`: `h` of `propext h`, else `Iff.of_eq`.
+                let (f, pargs) = self.m.st_ref().app_args(proof);
+                proof = if self.m.st_ref().const_name(f) == Some(self.m.n("propext")) && pargs.len() == 3 {
+                    pargs[2]
+                } else {
+                    self.mk_const_app("Iff.of_eq", &[], &[lhs, r.expr, proof])
+                };
             }
             let pl = self.m.mk_lambda(&locals, proof)?;
             if !self.m.is_def_eq(h, pl)? {
                 return err("congr: hypothesis failed");
             }
-            Ok(r.proof.is_some() || (!locals.is_empty() && lhs != r.expr))
+            Ok(r.proof.is_some() || (!locals.is_empty() && !self.eqv(ctx, lhs, r.expr)))
         })();
         self.m.set_lctx(saved);
         r
@@ -1330,12 +1344,12 @@ impl<C: Core> Elab<C> {
             match kinds[i] {
                 Kind::Fixed => {
                     let a2 = self.dsimp(ctx, a)?;
-                    simplified |= a2 != a;
+                    simplified |= !self.eqv(ctx, a2, a);
                     cur[i] = a2;
                 }
                 Kind::Eq => {
                     let r = self.simp(ctx, a)?;
-                    if r.expr != a {
+                    if !self.eqv(ctx, r.expr, a) {
                         simplified = true;
                         changes.push((i, r));
                     }
@@ -1798,7 +1812,7 @@ impl<C: Core> Elab<C> {
     ) -> R<HaveRes> {
         if i == xs.len() {
             let r = self.simp(ctx, body)?;
-            if r.expr == body {
+            if self.eqv(ctx, r.expr, body) {
                 let proof = self.mk_const_app("Eq.refl", &[u], &[body_ty, body]);
                 return Ok(HaveRes { expr: body, ty: body_ty, init: body, result: body, proof, modified: false });
             }
@@ -1886,6 +1900,7 @@ impl<C: Core> Elab<C> {
         }
         let start = ctx.local.len();
         let cache = std::mem::take(&mut ctx.cache);
+        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
         let mut r = Ok(());
         for &x in xs {
             if self.m.is_proof(x) {
@@ -1903,6 +1918,7 @@ impl<C: Core> Elab<C> {
         }
         ctx.local.truncate(start);
         ctx.cache = cache;
+        ctx.dsimp_cache = dsimp_cache;
         out
     }
 
@@ -2440,8 +2456,10 @@ impl<C: Core> Elab<C> {
         }
         ctx.discharge_depth += 1;
         let cache = std::mem::take(&mut ctx.cache);
+        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
         let r = self.discharge_default(ctx, ty);
         ctx.cache = cache;
+        ctx.dsimp_cache = dsimp_cache;
         ctx.discharge_depth -= 1;
         match r? {
             Some(p) => self.m.is_def_eq(x, p),
@@ -2651,13 +2669,15 @@ impl<C: Core> Elab<C> {
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
-        let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        let mut cache = std::mem::take(&mut ctx.dsimp_cache);
+        let r = self.dsimp_go(ctx, e, 0, &mut cache);
+        ctx.dsimp_cache = cache;
         self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }
-    /// Cached by term within one `dsimp` (`Meta.transform`'s cache): the binders it enters add
-    /// fresh variables, so a term means the same throughout.
+    /// Cached by term (`Meta.transformWithCache`): binders add fresh variables, so their open bodies have
+    /// distinct keys even when the transformation cache is shared by successive `dsimp` calls.
     fn dsimp_go(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&r) = cache.get(&e) {
             return Ok(r);
@@ -2923,7 +2943,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
         let r = self.simp(ctx, t)?;
-        if r.expr == t && r.proof.is_none() {
+        if self.eqv(ctx, r.expr, t) && r.proof.is_none() {
             if ctx.cfg.fail_if_unchanged {
                 return err("simp made no progress");
             }
@@ -3620,11 +3640,13 @@ impl<C: Core> Elab<C> {
             let name = self.m.fdecl(x).name;
             let fresh = ctx.erased.insert(name);
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             let r = self.simp_hyp(ctx, cur, x);
             if fresh {
                 ctx.erased.remove(&name);
             }
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             match r? {
                 HypResult::Closed => {
                     goals.remove(0);
@@ -3680,7 +3702,7 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.instantiate_mvars(ty);
         let r = self.simp(ctx, ty)?;
-        if r.expr == ty && r.proof.is_none() {
+        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
             return Ok(HypResult::Same);
         }
         let xe = self.m.st().fvar(x);
@@ -3777,6 +3799,7 @@ impl<C: Core> Elab<C> {
                 let (id, ty, proof) = (entries[i].id, entries[i].ty, entries[i].proof);
                 let fresh = ctx.erased.insert(id);
                 ctx.cache.clear();
+                ctx.dsimp_cache.clear();
                 self.goal_type(cur);
                 let r = self.simp(&mut ctx, ty);
                 if fresh {
@@ -3794,12 +3817,14 @@ impl<C: Core> Elab<C> {
                     self.m.assign(cur, v);
                     break 'run true;
                 }
-                if r.expr != ty {
+                if !self.eqv(&mut ctx, r.expr, ty) {
+                    // `applySimpResult`: a change without a proof is a type hint.
+                    let proof2 = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
                     // The hypothesis as it was is no longer a theorem; its new form is, by a new id.
                     ctx.erased.insert(fvar_ids[i]);
                     let id2 = self.m.st().names.num(id_base, next_id);
                     next_id += 1;
-                    let hint = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
+                    let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]);
                     self.add_hyp_thm_as(&mut ctx, hint, false, false, Some(id2), DEFAULT_PRIO)?;
                     entries[i].ty = r.expr;
                     entries[i].proof = proof2;
@@ -3808,6 +3833,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             ctx.cache.clear();
+            ctx.dsimp_cache.clear();
             let before = self.m.mdecl(cur).ty;
             match self.simp_target(&mut ctx, cur)? {
                 None => break true,

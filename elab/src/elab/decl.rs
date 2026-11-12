@@ -122,14 +122,6 @@ impl<C: Core> Elab<C> {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(AuxRestore::Red(d.name, prev));
         }
-        // With `Elab.async`, `addDecl` checks in a task and `compileDecls` compiles in one (a definition's), each
-        // forking the declaration name generator (`wrapAsync`'s `mkChild`), which moves its index past one more.
-        if self.m.opts().elab_async {
-            self.aux_name_idx += match d.kind {
-                AuxKind::Thm | AuxKind::ExposedThm => 1,
-                AuxKind::Def(_) | AuxKind::Opaque => 2,
-            };
-        }
         self.aux_decls.push(d);
     }
 
@@ -161,11 +153,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
-    /// (`withDeclNameForAuxNaming`); unless the branch has `key` already (`realizes`), it runs on a branch
-    /// (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past one.
+    /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
+    /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
+    /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
+        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
+        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
         let r = self.with_aux_name_base(key, realize);
+        self.tactic_hygienic = hygienic;
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
@@ -372,7 +368,8 @@ impl<C: Core> Elab<C> {
                     // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
                     for (n, _) in self.resolve_global(t) {
                         self.realize_reserved(n)?;
-                        self.apply_attr(n, a)?;
+                        // `applyAttributes` under `withDeclName`.
+                        self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
                     }
                 }
                 continue;
@@ -468,18 +465,32 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The section variables' types as `runTermElabM` elaborates them: a tactic default's syntax declared for each
-    /// binder, by the command's name generator (prefix `_private.M.0`, outside declarations) and outside an
-    /// exporting context.
+    /// The section variables' types as `runTermElabM` elaborates them, on the command's name generator: a tactic
+    /// default's syntax declared for each binder, outside an exporting context.
     pub(super) fn section_var_types(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
+        let exporting = std::mem::replace(&mut self.exporting, false);
+        let r = self.section_var_types_core(vars);
+        self.exporting = exporting;
+        r
+    }
+
+    /// `f` on the command's declaration name generator (prefix `_private.M.0`), where a command names auxiliary
+    /// declarations outside any declaration's `withDeclName`; its index carried to the rest of the file.
+    pub(crate) fn with_command_aux_names<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let command_prefix = self.mk_private_name(Name::ANON);
         let idx = self.command_aux_name_idx;
         let saved = (
             std::mem::replace(&mut self.aux_name_base, command_prefix),
             std::mem::replace(&mut self.aux_name_idx, idx),
             std::mem::take(&mut self.aux_name_parents),
-            std::mem::replace(&mut self.exporting, false),
         );
+        let r = f(self);
+        self.command_aux_name_idx = self.aux_name_idx;
+        (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
+        r
+    }
+
+    fn section_var_types_core(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
         let r = (|| {
             let mut declared: Vec<(usize, Name)> = Vec::new();
             let mut out = Vec::new();
@@ -497,8 +508,6 @@ impl<C: Core> Elab<C> {
             }
             Ok(out)
         })();
-        self.command_aux_name_idx = self.aux_name_idx;
-        (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
         r
     }
 
@@ -752,7 +761,8 @@ impl<C: Core> Elab<C> {
             None
         };
         // The header under `withDeclName`: a fresh name generator.
-        let ((bfvars, ty), autos) = self.with_fresh_aux_names(Vec::new(), |me| me.with_auto_bound(|me| {
+        let decl_name = self.decl_name;
+        let ((bfvars, ty), autos) = self.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
             let bfvars = me.elab_binders(&binders)?;
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
@@ -839,7 +849,7 @@ impl<C: Core> Elab<C> {
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
         let matchers = self.module_matchers.len();
-        let body = self.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
+        let body = self.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
             me.async_proof |= fork;
@@ -857,7 +867,7 @@ impl<C: Core> Elab<C> {
             })();
             (me.async_branch, me.async_proof) = saved;
             r
-        });
+        }));
         if fork {
             self.module_aux_lemmas.truncate(aux_lemmas);
             self.module_matchers.truncate(matchers);
@@ -880,7 +890,7 @@ impl<C: Core> Elab<C> {
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
             let main = super::let_rec::MainDef { kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
-            return self.let_rec_closure(main);
+            return self.add_on_branch(fork, |me| me.let_rec_closure(main));
         }
         let used: Vec<u32> = match used_for_thm {
             Some(u) => u,
@@ -947,7 +957,46 @@ impl<C: Core> Elab<C> {
             value: fval,
             termination,
         };
-        self.add_pre_definitions(vec![pd])
+        self.add_on_branch(fork, |me| me.add_pre_definitions(vec![pd]))
+    }
+
+    /// The pre-definitions added: on the command's name generator (`addPreDefinitions` runs outside `withDeclName`),
+    /// or for a theorem elaborated on a branch (`fork`), on the branch, whose generator is named after the declaration.
+    fn add_on_branch<T>(&mut self, fork: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if fork {
+            let decl_name = self.decl_name;
+            self.with_aux_name_base(decl_name, f)
+        } else {
+            f(self)
+        }
+    }
+
+    /// `n` constants added outside any declaration's name generator under `Elab.async`, each `addDecl` checking
+    /// in a task and forking the command's generator.
+    pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
+        if self.m.opts().elab_async {
+            self.command_aux_name_idx += n;
+        }
+    }
+
+    /// The forks of `n` constants added as axioms (`addAsAxiom`) under `Elab.async`, each `addDecl` checking in a
+    /// task and forking the declaration name generator.
+    pub(in crate::elab) fn fork_on_add_axioms(&mut self, n: usize) {
+        if self.m.opts().elab_async {
+            self.aux_name_idx += n;
+        }
+    }
+
+    /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
+    /// `addDecl` checks it in a task, and `compileDecl` (when `compiled`) compiles a definition in one, each forking
+    /// the generator (`wrapAsync`'s `mkChild`).
+    pub(in crate::elab) fn fork_on_add(&mut self, kind: AuxKind, compiled: bool) {
+        if self.m.opts().elab_async {
+            self.aux_name_idx += match kind {
+                AuxKind::Thm | AuxKind::ExposedThm => 1,
+                AuxKind::Def(_) | AuxKind::Opaque => 1 + compiled as usize,
+            };
+        }
     }
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound

@@ -755,6 +755,7 @@ impl<C: Core> Elab<C> {
             let mi = self.m.info().matchers.get(&c.name).cloned();
             let red = self.m.info().red.get(&c.name).copied();
             self.add_aux_decl(AuxDecl { name: c.name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(c.name, kind), unsafe_: false }, mi, red);
+            self.fork_on_add(kind, true);
         }
         Ok(())
     }

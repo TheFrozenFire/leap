@@ -21,6 +21,8 @@ use std::hash::{Hash, Hasher};
 
 type H<C> = MetaHost<C>;
 
+mod trie;
+
 /// A Lean function of a `mainCore` call (a closure, one reference held) with the call's `SimpM` and `MetaM`
 /// context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State` reference,
 /// `Core.Context`, `Core.State` reference (references held), and the number of synchronized versions at entry.
@@ -834,6 +836,7 @@ fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
 use crate::expr::Expr;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    trie::register(rt);
     rt.over("Lean.Meta.Simp.mainCore", main_core, Own::Borrow);
 }
 
