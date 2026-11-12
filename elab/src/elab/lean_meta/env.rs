@@ -415,7 +415,10 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image:
         let es = match src {
             Src::Image(i) if has_data => per_image(i),
             Src::Image(i) => lean_rt::images::Images::entries(rt.host.im.modules[i].ir.root, name),
-            Src::Build(n) => build.get(&rt.host.elab().m.st_ref().names.display(n)).copied(),
+            Src::Build(n) => {
+                let t = rt.host.elab().m.st_ref().names.display(n);
+                build.get(&t).copied()
+            }
         };
         out.push(match es {
             Some(es) => {
@@ -652,9 +655,6 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if std::env::var_os("DBG_IDX").is_some() && lean_rt::name::name_string(a[1] as O).ends_with("findIdxRev?._redArg") {
-        eprintln!("DBG find {} in {}", lean_rt::name::name_string(a[1] as O), rt.current_frames());
-    }
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(c);
@@ -858,9 +858,6 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
         },
     };
     let r = i.and_then(|i| rt.host.exts.headers[&module.0].image_pos.get(&i).copied());
-    if std::env::var_os("DBG_IDX").is_some() && lean_rt::name::name_string(n) == "Array.findIdxRev?._redArg" {
-        eprintln!("DBG redArg image={i:?} k={r:?}");
-    }
     Ok(r)
 }
 
@@ -1004,11 +1001,10 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         if count > 0 { layer = rt.host.exts.imports.extend(layer, ImportSource::Project(module, private, count)); }
     }
     rt.host.exts.import_layer = layer;
-    // The current module is the view's last; it exports its entries only when it ends.
+    // The current module exports its entries only when it ends.
     let mut layer = rt.host.exts.dependency_layer;
-    let project = rt.host.exts.project.clone();
-    for (module, private) in project.iter().take(project.len().saturating_sub(1)) {
-        layer = rt.host.exts.imports.extend(layer, ImportSource::Entries(module.clone(), *private));
+    for (module, private) in imported_project(rt) {
+        layer = rt.host.exts.imports.extend(layer, ImportSource::Entries(module, private));
     }
     rt.host.exts.entries_layer = layer;
     // Without a module view every image is imported, in the images' order.
@@ -1017,7 +1013,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
             (rt.host.exts.dependency_layer, rt.host.exts.import_layer, rt.host.exts.entries_layer);
         return;
     }
-    let current = project.last().map(|p| p.0.clone());
+    let current = current_module(rt);
     let (mut dependency, mut import, mut entries) = (0, 0, 0);
     for (module, private) in rt.host.exts.order.clone() {
         let ls = &mut rt.host.exts.imports;
@@ -1051,8 +1047,19 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, private: bool, name:
 /// The entries of an extension without records that the build modules the current module imports export, in import
 /// order (borrowed).
 fn imported_module_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<O> {
-    let project = rt.host.exts.project.clone();
-    project.iter().take(project.len().saturating_sub(1)).map(|(m, private)| module_entries(rt, m, *private, name)).collect()
+    imported_project(rt).iter().map(|(m, private)| module_entries(rt, m, *private, name)).collect()
+}
+
+/// The current module of the view: the last of its import order (`Modules::import_order`).
+fn current_module<C: Core>(rt: &Rt<H<C>>) -> Option<String> {
+    rt.host.exts.order.last().map(|p| p.0.clone())
+}
+
+/// The build modules of the view the current module imports, in the view's order, with whether it sees their
+/// private parts.
+fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(String, bool)> {
+    let current = current_module(rt);
+    rt.host.exts.project.iter().filter(|(m, _)| Some(m) != current.as_ref()).cloned().collect()
 }
 /// `false`: kernel diagnostics are off, and realizations (`realizeValue`, `realizeConst`) compute directly.
 fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
@@ -1492,8 +1499,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) { dec(old); }
     }
-    let project = rt.host.exts.project.clone();
-    for ((m, _), &es) in project.iter().zip(&module_arrays) {
+    for ((m, _), &es) in imported_project(rt).iter().zip(&module_arrays) {
         build.insert(m.clone(), es);
     }
     source_arrays.extend(module_arrays.iter().copied().filter(|_| !module_arrays_empty));
@@ -1755,11 +1761,6 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
     let entries = lean_entries(rt, module, &name, |m| ir[m], &build)?;
-    if std::env::var_os("DBG_IDX").is_some() && (name.ends_with("baseExt") || name.ends_with("monoExt")) {
-        let k = imported(rt, module)?.by_name.get("Init.Data.Array.Basic").copied();
-        let n = k.map(|k| unsafe { array_size(array_get(entries, k)) });
-        eprintln!("DBG ir_state {name} k={k:?} size={n:?} total={}", unsafe { array_size(entries) });
-    }
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
     let out = rt.apply(init, &[bx(0)])?;
