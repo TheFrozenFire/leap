@@ -146,7 +146,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `PProdN.proj n i t e`.
-    fn pf_proj(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
+    pub(super) fn pf_proj(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
         if n == 1 { Ok(e) } else { self.pprod_proj_m(n, i, e) }
     }
 
