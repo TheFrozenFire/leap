@@ -128,7 +128,7 @@ fn substitute<C: Core>(rt: &mut Rt<H<C>>, e: O, params: Vec<(O, O)>) -> R<u64> {
     result.map(|o| o as u64)
 }
 
-fn list<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn list<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (mut ps, mut us) = (a[1] as O, a[2] as O);
     let mut params = Vec::new();
     unsafe {
@@ -139,6 +139,11 @@ fn list<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     }
     substitute(rt, a[0] as O, params)
+}
+
+fn constant_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let value = unsafe { ctor_get(ctor_get(a[0] as O, 0), 0) };
+    list(rt, &[unsafe { ctor_get(value, 2) } as u64, unsafe { ctor_get(value, 1) } as u64, a[1]])
 }
 
 fn list_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -157,6 +162,7 @@ fn array_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Expr.instantiateLevelParams", list, Own::Borrow);
+    rt.over("Lean.ConstantInfo.instantiateTypeLevelParams", constant_type, Own::Borrow);
     rt.over("Lean.Expr.instantiateLevelParamsArray", array, Own::Borrow);
     rt.over("Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", list_core, Own::Borrow);
     rt.over("Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0", array_core, Own::Borrow);
@@ -188,12 +194,13 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            for name in ["Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
+            for name in ["Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
                 let f = rt.find(mk_name(name)).unwrap();
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
             }
             let (fl, fa) = (rt.find(mk_name("Lean.Expr.instantiateLevelParams")).unwrap(), rt.find(mk_name("Lean.Expr.instantiateLevelParamsArray")).unwrap());
+            let fc = rt.find(mk_name("Lean.ConstantInfo.instantiateTypeLevelParams")).unwrap();
             let names = [mk_name("u"), mk_name("v"), mk_name("w")];
             let mut levels = vec![bx(0)];
             for n in names {
@@ -233,6 +240,19 @@ mod tests {
                     for &o in &us { inc(o); }
                     let (pa, ua) = (lean_rt::prims::array::mk_array(&ps), lean_rt::prims::array::mk_array(&us));
                     for &e in &roots {
+                        for tag in 0..8 {
+                            let val = unsafe { alloc_ctor(0, 3, 0) };
+                            for (i, o) in [names[0], pl, e].into_iter().enumerate() { inc(o); unsafe { ctor_set(val, i, o); } }
+                            let parent = unsafe { alloc_ctor(0, 1, 0) };
+                            unsafe { ctor_set(parent, 0, val); }
+                            let info = unsafe { alloc_ctor(tag, 1, 0) };
+                            unsafe { ctor_set(info, 0, parent); }
+                            let args = [info as u64, ul as u64];
+                            let expected = rt.call_borrowing(fc, &args).unwrap() as O;
+                            let actual = constant_type(rt, &args).unwrap() as O;
+                            assert!(eq(rt, actual, expected, true).unwrap());
+                            dec(expected); dec(actual); dec(info);
+                        }
                         for (f, p, u, array_input) in [(fl, pl, ul, false), (fa, pa, ua, true)] {
                             let input = [e as u64, p as u64, u as u64];
                             let expected = rt.call_borrowing(f, &input).unwrap() as O;

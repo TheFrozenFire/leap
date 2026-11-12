@@ -1,7 +1,7 @@
 //! `String`, `Char` lists and `ByteArray`: `runtime/object.cpp`'s string functions and `lean.h`'s inline
 //! ones. Positions are byte offsets.
 use super::num::{big, mk_nat_u64};
-use crate::interp::{Host, Own, R, Rt};
+use crate::interp::{Host, R, Rt};
 use crate::name::string_hash;
 use crate::obj::*;
 use std::ptr;
@@ -90,17 +90,17 @@ unsafe fn append_bytes(s: O, t: &[u8], n: usize) -> O {
     }
 }
 
-fn s_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let mut v = Vec::new();
     push_char(&mut v, a[1] as u32);
     o(unsafe { append_bytes(a[0] as O, &v, 1) })
 }
-fn s_append<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_append<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let t = a[1] as O;
     let (bytes, n) = unsafe { (str_bytes(t).to_vec(), str_len(t)) };
     o(unsafe { append_bytes(a[0] as O, &bytes, n) })
 }
-fn s_pushn<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_pushn<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let n = big(a[2] as O).try_into().unwrap_or(0usize);
     let mut v = Vec::new();
     for _ in 0..n {
@@ -109,18 +109,18 @@ fn s_pushn<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[2] as O);
     o(unsafe { append_bytes(a[0] as O, &v, n) })
 }
-fn s_byte_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_byte_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(bx(unsafe { str_bytes(a[0] as O) }.len()))
 }
-fn s_length<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_length<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(bx(unsafe { str_len(a[0] as O) }))
 }
-fn s_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let i = pos(a[1] as O);
     Ok(if i >= s.len() { DEFAULT_CHAR } else { get_at(s, i).map_or(DEFAULT_CHAR, |c| c as u64) })
 }
-fn s_get_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_get_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let i = pos(a[1] as O);
     if i >= s.len() {
@@ -135,7 +135,7 @@ fn s_get_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         None => o(bx(0)),
     }
 }
-fn s_next<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_next<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let p = a[1] as O;
     if !is_scalar(p) {
@@ -149,7 +149,7 @@ fn s_next<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let k = if c & 0x80 == 0 { 1 } else if c & 0xe0 == 0xc0 { 2 } else if c & 0xf0 == 0xe0 { 3 } else if c & 0xf8 == 0xf0 { 4 } else { 1 };
     o(bx(i + k))
 }
-fn s_prev<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_prev<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let p = a[1] as O;
     if !is_scalar(p) {
@@ -168,11 +168,11 @@ fn s_prev<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
     o(bx(i))
 }
-fn s_at_end<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_at_end<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     b(pos(a[1] as O) >= s.len())
 }
-fn s_is_valid_pos<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_is_valid_pos<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let p = a[1] as O;
     if !is_scalar(p) {
@@ -181,7 +181,7 @@ fn s_is_valid_pos<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let i = unbx(p);
     b(i == s.len() || (i < s.len() && first_byte(s[i])))
 }
-fn s_extract<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_extract<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let (bb, mut e) = (pos(a[1] as O), pos(a[2] as O));
     let sz = s.len();
@@ -196,12 +196,12 @@ fn s_extract<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
     o(mk_string_bytes(&s[bb..e]))
 }
-fn s_extract_fast<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_extract_fast<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let (bb, e) = (unbx(a[1] as O), unbx(a[2] as O));
     if bb >= e { o(mk_string("")) } else { o(mk_string_bytes(&s[bb..e])) }
 }
-fn s_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = a[0] as O;
     let p = a[1] as O;
     let bytes = unsafe { str_bytes(s) };
@@ -222,35 +222,35 @@ fn s_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(s);
     o(r)
 }
-fn s_get_byte<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_get_byte<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     let r = s[unbx(a[1] as O)] as u64;
     dec(a[1] as O);
     Ok(r)
 }
-fn s_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     b(unsafe { str_bytes(a[0] as O) == str_bytes(a[1] as O) })
 }
-fn s_lt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_lt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     b(unsafe { str_bytes(a[0] as O) < str_bytes(a[1] as O) })
 }
-fn s_compare<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_compare<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(match unsafe { str_bytes(a[0] as O).cmp(str_bytes(a[1] as O)) } {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
     })
 }
-fn s_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(string_hash(unsafe { str_bytes(a[0] as O) }))
 }
-fn s_memcmp<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_memcmp<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let (x, y) = unsafe { (str_bytes(a[0] as O), str_bytes(a[1] as O)) };
     let (l, r, n) = (unbx(a[2] as O), unbx(a[3] as O), unbx(a[4] as O));
     b(x[l..l + n] == y[r..r + n])
 }
 /// `String.toList` consumes the string.
-fn s_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = a[0] as O;
     let chars: Vec<char> = unsafe { str_ref(s) }.chars().collect();
     dec(s);
@@ -266,7 +266,7 @@ fn s_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(l)
 }
 /// `String.ofList` consumes the list.
-fn s_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let mut l = a[0] as O;
     let mut v = Vec::new();
     unsafe {
@@ -278,24 +278,24 @@ fn s_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[0] as O);
     o(mk_string_bytes(&v))
 }
-fn s_of_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_of_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(mk_string(&a[0].to_string()))
 }
-fn s_to_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_to_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { str_bytes(a[0] as O) };
     o(mk_byte_array(s))
 }
 /// `String.fromUTF8` consumes the byte array.
-fn s_from_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_from_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let ba = a[0] as O;
     let r = mk_string_bytes(unsafe { byte_array(ba) });
     dec(ba);
     o(r)
 }
-fn s_validate_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_validate_utf8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     b(std::str::from_utf8(unsafe { byte_array(a[0] as O) }).is_ok())
 }
-fn s_is_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn s_is_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let r = unsafe { str_bytes(a[0] as O) }.is_empty();
     b(r)
 }
@@ -323,25 +323,25 @@ unsafe fn ba_exclusive(o: O, extra: usize) -> O {
         r
     }
 }
-fn ba_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(bx(unsafe { array_size(a[0] as O) }))
 }
-fn ba_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(unsafe { array_size(a[0] as O) } as u64)
 }
-fn ba_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let s = unsafe { byte_array(a[0] as O) };
     let i = pos(a[1] as O);
     Ok(if i < s.len() { s[i] as u64 } else { 0 })
 }
-fn ba_uget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_uget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(unsafe { byte_array(a[0] as O) }[a[1] as usize] as u64)
 }
-fn ba_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let cap = pos(a[0] as O).min(1 << 30);
     o(unsafe { alloc_sarray(1, 0, cap) })
 }
-fn ba_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let r = ba_exclusive(a[0] as O, 1);
         let n = array_size(r);
@@ -350,7 +350,7 @@ fn ba_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(r)
     }
 }
-fn ba_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let x = a[0] as O;
         let i = pos(a[1] as O);
@@ -362,7 +362,7 @@ fn ba_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(r)
     }
 }
-fn ba_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let r = ba_exclusive(a[0] as O, 0);
         *sarray_data(r).add(a[1] as usize) = a[2] as u8;
@@ -370,7 +370,7 @@ fn ba_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 /// `ByteArray.copySlice src srcOff dest destOff len exact`.
-fn ba_copy_slice<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_copy_slice<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let src = byte_array(a[0] as O).to_vec();
         let so = pos(a[1] as O).min(src.len());
@@ -390,18 +390,18 @@ fn ba_copy_slice<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(mk_byte_array(&v))
     }
 }
-fn ba_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(string_hash(unsafe { byte_array(a[0] as O) }))
 }
 /// `ByteArray.mk` consumes an `Array UInt8`.
-fn ba_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let x = a[0] as O;
     let v: Vec<u8> = unsafe { (0..array_size(x)).map(|i| unbx(array_get(x, i)) as u8).collect() };
     dec(x);
     o(mk_byte_array(&v))
 }
 /// `ByteArray.data` consumes the byte array.
-fn ba_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ba_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let x = a[0] as O;
     unsafe {
         let s = byte_array(x);
@@ -414,69 +414,3 @@ fn ba_data<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 
-pub fn register<H: Host>(rt: &mut Rt<H>) {
-    let b = Own::Borrow;
-    let d = Own::Decl;
-    let ps: &[(&str, crate::interp::Prim<H>, Own)] = &[
-        ("String.push", s_push, d),
-        ("String.append", s_append, d),
-        ("String.Internal.append", s_append, d),
-        ("String.Internal.pushn", s_pushn, d),
-        ("String.utf8ByteSize", s_byte_size, b),
-        ("String.length", s_length, b),
-        ("String.Internal.length", s_length, b),
-        ("String.Pos.Raw.get", s_get, b),
-        ("String.Internal.get", s_get, b),
-        ("String.Pos.Raw.get'", s_get, b),
-        ("String.decodeChar", s_get, b),
-        ("String.Pos.Raw.get?", s_get_opt, b),
-        ("String.Pos.Raw.next", s_next, b),
-        ("String.Internal.next", s_next, b),
-        ("String.Pos.Raw.next'", s_next, b),
-        ("String.Pos.next", s_next, b),
-        ("String.Pos.Raw.prev", s_prev, b),
-        ("String.Internal.prev", s_prev, b),
-        ("String.Pos.Raw.atEnd", s_at_end, b),
-        ("String.Internal.atEnd", s_at_end, b),
-        ("String.Pos.Raw.isValid", s_is_valid_pos, b),
-        ("String.Pos.Raw.extract", s_extract, b),
-        ("String.Internal.extract", s_extract, b),
-        ("String.extract", s_extract_fast, b),
-        ("String.Pos.Raw.set", s_set, d),
-        ("String.getUTF8Byte", s_get_byte, d),
-        ("String.Internal.getUTF8Byte", s_get_byte, d),
-        ("String.decEq", s_eq, b),
-        ("String.decidableLT", s_lt, b),
-        ("String.decLt", s_lt, b),
-        ("String.compare", s_compare, b),
-        ("String.hash", s_hash, b),
-        ("String.Slice.Pattern.Internal.memcmpStr", s_memcmp, b),
-        ("String.toList", s_data, d),
-        ("String.ofList", s_mk, d),
-        ("String.mk", s_mk, d),
-        ("USize.repr", s_of_usize, b),
-        ("String.toUTF8", s_to_utf8, b),
-        ("String.ofByteArray", s_from_utf8, d),
-        ("String.fromUTF8", s_from_utf8, d),
-        ("ByteArray.validateUTF8", s_validate_utf8, b),
-        ("String.Internal.isEmpty", s_is_empty, b),
-        ("ByteArray.size", ba_size, b),
-        ("ByteArray.usize", ba_usize, b),
-        ("ByteArray.get!", ba_get, b),
-        ("ByteArray.get", ba_get, b),
-        ("ByteArray.uget", ba_uget, b),
-        ("ByteArray.emptyWithCapacity", ba_empty, b),
-        ("ByteArray.mkEmpty", ba_empty, b),
-        ("ByteArray.push", ba_push, d),
-        ("ByteArray.set!", ba_set, d),
-        ("ByteArray.set", ba_set, d),
-        ("ByteArray.uset", ba_uset, d),
-        ("ByteArray.copySlice", ba_copy_slice, d),
-        ("ByteArray.hash", ba_hash, b),
-        ("ByteArray.mk", ba_mk, d),
-        ("ByteArray.data", ba_data, d),
-    ];
-    for (n, f, own) in ps {
-        rt.prim(n, *f, *own);
-    }
-}

@@ -304,10 +304,6 @@ pub trait Host: Sized {
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
     /// The scalar at `sproj[n, off]` of an external object.
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
-    /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
-    fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
-        Ok(false)
-    }
     /// An `IO` task's action starts (it runs at once, to completion): what the host keeps outside Lean's values on
     /// its behalf is the task's until `task_end`.
     fn task_begin(_: &mut Rt<Self>) {}
@@ -641,6 +637,9 @@ impl<H: Host> Rt<H> {
         if h.ext.is_some() || h.params.is_empty() {
             return None;
         }
+        if !unsafe { crate::inline::within_budget(h.body, crate::inline::MAX_OPS) } {
+            return None;
+        }
         struct Res<'a, H: Host>(&'a mut Rt<H>);
         impl<H: Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: O) -> u32 {
@@ -650,7 +649,7 @@ impl<H: Host> Rt<H> {
         let head = self.fns[g as usize].head.take().unwrap();
         let code = unsafe { decode_code(&head, &mut Res(self)) };
         self.fns[g as usize].head = Some(head);
-        if crate::inline::size(&code) > crate::inline::MAX_OPS || calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
+        if calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
             return None;
         }
         Some(code)
@@ -839,10 +838,6 @@ impl<H: Host> Rt<H> {
                 Ok(r)
             }
             Kind::Missing => {
-                if fun.head.is_none() && H::resolve(self, f)? {
-                    return self.call_checked(f, args);
-                }
-                let fun = &self.fns[f as usize];
                 let what = if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) { "primitive" } else { "function" };
                 trap(format!("missing {what} {}", name_string(fun.name)))
             }
