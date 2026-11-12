@@ -363,11 +363,12 @@ impl<C: Core> Elab<C> {
         let g = self.clear(g, a2)?;
         let (news, g) = self.intro_n(g, vars.len() - 2, &[], false, true)?;
         for (i, &nv) in news.iter().enumerate() {
-            fsub.insert(vars[i + 2], self.m.st().fvar(nv));
+            let e = self.m.st().fvar(nv);
+            self.fsub_insert(&mut fsub, vars[i + 2], e);
         }
-        fsub.insert(vars[0], b);
+        self.fsub_insert(&mut fsub, vars[0], b);
         let hf = self.m.st().fvar(h2);
-        fsub.insert(vars[1], hf);
+        self.fsub_insert(&mut fsub, vars[1], hf);
         Ok((fsub, g))
     }
 
@@ -492,6 +493,16 @@ impl<C: Core> Elab<C> {
         let t = self.m.fdecl(h).ty;
         if self.match_eq(t).is_some() {
             return Ok(self.subst_eq(g, h, FVarSubst::default())?.1);
+        }
+        // `matchHEq?`: a heterogeneous equation between terms of the same type is made homogeneous first.
+        let t = self.m.instantiate_mvars(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        if args.len() == 4 && self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) {
+            let (h2, g2) = self.heq_to_eq(g, h)?;
+            if g2 == g {
+                return self.subst_var(g, h);
+            }
+            return self.subst(g2, h2);
         }
         self.subst_var(g, h)
     }
@@ -687,8 +698,28 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `constructorApp'?` after `whnf`: the constructor and the arguments of `e`, a numeral
     /// as `Nat.zero` or `Nat.succ`.
+    /// The value of a natural number literal: raw, or `OfNat.ofNat Nat k _` (Lean's `getNatValue?` in `litToCtor`).
+    pub(super) fn nat_lit_of(&self, e: Expr) -> Option<u64> {
+        let st = self.m.st_ref();
+        if let E::Nat(k) = st.get(e) {
+            return Some(k);
+        }
+        let (f, args) = st.app_args(e);
+        if args.len() != 3 || st.const_name(f) != Some(self.m.k().of_nat) || st.const_name(args[0]) != Some(self.m.k().nat) {
+            return None;
+        }
+        match st.get(args[1]) {
+            E::Nat(k) => Some(k),
+            _ => None,
+        }
+    }
+
     fn ctor_app(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
-        let e = self.m.whnf(e);
+        // `litToCtor` first, then the weak head normal form.
+        let e = match self.nat_lit_of(e) {
+            Some(k) => self.m.st().nat_lit(k),
+            None => self.m.whnf(e),
+        };
         match self.m.st_ref().get(e) {
             E::Nat(0) => Some((self.m.k().nat_zero, Vec::new())),
             E::Nat(k) => {

@@ -103,6 +103,25 @@ impl<C: Core> Elab<C> {
     }
 
     /// `FVarSubst.get`: the value of `x`, or `x` itself.
+    /// `FVarSubst.insert`: `x ↦ v`, unless `x` is mapped already; the values mentioning `x` get `v` in its place, so
+    /// that the substitution stays idempotent.
+    pub(super) fn fsub_insert(&mut self, s: &mut FVarSubst, x: u32, v: Expr) {
+        if s.contains_key(&x) {
+            return;
+        }
+        let mut one = FVarSubst::default();
+        one.insert(x, v);
+        let keys: Vec<u32> = s.keys().copied().collect();
+        for k in keys {
+            let e = s[&k];
+            let e2 = self.fsub_apply(&one, e);
+            if e2 != e {
+                s.insert(k, e2);
+            }
+        }
+        s.insert(x, v);
+    }
+
     pub(super) fn fsub_get(&mut self, s: &FVarSubst, x: u32) -> Expr {
         match s.get(&x) {
             Some(&v) => v,
@@ -294,9 +313,11 @@ impl<C: Core> Elab<C> {
         let (major2, g) = self.intro_n(g, 1, &[], false, true)?;
         let major2 = major2[0];
         let mut base = FVarSubst::default();
-        base.insert(major, self.m.st().fvar(major2));
+        let m2 = self.m.st().fvar(major2);
+        self.fsub_insert(&mut base, major, m2);
         for (k, &x) in indices.iter().enumerate() {
-            base.insert(x, self.m.st().fvar(indices2[k]));
+            let i2 = self.m.st().fvar(indices2[k]);
+            self.fsub_insert(&mut base, x, i2);
         }
         let indices: Vec<Expr> = indices2.iter().map(|&x| self.m.st().fvar(x)).collect();
         let major = self.m.st().fvar(major2);
@@ -428,7 +449,8 @@ impl<C: Core> Elab<C> {
             let mut subst = base.clone();
             for (k, &r) in reverted.iter().enumerate() {
                 if k >= indices.len() + 1 {
-                    subst.insert(r, self.m.st().fvar(extra[k - indices.len() - 1]));
+                    let e = self.m.st().fvar(extra[k - indices.len() - 1]);
+                    self.fsub_insert(&mut subst, r, e);
                 }
             }
             let fields = fields.iter().map(|&x| self.m.st().fvar(x)).collect();
@@ -632,7 +654,8 @@ impl<C: Core> Elab<C> {
                     let ca = self.m.st().cnst(c, us);
                     let ca = self.m.st().apps(ca, params);
                     let ca = self.m.st().apps(ca, &s.fields);
-                    s.subst.insert(x, ca);
+                    s.subst.remove(&x);
+                    self.fsub_insert(&mut s.subst, x, ca);
                     s.ctor = Some(c);
                 }
                 s

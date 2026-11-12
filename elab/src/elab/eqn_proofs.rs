@@ -685,7 +685,11 @@ impl<C: Core> Elab<C> {
         let (ih, iargs) = self.m.st_ref().app_args(xt);
         let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
         let Some(Kind::Induct { nparams: inp, nindices: ini, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
-        if ini != 0 || iargs.len() != inp as usize {
+        if ini != 0 {
+            // An indexed family: `cases` on the argument, its indices unified in each case.
+            return self.prove_by_indexed_cases(&xs, i, body, depth);
+        }
+        if iargs.len() != inp as usize {
             return Ok(None);
         }
         let ius = self.m.st_ref().lv.list_get(ius).to_vec();
@@ -728,6 +732,35 @@ impl<C: Core> Elab<C> {
         }
         proof = self.m.st().apps(proof, &later);
         Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+
+    /// `∀ xs, lhs = rhs` by `cases` on `xs[i]` of an indexed family (the goal `∀ xs[i+1..], body` in the context of
+    /// `xs`), each case proved by `prove_by_cases` on its goal.
+    fn prove_by_indexed_cases(&mut self, xs: &[Expr], i: usize, body: Expr, depth: usize) -> R<Option<Expr>> {
+        let later = xs[i + 1..].to_vec();
+        let rest = self.m.mk_forall(&later, body)?;
+        let mv = self.m.new_mvar(rest, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let x = self.m.fvar_id(xs[i]);
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let r = (|| {
+            for sg in self.meta_cases(g, x, &[], false, None)? {
+                let t = self.goal_type(sg.g);
+                let t = self.m.instantiate_mvars(t);
+                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
+                self.m.assign(sg.g, p);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(lctx);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        let proof = self.m.instantiate_mvars(mv);
+        let proof = self.m.st().apps(proof, &later);
+        Ok(Some(self.m.mk_lambda(xs, proof)?))
     }
 
     /// A proof of `False` from the local `h : ∀ ys, a₁ = b₁ → … → False` (or `¬ a = b`) whose equations hold by
