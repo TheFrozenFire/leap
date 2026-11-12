@@ -1212,7 +1212,8 @@ impl Meta {
         let pos: FxHashMap<u32, usize> = all.iter().enumerate().map(|(i, &y)| (y, i)).collect();
         let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
         let (Some(&start), Some(&stop)) = (pos.get(&ids[0]), pos.get(ids.last().unwrap())) else { return self.mk_lambda_eta(xs, v) };
-        if !all[start + 1..stop].iter().any(|&y| self.fvars[y as usize].val.is_some()) {
+        // `hasLetDeclsInBetween`: none when the first argument does not come before the last.
+        if start >= stop || !all[start + 1..stop].iter().any(|&y| self.fvars[y as usize].val.is_some()) {
             return self.mk_lambda_eta(xs, v);
         }
         let mut set: rustc_hash::FxHashSet<u32> = ids.iter().copied().collect();
