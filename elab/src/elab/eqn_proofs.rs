@@ -636,7 +636,8 @@ impl<C: Core> Elab<C> {
     fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
         let (xs, body) = self.m.forall_telescope(ty);
         let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
-        if self.m.is_def_eq(lhs, rhs)? {
+        // `tryURefl`.
+        if self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs)))? {
             let u = self.m.get_level(alpha)?;
             let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
             return Ok(Some(self.m.mk_lambda(&xs, refl)?));

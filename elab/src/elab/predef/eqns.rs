@@ -405,8 +405,11 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(lhs, unfolded_lhs)? {
                 return Ok(None);
             }
+            // Proved over the equation's variables, which the cases split and whose hypotheses refute overlaps.
             let target = self.mk_eq(unfolded, rhs)?;
+            let target = self.m.mk_forall(&xs, target)?;
             let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
+            let h2 = self.m.st().apps(h2, &xs);
             let u = self.m.get_level(alpha)?;
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
             Ok(Some(self.m.mk_lambda(&xs, proof)?))
