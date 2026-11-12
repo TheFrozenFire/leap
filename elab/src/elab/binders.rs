@@ -323,7 +323,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandFunBinders`: each binder that is not a variable binder (a pattern, or a parenthesized term
     /// that is not a sequence of fresh identifiers) becomes `(x✝ : _)`, the body then `match x✝ with | p => body`;
     /// `None` when every binder is a variable binder.
-    fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<Option<(Vec<Syntax>, Syntax)>> {
+    pub(super) fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<Option<(Vec<Syntax>, Syntax)>> {
         let mut new_binders = Vec::new();
         let mut matches: Vec<(Syntax, Name)> = Vec::new();
         let hole = |me: &Self| Syntax::node(me.k.hole, vec![Syntax::atom("_")]);

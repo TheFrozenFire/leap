@@ -256,7 +256,19 @@ pub fn decode_str(src: &str) -> Option<String> {
         let body = &rest[hashes..];
         return Some(body.get(1..body.len() - 1 - hashes)?.to_string());
     }
-    let body = src.get(1..src.len() - 1)?;
+    decode_quoted(src.get(1..src.len() - 1)?, false)
+}
+
+/// Lean's `isInterpolatedStrLit?` decoding: a chunk of an interpolated string between its delimiters (`"` or `}`,
+/// `"` or `{`), which may escape `{`.
+pub fn decode_interp_str_lit(src: &str) -> Option<String> {
+    let first = src.chars().next()?.len_utf8();
+    let last = src.chars().next_back()?.len_utf8();
+    decode_quoted(src.get(first..src.len().checked_sub(last)?)?, true)
+}
+
+/// The characters of a string literal's body (`decodeQuotedChar`, `decodeInterpStrQuotedChar` when `interp`).
+fn decode_quoted(body: &str, interp: bool) -> Option<String> {
     let mut out = String::new();
     let mut it = body.chars().peekable();
     while let Some(c) = it.next() {
@@ -284,6 +296,7 @@ pub fn decode_str(src: &str) -> Option<String> {
                     it.next();
                 }
             }
+            '{' if interp => out.push('{'),
             _ => return None,
         }
     }

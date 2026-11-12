@@ -1,0 +1,468 @@
+//! Lean's own macros, expanded natively where no dependency declares a macro for the kind: the Init notations'
+//! `macro_rules` and `infix`/`notation` macros (operators, list and array literals, `if`, `xs[i]`, interpolated
+//! strings, `throwError`), and the builtin macros of `structInst`, `fun`, `@fun`, `∀`, parentheses, tuples, type
+//! ascriptions and a `do` block's `if`. Each macro's try takes one fresh macro scope, as `expandMacroImpl?` does.
+use super::Elab;
+use crate::core::Core;
+use crate::meta::R;
+use crate::name::Name;
+use crate::syntax::{Node, Pre, Syntax};
+use std::rc::Rc;
+
+/// An operator notation: its syntax kind, the elaborator node its macro writes (`binop%`, …) and the function.
+const OPERATORS: &[(&str, &str, &str, &str)] = &[
+    // (notation kind, elaborator kind, elaborator atom, function)
+    ("term_|||_", "Lean.Parser.Term.binop", "binop%", "HOr.hOr"),
+    ("term_^^^_", "Lean.Parser.Term.binop", "binop%", "HXor.hXor"),
+    ("term_&&&_", "Lean.Parser.Term.binop", "binop%", "HAnd.hAnd"),
+    ("term_+_", "Lean.Parser.Term.binop", "binop%", "HAdd.hAdd"),
+    ("term_-_", "Lean.Parser.Term.binop", "binop%", "HSub.hSub"),
+    ("term_*_", "Lean.Parser.Term.binop", "binop%", "HMul.hMul"),
+    ("term_/_", "Lean.Parser.Term.binop", "binop%", "HDiv.hDiv"),
+    ("term_%_", "Lean.Parser.Term.binop", "binop%", "HMod.hMod"),
+    ("term_^_", "Lean.Parser.Term.rightact", "rightact%", "HPow.hPow"),
+    ("term_++_", "Lean.Parser.Term.binop", "binop%", "HAppend.hAppend"),
+    ("term-_", "Lean.Parser.Term.unop", "unop%", "Neg.neg"),
+    ("term_•_", "Lean.Parser.Term.leftact", "leftact%", "HSMul.hSMul"),
+    ("term_>=_", "Lean.Parser.Term.binrel", "binrel%", "GE.ge"),
+    ("term_<=_", "Lean.Parser.Term.binrel", "binrel%", "LE.le"),
+    ("term_≤_", "Lean.Parser.Term.binrel", "binrel%", "LE.le"),
+    ("term_<_", "Lean.Parser.Term.binrel", "binrel%", "LT.lt"),
+    ("term_>_", "Lean.Parser.Term.binrel", "binrel%", "GT.gt"),
+    ("term_≥_", "Lean.Parser.Term.binrel", "binrel%", "GE.ge"),
+    ("term_=_", "Lean.Parser.Term.binrel", "binrel%", "Eq"),
+    ("term_==_", "Lean.Parser.Term.binrel_no_prop", "binrel_no_prop%", "BEq.beq"),
+    ("term_<|>_", "Lean.Parser.Term.binop_lazy", "binop_lazy%", "HOrElse.hOrElse"),
+    ("term_>>_", "Lean.Parser.Term.binop_lazy", "binop_lazy%", "HAndThen.hAndThen"),
+    ("term_!=_", "Lean.Parser.Term.binrel_no_prop", "binrel_no_prop%", "bne"),
+    ("term_≠_", "Lean.Parser.Term.binrel", "binrel%", "Ne"),
+];
+
+/// A notation whose macro applies a function to some of its arguments (`infix`, `notation`, `macro`): its syntax
+/// kind, the function, and the positions of the arguments it is applied to.
+const NOTATIONS: &[(&str, &str, &[usize])] = &[
+    ("term_∘_", "Function.comp", &[0, 2]),
+    ("term_×_", "Prod", &[0, 2]),
+    ("term_×'_", "PProd", &[0, 2]),
+    ("term_<<<_", "HShiftLeft.hShiftLeft", &[0, 2]),
+    ("term_>>>_", "HShiftRight.hShiftRight", &[0, 2]),
+    ("term~~~_", "Complement.complement", &[1]),
+    ("term_⁻¹", "Inv.inv", &[0]),
+    ("term_∣_", "Dvd.dvd", &[0, 2]),
+    ("term_∧_", "And", &[0, 2]),
+    ("term_∨_", "Or", &[0, 2]),
+    ("term¬_", "Not", &[1]),
+    ("term_&&_", "Bool.and", &[0, 2]),
+    ("term_||_", "Bool.or", &[0, 2]),
+    ("term!_", "Bool.not", &[1]),
+    ("term_∈_", "Membership.mem", &[2, 0]),
+    ("term_::_", "List.cons", &[0, 2]),
+    ("term_<$>_", "Functor.map", &[0, 2]),
+    ("term_>>=_", "Bind.bind", &[0, 2]),
+    ("term_↔_", "Iff", &[0, 2]),
+    ("term_⊆_", "HasSubset.Subset", &[0, 2]),
+    ("term_⊂_", "HasSSubset.SSubset", &[0, 2]),
+    ("term_⊇_", "Superset", &[0, 2]),
+    ("term_⊃_", "SSuperset", &[0, 2]),
+    ("term_∪_", "Union.union", &[0, 2]),
+    ("term_∩_", "Inter.inter", &[0, 2]),
+    ("term_\\_", "SDiff.sdiff", &[0, 2]),
+    ("term__[_]'_", "GetElem.getElem", &[0, 2, 4]),
+    ("term__[_]_?", "GetElem?.getElem?", &[0, 3]),
+    ("term__[_]_!", "GetElem?.getElem!", &[0, 3]),
+];
+
+/// An interpolated string notation (`expandInterpolatedStr`): its syntax kind, the type and the function applied to
+/// each interpolated term and literal.
+const INTERPOLATIONS: &[(&str, &str, &str)] = &[
+    ("termS!_", "String", "ToString.toString"),
+    ("Std.termF!_", "Std.Format", "Std.ToFormat.format"),
+    ("Lean.termM!_", "Lean.MessageData", "Lean.ToMessageData.toMessageData"),
+];
+
+/// Lean's `String.quote`.
+fn quote_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if (c as u32) <= 31 || c == '\x7f' => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl<C: Core> Elab<C> {
+    /// The expansion of `stx` by Lean's own macro of its kind when it is one of the ported ones: `None` when the
+    /// kind is not, `Some(None)` when the macro does not apply. The macro's try takes a fresh scope
+    /// (`expandMacroImpl?`); `elabTermAux`'s scopes include the first builtin macro's (`elab_term_scopes`).
+    pub(in crate::elab) fn core_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
+        let k = stx.kind();
+        if k == self.k.struct_inst {
+            let r = self.struct_inst_macro(stx);
+            if let Ok(Some(_)) = r {
+                self.fresh_macro_scope();
+            }
+            return Some(r);
+        }
+        if k == self.k.paren || k == self.k.tuple || k == self.k.type_ascription {
+            self.fresh_macro_scope();
+            return Some(self.paren_macro(stx));
+        }
+        if k == self.k.do_if {
+            self.fresh_macro_scope();
+            return Some(Ok(self.do_if_macro(stx)));
+        }
+        if k == self.k.fun_ || k == self.k.explicit || k == self.k.forall {
+            self.fresh_macro_scope();
+            return Some(if k == self.k.fun_ {
+                self.fun_macro(stx)
+            } else if k == self.k.explicit {
+                Ok(self.explicit_fun_macro(stx))
+            } else {
+                self.forall_macro(stx)
+            });
+        }
+        let kind = self.m.st_ref().names.display(k);
+        if let Some(&(_, elab, atom, f)) = OPERATORS.iter().find(|o| o.0 == kind) {
+            let sc = self.fresh_macro_scope();
+            let f = self.core_macro_global(sc, f);
+            let ek = self.m.st().names.of(elab);
+            let args: Vec<Syntax> = stx.args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
+            let mut out = vec![Syntax::atom(atom), f];
+            out.extend(args);
+            return Some(Ok(Some(Syntax::node(ek, out))));
+        }
+        if let Some(&(_, f, positions)) = NOTATIONS.iter().find(|o| o.0 == kind) {
+            let sc = self.fresh_macro_scope();
+            let f = self.core_macro_global(sc, f);
+            let args = positions.iter().map(|&i| stx.arg(i)).collect();
+            return Some(Ok(Some(self.core_macro_app(f, args))));
+        }
+        if let Some(&(_, ty, f)) = INTERPOLATIONS.iter().find(|o| o.0 == kind) {
+            let sc = self.fresh_macro_scope();
+            return Some(self.interpolated_str_macro(&stx.arg(1), sc, ty, f).map(Some));
+        }
+        let expand: fn(&mut Self, &Syntax, u64) -> Syntax = match kind.as_str() {
+            "term[_]" => Self::list_literal_macro,
+            "term%[_|_]" => Self::list_tail_macro,
+            "termIfThenElse" => Self::if_then_else_macro,
+            "termDepIfThenElse" => Self::dep_if_then_else_macro,
+            "term__[_]" => Self::get_elem_macro,
+            "term#[_,]" => Self::array_literal_macro,
+            "Lean.termThrowError__" => Self::throw_error_macro,
+            "Lean.termThrowErrorAt___" => Self::throw_error_macro,
+            _ => return None,
+        };
+        let sc = self.fresh_macro_scope();
+        Some(Ok(Some(expand(self, stx, sc))))
+    }
+
+    /// `if c then t else e`: `let_mvar% ?m := c; wait_if_type_mvar% ?m; ite ?m t e`.
+    fn if_then_else_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let ite = self.core_macro_global(sc, "ite");
+        self.let_mvar_macro(sc, stx.arg(1), |me, m| me.core_macro_app(ite, vec![m, stx.arg(3), stx.arg(5)]))
+    }
+
+    /// `if h : c then t else e`: `let_mvar% ?m := c; wait_if_type_mvar% ?m; dite ?m (fun h => t) (fun h => e)`,
+    /// `h` an identifier or a hole.
+    fn dep_if_then_else_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let dite = self.core_macro_global(sc, "dite");
+        let h = stx.arg(1).arg(0);
+        let fun = |me: &Self, b: Syntax| {
+            let basic = Syntax::node(me.k.basic_fun, vec![Syntax::node(me.k.null, vec![h.clone()]), Syntax::node(me.k.null, vec![]), Syntax::atom("=>"), b]);
+            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic])
+        };
+        let (t, e) = (fun(self, stx.arg(5)), fun(self, stx.arg(7)));
+        self.let_mvar_macro(sc, stx.arg(3), |me, m| me.core_macro_app(dite, vec![m, t, e]))
+    }
+
+    /// Lean's `expandFun`: `fun xs* : T => b` is `fun (x : T)* => b`; pattern binders are matched in the body
+    /// (`expandFunBinders`); `fun | alts` is `expandMatchAltsIntoMatch`.
+    fn fun_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let b = stx.arg(1);
+        if b.kind() == self.k.match_alts {
+            return Ok(Some(self.expand_match_alts_into_match(&b, false)));
+        }
+        if b.kind() != self.k.basic_fun {
+            return Ok(None);
+        }
+        let binders = b.arg(0).args().to_vec();
+        let (binders, body) = if b.arg(1).nargs() > 0 {
+            let ty = b.arg(1).arg(0).arg(1);
+            let bs = binders.iter().map(|x| self.simple_binder_with_type(&ty, x)).collect::<R<Vec<_>>>()?;
+            (bs, b.arg(3))
+        } else {
+            match self.expand_fun_binders(&binders, &b.arg(3))? {
+                Some(r) => r,
+                None => return Ok(None),
+            }
+        };
+        let null = self.k.null;
+        let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, binders), Syntax::node(null, vec![]), Syntax::atom("=>"), body]);
+        Ok(Some(Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf])))
+    }
+
+    /// Lean's `expandParen`, `expandTuple` and `expandTypeAscription`: `(e)` is `e`, `(a, b)` is `Prod.mk a b`, and
+    /// each is a `·` function when its `·`s are its own (`expandCDot?`); `(e : T)` expands only then.
+    fn paren_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let k = stx.kind();
+        if k == self.k.tuple {
+            return self.expand_tuple(stx).map(Some);
+        }
+        let info = self.hygiene_info_of(&stx.arg(0));
+        let e = self.expand_cdot(&stx.arg(1), info)?;
+        if k == self.k.paren {
+            return Ok(Some(e.unwrap_or_else(|| stx.arg(1))));
+        }
+        Ok(e.map(|e| {
+            let mut args = stx.args().to_vec();
+            args[1] = e;
+            Syntax::node(k, args)
+        }))
+    }
+
+    /// Lean's `expandDoIf`: a `do` block's `if` with `else if`s, `if let`s or no `else` as nested `if c then t else e`s
+    /// and `match`es.
+    fn do_if_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
+        let (else_ifs, els) = (stx.arg(4), stx.arg(5));
+        if stx.arg(1).kind() == self.k.do_if_prop && else_ifs.nargs() == 0 && els.nargs() > 0 {
+            return None;
+        }
+        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let seq = |me: &Self, e: Syntax| Syntax::node(me.k.do_seq_indent, vec![null(me, vec![Syntax::node(me.k.do_seq_item, vec![e, null(me, vec![])])])]);
+        let mut e = if els.nargs() > 0 { els.arg(1) } else { seq(self, Syntax::node(self.k.do_skip, vec![Syntax::atom("skip")])) };
+        let mut e_is_seq = true;
+        let mut branches: Vec<(Syntax, Syntax)> = else_ifs.args().iter().rev().map(|g| (g.arg(1), g.arg(3))).collect();
+        branches.push((stx.arg(1), stx.arg(3)));
+        for (cond, t) in branches {
+            if !e_is_seq {
+                e = seq(self, e);
+            }
+            e = if cond.kind() == self.k.do_if_let {
+                let (pat, rhs) = (cond.arg(1), cond.arg(2));
+                let d = if rhs.kind() == self.k.do_if_let_pure {
+                    rhs.arg(1)
+                } else {
+                    Syntax::node(self.k.nested_action, vec![rhs.arg(0), rhs.arg(1)])
+                };
+                let alt = |me: &Self, p: Syntax, rhs: Syntax| {
+                    Syntax::node(me.k.match_alt, vec![Syntax::atom("|"), null(me, vec![null(me, vec![p])]), Syntax::atom("=>"), rhs])
+                };
+                let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
+                let alts = Syntax::node(self.k.match_alts, vec![null(self, vec![alt(self, pat, t), alt(self, hole, e)])]);
+                let discr = Syntax::node(self.k.match_discr, vec![null(self, vec![]), d]);
+                Syntax::node(self.k.do_match, vec![
+                    Syntax::atom("match"),
+                    null(self, vec![]),
+                    null(self, vec![]),
+                    null(self, vec![]),
+                    null(self, vec![discr]),
+                    Syntax::atom("with"),
+                    alts,
+                ])
+            } else if cond.kind() == self.k.do_if_prop {
+                let els = null(self, vec![Syntax::atom("else"), e]);
+                Syntax::node(self.k.do_if, vec![Syntax::atom("if"), cond, Syntax::atom("then"), t, null(self, vec![]), els])
+            } else {
+                return None;
+            };
+            e_is_seq = false;
+        }
+        Some(e)
+    }
+
+    /// Lean's `expandExplicitFun`: `@fun | alts` is `expandMatchAltsIntoMatch` with `@fun`s.
+    fn explicit_fun_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
+        let f = stx.arg(1);
+        (f.kind() == self.k.fun_ && f.arg(1).kind() == self.k.match_alts).then(|| self.expand_match_alts_into_match(&f.arg(1), true))
+    }
+
+    /// Lean's `expandForall`: `∀ xs* : T, b` is `∀ (x : T)*, b`.
+    fn forall_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        if stx.arg(2).nargs() == 0 {
+            return Ok(None);
+        }
+        let ty = stx.arg(2).arg(0).arg(1);
+        let bs = stx.arg(1).args().iter().map(|x| self.simple_binder_with_type(&ty, x)).collect::<R<Vec<_>>>()?;
+        let mut args = stx.args().to_vec();
+        args[1] = Syntax::node(self.k.null, bs);
+        args[2] = Syntax::node(self.k.null, vec![]);
+        Ok(Some(Syntax::node(stx.kind(), args)))
+    }
+
+    /// Lean's `expandSimpleBinderWithType`: `(x : T)` for an identifier or hole `x`.
+    fn simple_binder_with_type(&mut self, ty: &Syntax, x: &Syntax) -> R<Syntax> {
+        if !x.is_ident() && x.kind() != self.k.hole {
+            return crate::meta::err("unexpected type ascription");
+        }
+        let null = self.k.null;
+        Ok(Syntax::node(self.k.explicit_binder, vec![
+            Syntax::atom("("),
+            Syntax::node(null, vec![x.clone()]),
+            Syntax::node(null, vec![Syntax::atom(":"), ty.clone()]),
+            Syntax::node(null, vec![]),
+            Syntax::atom(")"),
+        ]))
+    }
+
+    /// `#[ elems,* ]`: `List.toArray [ elems,* ]`.
+    fn array_literal_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let f = self.core_macro_global(sc, "List.toArray");
+        let kind = self.m.st().names.of("term[_]");
+        let list = Syntax::node(kind, vec![Syntax::atom("["), stx.arg(1), Syntax::atom("]")]);
+        self.core_macro_app(f, vec![list])
+    }
+
+    /// `throwError msg` and `throwErrorAt ref msg`: `Lean.throwError (m! msg)` for an interpolated string,
+    /// `Lean.throwError msg` otherwise (`Lean.throwErrorAt ref …`).
+    fn throw_error_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let at = stx.nargs() == 3;
+        let f = self.core_macro_global(sc, if at { "Lean.throwErrorAt" } else { "Lean.throwError" });
+        let msg = stx.arg(stx.nargs() - 1);
+        let msg = if msg.kind() == self.m.st().names.of("interpolatedStrKind") {
+            let m = self.m.st().names.of("Lean.termM!_");
+            let m = Syntax::node(m, vec![Syntax::atom("m!"), msg]);
+            self.core_macro_paren(sc, m)
+        } else {
+            msg
+        };
+        let args = if at { vec![stx.arg(1), msg] } else { vec![msg] };
+        self.core_macro_app(f, args)
+    }
+
+    /// A quotation's `(e)`.
+    fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
+        let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
+        let lparen = Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info]);
+        Syntax::node(self.k.paren, vec![lparen, e, Syntax::atom(")")])
+    }
+
+    /// Lean's `expandInterpolatedStr`: `(f c₁ ++ … ++ f cₙ : T)` for the chunks `cᵢ` of `interp`, its literal chunks
+    /// as string literals and the empty ones left out.
+    fn interpolated_str_macro(&mut self, interp: &Syntax, sc: u64, ty: &str, f: &str) -> R<Syntax> {
+        let lit_kind = self.m.st().names.of("interpolatedStrLitKind");
+        let append = self.m.st().names.of("term_++_");
+        let mut result: Option<Syntax> = None;
+        for chunk in interp.args() {
+            let arg = if chunk.kind() == lit_kind {
+                let src = chunk.arg(0).atom_val().unwrap_or_default().to_string();
+                let Some(s) = super::syntax_cmds::decode_interp_str_lit(&src) else {
+                    return crate::meta::err(format!("invalid interpolated string chunk {src}"));
+                };
+                if s.is_empty() {
+                    continue;
+                }
+                Syntax::node(self.k.str, vec![Syntax::atom(&quote_str(&s))])
+            } else {
+                chunk.clone()
+            };
+            let g = self.core_macro_global(sc, f);
+            let elem = self.core_macro_app(g, vec![arg]);
+            result = Some(match result {
+                None => elem,
+                Some(r) => Syntax::node(append, vec![r, Syntax::atom("++"), elem]),
+            });
+        }
+        let r = match result {
+            Some(r) => r,
+            None => {
+                let g = self.core_macro_global(sc, f);
+                let empty = Syntax::node(self.k.str, vec![Syntax::atom("\"\"")]);
+                self.core_macro_app(g, vec![empty])
+            }
+        };
+        let ty = self.core_macro_global(sc, ty);
+        let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
+        let lparen = Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info]);
+        Ok(Syntax::node(self.k.type_ascription, vec![lparen, r, Syntax::atom(":"), Syntax::node(self.k.null, vec![ty]), Syntax::atom(")")]))
+    }
+
+    /// `xs[i]`: `getElem xs i (by get_elem_tactic)`.
+    fn get_elem_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let f = self.core_macro_global(sc, "GetElem.getElem");
+        let tac = Syntax::node(self.k.tactic_get_elem, vec![Syntax::atom("get_elem_tactic")]);
+        let by = self.ds_by(vec![tac]);
+        self.core_macro_app(f, vec![stx.arg(0), stx.arg(2), by])
+    }
+
+    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`.
+    fn let_mvar_macro(&mut self, sc: u64, c: Syntax, body: impl FnOnce(&mut Self, Syntax) -> Syntax) -> Syntax {
+        let m = self.m.st().names.of("m");
+        let m = self.add_scope(m, sc);
+        let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(m)]);
+        let b = body(self, hole);
+        let wait = Syntax::node(self.k.wait_if_type_mvar, vec![Syntax::atom("wait_if_type_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(";"), b]);
+        Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(":="), c, Syntax::atom(";"), wait])
+    }
+
+    /// An identifier of a macro's quotation naming the global `full`, with the expansion's scope.
+    fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
+        let n = self.m.st().names.of(full);
+        let scoped = self.add_scope(n, sc);
+        Syntax(Rc::new(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())])))
+    }
+
+    fn core_macro_app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
+        Syntax::node(self.k.app, vec![f, Syntax::node(self.k.null, args)])
+    }
+
+    /// `[ elems,* ]`: `List.cons e₁ (… (List.cons eₙ List.nil))` below 64 elements and separators, else
+    /// `%[ elems,* | List.nil ]`.
+    fn list_literal_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let elems_and_seps: Vec<Syntax> = stx.arg(1).args().to_vec();
+        let nil = self.core_macro_global(sc, "List.nil");
+        if elems_and_seps.len() < 64 {
+            let mut result = nil;
+            for e in elems_and_seps.iter().rev().filter(|a| a.atom_val() != Some(",")) {
+                let cons = self.core_macro_global(sc, "List.cons");
+                result = self.core_macro_app(cons, vec![e.clone(), result]);
+            }
+            return result;
+        }
+        let kind = self.m.st().names.of("term%[_|_]");
+        Syntax::node(kind, vec![Syntax::atom("%["), stx.arg(1), Syntax::atom("|"), nil, Syntax::atom("]")])
+    }
+
+    /// `%[ xs,* | k ]`: `List.cons` folded over `xs` below 8 elements, else `let y := %[ ys | k ]; %[ zs | y ]` for
+    /// the halves `zs ++ ys`.
+    fn list_tail_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        let xs: Vec<Syntax> = stx.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
+        let k = stx.arg(3);
+        if xs.len() < 8 {
+            let mut result = k;
+            for x in xs.into_iter().rev() {
+                let cons = self.core_macro_global(sc, "List.cons");
+                result = self.core_macro_app(cons, vec![x, result]);
+            }
+            return result;
+        }
+        let m = xs.len() / 2;
+        let sep = |me: &Self, v: &[Syntax]| {
+            let mut out = Vec::new();
+            for (i, e) in v.iter().enumerate() {
+                if i > 0 {
+                    out.push(Syntax::atom(","));
+                }
+                out.push(e.clone());
+            }
+            Syntax::node(me.k.null, out)
+        };
+        let kind = stx.kind();
+        let y = {
+            let n: Name = self.m.st().names.of("y");
+            Syntax::ident(self.add_scope(n, sc))
+        };
+        let inner = Syntax::node(kind, vec![Syntax::atom("%["), sep(self, &xs[m..]), Syntax::atom("|"), k, Syntax::atom("]")]);
+        let outer = Syntax::node(kind, vec![Syntax::atom("%["), sep(self, &xs[..m]), Syntax::atom("|"), y.clone(), Syntax::atom("]")]);
+        self.stx(
+            r#"(Lean.Parser.Term.let "let" (Lean.Parser.Term.letConfig (null)) (Lean.Parser.Term.letDecl (Lean.Parser.Term.letIdDecl (Lean.Parser.Term.letId $y) (null) (null) ":=" $v)) ";" $b)"#,
+            &[("y", super::stx_tmpl::Bind::One(y)), ("v", super::stx_tmpl::Bind::One(inner)), ("b", super::stx_tmpl::Bind::One(outer))],
+        )
+    }
+}

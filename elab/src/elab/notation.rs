@@ -420,7 +420,13 @@ impl<C: Core> Elab<C> {
         if let Some(x) = self.module_macro_expand(stx) {
             return self.elab_term(&x, expected, true, true);
         }
-        match self.lean_meta_expand_imported_macro(stx) {
+        let expanded = match self.lean_meta_expand_core_macro(stx) {
+            Some(Some(Ok(x))) => return self.elab_term(&x, expected, true, true),
+            Some(Some(Err(m))) => return err(m),
+            Some(None) => None,
+            None => self.lean_meta_expand_interpreted_macro(stx),
+        };
+        match expanded {
             Some(Ok(x)) => {
                 self.fresh_macro_scope();
                 return self.elab_term(&x, expected, true, true);

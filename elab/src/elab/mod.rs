@@ -8,6 +8,7 @@ pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
 mod config_eval;
+mod core_macros;
 mod inductive;
 pub mod congr;
 pub mod congr_simp;
