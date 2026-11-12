@@ -181,7 +181,10 @@ impl<'a> Writer<'a> {
                 }
                 continue;
             }
-            if let E::MData(_, y) = node {
+            // Of metadata, only the compiler's `borrowed` annotations are written, as stock's exports keep them.
+            if let E::MData(kv, y) = node
+                && !st.is_borrowed(kv)
+            {
                 let i = self.exprs[&y];
                 self.exprs.insert(x, i);
                 continue;
@@ -264,7 +267,11 @@ impl<'a> Writer<'a> {
                 self.nat(y);
             }
             E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
-            E::MData(..) => unreachable!("metadata is not written"),
+            E::MData(_, y) => {
+                let y = self.exprs[&y];
+                self.out.push(10);
+                self.nat(y);
+            }
         }
     }
 

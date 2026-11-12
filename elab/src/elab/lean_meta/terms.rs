@@ -13,11 +13,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod levels;
 mod constructors;
 mod queries;
+mod sharing;
+mod normalize;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
     constructors::register(rt);
     queries::register(rt);
+    sharing::register(rt);
+    normalize::register(rt);
 }
 
 type H<C> = MetaHost<C>;

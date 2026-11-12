@@ -147,9 +147,14 @@ impl Renaming<'_> {
                     todo.push((e, f));
                     i == j && self.name(n, m)
                 }
-                (E::MData(k, e), E::MData(l, f)) => {
-                    todo.push((e, f));
-                    ex.kvs[k.0 as usize] == ex.kvs[l.0 as usize]
+                // Up to metadata, as the kernel compares (stock's exports keep only `@&` annotations).
+                (E::MData(_, e), _) => {
+                    todo.push((e, b));
+                    true
+                }
+                (_, E::MData(_, f)) => {
+                    todo.push((a, f));
+                    true
                 }
                 _ => false,
             };
@@ -494,7 +499,8 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
         (E::BigNat(i), E::BigNat(j)) if ex.bignats[i as usize] == ex.bignats[j as usize] => Some(vec![]),
         (E::Str(i), E::Str(j)) if ex.strs[i as usize] == ex.strs[j as usize] => Some(vec![]),
         (E::Proj(n, i, e), E::Proj(m, j, f)) if i == j && n == m => Some(vec![(e, f)]),
-        (E::MData(k, e), E::MData(l, f)) if ex.kvs[k.0 as usize] == ex.kvs[l.0 as usize] => Some(vec![(e, f)]),
+        (E::MData(_, e), _) => Some(vec![(e, b)]),
+        (_, E::MData(_, f)) => Some(vec![(a, f)]),
         _ => None,
     };
     match kids {

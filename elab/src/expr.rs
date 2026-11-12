@@ -422,7 +422,7 @@ pub struct Exprs {
     inst1_gen: u32,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
-    /// The metadata maps; the environment's terms have none.
+    /// The metadata maps (of the environment's terms, the compiler's `borrowed` annotations).
     pub kvs: Pool<Box<[(Name, KVal)]>>,
     base_len: u32,
     /// Counts of the names, levels, level lists, big numbers and strings the
@@ -432,7 +432,7 @@ pub struct Exprs {
 }
 
 impl Exprs {
-    pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>) -> Exprs {
+    pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         let base_len = base.nodes.len() as u32;
         let mut e = Exprs {
@@ -450,12 +450,12 @@ impl Exprs {
             inst1_gen: 1,
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
-            kvs: Pool::new(Vec::new()),
+            kvs: Pool::new(kvs),
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
         };
-        e.checkpoint = (0, e.bignats.len(), e.strs.len(), 0);
+        e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
     }
     #[inline(always)]

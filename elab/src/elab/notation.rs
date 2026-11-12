@@ -211,7 +211,8 @@ impl<C: Core> Elab<C> {
             };
         }
         if k == kk.borrowed {
-            return self.elab_term(&stx.arg(1), expected, true, true);
+            let e = self.elab_term(&stx.arg(1), expected, true, true)?;
+            return Ok(self.m.st().mark_borrowed(e));
         }
         if k == kk.term_open {
             let saved = self.scope.clone();

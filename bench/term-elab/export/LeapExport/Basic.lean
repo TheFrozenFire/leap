@@ -181,11 +181,13 @@ def dumpNames (uparams : List Name) : M Json := do
   let nameIdxs ← uparams.mapM dumpName
   return nameIdxs.toJson
 
+/-- `e` without metadata but the compiler's `borrowed` annotations (`@&`), which code generation reads. -/
 def removeMData (e : Expr) : M Expr := do
   if let some x := (← get).noMDataExprs[(e : ExprStructEq)]? then
     return x
   let e' ← match e with
-  | .mdata _ e' => removeMData e'
+  | .mdata _ e' =>
+    if isMarkedBorrowed e then pure <| e.updateMData! (← removeMData e') else removeMData e'
   | .fvar .. | .mvar ..=> unreachable!
   | .bvar .. | .sort .. | .const .. | .lit _ => pure e
   | .app f a =>
@@ -621,12 +623,12 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
   IO.FS.createDirAll dir
   let modules := env.header.moduleNames
   IO.FS.writeFile (dir / "modules.txt") (String.join (modules.toList.map (s!"{·}\n")))
-  -- Line `i`: the `i`-th module's direct imports, each its index followed by `p` if it is public (re-exported) and
-  -- `a` if it is `import all`.
+  -- Line `i`: the `i`-th module's direct imports, each its index followed by `p` if it is public (re-exported),
+  -- `a` if it is `import all` and `m` if it is `meta`.
   let index : NameMap Nat := modules.foldl (init := {}) fun (m : NameMap Nat) n => m.insert n m.size
   IO.FS.writeFile (dir / "imports.txt") <| String.join <| env.header.moduleData.toList.map fun d =>
     " ".intercalate (d.imports.toList.filterMap fun i => (index.find? i.module).map fun k =>
-      s!"{k}{if i.isExported then "p" else ""}{if i.importAll then "a" else ""}") ++ "\n"
+      s!"{k}{if i.isExported then "p" else ""}{if i.importAll then "a" else ""}{if i.isMeta then "m" else ""}") ++ "\n"
   -- Line `i`: whether the `i`-th module is a `module` file, and if so the constants its exported part leaves out or
   -- exports as an axiom, which a module importing it without `import all` does not see or sees without a body.
   let h ← IO.FS.Handle.mk (dir / "visibility.jsonl") .write

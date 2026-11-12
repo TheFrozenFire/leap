@@ -220,8 +220,11 @@ impl Builder {
     }
     fn expr_record(&mut self, tag: u8, r: &mut R) -> Expr {
         let e = match tag {
-            // Metadata is dropped: the record is the annotated term.
-            10 => return self.expr(r),
+            // The export keeps one kind of metadata, the compiler's `borrowed` annotation (`@&`).
+            10 => {
+                let x = self.expr(r);
+                return self.st.mark_borrowed(x);
+            }
             11 => E::BVar(r.u32()),
             12 => {
                 let n = r.big();

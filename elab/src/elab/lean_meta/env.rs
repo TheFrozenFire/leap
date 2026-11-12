@@ -89,6 +89,8 @@ impl RecordDecoder {
 #[derive(Default)]
 pub struct Exts {
     pub base: FxHashMap<usize, O>,
+    /// The environment headers by module, with whether the module's import closure loads each image.
+    headers: FxHashMap<u32, (O, Vec<bool>)>,
     /// The IR extension states (`irBaseExts`), by extension index.
     ir_states: FxHashMap<usize, O>,
     pub versions: Vec<im::HashMap<usize, O>>,
@@ -206,18 +208,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     let exts = unsafe { alloc_external(K_EXTS, 0) };
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
-    let empty = lean_rt::prims::array::mk_array(&[]);
-    let main = lean_name(&mut rt.host, module);
-    // `EnvironmentHeader`: mainModule, imports, regions, modules, moduleName2Idx, importAllModules, moduleData;
-    // trustLevel and isModule.
-    let header = mk(0, &[main, empty, empty, empty, opaque(1), empty, empty], 5);
-    unsafe {
-        *(ctor_scalar(header, 7, 0) as *mut u32) = 1;
-        *ctor_scalar(header, 7, 4) = 1;
-    }
-    for _ in 0..5 {
-        inc(empty);
-    }
+    let header = header(rt, module)?;
     // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
     let ir_exts = unsafe { alloc_external(K_IR_EXTS, 0) };
     mark_persistent(ir_exts);
@@ -236,6 +227,116 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     Ok(env)
 }
 
+/// Lean's `Import`.
+fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
+    let o = mk(0, &[module], 3);
+    unsafe {
+        *ctor_scalar(o, 1, 0) = all as u8;
+        *ctor_scalar(o, 1, 1) = exported as u8;
+        *ctor_scalar(o, 1, 2) = meta as u8;
+    }
+    o
+}
+
+/// The image index of each module, by name.
+fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
+    if rt.host.exts.module_indices.is_empty() {
+        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    }
+    &rt.host.exts.module_indices
+}
+
+/// The `EnvironmentHeader` of module `module`'s environment (persistent): its imports, and as `modules` and
+/// `moduleData` the modules Lean's import loads for it (`importModulesCore`), the main data of each. A `ModuleIdx`
+/// is an image's index, shared by the build's modules, so the images outside the module's import closure are listed
+/// too, without data and IR of their own. Without modules, every image is loaded entirely.
+fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
+    if let Some(&(h, _)) = rt.host.exts.headers.get(&module.0) {
+        return Ok(h);
+    }
+    // Import work, as mapping the modules' parts for their names (`index_owners`).
+    let (h, d) = crate::instr::excluding(|| build_header(rt, module));
+    rt.host.exts.excluded += d;
+    h
+}
+fn build_header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
+    use crate::modules::IrPhases;
+    let n = rt.host.im.modules.len();
+    // Per image: import all, exported, meta, IR phases, data.
+    let mut flags = vec![(false, false, false, IrPhases::Runtime, false); n];
+    let known = rt.host.elab().m.module_header(module);
+    let (is_module, imports) = match &known {
+        Some(h) => {
+            for (name, e) in &h.modules {
+                let name = rt.host.elab().m.st_ref().names.display(*name);
+                if let Some(&i) = module_indices(rt).get(&name) {
+                    flags[i] = (e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data);
+                }
+            }
+            let imports: Vec<O> = h.imports.iter().map(|&(m, public, all, meta)| {
+                let m = lean_name(&mut rt.host, m);
+                import_obj(m, all, public, meta)
+            }).collect();
+            (h.is_module, imports)
+        }
+        None => {
+            flags.fill((true, true, false, IrPhases::All, true));
+            (true, Vec::new())
+        }
+    };
+    let (mut modules, mut all, mut data) = (Vec::with_capacity(n), Vec::new(), Vec::with_capacity(n));
+    for (i, &(import_all, exported, meta, phases, has_data)) in flags.iter().enumerate() {
+        let name = rt.host.im.modules[i].name;
+        let import = import_obj(name, import_all, exported, meta);
+        let e = mk(0, &[import], 2);
+        unsafe {
+            *ctor_scalar(e, 1, 0) = phases as u8;
+            *ctor_scalar(e, 1, 1) = has_data as u8;
+        }
+        if import_all {
+            inc(e);
+            all.push(e);
+        }
+        modules.push(e);
+        // `ImportedModule.mainModule?`: the data part at the level imported, or the IR.
+        data.push(if has_data {
+            let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+            parts[if import_all { 2 } else { 0 }].root
+        } else {
+            rt.host.im.modules[i].ir.root
+        });
+    }
+    let loaded = flags.iter().map(|f| f.4 || f.0 || f.3 != IrPhases::Runtime).collect();
+    let main = lean_name(&mut rt.host, module);
+    let empty = lean_rt::prims::array::mk_array(&[]);
+    let arr = lean_rt::prims::array::mk_array;
+    // `EnvironmentHeader`: mainModule, imports, regions, modules, moduleName2Idx, importAllModules, moduleData;
+    // trustLevel and isModule.
+    let h = mk(0, &[main, arr(&imports), empty, arr(&modules), opaque(1), arr(&all), arr(&data)], 5);
+    unsafe {
+        *(ctor_scalar(h, 7, 0) as *mut u32) = 1;
+        *ctor_scalar(h, 7, 4) = is_module as u8;
+    }
+    mark_persistent(h);
+    rt.host.exts.headers.insert(module.0, (h, loaded));
+    Ok(h)
+}
+
+// `Environment.getModuleIdx? (env) (moduleName)`: the image of that name, when the environment's import closure
+// loads it.
+fn module_idx_of_name<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
+    let module = rt.host.elab().module;
+    header(rt, module)?;
+    let name = lean_rt::name::name_string(a[1] as O);
+    let i = module_indices(rt).get(&name).copied();
+    let loaded = &rt.host.exts.headers[&module.0].1;
+    Ok(match i.filter(|&i| loaded[i]) {
+        Some(i) => some(bx(i)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
 fn nat(k: u32) -> O {
     bx(k as usize)
 }
@@ -250,14 +351,15 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let m = &h.elab().m;
-    let c = m.find(n)?;
-    let imported = m.env().get_indexed(n).and_then(|(i, original)| {
-        (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
-            && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
-            .then_some((i, matches!(c.kind, Kind::Axiom)))
-    });
-    let c = c.clone();
+    let imported = {
+        let m = &h.elab().m;
+        let c = m.find(n)?;
+        m.env().get_indexed(n).and_then(|(i, original)| {
+            (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
+                && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
+                .then_some((i, matches!(c.kind, Kind::Axiom)))
+        })
+    };
     let cached = match imported {
         Some(key) => h.exts.imported_consts.get(&key),
         None => h.exts.consts.get(&n.0),
@@ -265,6 +367,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     if let Some(&o) = cached {
         return Some(o);
     }
+    let c = h.elab().m.find(n)?.clone();
     let name = lean_name(h, c.name);
     let lps = names(h, &c.lparams);
     let ty = expr(h, c.ty);
@@ -437,14 +540,17 @@ fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
 
+/// A borrowed constant, after this environment's visibility and hidden-target checks.
+pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+    check_env(env)?;
+    let n = native_name(&mut rt.host, name);
+    if hidden(rt, env, n) { return Ok(None); }
+    Ok(constant_info(&mut rt.host, n))
+}
+
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    Ok(match constant_info(&mut rt.host, n) {
+    Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(c);
             some(c) as u64
@@ -457,12 +563,7 @@ fn constant_val(ci: O) -> O {
     unsafe { ctor_get(ctor_get(ci, 0), 0) }
 }
 pub(super) fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    Ok(match constant_info(&mut rt.host, n) {
+    Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(constant_val(c));
             some(constant_val(c)) as u64
@@ -476,12 +577,7 @@ fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    let Some(c) = constant_info(&mut rt.host, n) else { return Ok(bx(0) as u64) };
+    let Some(c) = lookup_constant(rt, a[0] as O, a[1] as O)? else { return Ok(bx(0) as u64) };
     let kind = match unsafe { tag(c) } {
         1 => 0,
         2 => 1,
@@ -1304,9 +1400,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
-    if rt.host.exts.module_indices.is_empty() {
-        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
-    }
+    module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;
     let mut project = Vec::new();
@@ -1863,6 +1957,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.isImportedConst", is_imported),
         ("Lean.Environment.containsOnBranch", is_imported),
         ("Lean.Environment.getModuleIdxFor?", module_idx),
+        ("Lean.Environment.getModuleIdx?", module_idx_of_name),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
         ("Lean.Kernel.check", kernel_check),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),

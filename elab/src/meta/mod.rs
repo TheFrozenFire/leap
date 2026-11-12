@@ -669,6 +669,7 @@ impl Meta {
 
     pub(crate) fn clear_ctx_membership(&mut self) {
         self.ctx_membership.clear();
+        self.dq.assignment_scopes.clear();
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
