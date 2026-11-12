@@ -806,10 +806,9 @@ impl<C: Core> Elab<C> {
                 t = self.whnf_forall(t);
                 let E::Pi(_, _, alt_ty, rest) = self.m.st_ref().get(t) else { return err("sparse casesOn: casesOn type") };
                 let saved2 = self.m.lctx();
+                // The constructor's fields, then the motive's catch-all and hypothesis.
                 let (ys, goal) = self.telescope(alt_ty);
-                let goal = self.m.st().head_beta(goal);
-                let (zs, goal) = self.telescope(goal);
-                let [e3, h3] = zs[..] else { return err("sparse casesOn: arm type") };
+                let [.., e3, h3] = ys[..] else { return err("sparse casesOn: arm type") };
                 let prf = if idxs.contains(&k) {
                     // `refutableHasNotBit?`: `h` at a constructor of an arm is `lhs ≠ rhs` with `lhs = rhs` by
                     // `Nat.beq`.
@@ -834,7 +833,7 @@ impl<C: Core> Elab<C> {
                     let u = self.m.get_level(rt)?;
                     self.mk_const_app("Eq.refl", &[u], &[rt, r])
                 };
-                let alt = self.m.mk_lambda(&[&ys[..], &zs[..]].concat(), prf)?;
+                let alt = self.m.mk_lambda(&ys, prf)?;
                 self.m.set_lctx(saved2);
                 e = self.m.st().app(e, alt);
                 t = self.m.st().instantiate1(rest, alt);
