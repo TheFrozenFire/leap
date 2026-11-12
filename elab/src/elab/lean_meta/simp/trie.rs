@@ -44,6 +44,28 @@ fn key_lt(a: O, b: O) -> bool {
     }
 }
 
+fn find_key<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !is_scalar(a[2] as O) || !is_scalar(a[3] as O) { return rt.fallback(a); }
+    unsafe {
+        let key = ctor_get(a[1] as O, 0);
+        let found = lean_rt::prims::array::bin_search(a[0] as O, unbx(a[2] as O), unbx(a[3] as O), |entry| {
+            let other = ctor_get(entry, 0);
+            if key_lt(other, key) { std::cmp::Ordering::Less }
+            else if key_lt(key, other) { std::cmp::Ordering::Greater }
+            else { std::cmp::Ordering::Equal }
+        });
+        match found {
+            None => Ok(bx(0) as u64),
+            Some(entry) => {
+                inc(entry);
+                let some = alloc_ctor(1, 1, 0);
+                ctor_set(some, 0, entry);
+                Ok(some as u64)
+            }
+        }
+    }
+}
+
 /// Consume a two-field constructor, retaining its cell when exclusive.
 unsafe fn split(o: O) -> (O, O, O) {
     unsafe {
@@ -157,6 +179,7 @@ fn insert_aux<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over(INSERT, insert_aux, Own::Decl);
+    rt.over("Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg", find_key, Own::Borrow);
     rt.over("Lean.Meta.DiscrTree.Key.lt", |_, a| Ok(key_lt(a[0] as O, a[1] as O) as u64), Own::Borrow);
     map::register(rt);
 }
@@ -240,6 +263,34 @@ mod tests {
                         assert_eq!(key_lt(a, b), expected);
                     }
                 }
+                let search = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg").unwrap() as u32;
+                rt.fns[search as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[search as usize].host = false;
+                cases.sort_by(|&a, &b| if key_lt(a, b) { std::cmp::Ordering::Less } else if key_lt(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
+                let mut entries = Vec::new();
+                for (i, &key) in cases.iter().enumerate() {
+                    for j in 0..2 {
+                        let entry = alloc_ctor(0, 2, 0);
+                        inc(key); ctor_set(entry, 0, key); ctor_set(entry, 1, bx(i * 2 + j));
+                        entries.push(entry);
+                    }
+                }
+                for &entry in &entries { inc(entry); }
+                let array = lean_rt::prims::array::mk_array(&entries);
+                for lo in [0, entries.len() / 3, entries.len() - 1] {
+                    for hi in [lo, (lo + entries.len() - 1) / 2, entries.len() - 1] {
+                        for &key in &entries {
+                            let args = [array as u64, key as u64, bx(lo) as u64, bx(hi) as u64];
+                            let expected = rt.call_borrowing(search, &args).unwrap() as O;
+                            let actual = find_key(rt, &args).unwrap() as O;
+                            assert_eq!(is_scalar(actual), is_scalar(expected));
+                            if !is_scalar(actual) { assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0)); }
+                            dec(actual); dec(expected);
+                        }
+                    }
+                }
+                dec(array);
+                for entry in entries { dec(entry); }
                 for k in cases { dec(k); }
 
                 let mut expected = join(bx(0), lean_rt::prims::array::mk_array(&[]), lean_rt::prims::array::mk_array(&[]));

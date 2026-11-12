@@ -973,10 +973,4 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 
-/-! Code generation: the IR the interpreter runs. -/
-
-/-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
-def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
-  IR.findEnvDecl env n
-
 end Leap

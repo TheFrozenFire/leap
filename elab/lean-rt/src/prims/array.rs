@@ -9,6 +9,25 @@ fn idx(p: O) -> usize {
     if is_scalar(p) { unbx(p) } else { usize::MAX }
 }
 
+/// `Array.binSearchAux` on inclusive bounds, returning the borrowed entry selected by Lean's midpoint order.
+pub unsafe fn bin_search(a: O, mut lo: usize, mut hi: usize, mut compare: impl FnMut(O) -> std::cmp::Ordering) -> Option<O> {
+    loop {
+        let mid = lo + (hi - lo) / 2;
+        let entry = unsafe { array_get(a, mid) };
+        match compare(entry) {
+            std::cmp::Ordering::Less => {
+                if mid == hi { return None; }
+                lo = mid + 1;
+            }
+            std::cmp::Ordering::Greater => {
+                if mid == lo { return None; }
+                hi = mid - 1;
+            }
+            std::cmp::Ordering::Equal => return Some(entry),
+        }
+    }
+}
+
 /// `a` unshared with room for `extra` more elements (consumes `a`).
 pub unsafe fn exclusive(a: O, extra: usize) -> O {
     unsafe {
