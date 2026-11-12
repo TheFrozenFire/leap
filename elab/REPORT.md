@@ -6,13 +6,13 @@ leap-elab elaborates the 985 term-mode Mathlib declarations of the [term-elab be
 
 | | leap-elab | stock Lean |
 | --- | --- | --- |
-| declarations passing the gate | **978** of 985 (99.3%) | 985 |
-| user instructions, all 985 | **9.38 G** | 85.0 G |
-| user instructions, passing declarations | 8.71 G | |
+| declarations passing the gate | **940** of 985 (95.4%) | 985 |
+| user instructions, all 985 | **10.46 G** | 85.0 G |
+| user instructions, passing declarations | 9.18 G | |
 
 Each declaration is elaborated against what a build of its module sees, with the meta layer on Mathlib (`--module-env`). Instructions are counted in-process (`perf_event_open`, user mode, this thread) around each declaration's preamble and declaration; environment loading, the kernel check and the gate are excluded. A declaration passes the gate when the kernel accepts it and it is compatible with stock's: its universe parameters equal stock's, its type equals stock's exactly, and for non-theorems so does its value, up to a renaming of auxiliary declarations.
 
-The measured binary is a release build without profile guidance, using 9.1 times fewer instructions than stock Lean.
+The measured binary is a release build without profile guidance, using 8.1 times fewer instructions than stock Lean.
 
 The heavy declarations are uniformly cheaper than stock by about the same factor as the median, so the gap to stock is the engine's constant factor on the same algorithm, not a few pathological cases: instance synthesis is about two thirds of all instructions, most of it in `isDefEq`.
 

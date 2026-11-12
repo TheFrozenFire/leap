@@ -44,69 +44,63 @@ Wall time is not recorded. A module that fails is reported with the first comman
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built on own imports | 9 | 51 | 13 |
-| of those, public interface compatible with stock | 6 | 27 | 3 |
-| built and equal to stock exactly | 5 | 2 | 1 |
-| built and equal to stock up to hygienic names | 1 | 18 | 0 |
-| failed | 14 | 17 | 9 |
-| blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
-| measured on stand-ins (not ours) | 247 | 398 | 182 |
+| built on own imports | 14 | 168 | 73 |
+| of those, compatible with stock | 10 | 143 | 61 |
+| failed | 15 | 16 | 7 |
+| blocked by an import stock's export could not stand in for | 0 | 0 | 0 |
+| measured on stand-ins (not ours) | 241 | 282 | 127 |
 | **first blockers** | | | |
-| command elaboration | 13 | 17 | 9 |
-| parse | 1 | 0 | 0 |
+| command elaboration | 15 | 15 | 6 |
+| kernel check | 0 | 1 | 1 |
 | **failures by stage** | | | |
-| elaborate | 13 | 17 | 9 |
-| parse | 1 | 0 | 0 |
+| elaborate | 15 | 15 | 6 |
+| check | 0 | 1 | 1 |
 | **on stand-ins** | | | |
-| built | 25 | 233 | 42 |
-| blocked | 171 | 55 | 95 |
-| failed | 51 | 110 | 45 |
+| failed | 176 | 54 | 50 |
+| built | 65 | 228 | 77 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
+| Aeneas.Std.ScalarElab.uscalarCommand | 18 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustTypes (registers rustType) | 16 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 11 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustTraitDecls (registers rustTraitDecl) | 10 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustFuns (registers rustFun) | 10 | 0 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 10 | 0 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
-| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 5 | 0 |
-| the elab's elab_rules: not ported yet | 4 | 0 | 0 |
-| Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| attribute not supported: command_elab | 3 | 0 | 0 |
-| inductive families not supported yet | 2 | 1 | 0 |
-| attribute not supported: rust_type | 3 | 0 | 0 |
-| tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 3 | 0 | 0 |
-| constructor: target is not an inductive type | 0 | 3 | 0 |
-| rfl: the two sides are not definitionally equal | 0 | 3 | 0 |
-| unsupported syntax termGF(_) | 0 | 3 | 0 |
+| unsupported syntax Aeneas.term_⦃_=>_⦄ | 9 | 0 | 0 |
+| Lean.Parser.simprocPattern | 8 | 0 | 0 |
+| attribute not supported: scalar_tac_simps | 6 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 6 | 0 | 0 |
+| attribute not supported: command_elab | 5 | 0 | 0 |
+| constructor: target is not an inductive type | 0 | 5 | 0 |
+| tactic not supported: Aeneas.ScalarTac.tacticScalar_tac_ | 4 | 0 | 0 |
+| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 4 | 0 |
+| match (syntax) : antiquotation splice `$[...]` pattern | 3 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 3 | 0 | 0 |
+| Lean.Parser.Command.guardCmd | 3 | 0 | 0 |
+| unsupported syntax Aeneas.term_⦃_⦄ | 3 | 0 | 0 |
+| unsupported syntax Aeneas.Std.term__#usize | 3 | 0 | 0 |
+| unsupported syntax Aeneas.Std.term__#u32 | 3 | 0 | 0 |
+| Lean.Parser.Command.mutual | 1 | 2 | 0 |
+| Lean.guardMsgsCmd | 3 | 0 | 0 |
 | omega could not prove the goal | 0 | 1 | 2 |
-| deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
-| unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
-| attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
-| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
-| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
-| unsupported syntax choice | 2 | 0 | 0 |
-| attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
-| auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
-| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
-| aesop: internal error: extracted proof has metavariables. | 0 | 2 | 0 |
-| intro: insufficient number of binders | 0 | 2 | 0 |
-| type mismatch: (Eq Nat (Array.size (CompPoly.CPolynomial F (MulZeroClass.toZero F (instMulZeroClassO | 0 | 2 | 0 |
-| **instructions of the equivalent modules (G)** | | | |
-| load | 3.97 | 1.12 | 0.08 |
-| parse | 1.43 | 0.56 | 0.04 |
-| elaborate | 0.03 | 1.00 | 0.01 |
-| check | 0.02 | 0.17 | 0.00 |
-| write | 0.00 | 0.02 | 0.00 |
-| stock | 8.63 | 47.43 | 4.37 |
+| rfl: the two sides are not definitionally equal | 0 | 1 | 2 |
+| **instructions of the compatible modules (G)** | | | |
+| load | 0.83 | 4.96 | 3.39 |
+| parse | 0.05 | 4.99 | 2.41 |
+| elaborate | 0.34 | 108.06 | 27.60 |
+| check | 0.07 | 14.89 | 5.85 |
+| write | 0.00 | 0.84 | 0.38 |
+| stock | 17.44 | 1178.39 | 615.30 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.5x | 33.1x |
+| geomean of stock over ours | 33.1x | 18.8x | 22.6x |
 | **interpreted core tactics** | | | |
-| modules | 14 | 89 | 21 |
-| runs | 28 | 284 | 105 |
-| instructions (G) | 0.39 | 37.54 | 1.34 |
-| share of elaboration (%) | 11.6 | 8.5 | 2.5 |
+| modules | 80 | 284 | 161 |
+| runs | 1330 | 5191 | 8800 |
+| instructions (G) | 41.95 | 39.04 | 6.32 |
+| share of elaboration (%) | 72.6 | 10.3 | 4.4 |
 
 | construct | failed stand-ins | modules behind them |
 | --- | ---: | ---: |
-| Aeneas `Data.Coinductive.CoInd` application type mismatch | 1 | 172 |
-| abstracted nested proofs (`_proof_N`) | 10 | 131 |
-| CompStark `Stark.ProgWords` application type mismatch | 1 | 33 |
 
 ## The parser
 
