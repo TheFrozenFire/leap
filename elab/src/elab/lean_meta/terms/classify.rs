@@ -13,6 +13,29 @@ fn original<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<u64> {
     rt.call_ir(f, args)
 }
 
+fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: O, n: O, ctx: &[u64]) -> R<u64> {
+    let t = tag_of(rt, e)?;
+    let mut a = [0; 7];
+    a[0] = field(rt, e, 0)? as u64;
+    let (f, len) = if t == CONST {
+        a[1] = field(rt, e, 1)? as u64;
+        a[2..].copy_from_slice(ctx);
+        (rt.host.fns.classify[0], 7)
+    } else {
+        a[1..6].copy_from_slice(ctx);
+        (rt.host.fns.classify[if t == FVAR { 1 } else { 2 }], 6)
+    };
+    let ty = rt.call_borrowing(f, &a[..len])? as O;
+    if unsafe { tag(ty) } != 0 { return Ok(ty as u64); }
+    a[0] = unsafe { ctor_get(ty, 0) } as u64;
+    a[1] = n as u64;
+    a[2..].copy_from_slice(ctx);
+    let f = rt.host.fns.classify[if PROOF { 3 } else { 4 }];
+    let out = rt.call_borrowing(f, &a);
+    dec(ty);
+    out
+}
+
 fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
     let mut e = args[0] as O;
@@ -25,6 +48,7 @@ fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> 
             LAM | FORALL => e = field(rt, e, 2)?,
             LET => e = field(rt, e, 3)?,
             MDATA => e = field(rt, e, 1)?,
+            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, bx(0), &args[1..]),
             _ => {
                 let mut a = [0; 6];
                 a.copy_from_slice(args);
@@ -46,7 +70,8 @@ fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u
             LET => e = field(rt, e, 3)?,
             LAM if n != 0 => { e = field(rt, e, 2)?; n -= 1; }
             LAM if !PROOF => return answer(0),
-            CONST | FVAR | MVAR | LAM | APP => {
+            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, bx(n), &args[2..]),
+            LAM | APP => {
                 let mut a = [0; 7];
                 a.copy_from_slice(args);
                 a[0] = e as u64;
@@ -119,6 +144,19 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.mk(crate::level::LNode::Succ(crate::level::LevelStore::ZERO));
+            let type_ = elab.m.st.sort(one);
+            let arrow = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, prop);
+            let bvar = elab.m.st.bvar(0);
+            let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bvar);
+            let atom_names: Vec<_> = [prop, type_, arrow].into_iter().enumerate().map(|(i, ty)| {
+                let text = format!("ClassifierTest.c{i}");
+                let name = elab.m.st.names.of(&text);
+                let kind = if i == 2 { crate::env::Kind::Def { value: identity, hints: crate::env::Hints::Abbrev } } else { crate::env::Kind::Axiom };
+                elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind, unsafe_: false }, crate::modules::Exported::AsIs);
+                text
+            }).collect();
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let natives: &[(&str, Prim<H<Native>>, usize)] = &[
@@ -152,6 +190,10 @@ mod tests {
                 let handle = super::super::super::handles::level(&mut rt.host, u);
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[handle as u64]).unwrap() as O);
             }
+            for name in atom_names {
+                let name = lean_rt::images::mk_name(&name);
+                pool.push(rt.call(rt.host.hs.expr_ctor[CONST], &[name as u64, bx(0) as u64]).unwrap() as O);
+            }
             let ty = pool[2];
             for _ in 0..2 {
                 let old = pool.clone();
@@ -169,17 +211,41 @@ mod tests {
                 }
             }
             let big = lean_rt::prims::num::mk_nat_u64(u64::MAX);
+            let mctx = rt.call(rt.host.sync.f.mctx_empty, &[]).unwrap() as O;
             let meta_state = unsafe {
                 let state = alloc_ctor(0, 5, 0);
                 for i in 0..5 { ctor_set(state, i, bx(0)); }
+                ctor_set(state, 0, mctx);
                 alloc_cell(REF, state, bx(0))
+            };
+            let meta_ctx_fn = rt.find(lean_rt::images::mk_name("Lean.Meta.instInhabitedContext")).unwrap();
+            let meta_ctx = rt.call(meta_ctx_fn, &[]).unwrap() as O;
+            let env = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
+            let core_state = unsafe {
+                let cache = alloc_ctor(0, 2, 0);
+                inc(empty); ctor_set(cache, 0, empty); ctor_set(cache, 1, empty);
+                let state = alloc_ctor(0, 9, 0);
+                for i in 0..9 { ctor_set(state, i, bx(0)); }
+                inc(env); ctor_set(state, 0, env); ctor_set(state, 5, cache);
+                alloc_cell(REF, state, bx(0))
+            };
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let core_ctx = unsafe {
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options); ctor_set(cold, 3, bx(1000));
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
+                ctx
             };
             for &(f, _, n) in &functions {
                 for &e in &pool {
                     for arity in [bx(0), bx(1), bx(2), bx(3), bx(usize::MAX >> 1), big] {
                         let mut args = vec![e as u64];
                         if n == 7 { args.push(arity as u64); }
-                        args.extend([bx(0) as u64, meta_state as u64, bx(0) as u64, bx(0) as u64, 0]);
+                        args.extend([meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0]);
                         for &(g, _, _) in &functions { rt.fns[g as usize].kind = Kind::Ir; rt.fns[g as usize].host = false; }
                         let expected = rt.call_borrowing(f, &args).unwrap() as O;
                         for &(g, native, _) in &functions { rt.fns[g as usize].kind = Kind::Prim(native, Own::Borrow); rt.fns[g as usize].host = true; }
@@ -193,9 +259,29 @@ mod tests {
                     }
                 }
             }
+            let whnf = super::super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let Kind::Prim(native, ownership) = rt.fns[whnf as usize].kind else { panic!("native WHNF handler"); };
+            let native_host = rt.fns[whnf as usize].host;
+            for &e in &pool {
+                if tag_of(rt, e).unwrap() != CONST { continue; }
+                inc(e); inc(ty);
+                let app = build(rt, APP, &[e as u64, ty as u64]).unwrap();
+                let args = [app as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                rt.fns[whnf as usize].kind = Kind::Ir;
+                rt.fns[whnf as usize].host = false;
+                let expected = rt.call_borrowing(whnf, &args).unwrap() as O;
+                rt.fns[whnf as usize].kind = Kind::Prim(native, ownership);
+                rt.fns[whnf as usize].host = native_host;
+                let actual = rt.call_borrowing(whnf, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(actual), 0);
+                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                }
+                dec(expected); dec(actual); dec(app);
+            }
             for e in pool { dec(e); }
             for u in levels { dec(u); }
-            dec(name); dec(big); dec(meta_state);
+            dec(name); dec(big); dec(meta_state); dec(meta_ctx); dec(core_ctx); dec(core_state);
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
