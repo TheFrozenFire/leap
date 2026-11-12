@@ -78,7 +78,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     for k in layout.deps..layout.names.len() {
         let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
             layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
-        let imports: Vec<(u32, bool, bool)> = layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'))).collect();
+        let imports: Vec<(u32, bool, bool, bool)> =
+            layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
         // Every project module is a `module` file: the build checks it against the header it parses.
         modules.add_module(name, &imports, true);
     }

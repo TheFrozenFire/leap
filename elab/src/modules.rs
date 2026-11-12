@@ -71,9 +71,9 @@ mod tests {
         let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let dependency = modules.add_module(st.names.of("Dependency"), &[], true);
-        let source = modules.add_module(st.names.of("Source"), &[(dependency, true, true)], true);
-        let importer = modules.add_module(st.names.of("Importer"), &[(source, true, false)], true);
-        let unrelated = modules.add_module(st.names.of("Unrelated"), &[(dependency, false, true)], true);
+        let source = modules.add_module(st.names.of("Source"), &[(dependency, true, true, false)], true);
+        let importer = modules.add_module(st.names.of("Importer"), &[(source, true, false, false)], true);
+        let unrelated = modules.add_module(st.names.of("Unrelated"), &[(dependency, false, true, false)], true);
         for i in 4..64 {
             modules.add_module(st.names.of(&format!("Padding{i}")), &[], true);
         }
@@ -102,14 +102,42 @@ mod tests {
     }
 
     #[test]
+    fn effective_imports_follow_lean_import_rules() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
+            is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
+        let tac = modules.add_module(st.names.of("Tac"), &[(dep, true, false, false)], true);
+        let main = modules.add_module(st.names.of("Main"), &[(lib, true, false, false), (tac, true, false, true)], true);
+        let flags = |e: &EffectiveImport| (e.module, e.is_exported, e.import_all, e.has_data, e.ir_phases);
+        // `Lib`'s private import of `Dep` loads nothing; `meta import Tac` makes `Tac` and its closure compile-time.
+        let got: Vec<_> = modules.effective_imports(main).iter().map(flags).collect();
+        assert_eq!(got, vec![
+            (lib, true, false, true, IrPhases::Runtime),
+            (dep, true, false, true, IrPhases::Comptime),
+            (tac, true, false, true, IrPhases::Comptime),
+        ]);
+        // `import all` of `Lib` loads its private import's IR; `Dep`, reached again through `Tac`'s public import,
+        // gains its data and the IR of both phases.
+        let user = modules.add_module(st.names.of("User"), &[(lib, false, true, false), (tac, true, false, true)], true);
+        let got: Vec<_> = modules.effective_imports(user).iter().map(flags).collect();
+        assert_eq!(got, vec![
+            (dep, true, false, true, IrPhases::All),
+            (lib, false, true, true, IrPhases::All),
+            (tac, true, false, true, IrPhases::Comptime),
+        ]);
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let a = modules.add_module(st.names.of("A"), &[], true);
-        let b = modules.add_module(st.names.of("B"), &[(a, true, false)], true);
-        let c = modules.add_module(st.names.of("C"), &[(a, false, true), (b, true, false)], true);
+        let b = modules.add_module(st.names.of("B"), &[(a, true, false, false)], true);
+        let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
         let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));
         let public = st.names.of("inst");
         let mut info = Info::default();
@@ -171,10 +199,10 @@ mod tests {
         let mut modules = Modules { current: None, closures: Default::default(), names: vec![], by_name: FxHashMap::default(), imports: vec![],
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let a = modules.add_module(origin, &[], true);
-        let b = modules.add_module(realizing, &[(a, true, false)], true);
-        let d = modules.add_module(importer, &[(a, true, false), (b, true, false)], true);
-        let e = modules.add_module(only_origin, &[(a, true, false)], true);
-        let f = modules.add_module(all_origin, &[(a, true, true)], true);
+        let b = modules.add_module(realizing, &[(a, true, false, false)], true);
+        let d = modules.add_module(importer, &[(a, true, false, false), (b, true, false, false)], true);
+        let e = modules.add_module(only_origin, &[(a, true, false, false)], true);
+        let f = modules.add_module(all_origin, &[(a, true, true, false)], true);
         modules.push_const(a, 0, &c, Exported::Absent);
         modules.adopt(b, 0, &c, Exported::Axiom);
         // A module sees the original theorem it realizes, even when the first owner hides it.
@@ -201,8 +229,8 @@ mod tests {
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
-        let only_origin = modules.add_module(st.names.of("OnlyOrigin"), &[(origin, true, false)], true);
-        let both = modules.add_module(st.names.of("Both"), &[(origin, true, false), (realizing, true, false)], true);
+        let only_origin = modules.add_module(st.names.of("OnlyOrigin"), &[(origin, true, false, false)], true);
+        let both = modules.add_module(st.names.of("Both"), &[(origin, true, false, false), (realizing, true, false, false)], true);
         modules.push_const(origin, 0, &c, Exported::AsIs);
         modules.adopt(realizing, 0, &c, Exported::AsIs);
         modules.adopt(origin, 0, &c, Exported::Axiom);
@@ -228,11 +256,11 @@ mod tests {
             is_module: vec![], of_const: vec![], form: vec![], axioms: FxHashMap::default(), adopted: FxHashMap::default() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
-        let public = modules.add_module(st.names.of("Public"), &[(origin, true, false)], true);
-        let private = modules.add_module(st.names.of("Private"), &[(origin, false, false)], true);
-        let private_all = modules.add_module(st.names.of("PrivateAll"), &[(origin, false, true)], true);
-        let reexport = modules.add_module(st.names.of("Reexport"), &[(realizing, true, false)], true);
-        let diamond = modules.add_module(st.names.of("Diamond"), &[(public, true, false), (private, true, false)], true);
+        let public = modules.add_module(st.names.of("Public"), &[(origin, true, false, false)], true);
+        let private = modules.add_module(st.names.of("Private"), &[(origin, false, false, false)], true);
+        let private_all = modules.add_module(st.names.of("PrivateAll"), &[(origin, false, true, false)], true);
+        let reexport = modules.add_module(st.names.of("Reexport"), &[(realizing, true, false, false)], true);
+        let diamond = modules.add_module(st.names.of("Diamond"), &[(public, true, false, false), (private, true, false, false)], true);
         modules.push_const(origin, 0, &c, Exported::AsIs);
         assert!(modules.exposed(0, Some(&modules.visible(public))));
         assert!(modules.contains_public(0, Some(&modules.visible(public))));
@@ -275,12 +303,43 @@ impl ModuleSet {
     }
 }
 
-/// An import: the imported module, whether it is public (re-exported) and whether it is `import all`.
+/// An import: the imported module, whether it is public (re-exported), whether it is `import all` and whether it is
+/// `meta`.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Import {
     module: u32,
     public: bool,
     all: bool,
+    meta: bool,
+}
+
+/// A module's header as Lean's import makes it: whether it is a `module` file, its direct imports (module, public,
+/// import all, meta) and the modules its import closure loads (`EnvironmentHeader.modules`), in Lean's order.
+pub struct ModuleHeader {
+    pub is_module: bool,
+    pub imports: Vec<(Name, bool, bool, bool)>,
+    pub modules: Vec<(Name, EffectiveImport)>,
+}
+
+/// The phases a module's IR is available for, as Lean's `IRPhases`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IrPhases {
+    Runtime,
+    Comptime,
+    All,
+}
+
+/// A module as an import closure loads it, as Lean's `EffectiveImport`: the import that first reached it (its
+/// `meta` flag) with the effective flags of every path reaching it.
+#[derive(Clone, Copy, Debug)]
+pub struct EffectiveImport {
+    pub module: u32,
+    pub import_all: bool,
+    pub is_exported: bool,
+    pub is_meta: bool,
+    pub ir_phases: IrPhases,
+    pub has_data: bool,
+    pub needs_ir_trans: bool,
 }
 
 /// How a constant of a `module` file appears in its module's exported part, which importers that do not see the
@@ -362,9 +421,14 @@ impl Modules {
             .map(|l| {
                 l.split_whitespace()
                     .map(|t| {
-                        let k = t.trim_end_matches(['p', 'a']);
+                        let k = t.trim_end_matches(['p', 'a', 'm']);
                         let flags = &t[k.len()..];
-                        Import { module: k.parse().expect("imports.txt"), public: flags.contains('p'), all: flags.contains('a') }
+                        Import {
+                            module: k.parse().expect("imports.txt"),
+                            public: flags.contains('p'),
+                            all: flags.contains('a'),
+                            meta: flags.contains('m'),
+                        }
                     })
                     .collect()
             })
@@ -407,12 +471,12 @@ impl Modules {
         Modules { current: None, closures: Default::default(), names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted }
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
-    /// all), and whether it is a `module` file. Its index is returned.
-    pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool)], is_module: bool) -> u32 {
+    /// all, meta), and whether it is a `module` file. Its index is returned.
+    pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
         self.names.push(name);
-        self.imports.push(imports.iter().map(|&(module, public, all)| Import { module, public, all }).collect());
+        self.imports.push(imports.iter().map(|&(module, public, all, meta)| Import { module, public, all, meta }).collect());
         self.is_module.push(is_module);
         m
     }
@@ -466,6 +530,73 @@ impl Modules {
             } else {
                 owners.push((m, export));
             }
+        }
+    }
+    /// Whether module `m` is a `module` file.
+    pub fn is_module(&self, m: u32) -> bool {
+        self.is_module[m as usize]
+    }
+    /// Module `m`'s header (`ModuleHeader`).
+    pub fn header(&self, m: u32) -> ModuleHeader {
+        ModuleHeader {
+            is_module: self.is_module[m as usize],
+            imports: self.imports[m as usize].iter().map(|i| (self.names[i.module as usize], i.public, i.all, i.meta)).collect(),
+            modules: self.effective_imports(m).into_iter().map(|e| (self.names[e.module as usize], e)).collect(),
+        }
+    }
+    /// The modules Lean's `importModulesCore` loads for module `m`'s imports, at the level Lean's frontend imports
+    /// at (exported for a `module` file, private otherwise), in the order it gives them (`header.modules`).
+    pub fn effective_imports(&self, m: u32) -> Vec<EffectiveImport> {
+        let private_level = !self.is_module[m as usize];
+        let mut out: Vec<EffectiveImport> = Vec::new();
+        let mut at: FxHashMap<u32, usize> = FxHashMap::default();
+        self.import_go(m, true, !private_level, true, false, private_level, &mut out, &mut at);
+        out
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn import_go(&self, from: u32, import_all: bool, is_exported: bool, needs_data: bool, needs_ir_trans: bool,
+        private_level: bool, out: &mut Vec<EffectiveImport>, at: &mut FxHashMap<u32, usize>) {
+        for &i in &self.imports[from as usize] {
+            let needs_data = needs_data && (i.public || import_all);
+            let import_all = private_level || import_all && i.all;
+            let is_exported = is_exported && i.public;
+            let needs_ir_trans = needs_ir_trans || needs_data && i.meta;
+            let needs_ir = needs_ir_trans || import_all || private_level;
+            if !needs_data && !needs_ir {
+                continue;
+            }
+            let ir_phases = if import_all {
+                IrPhases::All
+            } else if needs_ir_trans {
+                IrPhases::Comptime
+            } else {
+                IrPhases::Runtime
+            };
+            if let Some(&k) = at.get(&i.module) {
+                // Already imported: bump its flags, and its closure's when they change.
+                let e = out[k];
+                let bumped = EffectiveImport {
+                    import_all: import_all || e.import_all,
+                    is_exported: is_exported || e.is_exported,
+                    has_data: needs_data || e.has_data,
+                    needs_ir_trans: needs_ir_trans || e.needs_ir_trans,
+                    ir_phases: if ir_phases == e.ir_phases { ir_phases } else { IrPhases::All },
+                    ..e
+                };
+                if (bumped.import_all, bumped.is_exported, bumped.needs_ir_trans, bumped.has_data, bumped.ir_phases)
+                    != (e.import_all, e.is_exported, e.needs_ir_trans, e.has_data, e.ir_phases)
+                {
+                    out[k] = bumped;
+                    self.import_go(i.module, bumped.import_all, bumped.is_exported, bumped.has_data, bumped.needs_ir_trans,
+                        private_level, out, at);
+                }
+                continue;
+            }
+            let e = EffectiveImport { module: i.module, import_all, is_exported, is_meta: i.meta, ir_phases, has_data: needs_data, needs_ir_trans };
+            // Its imports come first; Lean numbers a module after them.
+            self.import_go(i.module, import_all, is_exported, needs_data, needs_ir_trans, private_level, out, at);
+            at.insert(i.module, out.len());
+            out.push(e);
         }
     }
     pub fn index(&self, module: Name) -> Option<u32> {
