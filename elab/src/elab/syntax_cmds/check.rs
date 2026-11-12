@@ -368,8 +368,8 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     e.module = e.m.st.names.of(module);
     // The environment and the meta layer's entries as the module sees them.
     e.m.enter_module(e.module);
-    let view = e.m.module_view();
-    crate::elab::lean_meta::enter_module(e, &view);
+    let (view, order) = (e.m.module_view(), e.m.module_import_order());
+    crate::elab::lean_meta::enter_module(e, &view, &order);
     let hidden = module_consts(e, lo, hi);
     // What the commands make is not in the environment yet as they elaborate.
     crate::core::Core::set_hidden(&mut e.m, &hidden.iter().copied().collect::<Vec<_>>());

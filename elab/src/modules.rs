@@ -479,6 +479,26 @@ impl Modules {
             .map(|m| (self.names[m as usize], v.private(m) || !self.is_module[m as usize]))
             .collect()
     }
+    /// The modules of `v` in the order Lean's `importModules` gives module `m`'s environment (`header.moduleNames`):
+    /// depth first along each module's imports in order, a module after its imports, `m` last.
+    pub fn import_order(&self, m: u32, v: &ModuleSet) -> Vec<(Name, bool)> {
+        let mut seen = vec![false; self.imports.len()];
+        let mut order = Vec::new();
+        let mut stack = vec![(m, 0usize)];
+        seen[m as usize] = true;
+        while let Some((x, k)) = stack.pop() {
+            if let Some(i) = self.imports[x as usize].get(k) {
+                stack.push((x, k + 1));
+                if !seen[i.module as usize] {
+                    seen[i.module as usize] = true;
+                    stack.push((i.module, 0));
+                }
+            } else {
+                order.push(x);
+            }
+        }
+        order.into_iter().filter(|&x| v.contains(x)).map(|x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
+    }
     /// Whether a declaration seeing `v` sees an entry module `m` added; `private_only` says whether Lean exports the
     /// entry only at the private level, which takes `m`'s private part.
     #[inline]
