@@ -4,6 +4,34 @@
 //! (tag 1: keys, values).
 use lean_rt::obj::*;
 
+/// A borrowed entry along Lean's five-bit hash path, with collision keys compared in array order.
+pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -> Result<bool, E>) -> Result<Option<(O, O)>, E> {
+    unsafe {
+        loop {
+            if tag(node) == 0 {
+                let entries = ctor_get(node, 0);
+                let i = (hash & 31) as usize;
+                assert!(i < array_size(entries));
+                let entry = array_get(entries, i);
+                if is_scalar(entry) { return Ok(None); }
+                if tag(entry) == 0 {
+                    let key = ctor_get(entry, 0);
+                    return Ok(if equal(key)? { Some((key, ctor_get(entry, 1))) } else { None });
+                }
+                node = ctor_get(entry, 0);
+                hash >>= 5;
+            } else {
+                let (keys, values) = (ctor_get(node, 0), ctor_get(node, 1));
+                for i in 0..array_size(keys) {
+                    let key = array_get(keys, i);
+                    if equal(key)? { return Ok(Some((key, array_get(values, i)))); }
+                }
+                return Ok(None);
+            }
+        }
+    }
+}
+
 pub unsafe fn phm_empty(n: O) -> bool {
     let mut v = Vec::new();
     unsafe { phm_all(n, &mut v) };

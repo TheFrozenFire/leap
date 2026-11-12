@@ -145,6 +145,30 @@ fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
 }
+
+fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let found = super::env::find_const_val(rt, &[env as u64, a[0]])? as O;
+    if !is_scalar(found) {
+        let cv = unsafe { ctor_get(found, 0) };
+        let (mut ps, mut us) = (unsafe { ctor_get(cv, 1) }, a[1] as O);
+        while !is_scalar(ps) && !is_scalar(us) {
+            unsafe { ps = ctor_get(ps, 1); us = ctor_get(us, 1); }
+        }
+        if is_scalar(ps) && is_scalar(us) {
+            let result = rt.call_borrowing(rt.host.fns.core_type_inst, &[cv as u64, a[1], a[5], a[6]]);
+            dec(found);
+            return result;
+        }
+        dec(found);
+    }
+    // Unknown constants and incorrect universe arities use Lean's diagnostic construction.
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
 fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let x = to_expr(&mut rt.host, a[0] as O)?;
@@ -1060,6 +1084,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Lean.Meta.inferType", infer_type),
+        ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type),
         ("Lean.Meta.isExprDefEqAux", is_def_eq),
         ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),
         ("Lean.Meta.synthPending", synth_pending),
