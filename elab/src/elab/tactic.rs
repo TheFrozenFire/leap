@@ -909,6 +909,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
     /// type unify with the target; the unassigned ones are the new goals, non-dependent first.
     pub(super) fn apply_core(&mut self, g: u32, e: Expr) -> R<Goals> {
+        self.apply_core_cfg(g, e, true)
+    }
+
+    /// `apply_core`, with `synthAssignedInstances` as `synth_assigned` (`ApplyConfig`).
+    pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
         let (num, mvar_head) = self.expected_num_args(ety);
@@ -931,7 +936,7 @@ impl<C: Core> Elab<C> {
         let Some((ms, bis)) = found else {
             return err(format!("apply: failed to unify {} with {}", self.show(ety), self.show(target)));
         };
-        self.synth_app_instances("apply", &ms, &bis, true)?;
+        self.synth_app_instances("apply", &ms, &bis, synth_assigned)?;
         let e = self.m.instantiate_mvars(e);
         let v = self.m.st().apps(e, &ms);
         self.m.assign(g, v);

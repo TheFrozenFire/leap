@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkAppOptM`: `c` applied to its arguments, the given ones unified with their parameters and the others
     /// new metavariables (instances synthesized), its universe levels inferred.
-    fn app_opt_m(&mut self, c: &str, args: &[Option<Expr>]) -> R<Expr> {
+    pub(super) fn app_opt_m(&mut self, c: &str, args: &[Option<Expr>]) -> R<Expr> {
         let n = self.m.n(c);
         let Some((lparams, ty)) = self.m.find(n).map(|k| (k.lparams.clone(), k.ty)) else { return err(format!("unknown constant {c}")) };
         let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
@@ -313,7 +313,16 @@ impl<C: Core> Elab<C> {
                         }
                         h
                     }
-                    None => return err("partial_fixpoint: the monotonicity tactic is not supported yet"),
+                    None => {
+                        // `solveMono` on a synthetic opaque goal.
+                        let h = self.m.new_mvar(goal, MKind::SyntheticOpaque);
+                        let hid = self.mvar_id(h);
+                        self.solve_mono(hid).map_err(|ex| match ex {
+                            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Could not prove '{}' to be monotone in its recursive calls:\n{m}", self.m.st_ref().names.display(p.name))),
+                            ex => ex,
+                        })?;
+                        self.m.instantiate_mvars(h)
+                    }
                 };
                 hmonos.push((goal, hmono));
             }

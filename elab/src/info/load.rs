@@ -59,6 +59,7 @@ impl Info {
         self.ext_theorems.clear();
         self.congr_thms.clear();
         self.refl_lemmas.clear();
+        self.monotone_lemmas.clear();
         self.match_patterns.clear();
         self.coes.clear();
         self.aliases.clear();
@@ -95,6 +96,7 @@ impl Info {
                 es.insert(at, thm);
             }
             Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys)),
+            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys)),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
@@ -374,6 +376,12 @@ impl Info {
                 if v["scope"].is_null() {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.added.push((module, Added::Refl(name(names, x), keys)));
+                }
+            }
+            "partialFixpointMonotone" => {
+                if v["scope"].is_null() {
+                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                    self.added.push((module, Added::Monotone(name(names, x), keys)));
                 }
             }
             "eqns" => {
