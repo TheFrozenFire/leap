@@ -583,6 +583,8 @@ impl<C: Core> Elab<C> {
             groups[fidx].push(g);
         }
         let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
+        // `applyCleanWfTactic`: `all_goals clean_wf` before a `decreasing_by` tactic, which gets all the goals.
+        let clean_all = Syntax::node(self.k.tactic_all_goals, vec![Syntax::atom("all_goals"), clean.clone()]);
         let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
         // Each function's goals under its `withDeclName`.
         for ((gs, tac), &fun_name) in groups.into_iter().zip(decr).zip(fun_names) {
@@ -596,7 +598,7 @@ impl<C: Core> Elab<C> {
                     }
                     Ok(())
                 }
-                Some(t) => me.run_tactics_on(gs, &[&clean, t]),
+                Some(t) => me.run_tactics_on(gs, &[&clean_all, t]),
             })?;
         }
         Ok(self.m.instantiate_mvars(value))
