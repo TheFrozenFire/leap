@@ -80,8 +80,6 @@ pub struct MetaHost<C: Core> {
     /// The modules (image indices) of Lean's toolchain (`Init`, `Std`, `Lean`, `Lake`), whose elaborators and
     /// macros are core elaboration and stay the native elaborator's.
     core_modules: rustc_hash::FxHashSet<usize>,
-    /// The next fresh macro scope, past those of the corpus's syntax.
-    next_scope: usize,
     hs: handles::Handles,
     sync: state::Sync<C>,
     fns: HostFns,
@@ -325,7 +323,6 @@ impl<C: Core> Meta<C> {
             core_modules: Default::default(),
             core_tactics: Vec::new(),
             core_depth: 0,
-            next_scope: 1 << 30,
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
             fns: HostFns::default(),
@@ -469,10 +466,11 @@ impl<C: Core> Meta<C> {
                 ctor_set(methods, i, alloc_closure(f as usize, arity, 0));
             }
             let module = self.rt.host.elab().module;
+            let qctx = crate::elab::hygiene::quot_context(&mut self.rt.host.elab().m.st().names, module);
             let ctx = alloc_ctor(0, 6, 0);
             ctor_set(ctx, 0, methods);
-            ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, module));
-            ctor_set(ctx, 2, bx(self.rt.host.next_scope));
+            ctor_set(ctx, 1, syntax::lean_name(&mut self.rt.host, qctx));
+            ctor_set(ctx, 2, bx(crate::elab::hygiene::next_scope() as usize));
             ctor_set(ctx, 3, bx(0));
             ctor_set(ctx, 4, bx(512));
             ctor_set(ctx, 5, stx);
@@ -483,7 +481,7 @@ impl<C: Core> Meta<C> {
     fn macro_state(&mut self) -> O {
         unsafe {
             let s = alloc_ctor(0, 3, 0);
-            ctor_set(s, 0, bx(self.rt.host.next_scope + 1));
+            ctor_set(s, 0, bx((crate::elab::hygiene::next_scope() as usize) + 1));
             ctor_set(s, 1, bx(0));
             ctor_set(s, 2, bx(0));
             s
@@ -600,7 +598,7 @@ impl<C: Core> Meta<C> {
         unsafe {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
             // The scopes the expansion used are taken.
-            self.rt.host.next_scope = unbx(ctor_get(s, 0)) + 1;
+            crate::elab::hygiene::set_next_scope((unbx(ctor_get(s, 0)) + 1) as u64);
             if tag(r) == 0 {
                 inc(v);
                 dec(r);
@@ -632,10 +630,12 @@ impl<C: Core> Meta<C> {
         let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
-        let module = syntax::lean_name(&mut rt.host, module_n);
+        // Lean code's `mainModule` argument is its quotation context.
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let env0 = env::environment(rt, module_n).map_err(tr)?;
-        let scope = rt.host.next_scope;
+        let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let opens = open_decls(&mut rt.host);
@@ -670,7 +670,7 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
-            rt.host.next_scope = unbx(next);
+            crate::elab::hygiene::set_next_scope(unbx(next) as u64);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
             let mut taken = Vec::new();
             let mut rest = Vec::new();
@@ -726,10 +726,12 @@ impl<C: Core> Meta<C> {
         let opts = options::caller(rt).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
-        let module = syntax::lean_name(&mut rt.host, module_n);
+        // Lean code's `mainModule` argument is its quotation context.
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let env = env::environment(rt, module_n).map_err(tr)?;
-        let scope = rt.host.next_scope;
+        let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let traces = trace_classes();
@@ -758,7 +760,7 @@ impl<C: Core> Meta<C> {
             if !str_ref(msgs).is_empty() {
                 eprintln!("[meta] traces:\n{}", str_ref(msgs));
             }
-            rt.host.next_scope = unbx(scope);
+            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
             state::sync(rt, m).map_err(tr)?;
             let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
             dec(r);
@@ -788,11 +790,12 @@ impl<C: Core> Meta<C> {
         let e = rt.host.elab();
         let module = e.module;
         let ns = e.scope.ns;
-        let module = syntax::lean_name(&mut rt.host, module);
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module);
+        let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let module_n = rt.host.elab().module;
         let env = env::environment(rt, module_n).map_err(tr)?;
-        let scope = rt.host.next_scope;
+        let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let traces = trace_classes();
@@ -820,7 +823,7 @@ impl<C: Core> Meta<C> {
             if !str_ref(msgs).is_empty() {
                 eprintln!("[meta] traces:\n{}", str_ref(msgs));
             }
-            rt.host.next_scope = unbx(scope);
+            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
             state::sync(rt, m).map_err(tr)?;
             let out = goals_of(&mut rt.host, gs).map_err(tr)?;
             dec(r);
@@ -1464,7 +1467,7 @@ impl<C: Core> Elab<C> {
         let core_state = meta.rt.host.core_state;
         if let Some(s) = core_state {
             let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
-            meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
+            crate::elab::hygiene::set_next_scope(crate::elab::hygiene::next_scope().max(next as u64));
         }
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
         let mut out = None;
@@ -1506,7 +1509,7 @@ impl<C: Core> Elab<C> {
                     dec(st);
                     st = c;
                 }
-                ctor_set(st, 1, bx(meta.rt.host.next_scope));
+                ctor_set(st, 1, bx(crate::elab::hygiene::next_scope() as usize));
                 *cell_val(s) = st;
             }
         }
@@ -1591,7 +1594,7 @@ impl<C: Core> Elab<C> {
         let core_state = meta.rt.host.core_state;
         if let Some(s) = core_state {
             let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
-            meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
+            crate::elab::hygiene::set_next_scope(crate::elab::hygiene::next_scope().max(next as u64));
         }
         // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
         // first failure is reported when none succeeds; a trap of the meta layer ends the search.
@@ -1642,7 +1645,7 @@ impl<C: Core> Elab<C> {
                     dec(st);
                     st = c;
                 }
-                ctor_set(st, 1, bx(meta.rt.host.next_scope));
+                ctor_set(st, 1, bx(crate::elab::hygiene::next_scope() as usize));
                 *cell_val(s) = st;
             }
         }
