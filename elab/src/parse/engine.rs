@@ -217,23 +217,34 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
     a
 }
 
-/// Lean's `ParserInfo`, without the kinds: the first tokens and the tokens the parser uses.
+/// Lean's `ParserInfo`: the first tokens, the tokens the parser uses (`collectTokens []`), and the node kinds in the
+/// order `collectKinds` inserts them into a set (`p.collectKinds ∘ q.collectKinds` inserts `q`'s first). The kinds of
+/// a parser written in Lean, or of an info built by hand, are not read.
 #[derive(Clone, Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {
     pub first: First,
     pub tokens: Vec<Rc<str>>,
+    pub kinds: Vec<Name>,
 }
 
 impl PInfo {
+    pub fn new(first: First, tokens: Vec<Rc<str>>) -> PInfo {
+        PInfo { first, tokens, kinds: Vec::new() }
+    }
     fn eps() -> PInfo {
-        PInfo { first: First::Epsilon, tokens: Vec::new() }
+        PInfo::new(First::Epsilon, Vec::new())
     }
     fn unknown() -> PInfo {
-        PInfo { first: First::Unknown, tokens: Vec::new() }
+        PInfo::new(First::Unknown, Vec::new())
     }
     fn atomic(k: &str) -> PInfo {
-        PInfo { first: First::Tokens(vec![k.into()]), tokens: Vec::new() }
+        PInfo::new(First::Tokens(vec![k.into()]), Vec::new())
+    }
+    /// `nodeInfo n`: the inner parser's kinds, then `n`.
+    fn node(mut self, n: Name) -> PInfo {
+        self.kinds.push(n);
+        self
     }
 }
 
@@ -353,31 +364,32 @@ impl Graph {
             P::Lean(_, _, i) => (*i).clone(),
             P::Pp(_) => PInfo::eps(),
             P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => same(self, q),
-            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::Node(_, q) | P::TrailingNodeAux(_, q) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => same(self, q),
+            P::Node(n, q) | P::TrailingNodeAux(n, q) => same(self, q).node(n),
+            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => same(self, q),
             P::Mk(_, i) => (*i).clone(),
             P::AndThen(a, b) | P::WithAntiquotSuffixSplice(_, a, b) => {
                 let (a, b) = (same(self, a), same(self, b));
-                PInfo { first: a.first.seq(b.first), tokens: cat(a.tokens, b.tokens) }
+                PInfo { first: a.first.seq(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
             P::OrElse(a, b) | P::WithAntiquot(a, b, _) => {
                 let (a, b) = (same(self, a), same(self, b));
-                PInfo { first: a.first.merge(b.first), tokens: cat(a.tokens, b.tokens) }
+                PInfo { first: a.first.merge(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
             P::OptionalNoAntiquot(q) => {
                 let i = same(self, q);
-                PInfo { first: i.first.to_optional(), tokens: i.tokens }
+                PInfo { first: i.first.to_optional(), ..i }
             }
-            P::ManyNoAntiquot(q) | P::Many1Unbox(q) => PInfo { first: First::Unknown, tokens: same(self, q).tokens },
+            P::ManyNoAntiquot(q) | P::Many1Unbox(q) => PInfo { first: First::Unknown, ..same(self, q) },
             P::SepByNoAntiquot { p, sep, one, .. } => {
                 let (a, b) = (same(self, p), same(self, sep));
-                PInfo { first: if one { a.first } else { First::Unknown }, tokens: cat(a.tokens, b.tokens) }
+                PInfo { first: if one { a.first } else { First::Unknown }, tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
             P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip | P::HygieneInfoNoAntiquot => PInfo::eps(),
-            P::SymbolNoAntiquot(s) => PInfo { first: First::Tokens(vec![s.clone()]), tokens: vec![s] },
+            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![s.clone()]), vec![s]),
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
-                PInfo { first: First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), tokens: Vec::new() }
+                PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
             }
-            P::UnicodeSymbolNoAntiquot(s, a) => PInfo { first: First::Tokens(vec![s.clone(), a.clone()]), tokens: vec![s, a] },
+            P::UnicodeSymbolNoAntiquot(s, a) => PInfo::new(First::Tokens(vec![s.clone(), a.clone()]), vec![s, a]),
             P::Lit { key, .. } => PInfo::atomic(&key),
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
