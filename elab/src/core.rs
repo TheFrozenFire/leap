@@ -231,6 +231,8 @@ pub trait Core: 'static {
     fn module_of(&self, n: Name) -> Option<Name>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
+    /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
+    fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -645,6 +647,15 @@ impl Core for Meta {
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
+    }
+    fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
+        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(m) = modules.index(module) else { return Vec::new() };
+        (0..self.env.len())
+            .filter(|&i| modules.of_const(i) == m)
+            .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
+            .map(|i| self.env.since(i)[0].name)
+            .collect()
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;
