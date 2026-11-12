@@ -465,9 +465,26 @@ impl Meta {
     // Binders.
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
+        let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 10, self.depth, self.at_matcher);
+        if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
+            && epoch == self.assign_epoch
+        {
+            self.whnf_let_mvar |= let_mvar;
+            return Ok(r);
+        }
+        let epoch = self.assign_epoch;
+        let np = self.postponed.len();
+        let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let saved = self.lctx;
         let r = self.defeq_binding_go(a, b, &mut Vec::new(), &mut Vec::new());
         self.lctx = saved;
+        let let_mvar = self.whnf_let_mvar;
+        self.whnf_let_mvar |= outer;
+        if self.assign_epoch == epoch && self.postponed.len() == np
+            && let Ok(r) = r
+        {
+            self.caches.binding.insert(key, (epoch, r, let_mvar));
+        }
         r
     }
     fn defeq_binding_go(&mut self, a: Expr, b: Expr, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
@@ -1718,7 +1735,7 @@ impl Meta {
         match (a, b) {
             (Hints::Abbrev, Hints::Abbrev) => false,
             (Hints::Abbrev, _) => true,
-            (Hints::Regular(x), Hints::Regular(y)) => x < y,
+            (Hints::Regular(x), Hints::Regular(y)) => x > y,
             (Hints::Regular(_), Hints::Opaque) => true,
             _ => false,
         }
@@ -2203,5 +2220,57 @@ enum CA {
 impl From<Ex> for CA {
     fn from(e: Ex) -> Self {
         CA::Ex(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Env, Store};
+
+    #[test]
+    fn delta_keeps_the_shared_dependency_folded() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.succ(Level(0));
+        let sort = m.st.sort(one);
+        m.env.push(Const { name: m.k.nat, lparams: Vec::new(), ty: sort, kind: Kind::Axiom, unsafe_: false });
+        let f = m.n("f");
+        let g = m.n("g");
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let zero = m.st.nat_lit(0);
+        let value = m.st.lam(Name::ANON, BI::Default, nat, zero);
+        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(1) }, unsafe_: false });
+        let f = m.st.cnst(f, &[]);
+        let arg = m.st.bvar(0);
+        let body = m.st.app(f, arg);
+        let value = m.st.lam(Name::ANON, BI::Default, nat, body);
+        m.env.push(Const { name: g, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(2) }, unsafe_: false });
+        let g = m.st.cnst(g, &[]);
+        let arg = m.push_local(Name::ANON, nat, None, BI::Default, false);
+        let fa = m.st.app(f, arg);
+        let ga = m.st.app(g, arg);
+        assert!(m.is_def_eq(ga, fa).unwrap());
+        assert!(m.caches.delta.keys().all(|&(_, app)| app != fa));
+    }
+
+    #[test]
+    fn binder_comparisons_follow_assignment_rollback() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let u = m.new_lmvar();
+        let p = m.st.prop();
+        let body = m.st.sort(u);
+        let a = m.st.lam(Name::ANON, BI::Default, p, body);
+        let b = m.st.lam(Name::ANON, BI::Default, p, p);
+        let saved = m.save();
+        assert!(m.defeq(a, b).unwrap());
+        m.restore(saved.clone());
+        let one = m.st.lv.succ(Level(0));
+        assert!(m.is_level_defeq(u, one));
+        assert!(!m.defeq(a, b).unwrap());
+        assert!(!m.defeq(a, b).unwrap());
+        m.restore(saved);
+        assert!(m.is_level_defeq(u, Level(0)));
+        assert!(m.defeq(a, b).unwrap());
     }
 }
