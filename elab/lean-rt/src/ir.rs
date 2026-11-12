@@ -108,7 +108,7 @@ pub struct JoinPoint {
 }
 
 /// A decoded function body.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Code {
     pub body: Block,
     pub jps: Vec<JoinPoint>,
