@@ -68,6 +68,18 @@ impl<C: Core> Elab<C> {
                 }
             }
         };
+        self.elab_struct_inst_view(fields, &srcs, ty, false)
+    }
+
+    /// Lean's `elabStructInstDefault` (`struct_inst_default%`): the instance of the expected type with no fields
+    /// given, each field from its default value or else from `Inhabited`.
+    pub(super) fn elab_struct_inst_default(&mut self, ty: Expr) -> R<Expr> {
+        self.elab_struct_inst_view(Vec::new(), &[], ty, true)
+    }
+
+    /// Lean's `elabStructInstView` of the structure instance of type `ty` with `fields` and sources `srcs`;
+    /// `use_inhabited` lets the fields without a value or default, and the parents, come from `Inhabited`.
+    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], ty: Expr, use_inhabited: bool) -> R<Expr> {
         let ty = self.m.instantiate_mvars(ty);
         let wt = self.m.whnf(ty);
         let (h, params) = self.m.st().app_args(wt);
@@ -82,14 +94,14 @@ impl<C: Core> Elab<C> {
         }
         let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
         // `addParentInstanceFields`: missing fields from instances of parent classes.
-        for (n, e) in self.parent_instance_fields(sname, wt, &fields, &srcs)? {
+        for (n, e) in self.parent_instance_fields(sname, wt, &fields, srcs, use_inhabited)? {
             let val = self.expr_syntax(e);
             fields.push(Field { name: n, val });
         }
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
-        let e = self.build_struct(sname, &us, &params, &fields, &srcs, &mut values, &mut holes)?;
-        self.resolve_defaults(sname, &values, &holes)?;
+        let e = self.build_struct(sname, &us, &params, &fields, srcs, &mut values, &mut holes)?;
+        self.resolve_defaults(sname, &values, &holes, use_inhabited)?;
         // `finalize`: the constructors compacted, for the structure and its parents.
         let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
         let e = self.eta_struct_reduce(e, &structs)?;
@@ -229,7 +241,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
     /// one of them still unfilled, the fields of a synthesized instance of it.
-    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field], srcs: &[Expr]) -> R<Vec<(Name, Expr)>> {
+    fn parent_instance_fields(&mut self, s: Name, ty: Expr, fields: &[Field], srcs: &[Expr], use_inhabited: bool) -> R<Vec<(Name, Expr)>> {
         let all = self.flat_fields(s);
         // The fields given, explicitly or by a source (Lean adds the sources' fields first, `addSourceFields`).
         let given: Vec<Name> = all.iter().copied()
@@ -239,7 +251,8 @@ impl<C: Core> Elab<C> {
             return Ok(Vec::new());
         }
         let Some(si) = self.m.info().structures.get(&s).cloned() else { return Ok(Vec::new()) };
-        let parents: Vec<Name> = si.resolution_order.iter().copied().filter(|&p| p != s && self.m.info().classes.contains_key(&p)).collect();
+        let parents: Vec<Name> =
+            si.resolution_order.iter().copied().filter(|&p| p != s && (use_inhabited || self.m.info().classes.contains_key(&p))).collect();
         let allowed: Vec<Name> = all.iter().copied().filter(|f| !given.contains(f)).collect();
         let mut remaining = allowed.clone();
         let mut out: Vec<(Name, Expr)> = Vec::new();
@@ -250,7 +263,15 @@ impl<C: Core> Elab<C> {
             }
             let Some(pty) = self.parent_struct_type(s, p, ty)? else { continue };
             let saved = self.m.save();
-            let Some(inst) = self.m.synth_instance(pty)? else {
+            // `trySynthParent`: the class instance, or with `use_inhabited` the `Inhabited` default.
+            let mut inst = None;
+            if self.m.info().classes.contains_key(&p) {
+                inst = self.m.synth_instance(pty)?;
+            }
+            if inst.is_none() && use_inhabited {
+                inst = self.mk_default(pty).ok();
+            }
+            let Some(inst) = inst else {
                 self.m.restore(saved);
                 continue;
             };
@@ -397,7 +418,7 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<()> {
+    fn resolve_defaults(&mut self, top: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool) -> R<()> {
         let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
         loop {
             let mut progress = false;
@@ -408,7 +429,18 @@ impl<C: Core> Elab<C> {
                     progress = true;
                     continue;
                 }
-                match self.default_value(top, s, f, values)? {
+                let mut v = self.default_value(top, s, f, values)?;
+                // `getFieldDefaultValueUsingInhabited`.
+                if v.is_none() && use_inhabited {
+                    let t = self.m.mdecl(m).ty;
+                    let t = self.m.instantiate_mvars(t);
+                    let saved = self.m.save();
+                    match self.mk_default(t) {
+                        Ok(d) => v = Some(d),
+                        Err(_) => self.m.restore(saved),
+                    }
+                }
+                match v {
                     Some(v) => {
                         if self.m.is_def_eq(mv, v)? {
                             progress = true;

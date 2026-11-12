@@ -328,9 +328,10 @@ impl<C: Core> Elab<C> {
     /// declared through the kernel, which adds the type, its constructors and its recursor.
     fn file_inductive(&mut self, c: &Syntax) -> R<()> {
         let mods = c.arg(0);
-        if mods.has_atom("unsafe") || mods.has_atom("partial") || mods.arg(1).nargs() > 0 {
+        if mods.has_atom("unsafe") || mods.has_atom("partial") {
             return err("inductive modifiers not supported yet");
         }
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
@@ -381,8 +382,17 @@ impl<C: Core> Elab<C> {
             self.add_size_of_instances(name, exported)?;
             self.add_injective_theorems(name)?;
         }
+        // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: the attributes applied after type
+        // checking, the deriving handlers, then the attributes applied after compilation.
+        self.decl_attrs = true;
+        let applied = self.apply_decl_attrs_at(name, &attrs, false);
+        self.decl_attrs = false;
+        applied?;
         self.derive_clause(c, &[name])?;
-        Ok(())
+        self.decl_attrs = true;
+        let applied = self.apply_decl_attrs_at(name, &attrs, true);
+        self.decl_attrs = false;
+        applied
     }
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
@@ -563,8 +573,10 @@ impl<C: Core> Elab<C> {
             }
         }
         let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
+        // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
-        self.new_entries.push(rec);
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
         if class {
             self.add_parent_instances(s, &subobjects)?;
             let (out_params, out_levels) = self.out_params(s)?;
@@ -691,16 +703,20 @@ impl<C: Core> Elab<C> {
     /// Lean's `applyAttributesAt` for a declaration: the attributes `attrs` applied after type checking, then the
     /// ones applied after compilation, each in order.
     pub(super) fn apply_decl_attrs(&mut self, decl: Name, attrs: &[Syntax]) -> R<()> {
+        self.apply_decl_attrs_at(decl, attrs, false)?;
+        self.apply_decl_attrs_at(decl, attrs, true)
+    }
+
+    /// Lean's `applyAttributesAt` for one application time: the attributes of `attrs` applied after compilation
+    /// when `after_compilation`, else those applied after type checking, in order.
+    pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
-        let late: Vec<bool> = attrs.iter().map(|a| self.attr_after_compilation(a)).collect();
         // In the exporting context of a public declaration: what the attributes make for it is public.
         let exporting = std::mem::replace(&mut self.exporting, !self.m.st_ref().names.is_private(decl));
         let r = (|| {
-            for pass in [false, true] {
-                for (a, &l) in attrs.iter().zip(&late) {
-                    if l == pass {
-                        self.apply_attr(decl, a)?;
-                    }
+            for a in attrs {
+                if self.attr_after_compilation(a) == after_compilation {
+                    self.apply_attr(decl, a)?;
                 }
             }
             Ok(())

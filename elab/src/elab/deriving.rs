@@ -128,9 +128,6 @@ impl<C: Core> Elab<C> {
     }
 
     fn inhabited_using(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<bool> {
-        if self.structure_has_defaults(ind.name) {
-            return err("deriving Inhabited for a structure with default field values not supported yet");
-        }
         let inst = self.derived_inst_name("Inhabited", ind)?;
         let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
@@ -204,21 +201,29 @@ impl<C: Core> Elab<C> {
         let us: Vec<_> = ind.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let head = self.m.st().cnst(ind.name, &us);
         let ty = self.m.st().apps(head, &xs);
-        let ctor_c = self.m.st().cnst(ctor, &us);
-        let val = self.m.st().apps(ctor_c, &xs[..ind.nparams]);
-        let mut vt = self.m.infer(val)?;
-        let mut args = Vec::new();
-        loop {
-            vt = self.m.whnf(vt);
-            let E::Pi(_, _, d, b) = self.m.st_ref().get(vt) else { break };
-            let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
-            args.push(x);
-            vt = self.m.st().instantiate1(b, x);
-        }
-        if !self.m.is_def_eq(ty, vt)? {
-            return err("cannot unify the type with the constructor's");
-        }
-        let val = self.m.st().apps(val, &args);
+        let val = if self.m.info().structures.contains_key(&ind.name) {
+            // `struct_inst_default%`, elaborated and synthesized.
+            let v = self.elab_struct_inst_default(ty)?;
+            self.synthesize(super::Postpone::No)?;
+            v
+        } else {
+            let ctor_c = self.m.st().cnst(ctor, &us);
+            let val = self.m.st().apps(ctor_c, &xs[..ind.nparams]);
+            let mut vt = self.m.infer(val)?;
+            let mut args = Vec::new();
+            loop {
+                vt = self.m.whnf(vt);
+                let E::Pi(_, _, d, b) = self.m.st_ref().get(vt) else { break };
+                let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
+                args.push(x);
+                vt = self.m.st().instantiate1(b, x);
+            }
+            if !self.m.is_def_eq(ty, vt)? {
+                return err("cannot unify the type with the constructor's");
+            }
+            self.m.st().apps(val, &args)
+        };
+        let val = self.m.instantiate_mvars(val);
         for m in self.m.collect_mvars(val) {
             if self.m.is_assigned(m) {
                 continue;
@@ -243,8 +248,8 @@ impl<C: Core> Elab<C> {
         Ok((all, lam, used.into_iter().map(|(i, _)| i).collect()))
     }
 
-    /// `mkDefault`: `@Inhabited.default t inst` with the instance synthesized.
-    fn mk_default(&mut self, t: Expr) -> R<Expr> {
+    /// Lean's `mkDefault`: `default` of `t` (`Inhabited.default t inst`).
+    pub(super) fn mk_default(&mut self, t: Expr) -> R<Expr> {
         let u = self.m.get_level(t)?;
         let inhabited = self.m.n("Inhabited");
         let c = self.m.st().cnst(inhabited, &[u]);
@@ -999,27 +1004,9 @@ impl<C: Core> Elab<C> {
 }
 
 impl<C: Core> Elab<C> {
-    /// `getStructureFields`: the fields of structure `t`, also when its command's records are still pending (a
-    /// `deriving` clause runs in the command); none when `t` is no structure.
+    /// `getStructureFields`: the fields of structure `t`; none when `t` is no structure.
     fn structure_fields(&mut self, t: Name) -> Option<Vec<Name>> {
-        if let Some(si) = self.m.info().structures.get(&t) {
-            return Some(si.field_names.clone());
-        }
-        let tj = crate::run::name_json(&self.m.st_ref().names, t);
-        let rec = self.new_entries.iter().find(|r| r.get("structure") == Some(&tj))?.clone();
-        let names = &mut self.m.st().names;
-        Some(rec["fieldNames"].as_array()?.iter().map(|f| crate::info::name(names, f)).collect())
-    }
-
-    /// Whether structure `t` has a field with a default value, also when its command's records are still pending.
-    fn structure_has_defaults(&self, t: Name) -> bool {
-        if let Some(si) = self.m.info().structures.get(&t) {
-            return si.fields.iter().any(|f| f.default.is_some());
-        }
-        let tj = crate::run::name_json(&self.m.st_ref().names, t);
-        self.new_entries.iter().filter(|r| r.get("structure") == Some(&tj)).any(|r| {
-            r["fields"].as_array().is_some_and(|fs| fs.iter().any(|f| !f["default"].is_null() || !f["inheritedDefault"].is_null()))
-        })
+        self.m.info().structures.get(&t).map(|si| si.field_names.clone())
     }
 
     /// Whether `x` is a type or a proof (`isType x <||> isProof x`).
