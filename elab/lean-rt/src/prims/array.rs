@@ -126,7 +126,7 @@ fn a_pop<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(r)
     }
 }
-fn swap_core(arr: O, i: usize, j: usize) -> O {
+pub fn swap_core(arr: O, i: usize, j: usize) -> O {
     unsafe {
         let n = array_size(arr);
         if i >= n || j >= n {
