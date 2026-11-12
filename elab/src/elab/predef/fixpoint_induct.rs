@@ -214,18 +214,6 @@ impl<C: Core> Elab<C> {
         if n == 1 { self.m.n(base) } else { self.m.n(&format!("{base}_{}", i + 1)) }
     }
 
-    /// Lean's `whnfUntil`: `e` reduced head first (`whnfCore`, then one unfolding) until its head is `c`.
-    fn whnf_until_head(&mut self, e: Expr, c: Name) -> Option<Expr> {
-        let mut e = e;
-        loop {
-            let w = self.m.whnf_core(e);
-            if self.m.st_ref().const_name(self.m.st_ref().app_fn(w)) == Some(c) {
-                return Some(w);
-            }
-            e = self.m.unfold_definition(w)?;
-        }
-    }
-
     /// Lean's `Expr.eta`.
     fn eta_expr(&mut self, e: Expr) -> Expr {
         let E::Lam(_, _, _, b) = self.m.st_ref().get(e) else { return e };
