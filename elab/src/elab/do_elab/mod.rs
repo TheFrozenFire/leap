@@ -742,7 +742,7 @@ impl<C: Core> Elab<C> {
         args.iter().any(|a| self.has_nested_actions(a))
     }
 
-    fn is_quot(&self, stx: &Syntax) -> bool {
+    pub(in crate::elab) fn is_quot(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         k == self.k.dynamic_quot || matches!(self.m.st_ref().names.part(k), Part::Str(s) if self.m.st_ref().names.sym_str(s) == "quot")
     }

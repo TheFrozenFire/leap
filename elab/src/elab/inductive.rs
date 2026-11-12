@@ -369,12 +369,13 @@ impl<C: Core> Elab<C> {
             };
             let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
             let ty_spec = sig.arg(1);
+            // No type: a fresh type metavariable, which the default value's elaboration assigns.
             let ty_stx = if ty_spec.kind() == self.k.type_spec {
-                ty_spec.arg(1)
+                Some(ty_spec.arg(1))
             } else if ty_spec.nargs() > 0 {
-                ty_spec.arg(0).arg(1)
+                Some(ty_spec.arg(0).arg(1))
             } else {
-                return err("structure fields without a type not supported yet");
+                None
             };
             for id in ids {
                 let n = id.ident_name().unwrap_or(Name::ANON);
@@ -383,7 +384,10 @@ impl<C: Core> Elab<C> {
                 let flctx = self.m.lctx();
                 let ((t, nys), autos) = self.with_auto_bound(|me| {
                     let ys = me.elab_binders(&binders)?;
-                    let t = me.elab_type(&ty_stx)?;
+                    let t = match &ty_stx {
+                        Some(t) => me.elab_type(t)?,
+                        None => me.m.new_type_mvar(),
+                    };
                     me.synthesize(Postpone::Yes)?;
                     let t = me.m.instantiate_mvars(t);
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
