@@ -82,6 +82,8 @@ impl<C: Core> Elab<C> {
                 "DecidableEq" => self.derive_dec_eq(t)?,
                 "Repr" => self.derive_repr(t)?,
                 "Hashable" => self.derive_hashable(t)?,
+                "ReflBEq" => self.derive_lawful_class(t, "ReflBEq")?,
+                "LawfulBEq" => self.derive_lawful_class(t, "LawfulBEq")?,
                 _ => return err(format!("deriving {name} not supported yet")),
             }
         }
@@ -452,6 +454,47 @@ impl<C: Core> Elab<C> {
         let v = Syntax::ident(aux);
         let v = if anon_ctor { self.ds_anon_ctor(v) } else { v };
         Ok(self.ds_instance(Some(inst), binders, ty, v))
+    }
+
+    /// Lean's `ReflBEq` and `LawfulBEq` handlers (`mkReflBEqInstanceCmds`, `mkLawfulBEqInstanceCmds`): the instance
+    /// `instance {a…} [BEq aᵢ]… [class aᵢ]… : class (@T a…)`, its proof by `deriving_ReflEq_tactic`
+    /// (`where rfl := by …`) or `deriving_LawfulEq_tactic` (`:= LawfulBEq.mk (by …)`).
+    fn derive_lawful_class(&mut self, t: Name, class: &str) -> R<()> {
+        let ind = self.induct(t)?;
+        self.plain_inductive(&ind, class)?;
+        let args: Vec<Syntax> = (0..ind.nparams + ind.nindices).map(|_| self.ds_fresh("a")).collect();
+        let mut binders: Vec<Syntax> = args.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
+        for c in ["BEq", class] {
+            let cls = self.m.n(c);
+            let cls_id = self.ds_root(cls)?;
+            for i in self.inst_implicit_params(c, &ind)? {
+                let ty = self.ds_app(cls_id.clone(), vec![args[i].clone()]);
+                binders.push(self.ds_inst_binder(ty));
+            }
+        }
+        let ty = self.ds_root(ind.name)?;
+        let ty = self.ds_explicit(ty);
+        let ty = self.ds_app(ty, args);
+        let ty = self.ds_paren(ty);
+        let cls = self.m.n(class);
+        let cls_id = self.ds_root(cls)?;
+        let ty = self.ds_app(cls_id, vec![ty]);
+        let cmd = if class == "ReflBEq" {
+            let tac = self.ds_tactic_kind("DerivingHelpers.tacticDeriving_ReflEq_tactic", "deriving_ReflEq_tactic");
+            let proof = self.ds_by(vec![tac]);
+            let rfl = Syntax::ident(self.m.n("rfl"));
+            self.ds_instance_where(binders, ty, vec![(rfl, proof)])
+        } else {
+            let tac = self.ds_tactic_kind("DerivingHelpers.tacticDeriving_LawfulEq_tactic", "deriving_LawfulEq_tactic");
+            let proof = self.ds_by(vec![tac]);
+            let proof = self.ds_paren(proof);
+            let mk = self.m.n("LawfulBEq.mk");
+            let mk = self.ds_root(mk)?;
+            let v = self.ds_app(mk, vec![proof]);
+            self.ds_instance(None, binders, ty, v)
+        };
+        self.ds_command(cmd);
+        Ok(())
     }
 
     /// Lean's `BEq` handler (`mkBEqInstance`): the auxiliary function `instBEqT.beq` comparing constructor by
