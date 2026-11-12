@@ -1,5 +1,5 @@
 //! `Array`: `lean.h`'s array functions. Updates are in place when the array is unshared.
-use crate::interp::{Host, Own, R, Rt};
+use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 
 fn o(x: O) -> R<u64> {
@@ -59,34 +59,34 @@ pub fn mk_array(v: &[O]) -> O {
     }
 }
 
-fn a_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(unsafe { alloc_array(0, idx(a[1] as O).min(1 << 24)) })
 }
-fn a_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(bx(unsafe { array_size(a[1] as O) }))
 }
-fn a_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(unsafe { array_size(a[1] as O) } as u64)
 }
 /// `Array.get (a : @& Array α) (i : @& Nat)`: the element, owned.
-fn a_fget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_fget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let x = unsafe { array_get(a[1] as O, unbx(a[2] as O)) };
     inc(x);
     o(x)
 }
-fn a_fget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_fget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(unsafe { array_get(a[1] as O, unbx(a[2] as O)) })
 }
-fn a_uget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_uget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let x = unsafe { array_get(a[1] as O, a[2] as usize) };
     inc(x);
     o(x)
 }
-fn a_uget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_uget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(unsafe { array_get(a[1] as O, a[2] as usize) })
 }
 /// `Array.get!Internal (default : @&) (a : @&) (i : @&)`.
-fn a_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let (d, arr, i) = (a[1] as O, a[2] as O, idx(a[3] as O));
     unsafe {
         let x = if i < array_size(arr) {
@@ -99,11 +99,11 @@ fn a_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(x)
     }
 }
-fn a_get_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_get_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let (d, arr, i) = (a[1] as O, a[2] as O, idx(a[3] as O));
     unsafe { o(if i < array_size(arr) { array_get(arr, i) } else { d }) }
 }
-fn a_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let r = exclusive(a[1] as O, 1);
         let n = array_size(r);
@@ -126,13 +126,13 @@ unsafe fn set_core(arr: O, i: usize, v: O) -> O {
     }
 }
 /// `Array.set (a) (i : @& Nat) (v) (h)` and `Array.set!`.
-fn a_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(unsafe { set_core(a[1] as O, idx(a[2] as O), a[3] as O) })
 }
-fn a_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(unsafe { set_core(a[1] as O, a[2] as usize, a[3] as O) })
 }
-fn a_pop<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_pop<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let x = a[1] as O;
         if array_size(x) == 0 {
@@ -156,11 +156,11 @@ pub fn swap_core(arr: O, i: usize, j: usize) -> O {
         r
     }
 }
-fn a_swap<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_swap<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(swap_core(a[1] as O, idx(a[2] as O), idx(a[3] as O)))
 }
 /// `Array.toList` consumes the array.
-fn a_to_list<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_to_list<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let x = a[1] as O;
     unsafe {
         let mut l = bx(0);
@@ -177,7 +177,7 @@ fn a_to_list<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     }
 }
 /// `Array.mk` consumes the list.
-fn a_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let mut l = a[1] as O;
     let mut v = Vec::new();
     unsafe {
@@ -192,7 +192,7 @@ fn a_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(mk_array(&v))
 }
 /// `Array.replicate n v` consumes both.
-fn a_replicate<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_replicate<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let n = idx(a[1] as O);
     let v = a[2] as O;
     unsafe {
@@ -209,55 +209,6 @@ fn a_replicate<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
         o(r)
     }
 }
-fn a_propagate_mark<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn a_propagate_mark<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(a[3])
-}
-/// `Array.extract (a : @&) (start stop : @& Nat)`.
-fn a_extract<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let x = a[1] as O;
-    unsafe {
-        let n = array_size(x);
-        let e = idx(a[3] as O).min(n);
-        let s = idx(a[2] as O).min(e);
-        let r = alloc_array(e - s, e - s);
-        for i in s..e {
-            let y = array_get(x, i);
-            inc(y);
-            *array_data(r).add(i - s) = y;
-        }
-        o(r)
-    }
-}
-
-pub fn register<H: Host>(rt: &mut Rt<H>) {
-    let b = Own::Borrow;
-    let d = Own::Decl;
-    let ps: &[(&str, crate::interp::Prim<H>, Own)] = &[
-        ("Array.mkEmpty", a_empty, b),
-        ("Array.emptyWithCapacity", a_empty, b),
-        ("Array.size", a_size, b),
-        ("Array.usize", a_usize, b),
-        ("Array.getInternal", a_fget, b),
-        ("Array.getInternalBorrowed", a_fget_borrowed, b),
-        ("Array.uget", a_uget, b),
-        ("Array.ugetBorrowed", a_uget_borrowed, b),
-        ("Array.get!Internal", a_get, b),
-        ("Array.get!InternalBorrowed", a_get_borrowed, b),
-        ("Array.push", a_push, d),
-        ("Array.set", a_set, d),
-        ("Array.set!", a_set, d),
-        ("Array.setIfInBounds", a_set, d),
-        ("Array.uset", a_uset, d),
-        ("Array.pop", a_pop, d),
-        ("Array.swap", a_swap, d),
-        ("Array.swapIfInBounds", a_swap, d),
-        ("Array.toList", a_to_list, d),
-        ("Array.mk", a_mk, d),
-        ("Array.replicate", a_replicate, d),
-        ("Array.propagateMark", a_propagate_mark, d),
-        ("Array.extract", a_extract, b),
-    ];
-    for (n, f, own) in ps {
-        rt.prim(n, *f, *own);
-    }
 }
