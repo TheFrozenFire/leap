@@ -528,6 +528,66 @@ impl<C: Core> Elab<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's builtin macros of `structInst`, the latest first: `expandStructInstFields` (each field that is an
+    /// abbreviation or has binders, a type, equations or `private` written `x := v`), else
+    /// `expandStructInstExpectedType` (`{ … : T }` as `({ … } : T)`); `None` when neither applies.
+    pub(in crate::elab) fn struct_inst_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let fields_stx = stx.arg(2);
+        let list = fields_stx.arg(0);
+        let mut changed = false;
+        let mut args = Vec::new();
+        for f in list.args() {
+            if f.kind() != self.k.struct_inst_field {
+                args.push(f.clone());
+                continue;
+            }
+            let rest = f.arg(1);
+            let expanded = rest.nargs() > 0
+                && rest.arg(0).nargs() == 0
+                && rest.arg(1).nargs() == 0
+                && rest.arg(2).kind() == self.k.struct_inst_field_def
+                && rest.arg(2).arg(1).nargs() == 0;
+            if expanded {
+                args.push(f.clone());
+                continue;
+            }
+            let val = if rest.nargs() == 0 {
+                // An abbreviation `{ x }`.
+                let id = f.arg(0).arg(0);
+                if !id.is_ident() || f.arg(0).arg(1).nargs() > 0 {
+                    return err("unsupported structure instance field abbreviation, expecting identifier");
+                }
+                id
+            } else {
+                self.expand_struct_inst_field(&rest)?
+            };
+            let null = |e: &Self, a: Vec<Syntax>| Syntax::node(e.k.null, a);
+            let def = Syntax::node(self.k.struct_inst_field_def, vec![Syntax::atom(":="), null(self, vec![]), val]);
+            let decl = null(self, vec![null(self, vec![]), null(self, vec![]), def]);
+            args.push(Syntax::node(f.kind(), vec![f.arg(0), decl]));
+            changed = true;
+        }
+        if changed {
+            let list = Syntax::node(list.kind(), args);
+            let mut fs = fields_stx.args().to_vec();
+            fs[0] = list;
+            let mut out = stx.args().to_vec();
+            out[2] = Syntax::node(fields_stx.kind(), fs);
+            return Ok(Some(Syntax::node(stx.kind(), out)));
+        }
+        let ascr = stx.arg(4);
+        if ascr.nargs() == 0 {
+            return Ok(None);
+        }
+        let mut out = stx.args().to_vec();
+        out[4] = Syntax::node(self.k.null, vec![]);
+        let inner = Syntax::node(stx.kind(), out);
+        Ok(Some(self.stx(
+            r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
+            &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
+        )))
+    }
+
     /// Lean's `expandStructInstField` for `x binders* (: T)? decl`: the value `fun binders* => ((v : T))`, `v` the
     /// definition's term or the equations' `match`.
     fn expand_struct_inst_field(&mut self, rest: &Syntax) -> R<Syntax> {

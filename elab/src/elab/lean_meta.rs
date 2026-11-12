@@ -1339,23 +1339,37 @@ impl<C: Core> Elab<C> {
         if let Some(x) = self.module_macro_expand(stx) {
             return Some(Ok(x));
         }
-        let meta = Meta::<C>::get()?;
-        let kind = match &*stx.0 {
-            crate::syntax::Node::Node(k, _) => self.m.st_ref().names.display(*k),
-            _ => return None,
-        };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let dep = meta.has_dependency_macro(&kind);
-        meta.rt.host.elab = saved;
-        if !dep {
+        if !self.has_dependency_macro_of(stx) {
             return None;
         }
         self.lean_meta_expand_imported_macro(stx)
     }
 
+    /// Whether a dependency (not Lean itself) declares a macro for `stx`'s kind that applies.
+    fn has_dependency_macro_of(&mut self, stx: &Stx) -> bool {
+        let Some(meta) = Meta::<C>::get() else { return false };
+        let kind = match &*stx.0 {
+            crate::syntax::Node::Node(k, _) => self.m.st_ref().names.display(*k),
+            _ => return false,
+        };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let dep = meta.has_dependency_macro(&kind);
+        meta.rt.host.elab = saved;
+        dep
+    }
+
     /// `lean_meta_expand_macro` by the dependencies' macros only, which take no scope of the elaborator's context.
+    /// Lean's own macros of a kind ported natively expand natively when no dependency declares one for it.
     pub(crate) fn lean_meta_expand_imported_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+        if stx.kind() == self.k.struct_inst && !self.has_dependency_macro_of(stx) {
+            return match self.struct_inst_macro(stx) {
+                Ok(Some(x)) => Some(Ok(x)),
+                Ok(None) => None,
+                Err(crate::meta::Ex::Error(m)) => Some(Err(m)),
+                Err(_) => Some(Err("structure instance macro".into())),
+            };
+        }
         let meta = Meta::<C>::get()?;
         if let Some(e) = &meta.rt.host.exts.module_error {
             return Some(Err(e.clone()));
