@@ -300,8 +300,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `simpMatchTargetCore`: the target's applications of `matcher` reduced, or else rewritten by its
-    /// equation `eqn` at reducible transparency, nothing else simplified; an overlapping alternative's equation has its
-    /// conditions discharged by the goal's hypotheses (`SplitIf.mkDischarge?`).
+    /// equation `eqn` at reducible transparency, nothing else simplified.
     fn simp_match_target_core(&mut self, g: u32, matcher: Name, eqn: Name) -> R<u32> {
         let cfg = SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..SimpCfg::default() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
@@ -310,7 +309,6 @@ impl<C: Core> Elab<C> {
         let d = self.m.mdecl(g);
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
-        ctx.split_disch = Some((self.m.ctx_fvars(lctx), false));
         let t = self.m.instantiate_mvars(t);
         // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
         self.realize_simp_congrs(t)?;
