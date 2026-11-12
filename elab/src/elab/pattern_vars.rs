@@ -307,24 +307,40 @@ impl<C: Core> Elab<C> {
         if stx.arg(1).nargs() > 0 {
             return err("Invalid struct instance pattern: `with` is not allowed in patterns");
         }
+        // `structInstFields`: the fields and separators.
         let fields = stx.arg(2);
+        let list = fields.arg(0);
         let mut out = Vec::new();
-        for f in fields.args() {
+        for f in list.args() {
             if f.atom_val() == Some(",") || f.kind() != self.k.struct_inst_field {
                 out.push(f.clone());
                 continue;
             }
-            let val = f.arg(1);
-            let v = val.arg(1);
-            let v2 = self.collect_pattern(&v, vars)?;
-            let mut vargs = val.args().to_vec();
-            vargs[1] = v2;
+            // `structInstField`: the field, then binders, type and `structInstFieldDef` (`:=`, the value), or nothing
+            // for an abbreviation `{ x }`, whose field name is the pattern.
+            let rest = f.arg(1);
+            if rest.nargs() == 0 {
+                self.collect_pattern(&f.arg(0).arg(0), vars)?;
+                out.push(f.clone());
+                continue;
+            }
+            let decl = rest.arg(2);
+            if decl.kind() != self.k.struct_inst_field_def {
+                return err("Invalid struct instance pattern: a field must be `x := p`");
+            }
+            let v2 = self.collect_pattern(&decl.arg(2), vars)?;
+            let mut dargs = decl.args().to_vec();
+            dargs[2] = v2;
+            let mut rargs = rest.args().to_vec();
+            rargs[2] = Syntax::node(decl.kind(), dargs);
             let mut fargs = f.args().to_vec();
-            fargs[1] = Syntax::node(val.kind(), vargs);
+            fargs[1] = Syntax::node(rest.kind(), rargs);
             out.push(Syntax::node(f.kind(), fargs));
         }
+        let mut fargs = fields.args().to_vec();
+        fargs[0] = Syntax::node(list.kind(), out);
         let mut args = stx.args().to_vec();
-        args[2] = Syntax::node(fields.kind(), out);
+        args[2] = Syntax::node(fields.kind(), fargs);
         Ok(Syntax::node(stx.kind(), args))
     }
 }

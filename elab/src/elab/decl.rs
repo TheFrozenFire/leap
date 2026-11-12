@@ -412,21 +412,17 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `addMacroScope` under a fresh macro scope (`withFreshMacroScope`): `n._@.module._hyg.k`, or `n.k` when
-    /// `n` carries macro scopes (of this module's expansions) already.
-    pub(super) fn add_macro_scope(&mut self, n: Name) -> Name {
-        self.syntax_fresh += 1;
-        let k = self.syntax_fresh;
-        let names = &mut self.m.st().names;
-        if names.has_macro_scopes(n) {
-            return names.num(n, k);
+    /// `elabVariable`'s unique names of the new variables, after their elaboration: `withFreshMacroScope <|
+    /// addMacroScope` of each one's name (anonymous for `[C]`), in the command's quotation context.
+    pub(super) fn variable_uids(&mut self, vars: &mut [Var]) {
+        for v in vars {
+            let n = if v.anonymous { Name::ANON } else { v.name };
+            let k = self.fresh_macro_scope();
+            v.uid = self.add_scope(n, k);
         }
-        let at = names.str(n, "_@");
-        let m = names.append(at, self.module);
-        let hyg = names.str(m, "_hyg");
-        names.num(hyg, k)
     }
 
+    /// The variables of the binder `b` added to `vars`, their unique names (`uid`) left to `variable_uids`.
     pub(super) fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
         let k = b.kind();
         // Without a type, identifiers naming variables update their binder annotation (Lean's
@@ -452,19 +448,22 @@ impl<C: Core> Elab<C> {
             }
             for name in new {
                 let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-                let uid = self.add_macro_scope(name);
-                vars.push(Var { name, uid, bi, ty, anonymous: false, tactic: None });
+                vars.push(Var { name, uid: Name::ANON, bi, ty, anonymous: false, tactic: None });
             }
             return Ok(());
         }
         // `[C]`: Lean keeps the binder as written, and each declaration that elaborates it names it afresh
         // (`expandOptIdent`).
         let anonymous = b.kind() == self.k.inst_binder && b.arg(1).nargs() == 0;
+        if anonymous {
+            // Named by each elaboration (`local_name`), not here.
+            vars.push(Var { name: Name::ANON, uid: Name::ANON, bi: BI::Inst, ty: b.arg(2), anonymous, tactic: None });
+            return Ok(());
+        }
         let first = vars.len();
         for v in self.binder_views(b)? {
-            let uid = self.add_macro_scope(if anonymous { Name::ANON } else { v.id });
             let tactic = v.tactic.map(|t| (first, t));
-            vars.push(Var { name: v.id, uid, bi: v.bi, ty: v.ty, anonymous, tactic });
+            vars.push(Var { name: v.id, uid: Name::ANON, bi: v.bi, ty: v.ty, anonymous, tactic });
         }
         Ok(())
     }
@@ -501,6 +500,23 @@ impl<C: Core> Elab<C> {
         self.command_aux_name_idx = self.aux_name_idx;
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
         r
+    }
+
+    /// `runTermElabM`'s section variables: their tactic defaults declared, then `elabBinders` of each (its name by
+    /// `expandOptIdent`, then its type), under `withAutoBoundImplicit`; the locals and the auto-bound implicits.
+    pub(super) fn elab_section_vars(&mut self, vars: &[Var]) -> R<(Vec<Expr>, Vec<Expr>)> {
+        let var_tys = self.section_var_types(vars)?;
+        self.with_auto_bound(|me| {
+            let mut xs = Vec::new();
+            for (v, ty) in vars.iter().zip(&var_tys) {
+                let n = v.local_name(me);
+                let t = me.elab_type(ty)?;
+                me.synthesize(Postpone::Yes)?;
+                xs.push(me.m.push_local(n, t, None, v.bi, false));
+            }
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })
     }
 
     /// Activate scoped instances and local attributes for the declaration.
@@ -705,19 +721,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
-        let var_tys = self.section_var_types(vars)?;
-        let (var_fvars, var_autos) = self.with_auto_bound(|me| {
-            let mut xs = Vec::new();
-            for (v, ty) in vars.iter().zip(&var_tys) {
-                // `elabBinders`: the binder's name (`expandOptIdent`), then its type.
-                let n = v.local_name(me);
-                let t = me.elab_type(ty)?;
-                me.synthesize(Postpone::Yes)?;
-                xs.push(me.m.push_local(n, t, None, v.bi, false));
-            }
-            me.synthesize(Postpone::No)?;
-            Ok(xs)
-        })?;
+        let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
         let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();

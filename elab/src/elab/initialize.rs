@@ -195,10 +195,11 @@ impl<C: Core> Elab<C> {
         self.enter_command_quot_context(hint);
     }
 
-    /// A fresh hygienic name `base`, as a quotation in the command's context makes it:
+    /// The hygienic name `base` a quotation of the command's elaborator makes, under the command's scope:
     /// `base._@.<module>.<idx>._hygCtx._hyg.<scope>`.
     fn hygienic(&mut self, base: &str) -> R<Name> {
-        Ok(self.macro_scoped(base))
+        let b = self.m.n(base);
+        Ok(self.add_scope(b, self.command_scope))
     }
 
     /// The names `seq` quotes (`` `x ``): what its code registers.

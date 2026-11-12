@@ -331,8 +331,16 @@ fn expand_macros<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
 /// `mkSyntaxAndPat`: the parser `syntax` of a `macro` argument and its pattern, which binds `id` (a fresh `x`
 /// for an unnamed argument).
 fn syntax_and_pat<H: Host>(h: &mut H, named: bool, id: &Stx, stx: &Stx) -> R<(Stx, Stx)> {
-    let alias = |h: &H, s: &Stx| -> Option<String> {
-        if kind_is(h, s, "Lean.Parser.Syntax.unary") && arg(s, 2).args().len() == 1 { ident(&arg(s, 0)).map(|n| h.st_ref().names.display(n)) } else { None }
+    // A quotation pattern's identifier matches up to macro scopes (an expansion's `optional`).
+    let alias = |h: &mut H, s: &Stx| -> Option<String> {
+        if kind_is(h, s, "Lean.Parser.Syntax.unary") && arg(s, 2).args().len() == 1 {
+            ident(&arg(s, 0)).map(|n| {
+                let n = h.st().names.erase_macro_scopes(n);
+                h.st_ref().names.display(n)
+            })
+        } else {
+            None
+        }
     };
     let lit = if kind_is(h, stx, "Lean.Parser.Syntax.atom") {
         Some(arg(stx, 0))

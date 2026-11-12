@@ -81,6 +81,16 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+        // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
+        // `withFreshMacroScope`: the command's quotations take that scope.
+        let k = self.fresh_macro_scope();
+        let outer = std::mem::replace(&mut self.command_scope, k);
+        let r = self.elab_command_scoped(stx);
+        self.command_scope = outer;
+        r
+    }
+
+    fn elab_command_scoped(&mut self, stx: &Stx) -> R<()> {
         // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
@@ -968,17 +978,24 @@ impl<C: Core> Elab<C> {
                 self.effects.parser.push(ParserEffect::Activate(self.scope.active[i]));
             }
         } else if k == self.k.variable {
+            let first_new = self.scope.vars.len();
             for b in c.arg(1).args() {
                 let mut vars = std::mem::take(&mut self.scope.vars);
                 let r = self.add_variable(&mut vars, b);
                 self.scope.vars = vars;
                 r?;
             }
-            // `elabVariable`'s `runTermElabM` elaborates every section variable: their tactic defaults' syntax is
-            // declared anew.
+            // `elabVariable`'s `runTermElabM` elaborates every section variable as a sanity check, in a fresh state that
+            // is then dropped but for the tactic defaults' syntax it declares anew and the macro scopes it took.
             let vars = self.scope.vars.clone();
+            self.reset();
+            // `runTermElabM`'s universe names: the scope's.
+            self.level_names = self.scope.univs.clone();
+            let lctx = self.m.lctx();
             let before = self.aux_decls.len();
-            self.section_var_types(&vars)?;
+            let r = self.elab_section_vars(&vars);
+            self.m.set_lctx(lctx);
+            r?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
             for a in made {
                 let kind = match a.kind {
@@ -988,6 +1005,9 @@ impl<C: Core> Elab<C> {
                 let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
                 self.add_derived(c, a.exported, &[])?;
             }
+            let mut vars = std::mem::take(&mut self.scope.vars);
+            self.variable_uids(&mut vars[first_new..]);
+            self.scope.vars = vars;
         } else if k == self.k.universe {
             for u in c.arg(1).args() {
                 if let Some(n) = u.ident_name() {

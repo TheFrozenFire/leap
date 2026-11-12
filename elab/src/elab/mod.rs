@@ -205,9 +205,10 @@ pub struct Elab<C: Core> {
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
+    /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
+    /// quotations take.
+    pub command_scope: u64,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
-    /// The hygienic names the syntax commands' expansions have made.
-    pub syntax_fresh: u64,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
@@ -358,8 +359,8 @@ impl<C: Core> Elab<C> {
             tactic_hygienic: true,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            command_scope: 0,
             parser_view: None,
-            syntax_fresh: 0,
             section_fvars: Vec::new(),
             let_recs_to_lift: Vec::new(),
             height_overrides: rustc_hash::FxHashMap::default(),
@@ -1364,16 +1365,9 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(Some(r))
             }
-            // `trySynthInstance`'s `.none`: the search found none; `.undef` when it got stuck on a metavariable, which
-            // delays the coercion. Lean's search gets stuck on an instance problem still pending in the query (it cannot
-            // assign it from its own depth); ours reports none there, so a pending instance problem counts as stuck.
-            None => {
-                let ty = self.m.instantiate_mvars(ty);
-                if self.m.collect_mvars(ty).iter().any(|m| matches!(self.synth.get(m), Some(SynthKind::TypeClass))) {
-                    return Err(Ex::Stuck);
-                }
-                Ok(None)
-            }
+            // `trySynthInstance`'s `.none`: the search found none. A search stuck on a metavariable (`.undef`) is the
+            // `Stuck` error, which delays the coercion.
+            None => Ok(None),
         }
     }
 

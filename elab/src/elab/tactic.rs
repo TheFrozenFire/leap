@@ -2119,7 +2119,8 @@ impl<C: Core> Elab<C> {
             }
         });
         let tgt_dep = self.occurs_fvar(xe, target);
-        let clear = !(depends || tgt_dep);
+        // `clear` fails, and `x` stays, when the target, another local or the new hypothesis's type mentions it.
+        let clear = !(depends || tgt_dep || self.occurs_fvar(xe, t_new));
         // `assertAfter` the later of `x` and the last local `t_new` mentions (`findMaxFVar`), then `tryClear` `x`:
         // the new hypothesis takes that place, the locals after it keep theirs.
         let all = self.m.ctx_fvars(lctx);

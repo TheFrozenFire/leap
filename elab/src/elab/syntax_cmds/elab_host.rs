@@ -69,9 +69,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
         &self.view.src
     }
     fn fresh_name(&mut self, base: &str) -> Name {
-        self.e.syntax_fresh += 1;
-        let (m, k) = (self.e.module, self.e.syntax_fresh);
-        hygienic(&mut self.e.m.st().names, base, m, k)
+        self.e.macro_scoped(base)
     }
     fn quot_var(&mut self, base: &str) -> Name {
         let m = self.e.module;
@@ -207,8 +205,11 @@ impl<C: Core> Elab<C> {
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
         for (c, export) in out.consts {
+            let name = c.name;
             self.m.add_const(c.clone(), export);
             self.effects.consts.push(c);
+            // `addDecl`'s `registerNamePrefixes`.
+            self.register_name_prefixes(name)?;
         }
         for (e, k) in out.parser {
             self.effects.parser.push(ParserEffect::Register(e, k));

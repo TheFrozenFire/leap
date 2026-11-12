@@ -848,6 +848,8 @@ impl Meta {
         }
     }
 
+    /// `smartUnfoldingReduce?.goMatch`: a stuck `match` is retried once the pending instance problem it is stuck on
+    /// is synthesized (`getStuckMVar?` reaches it through the matcher's `casesOn` on a discriminant).
     fn sunfold_match(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
         match self.reduce_matcher(e) {
             Matcher::Reduced(r) => {
@@ -857,8 +859,33 @@ impl Meta {
                     Some(r)
                 }
             }
+            Matcher::Stuck => {
+                let m = self.matcher_stuck_mvar(e)?;
+                if self.synth_pending(m).unwrap_or(false) { self.sunfold_match(e, f, pos) } else { None }
+            }
             _ => None,
         }
+    }
+
+    /// The metavariable a stuck matcher application waits on: that of one of its discriminants, reduced as the
+    /// matcher's reduction reduces them (`whnfMatcher`, at instances transparency).
+    fn matcher_stuck_mvar(&mut self, e: Expr) -> Option<u32> {
+        // Without metavariables nothing waits on one.
+        if !self.st.has_mvar(e) {
+            return None;
+        }
+        let c = self.st.head_const(e)?;
+        let mi = self.info.matchers.get(&c)?;
+        let (np, nd) = (mi.num_params as usize, mi.num_discrs as usize);
+        let (_, args) = self.st.app_args(e);
+        for i in np + 1..np + 1 + nd {
+            let a = *args.get(i)?;
+            let d = self.with_transparency(T::Instances, |m| m.whnf(a));
+            if let Some(m) = self.get_stuck_mvar(d) {
+                return Some(m);
+            }
+        }
+        None
     }
 
     /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.

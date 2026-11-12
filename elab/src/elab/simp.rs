@@ -170,6 +170,8 @@ pub struct SimpCtx {
     pub norm_cast: Option<NormCastStep>,
     /// `ac_rfl`'s `rewriteUnnormalized`, whose `post` method normalizes operator applications.
     pub ac: bool,
+    /// The let-variables the arguments' theorems are indexed through (`toZetaDeltaSet`).
+    pub index_zeta_set: FxHashSet<u32>,
     /// The application, binder or congruence target whose parts simp visits (`Simp.Context.parent?`).
     pub parent: Option<Expr>,
     /// The only simproc that runs, when set.
@@ -224,6 +226,7 @@ impl SimpCtx {
             unfold_pre: None,
             norm_cast: None,
             ac: false,
+            index_zeta_set: FxHashSet::default(),
             parent: None,
             simproc_only: None,
             disch: None,
@@ -398,6 +401,52 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    /// Lean's `zetaDeltaFVars e #[x]`: each application of `x` replaced by its value applied to the arguments,
+    /// beta-reduced, and visited again.
+    fn zeta_delta_fvar(&mut self, e: Expr, x: u32, v: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+        if !self.m.st_ref().has_fvar(e) {
+            return e;
+        }
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let r = if self.m.st_ref().get(f) == E::FVar(x) {
+            let b = self.m.st().beta(v, &args);
+            self.zeta_delta_fvar(b, x, v, cache)
+        } else {
+            match self.m.st_ref().get(e) {
+                E::App(g, a) => {
+                    let (g, a) = (self.zeta_delta_fvar(g, x, v, cache), self.zeta_delta_fvar(a, x, v, cache));
+                    self.m.st().app(g, a)
+                }
+                E::Lam(n, bi, t, b) => {
+                    let (t, b) = (self.zeta_delta_fvar(t, x, v, cache), self.zeta_delta_fvar(b, x, v, cache));
+                    self.m.st().lam(n, bi, t, b)
+                }
+                E::Pi(n, bi, t, b) => {
+                    let (t, b) = (self.zeta_delta_fvar(t, x, v, cache), self.zeta_delta_fvar(b, x, v, cache));
+                    self.m.st().pi(n, bi, t, b)
+                }
+                E::Let(n, t, val, b, nd) => {
+                    let (t, val, b) = (self.zeta_delta_fvar(t, x, v, cache), self.zeta_delta_fvar(val, x, v, cache), self.zeta_delta_fvar(b, x, v, cache));
+                    self.m.st().mk(E::Let(n, t, val, b, nd))
+                }
+                E::Proj(n, i, s) => {
+                    let s = self.zeta_delta_fvar(s, x, v, cache);
+                    self.m.st().mk(E::Proj(n, i, s))
+                }
+                E::MData(k, s) => {
+                    let s = self.zeta_delta_fvar(s, x, v, cache);
+                    self.m.st().mk(E::MData(k, s))
+                }
+                _ => e,
+            }
+        };
+        cache.insert(e, r);
+        r
+    }
+
     /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
     fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
         if let Some(&k) = keys.get(&e) {
@@ -467,8 +516,14 @@ impl<C: Core> Elab<C> {
                 }
                 UnfoldPre::Local(x) => {
                     let d = self.m.fdecl(x);
-                    let v = if d.nondep { e } else { d.val.unwrap_or(e) };
-                    return Ok(Step::Done(SRes::same(self.replace_fvar(e, x, v))));
+                    let r = match d.val.filter(|_| !d.nondep) {
+                        Some(v) => {
+                            let v = self.m.instantiate_mvars(v);
+                            self.zeta_delta_fvar(e, x, v, &mut FxHashMap::default())
+                        }
+                        None => e,
+                    };
+                    return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Match { matcher, eqn } => {
                     let f = self.m.st_ref().app_fn(e);
@@ -1292,6 +1347,14 @@ impl<C: Core> Elab<C> {
             return Ok(SRes::same(e));
         }
         if changes.is_empty() {
+            return Ok(SRes::same(self.m.st().apps(f, &cur)));
+        }
+        // Without a proof among the rewrites and without cast arguments, the application of the new arguments as is,
+        // the instances left as they were (no congruence theorem).
+        if changes.iter().all(|(_, r)| r.proof.is_none()) && !kinds.contains(&Kind::Cast) {
+            for (i, r) in &changes {
+                cur[*i] = r.expr;
+            }
             return Ok(SRes::same(self.m.st().apps(f, &cur)));
         }
         // Lean's `tryAutoCongrTheorem?` gives up where a dependent instance cannot be synthesized at the new
@@ -3002,6 +3065,20 @@ impl<C: Core> Elab<C> {
         let k_lemma = self.m.n("Lean.Parser.Tactic.simpLemma");
         let k_erase = self.m.n("Lean.Parser.Tactic.simpErase");
         let k_star = self.m.n("Lean.Parser.Tactic.simpStar");
+        // `toZetaDeltaSet`: the let-variables given as plain arguments, which the arguments' theorems are indexed
+        // through (`withTrackingZetaDeltaSet`).
+        for it in &items {
+            if it.kind() == k_lemma && it.arg(0).nargs() == 0 && it.arg(1).nargs() == 0
+                && let Some(n) = it.arg(2).ident_name()
+                && let Some((x, fs)) = self.resolve_local(n)
+                && fs.is_empty()
+            {
+                let id = self.m.fvar_id(x);
+                if self.m.fdecl(id).val.is_some() {
+                    ctx.index_zeta_set.insert(id);
+                }
+            }
+        }
         for it in items {
             let k = it.kind();
             if k == k_star {
@@ -3305,7 +3382,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false, FxHashSet::default()));
         self.m.exit_depth();
         self.m.restore(s);
         r
@@ -3429,7 +3506,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of the term `h` over the universe parameters `ps`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
-            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta)? else { continue };
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
             // its left side's head are wildcards.
             use crate::meta::discr::Key;
@@ -3445,8 +3522,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// The discrimination tree path of the left side of a theorem's equation, under the index configuration's
-    /// `zetaDelta` (Lean's `simpGlobalConfig`, or a simp call's `indexConfig` for its local hypotheses).
-    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    /// `zetaDelta` and the let-variables it unfolds (Lean's `simpGlobalConfig`, or a simp call's `indexConfig` and
+    /// `toZetaDeltaSet` for its arguments).
+    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
@@ -3458,7 +3536,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, Default::default(), |m| m.dt_path(lhs)))?;
+            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, zeta_set, |m| m.dt_path(lhs)))?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }
@@ -3795,9 +3873,48 @@ impl<C: Core> Elab<C> {
             let lctx = self.m.mdecl(g).lctx;
             self.m.set_lctx(lctx);
             let mut ctx = self.unfold_ctx(id)?;
-            self.simp_location(&mut ctx, &stx.arg(2), goals)?;
+            let Some((hyps, target)) = self.expand_location(&stx.arg(2)) else {
+                self.simp_location(&mut ctx, &stx.arg(2), goals)?;
+                continue;
+            };
+            ctx.may_close_goal = false;
+            // `withLocation`: each hypothesis (`unfoldLocalDecl`), then the target (`unfoldTarget`).
+            for h in hyps {
+                let g = self.main_goal_pub(goals)?;
+                let lctx = self.m.mdecl(g).lctx;
+                self.m.set_lctx(lctx);
+                let Some(n) = h.ident_name() else { return err("unfold at: hypothesis expected") };
+                let Some((x, _)) = self.resolve_local(n) else { return err("unfold at: unknown hypothesis") };
+                let x = self.m.fvar_id(x);
+                goals[0] = self.unfold_local_decl(&mut ctx, g, x)?;
+            }
+            if target {
+                let g = self.main_goal_pub(goals)?;
+                let t = self.goal_type(g);
+                match self.simp_target(&mut ctx, g)? {
+                    Some(ng) if ng == g && self.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
+                    Some(ng) => goals[0] = ng,
+                    None => unreachable!("the goal is left open"),
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Lean's `unfoldLocalDecl`: the hypothesis `x` unfolded; without a proof, its type replaced by the
+    /// definitionally equal one (`replaceLocalDeclDefEq`), the hypotheses depending on it following it.
+    fn unfold_local_decl(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<u32> {
+        let ty = self.m.fdecl(x).ty;
+        let ty = self.m.instantiate_mvars(ty);
+        let r = self.simp(ctx, ty)?;
+        if r.expr == ty && r.proof.is_none() {
+            return err("unfold: failed to unfold the hypothesis");
+        }
+        if r.proof.is_none() {
+            return Ok(self.replace_local_defeq(g, x, r.expr)?.1);
+        }
+        // With a proof (`applySimpResultToLocalDeclCore`): the hypothesis asserted anew, simp's cache answering again.
+        Ok(self.simp_hyp_open(ctx, g, x)?.expect("a goal left open"))
     }
 
     /// The simp context of `unfold id` in the current local context.
