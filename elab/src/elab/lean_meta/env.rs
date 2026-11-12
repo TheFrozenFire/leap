@@ -57,6 +57,25 @@ struct ScopedImports {
     finalized: FxHashMap<usize, O>,
 }
 
+/// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
+/// their attribute first, so unrelated sets need not decode each other's theorem expressions.
+struct RecordDecoder {
+    kind: String,
+    attributes: Vec<serde_json::Value>,
+}
+
+impl RecordDecoder {
+    fn accepts(&self, record: &str) -> bool {
+        if record_kind(record) != self.kind { return false; }
+        if !matches!(self.kind.as_str(), "simp" | "grind") { return true; }
+        use serde::Deserialize;
+        let (_, value) = record.split_once(':').expect("a record's first value");
+        let attribute = serde_json::Value::deserialize(&mut serde_json::Deserializer::from_str(value));
+        // The Lean decoder supplies diagnostics for an invalid attribute.
+        attribute.is_err() || self.attributes.contains(&attribute.unwrap())
+    }
+}
+
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
@@ -128,7 +147,7 @@ pub struct Exts {
     empty: Option<O>,
     /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, with the kind of their records, on
     /// first use.
-    pub decoded: Option<FxHashMap<String, String>>,
+    decoded: Option<FxHashMap<String, RecordDecoder>>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
     pub applied: FxHashMap<usize, (O, usize)>,
@@ -875,8 +894,8 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, rec
     // Only the records of the extension's kind hold its entries.
     let name = lean_rt::name::name_string(ext);
     decoded(rt, &name)?;
-    let kind = &rt.host.exts.decoded.as_ref().unwrap()[&name];
-    let strs: Vec<O> = recs.iter().filter(|r| record_kind(r) == kind).map(|r| mk_string(r)).collect();
+    let decoder = &rt.host.exts.decoded.as_ref().unwrap()[&name];
+    let strs: Vec<O> = recs.iter().filter(|r| decoder.accepts(r)).map(|r| mk_string(r)).collect();
     let arr = lean_rt::prims::array::mk_array(&strs);
     inc(env);
     inc(ext);
@@ -895,11 +914,27 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     if rt.host.exts.decoded.is_none() {
         let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
         let arr = est_value(rt, out, "the decoded extensions")?;
-        let kinds = (0..unsafe { array_size(arr) }).map(|k| {
+        let mut kinds: FxHashMap<String, RecordDecoder> = (0..unsafe { array_size(arr) }).map(|k| {
             let pair = unsafe { array_get(arr, k) };
-            unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), str_ref(ctor_get(pair, 1)).to_string()) }
+            unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), RecordDecoder { kind: str_ref(ctor_get(pair, 1)).to_string(), attributes: Vec::new() }) }
         }).collect();
         dec(arr);
+        for registry in ["Leap.simpSets", "Leap.grindExtensions"] {
+            let f = rt.find(lean_rt::images::mk_name(registry)).expect("record extension registry");
+            let out = rt.call(f, &[bx(0) as u64])? as O;
+            let entries = est_value(rt, out, "the record extension registry")?;
+            for j in 0..unsafe { array_size(entries) } {
+                unsafe {
+                    let pair = array_get(entries, j);
+                    let ext = ctor_get(ctor_get(pair, 1), 1);
+                    let name = lean_rt::name::name_string(ctor_get(ext, 1));
+                    let attr = native_name(&mut rt.host, ctor_get(pair, 0));
+                    let attr = crate::run::name_json(&rt.host.elab().m.st_ref().names, attr);
+                    kinds.get_mut(&name).expect("decoded registry extension").attributes.push(attr);
+                }
+            }
+            dec(entries);
+        }
         rt.host.exts.decoded = Some(kinds);
     }
     Ok(rt.host.exts.decoded.as_ref().unwrap().contains_key(name))
@@ -1865,4 +1900,58 @@ mod import_tests {
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
+    #[test]
+    fn record_attribute_filter_preserves_name_components_and_escapes() {
+        let decoder = RecordDecoder { kind: "simp".into(), attributes: vec![serde_json::json!(["foo.bar", 0, "x\"y"]), serde_json::json!(["alias"])] };
+        assert!(decoder.accepts(r#"{"simp":["foo.bar",0,"x\"y"],"unfold":["f"]}"#));
+        assert!(decoder.accepts(r#"{"simp":["alias"],"unfold":["f"]}"#));
+        assert!(!decoder.accepts(r#"{"simp":["foo.bar","0","x\"y"],"unfold":["f"]}"#));
+        assert!(!decoder.accepts(r#"{"grind":["alias"],"ext":["f"]}"#));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn record_attribute_filter_equals_lean_for_registered_extensions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            decoded(rt, "").unwrap();
+            let mut records = Vec::new();
+            for decoder in rt.host.exts.decoded.as_ref().unwrap().values() {
+                for attr in &decoder.attributes {
+                    for (decl, scope) in [(r#"["RecordTest","f"]"#, "null"), (r#"["_private","RecordTest",0,"f"]"#, r#"["RecordTest","ns"]"#)] {
+                        let entry = if decoder.kind == "simp" { "unfold" } else { "ext" };
+                        records.push(format!("{{\"{}\":{attr},\"{entry}\":{decl},\"scope\":{scope}}}", decoder.kind));
+                    }
+                }
+            }
+            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
+            let registered = unsafe { *cell_val(r) };
+            let env = environment(rt, Name::ANON).unwrap();
+            for j in 0..unsafe { array_size(registered) } {
+                let ext = unsafe { ctor_get(array_get(registered, j), 1) };
+                let name = lean_rt::name::name_string(ext);
+                let Some(decoder) = rt.host.exts.decoded.as_ref().unwrap().get(&name) else { continue; };
+                if !matches!(decoder.kind.as_str(), "simp" | "grind") { continue; }
+                let raw: Vec<_> = records.iter().filter(|r| record_kind(r) == decoder.kind).map(|r| mk_string(r)).collect();
+                let raw = lean_rt::prims::array::mk_array(&raw);
+                for private in [false, true] {
+                    for o in [env, ext, raw] { inc(o); }
+                    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, raw as u64, bx(0) as u64]).unwrap() as O;
+                    let expected = est_value(rt, out, "reference record entries").unwrap();
+                    let actual = record_entries(rt, env, ext, private, &records).unwrap();
+                    assert!(same(actual, expected), "{name}");
+                    dec(expected);
+                    dec(actual);
+                }
+                dec(raw);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
 }
