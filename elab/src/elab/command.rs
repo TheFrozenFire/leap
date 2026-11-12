@@ -567,11 +567,8 @@ impl<C: Core> Elab<C> {
         self.new_entries.push(rec);
         if class {
             self.add_parent_instances(s, &subobjects)?;
-            let out_params = self.out_params(s);
-            if !out_params.is_empty() {
-                return err("classes with out-parameters not supported yet");
-            }
-            let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": [] });
+            let (out_params, out_levels) = self.out_params(s)?;
+            let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": out_levels });
             self.new_entries.push(rec);
         }
         Ok(())
@@ -637,20 +634,32 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// The positions of the binders of `c`'s type that are out-parameters (`outParam T`).
-    fn out_params(&mut self, c: Name) -> Vec<u32> {
-        let mut t = self.m.env().get(c).map(|k| k.ty).expect("a constant");
-        let mut out = Vec::new();
-        let mut i = 0;
-        while let crate::expr::E::Pi(_, _, d, b) = self.m.st_ref().get(t) {
-            let h = self.m.st().app_args(d).0;
-            if matches!(self.m.st_ref().get(h), crate::expr::E::Const(n, _) if self.m.st_ref().names.display(n) == "outParam") {
-                out.push(i);
+    /// Lean's `checkOutParam` and `computeOutLevelParams` for the class `c`: the positions of its type's binders that
+    /// are out-parameters (`outParam T`, or an instance argument depending on one), and those of its universe
+    /// parameters that appear in no other binder's type.
+    fn out_params(&mut self, c: Name) -> R<(Vec<u32>, Vec<u32>)> {
+        let k = self.m.env().get(c).cloned().expect("a constant");
+        let out_param = self.m.n("outParam");
+        let mut t = k.ty;
+        let (mut outs, mut others) = (Vec::new(), Vec::new());
+        let mut i = 0u32;
+        while let crate::expr::E::Pi(_, bi, d, b) = self.m.st_ref().get(t) {
+            let (h, args) = self.m.st_ref().app_args(d);
+            let is_out = args.len() == 1 && self.m.st_ref().is_const_of(h, out_param);
+            // An earlier out-parameter `j` is the loose bound variable `i - 1 - j` of the binder's type.
+            let depends = outs.iter().any(|&j: &u32| self.m.st_ref().has_loose_bvar(d, i - 1 - j));
+            if is_out || (depends && bi == crate::expr::BI::Inst) {
+                outs.push(i);
+            } else if depends {
+                return err(format!("invalid class, parameter #{} depends on `outParam`, but it is not an `outParam`", i + 1));
+            } else {
+                self.collect_lparams_pub(d, &mut others);
             }
             i += 1;
             t = b;
         }
-        out
+        let out_levels = k.lparams.iter().enumerate().filter(|(_, l)| !others.contains(l)).map(|(j, _)| j as u32).collect();
+        Ok((outs, out_levels))
     }
 
     /// The name of the attribute of the `attrInstance` `inst`: Lean's `elabAttr` reads a simple attribute's name

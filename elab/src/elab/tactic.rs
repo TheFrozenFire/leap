@@ -2027,14 +2027,20 @@ impl<C: Core> Elab<C> {
         self.replace_target_eq(g, target, t_new, prf, new, goals)
     }
 
+    /// Lean's `replaceTargetEq`'s value: `Eq.mpr target t_new (id (target = t_new) prf) ng`, the proof under
+    /// `mkExpectedTypeHint`.
+    pub(super) fn eq_mpr_hinted(&mut self, target: Expr, t_new: Expr, prf: Expr, ng: Expr) -> R<Expr> {
+        let u = self.m.get_level(target)?;
+        let eq = self.mk_eq(target, t_new)?;
+        let prf = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, prf]);
+        Ok(self.mk_const_app("Eq.mpr", &[u], &[target, t_new, prf, ng]))
+    }
+
     /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
     /// then the goals `new`.
     pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
         let ng = self.new_goal_of(g, t_new);
-        let u = self.m.get_level(target)?;
-        let mpr = self.m.n("Eq.mpr");
-        let mpr = self.m.st().cnst(mpr, &[u]);
-        let v = self.m.st().apps(mpr, &[target, t_new, prf, ng]);
+        let v = self.eq_mpr_hinted(target, t_new, prf, ng)?;
         self.m.assign(g, v);
         let mut gs = vec![self.mvar_id(ng)];
         gs.extend(new);
