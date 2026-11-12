@@ -368,7 +368,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             if let Err(x) = r {
                 let mut reason = message(e, x);
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
-                    reason = format!("{reason} (in a deriving handler's command: {})", text.lines().find(|l| !l.starts_with("set_option")).unwrap_or(""));
+                    reason = format!("{reason} (in a deriving handler's command)");
                 }
                 return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
             }
@@ -397,28 +397,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             }
             consts.extend(effects.consts);
             entries.extend(effects.entries);
-            let mut at = 0;
-            for text in effects.commands {
-                let i0 = crate::instr::raw();
-                let parsed = {
-                    let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
-                    fe.commands_of(&cx.ps, &mut src, &ns, &text)
-                };
-                stages.parse += crate::instr::raw() - i0;
-                match parsed {
-                    Ok(cmds) => {
-                        let text: std::rc::Rc<str> = text.into();
-                        for c in cmds {
-                            todo.insert(at, (c, text.clone()));
-                            at += 1;
-                        }
-                    }
-                    Err(pos) => {
-                        let reason = format!("a deriving handler's command does not parse at {pos}: {text}");
-                        return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason };
-                    }
-                }
+            let handler: std::rc::Rc<str> = "".into();
+            for (at, c) in effects.commands.into_iter().enumerate() {
+                todo.insert(at, (c, handler.clone()));
             }
         }
     }
