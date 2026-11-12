@@ -16,6 +16,7 @@ pub mod xcache;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
+mod ctx;
 mod visible;
 #[cfg(test)]
 mod assignment_tests;
@@ -255,6 +256,7 @@ pub struct Meta {
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
+    ctx_membership: ctx::Membership,
     pub lctx: Ctx,
     pub mvars: Vec<MVarDecl>,
     pub massign: Vec<Option<Expr>>,
@@ -411,6 +413,7 @@ impl Meta {
                 inst: false,
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0) }],
+            ctx_membership: Default::default(),
             lctx: Ctx(0),
             mvars: Vec::new(),
             massign: Vec::new(),
@@ -492,6 +495,7 @@ impl Meta {
         self.fvars.truncate(1);
         self.st.fvar_alias.clear();
         self.ctx_nodes.truncate(1);
+        self.clear_ctx_membership();
         self.lctx = Ctx(0);
         self.mvars.clear();
         self.massign.clear();
@@ -647,6 +651,24 @@ impl Meta {
     }
     /// Whether fvar `x` is in context `c`.
     pub fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
+        let home = self.fvars[x as usize].home;
+        // A context cannot contain a variable created after its last node.
+        if c.0 <= home.0 {
+            return c == home;
+        }
+        if let Some(value) = self.ctx_membership.get(c, x) {
+            return value;
+        }
+        let value = self.ctx_contains_uncached(c, x);
+        self.ctx_membership.put(c, x, value);
+        value
+    }
+
+    pub(crate) fn clear_ctx_membership(&mut self) {
+        self.ctx_membership.clear();
+    }
+
+    fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
         let home = self.fvars[x as usize].home;
         let hl = self.ctx_len(home);
         let mut n = c;

@@ -1,6 +1,6 @@
 //! Term construction and the substitution operations on the store.
 use crate::env::{Store, TCache};
-use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR};
+use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ};
 use crate::level::{Level, Levels};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
@@ -202,6 +202,9 @@ impl Store {
     /// Replace loose bound variables: `#i` (at binder depth 0) becomes
     /// `subst[subst.len() - 1 - i]` (Lean's `instantiateRev`).
     pub fn instantiate_rev(&mut self, e: Expr, subst: &[Expr]) -> Expr {
+        if let [v] = subst {
+            return self.instantiate1(e, *v);
+        }
         if subst.is_empty() || self.ex.closed(e) {
             return e;
         }
@@ -218,60 +221,55 @@ impl Store {
         if let Some(r) = self.ex.inst1_get(e, v) {
             return r;
         }
-        let r = self.instantiate_rev(e, &[v]);
+        let mut cache = self.pool.take();
+        let r = self.inst_go(e, 0, &[v], &mut cache);
+        self.pool.give(cache);
         self.ex.inst1_put(e, v, r);
         r
     }
+    #[inline(always)]
     fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= off {
             return e;
         }
-        let node = self.get(e);
+        self.inst_open(e, off, subst, cache)
+    }
+
+    #[inline(never)]
+    fn inst_open(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
+        let mut node = *self.ex.node(e);
         // Substitute variable leaves without a traversal-cache lookup.
-        if let E::BVar(i) = node {
+        if node.tag == T_BVAR {
             let n = subst.len() as u32;
-            let j = i - off;
+            let j = node.a - off;
             return if j < n {
                 self.lift_loose(subst[(n - 1 - j) as usize], 0, off)
             } else {
-                self.bvar(i - n)
+                self.bvar(node.a - n)
             };
         }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let r = match node {
-            E::App(f, a) => {
-                let f2 = self.inst_go(f, off, subst, cache);
-                let a2 = self.inst_go(a, off, subst, cache);
-                self.app(f2, a2)
+        match node.tag & 0xff {
+            T_APP => {
+                node.a = self.inst_go(Expr(node.a), off, subst, cache).0;
+                node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
             }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.inst_go(t, off, subst, cache);
-                let b2 = self.inst_go(b, off + 1, subst, cache);
-                self.lam(x, bi, t2, b2)
+            T_LAM | T_PI => {
+                node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
+                node.c = self.inst_go(Expr(node.c), off + 1, subst, cache).0;
             }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.inst_go(t, off, subst, cache);
-                let b2 = self.inst_go(b, off + 1, subst, cache);
-                self.pi(x, bi, t2, b2)
+            T_LET => {
+                node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
+                node.c = self.inst_go(Expr(node.c), off, subst, cache).0;
+                node.d = self.inst_go(Expr(node.d), off + 1, subst, cache).0;
             }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.inst_go(t, off, subst, cache);
-                let v2 = self.inst_go(v, off, subst, cache);
-                let b2 = self.inst_go(b, off + 1, subst, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
-            }
-            E::Proj(s, i, x) => {
-                let x2 = self.inst_go(x, off, subst, cache);
-                self.mk(E::Proj(s, i, x2))
-            }
-            E::MData(kv, x) => {
-                let x2 = self.inst_go(x, off, subst, cache);
-                self.mk(E::MData(kv, x2))
-            }
-            _ => e,
-        };
+            T_PROJ => node.c = self.inst_go(Expr(node.c), off, subst, cache).0,
+            T_MDATA => node.b = self.inst_go(Expr(node.b), off, subst, cache).0,
+            _ => return e,
+        }
+        let r = self.ex.intern(&self.lv, node);
         cache.put(e, off, r);
         r
     }
@@ -753,6 +751,44 @@ mod tests {
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st
+    }
+
+    #[test]
+    fn instantiation_preserves_binder_depth_and_replacements() {
+        let mut st = store();
+        let p = st.prop();
+        let (zero, one) = (st.bvar(0), st.bvar(1));
+        let pair = st.app(one, zero);
+        let binder = st.lam(crate::name::Name::ANON, BI::Default, p, pair);
+        let body = st.app(binder, pair);
+        for i in [1, 2, 1] {
+            let v = st.fvar(i);
+            let under = st.app(v, zero);
+            let binder = st.lam(crate::name::Name::ANON, BI::Default, p, under);
+            let outside = st.app(zero, v);
+            let expected = st.app(binder, outside);
+            assert_eq!(st.instantiate1(body, v), expected);
+        }
+    }
+
+    #[test]
+    fn instantiation_cache_forgets_reused_term_ids() {
+        let mut st = store();
+        let (zero, one) = (st.bvar(0), st.bvar(1));
+        let pair = st.app(one, zero);
+        let body = st.app(pair, pair);
+        let body = st.persist(body).unwrap();
+        st.ex.rewind();
+        let a = st.nat_lit(1);
+        let old = st.instantiate1(body, a);
+        st.ex.rewind();
+        let b = st.nat_lit(2);
+        assert_eq!(a, b);
+        let zero = st.bvar(0);
+        let pair = st.app(zero, b);
+        let expected = st.app(pair, pair);
+        assert_eq!(st.instantiate1(body, b), expected);
+        assert_eq!(old, expected);
     }
 
     #[test]

@@ -810,6 +810,7 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "ext" => return self.ext_attr(decl, inst),
+            "partial_fixpoint_monotone" => return self.monotone_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
             _ => return self.other_attr(decl, inst, &name),

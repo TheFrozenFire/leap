@@ -557,6 +557,7 @@ pub enum Added {
     Ext(ExtEntry),
     Congr { fun: Name, thm: CongrThm },
     Refl(Name, Vec<crate::meta::discr::Key>),
+    Monotone(Name, Vec<crate::meta::discr::Key>),
     MatchPattern(Name),
     Coe(Name, CoeInfo),
     Alias(Name, Name),
@@ -618,6 +619,9 @@ pub struct Info {
     /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
     /// import order.
     pub refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    /// `@[partial_fixpoint_monotone]` theorems (Lean's `monotoneExt`) with the discrimination tree keys of the body
+    /// of the function they prove monotone, in import order.
+    pub monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
     pub congr_thms: SharedMap<Name, Vec<CongrThm>>,
@@ -710,6 +714,7 @@ struct View {
     ext_theorems: im::Vector<ExtEntry>,
     congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     match_patterns: SharedSet<Name>,
     coes: SharedMap<Name, CoeInfo>,
     aliases: SharedMap<Name, Vec<Name>>,
@@ -743,6 +748,7 @@ impl Info {
             ext_theorems: self.ext_theorems.clone(),
             congr_thms: self.congr_thms.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
+            monotone_lemmas: self.monotone_lemmas.clone(),
             match_patterns: self.match_patterns.clone(),
             coes: self.coes.clone(),
             aliases: self.aliases.clone(),
@@ -761,6 +767,7 @@ impl Info {
         self.ext_theorems = view.ext_theorems.clone();
         self.congr_thms = view.congr_thms.clone();
         self.refl_lemmas = view.refl_lemmas.clone();
+        self.monotone_lemmas = view.monotone_lemmas.clone();
         self.match_patterns = view.match_patterns.clone();
         self.coes = view.coes.clone();
         self.aliases = view.aliases.clone();

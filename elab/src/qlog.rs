@@ -1423,10 +1423,12 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
     }
     match c {
         Change::FVar(i, x) => {
+            m.clear_ctx_membership();
             put(&mut m.fvars, i, x);
             lens.0 = lens.0.max(i + 1);
         }
         Change::Ctx(i, x) => {
+            m.clear_ctx_membership();
             put(&mut m.ctx_nodes, i, x);
             lens.1 = lens.1.max(i + 1);
         }
@@ -1596,6 +1598,7 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     }
     m.fvars.truncate(lens.0);
     m.ctx_nodes.truncate(lens.1);
+    m.clear_ctx_membership();
     m.mvars.truncate(lens.2);
     m.massign.truncate(lens.2);
     m.dassign.retain(|&i, _| (i as usize) < lens.2);

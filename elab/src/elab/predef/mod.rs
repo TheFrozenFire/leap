@@ -20,6 +20,7 @@ mod guess_lex;
 mod match_eqs;
 mod match_rewrite;
 mod matcher_app;
+mod monotonicity;
 mod nested_proofs;
 pub(in crate::elab) mod partial_fixpoint;
 mod inhabitant;

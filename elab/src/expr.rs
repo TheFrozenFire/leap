@@ -92,20 +92,20 @@ impl PartialEq for Node {
     }
 }
 
-const T_BVAR: u32 = 0;
+pub(crate) const T_BVAR: u32 = 0;
 const T_FVAR: u32 = 1;
 const T_MVAR: u32 = 2;
 const T_SORT: u32 = 3;
 const T_CONST: u32 = 4;
-const T_APP: u32 = 5;
-const T_LAM: u32 = 6;
-const T_PI: u32 = 7;
-const T_LET: u32 = 8;
+pub(crate) const T_APP: u32 = 5;
+pub(crate) const T_LAM: u32 = 6;
+pub(crate) const T_PI: u32 = 7;
+pub(crate) const T_LET: u32 = 8;
 const T_NAT: u32 = 9;
 const T_BIGNAT: u32 = 10;
 const T_STR: u32 = 11;
-const T_PROJ: u32 = 12;
-const T_MDATA: u32 = 13;
+pub(crate) const T_PROJ: u32 = 12;
+pub(crate) const T_MDATA: u32 = 13;
 
 impl Node {
     pub fn of(e: E) -> Node {
@@ -796,7 +796,7 @@ impl Exprs {
 }
 
 const FRONT_BITS: u32 = 18;
-const INST1_BITS: u32 = 14;
+const INST1_BITS: u32 = 18;
 const INST1_SIZE: usize = 1 << INST1_BITS;
 const PBITS: u32 = 24;
 const PBITS_WORDS: usize = (1 << PBITS) / 64;
