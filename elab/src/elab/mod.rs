@@ -196,6 +196,9 @@ pub struct Elab<C: Core> {
     /// The option `tactic.hygienic`: whether introduced binders without a given name get fresh macro scopes, or
     /// else an accessible name unused in the local context. Equation lemmas are made with it off.
     pub tactic_hygienic: bool,
+    /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
+    /// `_private.M.0`), which carries over from command to command.
+    pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -354,6 +357,7 @@ impl<C: Core> Elab<C> {
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,
+            command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
@@ -985,7 +989,29 @@ impl<C: Core> Elab<C> {
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
+        // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
+        if let Some(x) = self.term_macro_expansion(stx)? {
+            return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+        }
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
+    }
+
+    /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
+    /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by` and
+    /// `do` blocks and the kinds the native elaborator takes as written (parentheses, type ascriptions, tuples).
+    fn term_macro_expansion(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        let k = stx.kind();
+        let kk = &self.k;
+        if !matches!(&*stx.0, crate::syntax::Node::Node(..))
+            || [kk.by_tactic, kk.by_tactic_, kk.term_do, kk.paren, kk.type_ascription, kk.tuple].contains(&k)
+        {
+            return Ok(None);
+        }
+        match self.lean_meta_expand_dependency_macro(stx) {
+            Some(Ok(x)) => Ok(Some(x)),
+            Some(Err(m)) => err(m),
+            None => Ok(None),
+        }
     }
 
     /// `elab_term` after `elabTermAux`'s scopes: also the body of an implicit lambda (`elabImplicitLambdaAux`).

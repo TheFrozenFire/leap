@@ -19,6 +19,9 @@ pub struct Var {
     pub ty: Syntax,
     /// An anonymous instance binder (`[C]`), named afresh by each declaration that elaborates it.
     pub anonymous: bool,
+    /// The tactic of a `(x : T := by tac)` binder (`ty` is `T`), with the index of the binder's first variable: each
+    /// elaboration of the variables declares the tactic's syntax once for the binder.
+    pub tactic: Option<(usize, Syntax)>,
 }
 
 impl Var {
@@ -450,18 +453,54 @@ impl<C: Core> Elab<C> {
             for name in new {
                 let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
                 let uid = self.add_macro_scope(name);
-                vars.push(Var { name, uid, bi, ty, anonymous: false });
+                vars.push(Var { name, uid, bi, ty, anonymous: false, tactic: None });
             }
             return Ok(());
         }
         // `[C]`: Lean keeps the binder as written, and each declaration that elaborates it names it afresh
         // (`expandOptIdent`).
         let anonymous = b.kind() == self.k.inst_binder && b.arg(1).nargs() == 0;
+        let first = vars.len();
         for v in self.binder_views(b)? {
             let uid = self.add_macro_scope(if anonymous { Name::ANON } else { v.id });
-            vars.push(Var { name: v.id, uid, bi: v.bi, ty: v.ty, anonymous });
+            let tactic = v.tactic.map(|t| (first, t));
+            vars.push(Var { name: v.id, uid, bi: v.bi, ty: v.ty, anonymous, tactic });
         }
         Ok(())
+    }
+
+    /// The section variables' types as `runTermElabM` elaborates them: a tactic default's syntax declared for each
+    /// binder, by the command's name generator (prefix `_private.M.0`, outside declarations) and outside an
+    /// exporting context.
+    pub(super) fn section_var_types(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
+        let command_prefix = self.mk_private_name(Name::ANON);
+        let idx = self.command_aux_name_idx;
+        let saved = (
+            std::mem::replace(&mut self.aux_name_base, command_prefix),
+            std::mem::replace(&mut self.aux_name_idx, idx),
+            std::mem::take(&mut self.aux_name_parents),
+            std::mem::replace(&mut self.exporting, false),
+        );
+        let r = (|| {
+            let mut declared: Vec<(usize, Name)> = Vec::new();
+            let mut out = Vec::new();
+            for v in vars {
+                let Some((group, tac)) = &v.tactic else {
+                    out.push(v.ty.clone());
+                    continue;
+                };
+                let mut d = declared.iter().find(|(g, _)| g == group).map(|&(_, n)| n);
+                let ty = self.binder_type(&v.ty, &Some(tac.clone()), &mut d)?;
+                if let Some(n) = d && !declared.iter().any(|(g, _)| g == group) {
+                    declared.push((*group, n));
+                }
+                out.push(ty);
+            }
+            Ok(out)
+        })();
+        self.command_aux_name_idx = self.aux_name_idx;
+        (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
+        r
     }
 
     /// Activate scoped instances and local attributes for the declaration.
@@ -666,12 +705,13 @@ impl<C: Core> Elab<C> {
 
     fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
+        let var_tys = self.section_var_types(vars)?;
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
-            for v in vars {
+            for (v, ty) in vars.iter().zip(&var_tys) {
                 // `elabBinders`: the binder's name (`expandOptIdent`), then its type.
                 let n = v.local_name(me);
-                let t = me.elab_type(&v.ty)?;
+                let t = me.elab_type(ty)?;
                 me.synthesize(Postpone::Yes)?;
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }

@@ -358,13 +358,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let meta0 = meta_instructions();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            let stx = match e.expand_command(&stx) {
-                Ok(s) => s,
-                Err(reason) => {
-                    stages.elaborated(i0, meta0);
-                    return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
-                },
-            };
             let r = e.elab_command(&stx);
             stages.elaborated(i0, meta0);
             if let Err(x) = r {

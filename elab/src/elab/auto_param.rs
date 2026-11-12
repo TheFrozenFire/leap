@@ -200,8 +200,17 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &[])
     }
 
+    /// `declareTacticSyntax` of a binder's tactic (under a fresh macro scope, named by `mkAuxDeclName `_auto`), an
+    /// auxiliary declaration of the command.
+    pub(super) fn declare_binder_tactic(&mut self, tactic: &Syntax) -> R<Name> {
+        self.fresh_macro_scope();
+        let name = self.mk_aux_decl_name("_auto");
+        self.declare_tactic_syntax_aux(tactic, name)?;
+        Ok(name)
+    }
+
     /// `declareTacticSyntax` within a declaration: `tactic`'s syntax as the auxiliary definition `name`.
-    pub(super) fn declare_tactic_syntax_aux(&mut self, tactic: &Syntax, name: Name) -> R<()> {
+    fn declare_tactic_syntax_aux(&mut self, tactic: &Syntax, name: Name) -> R<()> {
         let value = self.quote_auto_tactic(tactic)?;
         let ty = self.cnst_named("Lean.Syntax", &[]);
         let kind = super::decl::AuxKind::Def(crate::env::Hints::Opaque);

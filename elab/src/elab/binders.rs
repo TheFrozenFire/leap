@@ -12,6 +12,9 @@ pub struct BinderView {
     pub id: Name,
     pub bi: BI,
     pub ty: Syntax,
+    /// The tactic of a `(x : T := by tac)` binder, whose syntax the binder's elaboration declares
+    /// (`expandBinderModifier`); `ty` is `T`.
+    pub tactic: Option<Syntax>,
 }
 
 impl<C: Core> Elab<C> {
@@ -34,13 +37,13 @@ impl<C: Core> Elab<C> {
         let k = b.kind();
         if b.is_ident() || k == self.k.hole {
             let id = self.binder_ident_name(b);
-            return Ok(vec![BinderView { id, bi: BI::Default, ty: self.hole() }]);
+            return Ok(vec![BinderView { id, bi: BI::Default, ty: self.hole(), tactic: None }]);
         }
         if k == self.k.type_ascription && (b.arg(1).is_ident() || b.arg(1).kind() == self.k.hole) {
             // `fun (x : T) => …`, parsed as an ascription (Lean's `expandFunBinders`).
             let id = self.binder_ident_name(&b.arg(1));
             let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
-            return Ok(vec![BinderView { id, bi: BI::Default, ty }]);
+            return Ok(vec![BinderView { id, bi: BI::Default, ty, tactic: None }]);
         }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))
@@ -56,7 +59,7 @@ impl<C: Core> Elab<C> {
                 Some(n) => n,
                 None => self.macro_scoped("inst"),
             };
-            return Ok(vec![BinderView { id, bi: BI::Inst, ty: b.arg(2) }]);
+            return Ok(vec![BinderView { id, bi: BI::Inst, ty: b.arg(2), tactic: None }]);
         } else {
             return err(format!("unsupported binder {}", self.m.st().names.display(k)));
         };
@@ -67,21 +70,11 @@ impl<C: Core> Elab<C> {
             if dflt.nargs() > 0 {
                 let d = dflt.arg(0);
                 if d.kind() == self.k.binder_tactic {
-                    // `(x : T := by tac)`: `autoParam T D._auto_i`, the tactic's syntax declared as `D._auto_i`
-                    // (`declareTacticSyntax` under a fresh macro scope).
-                    self.fresh_macro_scope();
-                    let name = self.mk_aux_decl_name("_auto");
-                    self.declare_tactic_syntax_aux(&d.arg(2), name)?;
-                    let ap = self.m.k().auto_param;
-                    let tac = self.expr_syntax_const(name);
-                    let ty2 = Syntax::node(
-                        self.k.app,
-                        vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), tac])],
-                    );
+                    // `(x : T := by tac)`: `autoParam T D._auto_i` once elaborated (`binder_type`).
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { id, bi, ty: ty2.clone() });
+                        out.push(BinderView { id, bi, ty: ty.clone(), tactic: Some(d.arg(2)) });
                     }
                     return Ok(out);
                 }
@@ -96,7 +89,7 @@ impl<C: Core> Elab<C> {
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { id, bi, ty: ty2.clone() });
+                        out.push(BinderView { id, bi, ty: ty2.clone(), tactic: None });
                     }
                     return Ok(out);
                 }
@@ -105,17 +98,36 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for i in ids.args() {
             let id = self.binder_ident_name(i);
-            out.push(BinderView { id, bi, ty: ty.clone() });
+            out.push(BinderView { id, bi, ty: ty.clone(), tactic: None });
         }
         Ok(out)
+    }
+
+    /// The type syntax of a binder view: `autoParam T D._auto_i` for a tactic default, its syntax declared the first
+    /// time (`declared`) for all of the binder's views (`expandBinderModifier`'s `declareTacticSyntax`).
+    pub(super) fn binder_type(&mut self, ty: &Syntax, tactic: &Option<Syntax>, declared: &mut Option<Name>) -> R<Syntax> {
+        let Some(tac) = tactic else { return Ok(ty.clone()) };
+        let name = match *declared {
+            Some(n) => n,
+            None => {
+                let n = self.declare_binder_tactic(tac)?;
+                *declared = Some(n);
+                n
+            }
+        };
+        let ap = self.m.k().auto_param;
+        let c = self.expr_syntax_const(name);
+        Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
     /// Elaborate binders, pushing them on the local context; returns the fvars.
     pub fn elab_binders(&mut self, bs: &[Syntax]) -> R<Vec<Expr>> {
         let mut xs = Vec::new();
         for b in bs {
+            let mut declared = None;
             for v in self.binder_views(b)? {
-                let t = self.elab_type(&v.ty)?;
+                let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
+                let t = self.elab_type(&ty)?;
                 let x = self.m.push_local(v.id, t, None, v.bi, false);
                 xs.push(x);
             }
@@ -198,6 +210,11 @@ impl<C: Core> Elab<C> {
                 return err("unsupported fun binder pattern");
             }
             let mut vs = self.binder_views(bd)?;
+            let mut declared = None;
+            for v in vs.iter_mut() {
+                v.ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
+                v.tactic = None;
+            }
             if opt_ty.nargs() > 0 {
                 let t = opt_ty.arg(0).arg(1);
                 for v in vs.iter_mut() {
