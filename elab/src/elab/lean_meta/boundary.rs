@@ -984,6 +984,7 @@ fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    terms::register(rt);
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Lean.Meta.whnf", whnf),
