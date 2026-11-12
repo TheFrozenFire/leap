@@ -93,6 +93,10 @@ pub struct Exts {
     headers: FxHashMap<u32, Imported>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
     build_data: FxHashMap<(u32, bool), O>,
+    /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
+    extra_owners: FxHashMap<NameKey, usize>,
+    /// The IR declarations of each build module (its exported `declMapExt` entries), by name.
+    build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
     pub versions: Vec<im::HashMap<usize, O>>,
@@ -832,20 +836,58 @@ fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     let module = rt.host.elab().module;
     imported(rt, module)?;
-    Ok(match module_of_const(rt, n)? {
-        Some(i) => rt.host.exts.headers[&module.0].image_pos.get(&i).copied(),
-        // A constant of an imported build module.
-        None => {
-            let n = native_name(&mut rt.host, n);
-            match rt.host.elab().m.module_of(n) {
-                Some(m) => {
-                    let m = rt.host.elab().m.st_ref().names.display(m);
-                    rt.host.exts.headers[&module.0].by_name.get(&m).copied()
-                }
-                None => None,
-            }
+    let c = native_name(&mut rt.host, n);
+    let i = match rt.host.elab().m.module_of(c) {
+        // A constant: its module's position (`const2ModIdx` from the modules' constants).
+        Some(m) => {
+            let m = rt.host.elab().m.st_ref().names.display(m);
+            return Ok(rt.host.exts.headers[&module.0].by_name.get(&m).copied());
         }
-    })
+        // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
+        None => match extra_owner(rt, n) {
+            Some(i) => Some(i),
+            None => {
+                let m = build_ir_owner(rt, n);
+                return Ok(m.and_then(|m| rt.host.exts.headers[&module.0].by_name.get(&m).copied()));
+            }
+        },
+    };
+    let r = i.and_then(|i| rt.host.exts.headers[&module.0].image_pos.get(&i).copied());
+    if std::env::var_os("DBG_IDX").is_some() && lean_rt::name::name_string(n) == "Array.findIdxRev?._redArg" {
+        eprintln!("DBG redArg image={i:?} k={r:?}");
+    }
+    Ok(r)
+}
+
+/// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
+fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
+    for (m, _) in rt.host.exts.project.clone() {
+        if !rt.host.exts.build_ir_names.contains_key(&m) {
+            let decls = module_entries(rt, &m, true, "Lean.IR.declMapExt");
+            let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
+            rt.host.exts.build_ir_names.insert(m.clone(), names);
+        }
+        if rt.host.exts.build_ir_names[&m].contains(&NameKey(n)) {
+            return Some(m);
+        }
+    }
+    None
+}
+
+/// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
+fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
+    if rt.host.exts.extra_owners.is_empty() {
+        let (_, d) = crate::instr::excluding(|| {
+            for i in (0..rt.host.im.modules.len()).rev() {
+                let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+                for k in 0..unsafe { array_size(names) } {
+                    rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
+                }
+            }
+        });
+        rt.host.exts.excluded += d;
+    }
+    rt.host.exts.extra_owners.get(&NameKey(n)).copied()
 }
 
 /// Constant names can occur in several images when imports realize the same declaration. Public and private
@@ -1689,6 +1731,11 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
     let entries = lean_entries(rt, module, &name, |m| ir[m], &build)?;
+    if std::env::var_os("DBG_IDX").is_some() && (name.ends_with("baseExt") || name.ends_with("monoExt")) {
+        let k = imported(rt, module)?.by_name.get("Init.Data.Array.Basic").copied();
+        let n = k.map(|k| unsafe { array_size(array_get(entries, k)) });
+        eprintln!("DBG ir_state {name} k={k:?} size={n:?} total={}", unsafe { array_size(entries) });
+    }
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
     let out = rt.apply(init, &[bx(0)])?;
