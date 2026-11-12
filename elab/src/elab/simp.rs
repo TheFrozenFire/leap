@@ -3726,7 +3726,10 @@ impl<C: Core> Elab<C> {
             return Ok(HypResult::Closed);
         }
         let target = self.m.instantiate_mvars(target);
-        let depends = self.mentions(target, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
+        // `tryClear` of the old hypothesis fails when the target, another hypothesis or the new type (a simp
+        // argument's proof may mention it) depends on it.
+        let new_ty = self.m.instantiate_mvars(r.expr);
+        let depends = self.mentions(target, x) || self.mentions(new_ty, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
             let t = self.m.fdecl(y).ty;
             self.mentions(t, x)
         });
