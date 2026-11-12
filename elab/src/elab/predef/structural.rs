@@ -400,7 +400,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `forallMetaTelescope`: the binders of `t` as fresh natural metavariables, and the body.
-    fn forall_meta_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn forall_meta_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         let mut ms = Vec::new();
         let mut t = t;
         while let E::Pi(_, _, d, b) = self.m.st_ref().get(t) {

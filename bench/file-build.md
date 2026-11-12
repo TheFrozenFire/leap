@@ -24,16 +24,15 @@ A module that fails is stood in for by stock's export of it, so that its importe
 | number | what |
 | --- | --- |
 | modules built on own imports | every command elaborates, the output passes leap-kernel, and no stock stand-in is in the module's import closure |
-| public interface compatible with stock | of those, the modules whose importers see what stock's export gives them: the exported constants (names, export forms, universe parameters, types and exposed values) equal stock's up to the renaming of hygienic names, and so do the elaboration-data records and parser entries |
-| equal to stock exactly / up to hygienic names | diagnostic: all constants, private and auxiliary ones included, equal stock's, theorem proofs aside, with the same elaboration-data records; hygienic names (those carrying macro scopes) compare up to one injective renaming per module |
-| instructions | user instructions per stage (load, parse, elaborate, check, write) of the equal modules against stock `lean` building the same files, linters off on both sides, and the geometric mean of stock's over ours |
+| compatible with stock | of those, the modules whose importers see what stock's export gives them under the compatibility contract: names users can write in source, and all types, match stock exactly; definition bodies match up to a renaming of auxiliary declarations (names that are internal, `Name.isInternal`, or carry macro scopes, one injective renaming per module; an auxiliary declaration one side has and the other does not is no difference); theorem proofs are anything the kernel accepts. The exported constants compare in their export forms, and the elaboration-data records and parser entries must be stock's too |
+| instructions | user instructions per stage (load, parse, elaborate, check, write) of the built and compatible modules against stock `lean` building the same files, linters off on both sides, and the geometric mean of stock's over ours |
 | interpreted core tactics | Lean's own tactics that ran interpreted on the meta layer: the modules that ran one, the runs, their instructions and their share of elaboration |
 
 Wall time is not recorded. A module that fails is reported with the first command that failed and why; the failures of all modules, on stand-ins included, by command kind or reason are the ranking of what to build next.
 
 ## Running it
 
-`bench/file-build/board.sh OUT [PROJECT...]` builds the elaborator, runs `leap-elab build` on every module of each project into `OUT/PROJECT` and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). `OUT/PROJECT/status.jsonl` has a line per module: its status, the stage, command and reason it stopped at, whether it was stood in for, whether it is measured on stand-ins, whether it equals stock's and whether its public interface is compatible, and the instructions per stage. `OUT/PROJECT/M.diff.json` lists where a built module differs from stock's export of it; `leap-elab equiv-show` prints a constant's first difference. `OUT/PROJECT/M.entries` holds what a built module exports to the persistent extensions the engine keeps no records of (Aesop rule sets, `simps` configurations, …): the entries Lean's `.olean` stores, as a compacted region of Lean objects, which importing modules hand to the extensions' `addImportedFn`; a stand-in's come from stock's `.olean`. `leap-elab build ... OUT MODULE...` builds the named modules and the project modules they import, for a focused run.
+`bench/file-build/board.sh OUT [PROJECT...]` builds the elaborator, runs `leap-elab build` on every module of each project into `OUT/PROJECT` and prints `board.py`'s table against stock's per-module baseline (`baseline.sh`). `OUT/PROJECT/status.jsonl` has a line per module: its status, the stage, command and reason it stopped at, whether it was stood in for, whether it is measured on stand-ins, whether it is compatible with stock's and if not its first difference, and the instructions per stage. `OUT/PROJECT/M.diff.json` lists where all of a built module's constants, private ones included, differ from stock's export of it under the contract; `leap-elab equiv-show` prints a constant's first difference. `OUT/PROJECT/M.entries` holds what a built module exports to the persistent extensions the engine keeps no records of (Aesop rule sets, `simps` configurations, …): the entries Lean's `.olean` stores, as a compacted region of Lean objects, which importing modules hand to the extensions' `addImportedFn`; a stand-in's come from stock's `.olean`. `leap-elab build ... OUT MODULE...` builds the named modules and the project modules they import, for a focused run.
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
@@ -45,69 +44,63 @@ Wall time is not recorded. A module that fails is reported with the first comman
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| built on own imports | 9 | 51 | 13 |
-| of those, public interface compatible with stock | 6 | 27 | 3 |
-| built and equal to stock exactly | 5 | 2 | 1 |
-| built and equal to stock up to hygienic names | 1 | 18 | 0 |
-| failed | 14 | 17 | 9 |
-| blocked by an import stock's export could not stand in for | 0 | 0 | 3 |
-| measured on stand-ins (not ours) | 247 | 398 | 182 |
+| built on own imports | 14 | 168 | 73 |
+| of those, compatible with stock | 10 | 143 | 61 |
+| failed | 15 | 16 | 7 |
+| blocked by an import stock's export could not stand in for | 0 | 0 | 0 |
+| measured on stand-ins (not ours) | 241 | 282 | 127 |
 | **first blockers** | | | |
-| command elaboration | 13 | 17 | 9 |
-| parse | 1 | 0 | 0 |
+| command elaboration | 15 | 15 | 6 |
+| kernel check | 0 | 1 | 1 |
 | **failures by stage** | | | |
-| elaborate | 13 | 17 | 9 |
-| parse | 1 | 0 | 0 |
+| elaborate | 15 | 15 | 6 |
+| check | 0 | 1 | 1 |
 | **on stand-ins** | | | |
-| built | 25 | 233 | 42 |
-| blocked | 171 | 55 | 95 |
-| failed | 51 | 110 | 45 |
+| failed | 176 | 54 | 50 |
+| built | 65 | 228 | 77 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
+| Aeneas.Std.ScalarElab.uscalarCommand | 18 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustTypes (registers rustType) | 16 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 11 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustTraitDecls (registers rustTraitDecl) | 10 | 0 | 0 |
+| project initializer not run: Aeneas.Extract.rustFuns (registers rustFun) | 10 | 0 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 10 | 0 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
-| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 5 | 0 |
-| the elab's elab_rules: not ported yet | 4 | 0 | 0 |
-| Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| attribute not supported: command_elab | 3 | 0 | 0 |
-| inductive families not supported yet | 2 | 1 | 0 |
-| attribute not supported: rust_type | 3 | 0 | 0 |
-| tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 3 | 0 | 0 |
-| constructor: target is not an inductive type | 0 | 3 | 0 |
-| rfl: the two sides are not definitionally equal | 0 | 3 | 0 |
-| unsupported syntax termGF(_) | 0 | 3 | 0 |
+| unsupported syntax Aeneas.term_⦃_=>_⦄ | 9 | 0 | 0 |
+| Lean.Parser.simprocPattern | 8 | 0 | 0 |
+| attribute not supported: scalar_tac_simps | 6 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 6 | 0 | 0 |
+| attribute not supported: command_elab | 5 | 0 | 0 |
+| constructor: target is not an inductive type | 0 | 5 | 0 |
+| tactic not supported: Aeneas.ScalarTac.tacticScalar_tac_ | 4 | 0 | 0 |
+| unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 4 | 0 |
+| match (syntax) : antiquotation splice `$[...]` pattern | 3 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 3 | 0 | 0 |
+| Lean.Parser.Command.guardCmd | 3 | 0 | 0 |
+| unsupported syntax Aeneas.term_⦃_⦄ | 3 | 0 | 0 |
+| unsupported syntax Aeneas.Std.term__#usize | 3 | 0 | 0 |
+| unsupported syntax Aeneas.Std.term__#u32 | 3 | 0 | 0 |
+| Lean.Parser.Command.mutual | 1 | 2 | 0 |
+| Lean.guardMsgsCmd | 3 | 0 | 0 |
 | omega could not prove the goal | 0 | 1 | 2 |
-| deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
-| unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
-| attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
-| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
-| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
-| unsupported syntax choice | 2 | 0 | 0 |
-| attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
-| auto-param tactic `Lean.Syntax.missing` is not a definition | 1 | 0 | 1 |
-| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
-| aesop: internal error: extracted proof has metavariables. | 0 | 2 | 0 |
-| intro: insufficient number of binders | 0 | 2 | 0 |
-| type mismatch: (Eq Nat (Array.size (CompPoly.CPolynomial F (MulZeroClass.toZero F (instMulZeroClassO | 0 | 2 | 0 |
-| **instructions of the equivalent modules (G)** | | | |
-| load | 3.97 | 1.12 | 0.08 |
-| parse | 1.43 | 0.56 | 0.04 |
-| elaborate | 0.03 | 1.00 | 0.01 |
-| check | 0.02 | 0.17 | 0.00 |
-| write | 0.00 | 0.02 | 0.00 |
-| stock | 8.63 | 47.43 | 4.37 |
+| rfl: the two sides are not definitionally equal | 0 | 1 | 2 |
+| **instructions of the compatible modules (G)** | | | |
+| load | 0.83 | 4.96 | 3.39 |
+| parse | 0.05 | 4.99 | 2.41 |
+| elaborate | 0.34 | 108.06 | 27.60 |
+| check | 0.07 | 14.89 | 5.85 |
+| write | 0.00 | 0.84 | 0.38 |
+| stock | 17.44 | 1178.39 | 615.30 |
 | **speed** | | | |
-| geomean of stock over ours | 10.4x | 16.5x | 33.1x |
+| geomean of stock over ours | 33.1x | 18.8x | 22.6x |
 | **interpreted core tactics** | | | |
-| modules | 14 | 89 | 21 |
-| runs | 28 | 284 | 105 |
-| instructions (G) | 0.39 | 37.54 | 1.34 |
-| share of elaboration (%) | 11.6 | 8.5 | 2.5 |
+| modules | 80 | 284 | 161 |
+| runs | 1330 | 5191 | 8800 |
+| instructions (G) | 41.95 | 39.04 | 6.32 |
+| share of elaboration (%) | 72.6 | 10.3 | 4.4 |
 
 | construct | failed stand-ins | modules behind them |
 | --- | ---: | ---: |
-| Aeneas `Data.Coinductive.CoInd` application type mismatch | 1 | 172 |
-| abstracted nested proofs (`_proof_N`) | 10 | 131 |
-| CompStark `Stark.ProgWords` application type mismatch | 1 | 33 |
 
 ## The parser
 

@@ -56,7 +56,7 @@ fn command() {
             for x in &r.missing_records { println!("missing record {x}"); }
             for x in &r.extra_records { println!("extra record {x}"); }
             for (a, b) in &r.renamed { println!("renamed {} to {}", show(*a), show(*b)); }
-            println!("{}", if r.exact() { "equal" } else if r.equivalent() { "equal up to the renaming of hygienic names" } else { "not equivalent" });
+            println!("{}", if r.first_difference(&st.names).is_none() { "compatible" } else { "not compatible" });
         }
         Some("equiv-show") => {
             // equiv-show STOCK.bin OURS.bin NAME [DEPTH]: where the constant NAME differs.

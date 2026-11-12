@@ -1,44 +1,29 @@
 //! The gate of the term-elab benchmark (bench/term-elab.md), in the corpus driver's process: leap-kernel checks each
 //! elaborated declaration against Mathlib, its terms converted through the kernel's typed interface
-//! (`crate::kernel`).
+//! (`crate::kernel`), and the declaration is compared with stock's under the compatibility contract.
 //!
-//! The kernel's base is stock's export, trusted (its snapshot); the corpus line's replay records are trusted too. A
-//! block is one corpus declaration (its line `I`): the target, the constants its command added besides it (`aux`),
-//! the elaboration's error if it failed, and its parts, each one declaration. Each auxiliary declaration the
-//! elaborator made comes as three parts (the last for definitions only), with the stock constant it stands for:
+//! The kernel's base is stock's export, trusted (its snapshot). A block is one corpus declaration (its line `I`): the
+//! target, the constants its command added besides it (`aux`), the elaboration's error if it failed, and its parts,
+//! each one declaration the kernel checks:
 //!
-//! - `aux`: the auxiliary declaration, under a name of its own that the later parts mention;
-//! - `auxty`: the check that its type is definitionally equal to the stock constant's;
-//! - `auxval`: the check that its value is definitionally equal to the stock constant's.
+//! - `aux`: an auxiliary declaration the elaborator made, under a name of its own (`leap.gate.dI.auxK`) that the
+//!   later parts mention;
+//! - `decl`: the elaborated declaration, as `leap.gate.dI`.
 //!
-//! The target's parts come where the command added the target among its auxiliary declarations, and the later parts
-//! mention it as `leap.gate.dI`:
+//! Once the kernel accepts the parts, the declaration is compared with the stock constant (read back from the kernel's
+//! environment) under the contract: its type exactly, and unless it is a theorem or an opaque constant its value
+//! exactly, both up to a renaming of auxiliary declarations. Exactly is Lean's `==` on terms: binder names and kinds
+//! and metadata do not count. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a component
+//! starting with `_`) or has macro scopes; a constant of ours of such a name corresponds to the stock constant at the
+//! same place, one stock constant to each of ours, and each such pair is compared in turn (its type, and its value
+//! when both are definitions). The other constants the command added are compared with stock's of their name, when the
+//! environment has one. A theorem's proof is checked by the kernel only.
 //!
-//! - `decl`: the elaborated declaration `leap.gate.dI`;
-//! - `ty`: `leap.gate.dI.ty : T := @X.{us}`, which checks that the elaborated type `T` is definitionally equal to
-//!   the type of the stock declaration `X`;
-//! - `val` (not for theorems and opaque constants): `leap.gate.dI.val : ∀ P : T → Prop, P X → P v := fun _ h => h`,
-//!   which checks that the elaborated value `v` is definitionally equal to `X`'s value.
-//!
-//! When the corpus line carries the auxiliary constants stock's replay of it added (`replayAux`), those are the
-//! constants the command added, and the one an auxiliary declaration stands for is the replay's of that name: the gate
-//! adds them first, each `X` under the gate name `leap.gate.dI.replay ++ X`, and the `auxty` and `auxval` parts
-//! mention them by those names. The original build can name them otherwise (a matcher `match_3` of the replay can be
-//! the original's `match_5`, and the original can lack one the replay made), so the export's constant of the same
-//! name need not be the one the line's elaboration makes. For a line without them, the constants the command added
-//! are `aux` and the one an auxiliary declaration stands for is the export's constant of that name. An auxiliary
-//! declaration whose export constant is not in the environment (the environment holds the closure of the targets, so
-//! a matcher used only in a theorem's proof can be missing) is checked by the kernel alone: its `auxty` and `auxval`
-//! parts are skipped. Only a theorem's proof can need such a constant, and for theorems only the type is compared.
-//!
-//! An opaque constant (a `partial def`) is checked like a theorem: its value can influence nothing definitionally,
-//! and the kernel keeps no value of the stock one to compare with.
-//!
-//! A declaration passes when the kernel accepts all parts, the universe parameters of `leap.gate.dI` and of each
-//! auxiliary declaration are those of the stock constant, each auxiliary declaration stands for a constant the
-//! command added, and neither the `decl` nor an `aux` part mentions `X`, a constant the command added (`is_hidden`,
-//! `aux`) or one of the replay's. A block is one transaction of the kernel's input: a declaration that fails leaves
-//! nothing behind. The driver writes one verdict line per block, with the CPU seconds its check took.
+//! A declaration passes when the kernel accepts all parts, the comparisons hold, the universe parameters of each
+//! compared declaration are those of the stock constant, and neither the `decl` nor an `aux` part mentions the stock
+//! target or a constant the command added (`is_hidden`, `aux`). A block is one transaction of the kernel's input: a
+//! declaration that fails leaves nothing behind. The driver writes one verdict line per block, with the CPU seconds
+//! its check took.
 //!
 //! A block whose check takes more than `BUDGET_SECS` CPU seconds gets the verdict stage `timeout`, and one whose
 //! check panics the stage of the part it was at with the reason `kernel panic`: the watchdog or the panic hook
@@ -48,9 +33,7 @@
 //! remaining lines too.
 use crate::env::{Const, Hints, Kind, Store};
 use crate::expr::{E, Expr};
-use crate::level::LNode;
 use crate::name::Name;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -61,9 +44,9 @@ const BUDGET_SECS: u64 = 120;
 /// `/proc` reports CPU time in these ticks per second on Linux.
 const TICKS_PER_SEC: u64 = 100;
 const NONE: usize = usize::MAX;
-/// The stages a block's check goes through, by number for the watch: the stock target's lookup, the replay's
-/// records, then the parts'.
-const STAGES: [&str; 8] = ["stock", "replay", "decl", "ty", "val", "aux", "auxty", "auxval"];
+/// The stages a block's check goes through, by number for the watch: the stock target's lookup, the parts', then
+/// the comparisons with stock.
+const STAGES: [&str; 7] = ["stock", "decl", "aux", "ty", "val", "auxty", "auxval"];
 
 /// The process's CPU time in ticks (`utime + stime` of `/proc/self/stat`).
 fn cpu_ticks() -> u64 {
@@ -91,8 +74,6 @@ pub struct Block<'a> {
     pub aux: &'a [Name],
     pub error: Option<String>,
     pub steps: Vec<Step>,
-    /// The corpus line's `replayAux`, if it has one.
-    pub replay: Option<&'a [Value]>,
 }
 
 /// The block being checked (its corpus line, or `NONE`), the stage it is at, and the CPU ticks when its check began.
@@ -147,159 +128,124 @@ fn constants(st: &Store, renames: &HashMap<Name, Name>, e: Expr, out: &mut Vec<N
     }
 }
 
-/// Whether term `e` is the constant `name` at the universe parameters `params`, in order.
-fn is_const(st: &Store, renames: &HashMap<Name, Name>, e: Expr, name: &str, params: &[Name]) -> bool {
-    let E::Const(c, us) = st.get(e) else { return false };
-    let us = st.lv.list_get(us);
-    st.names.display(renames.get(&c).copied().unwrap_or(c)) == name
-        && us.len() == params.len()
-        && us.iter().zip(params).all(|(&u, p)| matches!(st.lv.get(u), LNode::Param(n) if n == *p))
+/// Whether `n` names an auxiliary declaration, matched by renaming: internal or macro-scoped.
+fn renamable(st: &Store, n: Name) -> bool {
+    crate::build::equiv::auxiliary(&st.names, n)
 }
 
-/// Whether a `ty` or `auxty` declaration compares with `name`: its value is the constant at its universe parameters.
-fn checks_type(st: &Store, renames: &HashMap<Name, Name>, d: &Const, name: &str) -> bool {
-    d.value().is_some_and(|v| is_const(st, renames, v, name, &d.lparams))
+/// The comparison of a block's declarations with stock's: our constants by their own names, the renaming of our
+/// auxiliary declarations to stock's (both ways), and the pairs still to compare.
+struct Compare<'a> {
+    ours: HashMap<Name, &'a Const>,
+    map: HashMap<Name, Name>,
+    back: HashMap<Name, Name>,
+    todo: Vec<(Name, Name)>,
+    seen: rustc_hash::FxHashSet<(Expr, Expr)>,
 }
 
-/// Whether a `val` or `auxval` declaration compares with `name`: its type is `∀ P, P X → P v` with `X` the constant
-/// at its universe parameters.
-fn checks_value(st: &Store, renames: &HashMap<Name, Name>, d: &Const, name: &str) -> bool {
-    let E::Pi(_, _, _, inner) = st.get(d.ty) else { return false };
-    let E::Pi(_, _, px, _) = st.get(inner) else { return false };
-    let E::App(p, x) = st.get(px) else { return false };
-    matches!(st.get(p), E::BVar(0)) && is_const(st, renames, x, name, &d.lparams)
-}
+impl Compare<'_> {
+    /// Whether our constant `a` stands for stock's `b`: by name, or for an auxiliary declaration of ours by the
+    /// renaming, extended (and the pair queued) at its first occurrence.
+    fn name(&mut self, st: &Store, a: Name, b: Name) -> bool {
+        if let Some(&m) = self.map.get(&a) {
+            return m == b;
+        }
+        if !self.ours.contains_key(&a) || !(renamable(st, a) && renamable(st, b)) {
+            return a == b;
+        }
+        if self.back.get(&b).is_some_and(|&x| x != a) {
+            return false;
+        }
+        self.map.insert(a, b);
+        self.back.insert(b, a);
+        self.todo.push((a, b));
+        true
+    }
 
-/// The records of a corpus line's `replayAux` (lean4export records numbered from 1) numbered from `base`, with each
-/// constant `X` they declare under its gate name `leap.gate.dI.replay ++ X`, and the universe parameters of each
-/// constant by its name.
-fn replay_records(recs: &[Value], index: u64) -> Result<(String, HashMap<String, Vec<String>>), String> {
-    let base = (1u64 << 41) + (index << 28);
-    let mut fresh = base + (1 << 27);
-    let mut names: HashMap<u64, String> = HashMap::new();
-    // Each name's last component, as the field of its name record (`str` or `num`), and its prefix.
-    let mut parts: HashMap<u64, (&'static str, Value, u64)> = HashMap::new();
-    let mut out = String::new();
-    for r in recs {
-        if let Some(i) = r.get("in") {
-            let i = i.as_u64().ok_or("name index")?;
-            let (field, c) = if let Some(c) = r.get("str") { ("str", c) } else { ("num", r.get("num").ok_or("name record")?) };
-            let part = c.get("str").and_then(|s| s.as_str()).map_or_else(|| c["i"].to_string(), String::from);
-            let pre = c["pre"].as_u64().ok_or("name prefix")?;
-            let n = if pre == 0 { part } else { format!("{}.{}", names[&pre], part) };
-            names.insert(i, n);
-            parts.insert(i, (field, c.get(if field == "str" { "str" } else { "i" }).cloned().unwrap_or(Value::Null), pre));
-        }
-    }
-    // The gate names of the declared constants, as name records after the ones the line numbers.
-    let mut new_name = |out: &mut String, field: &str, part: Value, pre: u64| -> u64 {
-        let id = fresh;
-        fresh += 1;
-        let c = if field == "str" { serde_json::json!({"pre": pre, "str": part}) } else { serde_json::json!({"pre": pre, "i": part}) };
-        out.push_str(&serde_json::json!({"in": id, field: c}).to_string());
-        out.push('\n');
-        id
-    };
-    let mut prefix = 0;
-    for p in ["leap".to_string(), "gate".to_string(), format!("d{index}"), "replay".to_string()] {
-        prefix = new_name(&mut out, "str", p.into(), prefix);
-    }
-    let mut renamed: HashMap<u64, u64> = HashMap::new();
-    for r in recs {
-        let Some((_, d)) = r.as_object().and_then(|o| o.iter().find(|(k, _)| matches!(k.as_str(), "def" | "thm" | "opaque" | "axiom"))) else { continue };
-        let i = d["name"].as_u64().ok_or("declaration name")?;
-        let mut chain = Vec::new();
-        let mut j = i;
-        while j != 0 {
-            chain.push(j);
-            j = parts.get(&j).ok_or("declaration name")?.2;
-        }
-        let mut pre = prefix;
-        for &j in chain.iter().rev() {
-            let (field, part, _) = parts[&j].clone();
-            pre = new_name(&mut out, field, part, pre);
-        }
-        renamed.insert(i, pre);
-    }
-    let shift = |v: &mut Value| -> Result<(), String> {
-        let i = v.as_u64().ok_or("index")?;
-        if i >= 1 << 27 {
-            return Err(format!("replay index {i} out of range"));
-        }
-        *v = (if i == 0 { 0 } else { base + i }).into();
-        Ok(())
-    };
-    let name = |v: &mut Value| -> Result<(), String> {
-        let i = v.as_u64().ok_or("name index")?;
-        match renamed.get(&i) {
-            Some(&j) => {
-                *v = j.into();
-                Ok(())
+    /// The first pair of differing subterms of our `a` and stock's `b` under Lean's `==` (binder names and kinds and
+    /// metadata ignored) and the renaming, `None` when they agree.
+    fn diff(&mut self, st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
+        let mut todo = vec![(a, b)];
+        while let Some((a, b)) = todo.pop() {
+            if !self.seen.insert((a, b)) {
+                continue;
             }
-            None => shift(v),
-        }
-    };
-    let mut params = HashMap::new();
-    for r in recs {
-        let mut r = r.clone();
-        let o = r.as_object_mut().ok_or("record")?;
-        if o.contains_key("in") {
-            shift(o.get_mut("in").unwrap())?;
-            let key = if o.contains_key("str") { "str" } else { "num" };
-            let c = o.get_mut(key).ok_or("name record")?;
-            shift(c.get_mut("pre").ok_or("name prefix")?)?;
-        } else if o.contains_key("il") {
-            shift(o.get_mut("il").unwrap())?;
-            for (k, v) in o.iter_mut() {
-                match k.as_str() {
-                    "succ" => shift(v)?,
-                    "max" | "imax" => v.as_array_mut().ok_or("levels")?.iter_mut().try_for_each(shift)?,
-                    "param" => name(v)?,
-                    _ => {}
+            let ex = &st.ex;
+            let same = match (ex.get(a), ex.get(b)) {
+                (E::MData(_, x), _) => {
+                    todo.push((x, b));
+                    true
                 }
-            }
-        } else if o.contains_key("ie") {
-            shift(o.get_mut("ie").unwrap())?;
-            for (k, v) in o.iter_mut() {
-                match k.as_str() {
-                    "sort" => shift(v)?,
-                    "const" => {
-                        name(v.get_mut("name").ok_or("const name")?)?;
-                        v.get_mut("us").and_then(|u| u.as_array_mut()).ok_or("const levels")?.iter_mut().try_for_each(shift)?;
-                    }
-                    "app" | "lam" | "forallE" | "letE" | "proj" => {
-                        let b = v.as_object_mut().ok_or("term")?;
-                        for (f, x) in b.iter_mut() {
-                            match f.as_str() {
-                                "fn" | "arg" | "type" | "body" | "value" | "struct" => shift(x)?,
-                                "name" | "typeName" => name(x)?,
-                                _ => {}
-                            }
-                        }
-                    }
-                    _ => {}
+                (_, E::MData(_, y)) => {
+                    todo.push((a, y));
+                    true
                 }
-            }
-        } else if let Some((_, d)) = o.iter_mut().find(|(k, _)| matches!(k.as_str(), "def" | "thm" | "opaque" | "axiom")) {
-            let d = d.as_object_mut().ok_or("declaration")?;
-            let n = d["name"].as_u64().and_then(|i| names.get(&i)).cloned().ok_or("declaration name")?;
-            let ps: Vec<String> = d["levelParams"].as_array().ok_or("levelParams")?.iter().map(|p| p.as_u64().and_then(|i| names.get(&i)).cloned().ok_or("level parameter")).collect::<Result<_, _>>()?;
-            params.insert(n, ps);
-            for (f, x) in d.iter_mut() {
-                match f.as_str() {
-                    "name" => name(x)?,
-                    "type" | "value" => shift(x)?,
-                    "levelParams" | "all" => x.as_array_mut().ok_or("names")?.iter_mut().try_for_each(name)?,
-                    _ => {}
+                (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) => i == j,
+                (E::Sort(u), E::Sort(v)) => u == v,
+                (E::Const(c, us), E::Const(d, vs)) => st.lv.list_get(us) == st.lv.list_get(vs) && self.name(st, c, d),
+                (E::App(f, x), E::App(g, y)) => {
+                    todo.extend([(f, g), (x, y)]);
+                    true
                 }
+                (E::Lam(_, _, t, e), E::Lam(_, _, s, f)) | (E::Pi(_, _, t, e), E::Pi(_, _, s, f)) => {
+                    todo.extend([(t, s), (e, f)]);
+                    true
+                }
+                (E::Let(_, t, v, e, _), E::Let(_, s, w, f, _)) => {
+                    todo.extend([(t, s), (v, w), (e, f)]);
+                    true
+                }
+                (E::Proj(n, i, x), E::Proj(m, j, y)) => {
+                    todo.push((x, y));
+                    n == m && i == j
+                }
+                (E::Nat(x), E::Nat(y)) => x == y,
+                (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
+                (E::Str(i), E::Str(j)) => ex.strs[i as usize] == ex.strs[j as usize],
+                _ => false,
+            };
+            if !same {
+                return Some((a, b));
             }
-        } else {
-            return Err(format!("unexpected replay record {r}"));
         }
-        out.push_str(&r.to_string());
-        out.push('\n');
+        None
     }
-    Ok((out, params))
+
+    /// Our declaration `c` against stock's `stock`: universe parameters, the type, and the value when both are
+    /// definitions (stock adds an instance of a proposition as a theorem, whose value is a proof). A stock constant
+    /// outside the environment is not compared (the kernel checked ours).
+    fn decl(
+        &mut self,
+        k: &mut crate::kernel::Kernel,
+        st: &mut Store,
+        fk: &mut crate::kernel::FromKernel,
+        c: &Const,
+        stock: Name,
+        stages: (&'static str, &'static str),
+    ) -> Result<(), (&'static str, String)> {
+        let Some((params, ty, value)) = k.stock(st, fk, stock) else { return Ok(()) };
+        if c.lparams != params {
+            let show = |ps: &[Name]| ps.iter().map(|&p| st.names.display(p)).collect::<Vec<_>>();
+            return Err(("lparams", format!("{} {:?} vs stock {:?}", st.names.display(stock), show(&c.lparams), show(&params))));
+        }
+        let at = |st: &Store, what: &str, (x, y): (Expr, Expr)| {
+            let show = |e| crate::build::equiv::show_expr(st, e, 6);
+            format!("{} {what}: ours {} vs stock {}", st.names.display(stock), show(x), show(y))
+        };
+        if let Some(d) = self.diff(st, c.ty, ty) {
+            return Err((stages.0, at(st, "type", d)));
+        }
+        if matches!(c.kind, Kind::Thm { .. } | Kind::Opaque { .. }) {
+            return Ok(());
+        }
+        match (c.value(), value) {
+            (Some(v), Some(w)) => match self.diff(st, v, w) {
+                Some(d) => Err((stages.1, at(st, "value", d))),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
 }
 
 /// One block's verdict line.
@@ -362,7 +308,7 @@ impl Gate {
     }
 
     /// Check block `b` and write its verdict.
-    pub fn check(&mut self, st: &Store, b: &Block) {
+    pub fn check(&mut self, st: &mut Store, b: &Block) {
         let name = st.names.display(b.target);
         *self.watch.name.lock().unwrap() = name.clone();
         self.watch.stage.store(0, Ordering::SeqCst);
@@ -387,36 +333,26 @@ impl Gate {
 }
 
 /// A block's checks, in the kernel's transaction for it.
-fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) -> Result<(), (&'static str, String)> {
+fn check(k: &mut crate::kernel::Kernel, st: &mut Store, b: &Block, watch: &Watch) -> Result<(), (&'static str, String)> {
     if let Some(e) = &b.error {
         return Err(("elab", e.clone()));
     }
     let target = st.names.display(b.target);
-    let target_params = k.params(st, b.target).ok_or(("stock", format!("unknown constant {target}")))?;
+    if k.params(st, b.target).is_none() {
+        return Err(("stock", format!("unknown constant {target}")));
+    }
     let aux: Vec<String> = b.aux.iter().map(|&a| st.names.display(a)).collect();
     // The gate constants a declaration may mention: the target's (`leap.gate.dI`) and the line's auxiliary
-    // declarations (`leap.gate.dI.auxK`), not the replay's or another line's.
+    // declarations (`leap.gate.dI.auxK`), not another line's.
     let me = format!("leap.gate.d{}", b.index);
     let own_aux = format!("{me}.aux");
     let hidden = |c: &str| is_hidden(&target, c) || aux.iter().any(|a| a == c) || (c.starts_with("leap.gate.") && c != me && !c.starts_with(&own_aux));
     let at = |stage: &str| watch.stage.store(STAGES.iter().position(|t| *t == stage).expect("a stage"), Ordering::SeqCst);
-    at("replay");
-    let replay_params = match b.replay {
-        Some(recs) => {
-            let (records, params) = replay_records(recs, b.index as u64).map_err(|e| ("replay", e))?;
-            k.read(&records).map_err(|e| ("replay", e))?;
-            Some(params)
-        }
-        None => None,
-    };
     let mut renames: HashMap<Name, Name> = HashMap::new();
-    // The constant the last `aux` part's declaration is compared with.
-    let mut reference = String::new();
-    let mut seen_decl = false;
-    // Whether the last `aux` part's stock constant is outside the environment: its checks against it are skipped.
-    let mut unchecked = false;
-    // The current part's stage and stock constant, and whether it has its declaration.
-    let (mut stage, mut stock, mut declared) = ("", None, true);
+    // Our declarations under their own names: the target's and the auxiliary ones'.
+    let mut ours: Vec<(Name, &Const)> = Vec::new();
+    // The current part's stage and the constant its declaration stands for, and whether it has its declaration.
+    let (mut stage, mut own, mut declared) = ("", None, true);
     for step in &b.steps {
         let d = match step {
             Step::Rename(from, to) => {
@@ -428,91 +364,50 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
                 if !declared {
                     return Err((stage, "no declaration record".to_string()));
                 }
-                if !STAGES[2..].contains(s) {
-                    return Err(("parts", format!("unknown part {s}")));
-                }
-                (stage, stock, declared) = (*s, *x, false);
-                at(s);
+                (stage, own, declared) = match *s {
+                    "decl" => ("decl", Some(b.target), false),
+                    "aux" => ("aux", Some(x.ok_or(("aux", "no name".to_string()))?), false),
+                    _ => return Err(("parts", format!("unknown part {s}"))),
+                };
+                at(stage);
                 continue;
             }
             Step::Decl(_) if declared => return Err(("parts", "a declaration outside a part of its own".to_string())),
             Step::Decl(d) => d,
         };
         declared = true;
-        if unchecked && (stage == "auxty" || stage == "auxval") {
-            continue;
+        let mut consts = Vec::new();
+        constants(st, &renames, d.ty, &mut consts);
+        if let Some(v) = d.value() {
+            constants(st, &renames, v, &mut consts);
         }
-        // A comparison part compares with its reference: the stock target, or the constant the last `aux` part's
-        // declaration stands for.
-        let compares = match stage {
-            "ty" => checks_type(st, &renames, d, &target),
-            "val" => checks_value(st, &renames, d, &target),
-            "auxty" => checks_type(st, &renames, d, &reference),
-            "auxval" => checks_value(st, &renames, d, &reference),
-            _ => true,
-        };
-        if !compares {
-            return Err((stage, "not a comparison with its reference".to_string()));
+        if let Some(c) = consts.iter().map(|&c| st.names.display(c)).find(|c| hidden(c)) {
+            return Err(("hidden", format!("mentions {c}")));
         }
-        if stage == "decl" || stage == "aux" {
-            let params: Vec<String> = d.lparams.iter().map(|&p| st.names.display(p)).collect();
-            let expected = if stage == "decl" {
-                seen_decl = true;
-                target_params.clone()
-            } else {
-                let stock = stock.ok_or(("aux", "no stock constant".to_string()))?;
-                let name = st.names.display(stock);
-                let stock_ps = match &replay_params {
-                    Some(ps) => {
-                        reference = format!("{me}.replay.{name}");
-                        Some(ps.get(&name).cloned().ok_or_else(|| {
-                            let ours: Vec<String> = b.steps.iter().filter_map(|s| match s {
-                                Step::Part("aux", Some(a)) => Some(st.names.display(*a)),
-                                _ => None,
-                            }).collect();
-                            let mut replay: Vec<&String> = ps.keys().collect();
-                            replay.sort();
-                            ("aux", format!("{name} is not a constant the command added (ours: {ours:?}; the replay's: {replay:?})"))
-                        })?)
-                    }
-                    None => {
-                        if !aux.contains(&name) {
-                            return Err(("aux", format!("{name} is not a constant the command added")));
-                        }
-                        reference = name.clone();
-                        k.params(st, stock)
-                    }
-                };
-                match stock_ps {
-                    Some(ps) => {
-                        unchecked = false;
-                        ps
-                    }
-                    None => {
-                        unchecked = true;
-                        params.clone()
-                    }
-                }
-            };
-            if params != expected {
-                return Err(("lparams", format!("{params:?} vs stock {expected:?}")));
-            }
-            let mut consts = Vec::new();
-            constants(st, &renames, d.ty, &mut consts);
-            if let Some(v) = d.value() {
-                constants(st, &renames, v, &mut consts);
-            }
-            if let Some(c) = consts.iter().map(|&c| st.names.display(c)).find(|c| hidden(c)) {
-                return Err(("hidden", format!("mentions {c}")));
-            }
-        }
+        ours.push((own.expect("a part's constant"), d));
         k.part(st, d).map_err(|e| (stage, e))?;
     }
     if !declared {
         return Err((stage, "no declaration record".to_string()));
     }
-    if !seen_decl {
-        return Err(("decl", "no decl part".to_string()));
+    let Some(&(_, decl)) = ours.iter().find(|(n, _)| *n == b.target) else { return Err(("decl", "no decl part".to_string())) };
+    // The comparisons with stock: the target, the auxiliary declarations it leads to, then the other constants the
+    // command added by their names.
+    let mut cmp = Compare { ours: ours.iter().copied().collect(), map: HashMap::new(), back: HashMap::new(), todo: Vec::new(), seen: Default::default() };
+    cmp.map.insert(b.target, b.target);
+    let mut fk = crate::kernel::FromKernel::default();
+    at("ty");
+    cmp.decl(k, st, &mut fk, decl, b.target, ("ty", "val"))?;
+    at("auxty");
+    loop {
+        while let Some((a, s)) = cmp.todo.pop() {
+            let c = cmp.ours[&a];
+            cmp.decl(k, st, &mut fk, c, s, ("auxty", "auxval"))?;
+        }
+        let Some(&(a, c)) = ours.iter().find(|(a, _)| !cmp.map.contains_key(a) && !renamable(st, *a)) else { break };
+        cmp.map.insert(a, a);
+        cmp.back.insert(a, a);
+        cmp.decl(k, st, &mut fk, c, a, ("auxty", "auxval"))?;
     }
     Ok(())
 }

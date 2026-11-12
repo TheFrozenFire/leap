@@ -4,7 +4,6 @@
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::decl::{AuxKind, DeclKind};
-use crate::expr::{BI, Expr};
 use crate::meta::Ex;
 use crate::name::Name;
 use crate::syntax;
@@ -96,8 +95,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         let instr = i1 - i0;
         total_instr += instr;
         let tname = e.m.st().names.display(target);
-        let replay = v.get("replayAux").map(|r| r.as_array().expect("replayAux").as_slice());
-        let block = |error: Option<String>, steps: Vec<crate::gate::Step>| crate::gate::Block { index: i, target, aux: &hidden[1..], error, steps, replay };
+        let block = |error: Option<String>, steps: Vec<crate::gate::Step>| crate::gate::Block { index: i, target, aux: &hidden[1..], error, steps };
         match r {
             Ok(mut d) => {
                 ok += 1;
@@ -105,60 +103,29 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 d.value = e.m.st().strip_mdata(d.value);
                 let gate = e.m.st().names.of("leap.gate");
                 let me = e.m.st().names.str(gate, &format!("d{i}"));
-                let ty_name = e.m.st().names.str(me, "ty");
-                let val_name = e.m.st().names.str(me, "val");
-                let us: Vec<_> = d.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
-                let x = e.m.st().cnst(target, &us);
-                let check = if !matches!(d.kind, DeclKind::Theorem | DeclKind::Opaque) { Some(val_check(e, d.ty, x, d.value)) } else { None };
                 let mut aux = std::mem::take(&mut e.aux_decls);
                 for a in aux.iter_mut() {
                     a.ty = e.m.st().strip_mdata(a.ty);
                     a.value = e.m.st().strip_mdata(a.value);
                 }
-                // The stock constant each one stands for: the replay's of that name under its gate name
-                // `leap.gate.dI.replay ++ name` when the line has the replay's, otherwise the export's of that name.
-                let replay = v.get("replayAux").is_some().then(|| e.m.st().names.str(me, "replay"));
-                let aux_parts: Vec<_> = aux
-                    .iter()
-                    .enumerate()
-                    .map(|(k, a)| {
-                        let an = e.m.st().names.str(me, &format!("aux{k}"));
-                        let an_ty = e.m.st().names.str(an, "ty");
-                        let an_val = e.m.st().names.str(an, "val");
-                        let us: Vec<_> = a.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
-                        let reference = match replay {
-                            Some(r) => e.m.st().names.append(r, a.name),
-                            None => a.name,
-                        };
-                        let x = e.m.st().cnst(reference, &us);
-                        let check = matches!(a.kind, AuxKind::Def(_)).then(|| val_check(e, a.ty, x, a.value));
-                        (an, an_ty, an_val, x, check)
-                    })
-                    .collect();
                 use crate::gate::{Part, Step, decl};
                 let mut steps = Vec::new();
-                // Each auxiliary declaration under its gate name, checked against the stock constant it stands
-                // for; the later parts mention it by its gate name, and the target by its own once it is declared.
-                let aux_steps = |steps: &mut Vec<Step>, k: usize| {
-                    let (a, (an, an_ty, an_val, x, check)) = (&aux[k], &aux_parts[k]);
+                // Each auxiliary declaration under its gate name; the later parts mention it by its gate name, and the
+                // target by its own once it is declared.
+                let aux_steps = |e: &mut Elab<crate::meta::Meta>, steps: &mut Vec<Step>, k: usize| {
+                    let a = &aux[k];
+                    let an = e.m.st().names.str(me, &format!("aux{k}"));
                     steps.push(Step::Part("aux", Some(a.name)));
                     let kind = match a.kind {
                         AuxKind::Thm | AuxKind::ExposedThm => Part::Thm,
                         AuxKind::Def(_) => Part::Def,
                         AuxKind::Opaque => Part::Opaque,
                     };
-                    steps.push(Step::Decl(decl(*an, &a.lparams, a.ty, a.value, kind)));
-                    // `auxty : T := @X.{us}`.
-                    steps.push(Step::Part("auxty", None));
-                    steps.push(Step::Decl(decl(*an_ty, &a.lparams, a.ty, *x, Part::Def)));
-                    if let Some((vt, vv)) = check {
-                        steps.push(Step::Part("auxval", None));
-                        steps.push(Step::Decl(decl(*an_val, &a.lparams, *vt, *vv, Part::Thm)));
-                    }
-                    steps.push(Step::Rename(a.name, *an));
+                    steps.push(Step::Decl(decl(an, &a.lparams, a.ty, a.value, kind)));
+                    steps.push(Step::Rename(a.name, an));
                 };
                 for k in 0..d.aux_before {
-                    aux_steps(&mut steps, k);
+                    aux_steps(e, &mut steps, k);
                 }
                 steps.push(Step::Part("decl", None));
                 let kind = match d.kind {
@@ -167,23 +134,15 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     _ => Part::Def,
                 };
                 steps.push(Step::Decl(decl(me, &d.lparams, d.ty, d.value, kind)));
-                // `ty : T := @X.{us}`.
-                steps.push(Step::Part("ty", None));
-                steps.push(Step::Decl(decl(ty_name, &d.lparams, d.ty, x, Part::Def)));
-                if let Some((vt, vv)) = check {
-                    // `val : ∀ P : T → Prop, P X → P v := fun P h => h`.
-                    steps.push(Step::Part("val", None));
-                    steps.push(Step::Decl(decl(val_name, &d.lparams, vt, vv, Part::Thm)));
-                }
                 steps.push(Step::Rename(target, me));
                 for k in d.aux_before..aux.len() {
-                    aux_steps(&mut steps, k);
+                    aux_steps(e, &mut steps, k);
                 }
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
-                gated.check(e.m.st_ref(), &block(None, steps));
+                gated.check(e.m.st(), &block(None, steps));
                 if opts.verbose {
                     eprintln!("[{i}] ok {tname} ({} M) : {}", instr / 1_000_000, crate::pp::pp(&e.m, d.ty, 40));
                 }
@@ -200,7 +159,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
-                gated.check(e.m.st_ref(), &block(Some(msg.clone()), Vec::new()));
+                gated.check(e.m.st(), &block(Some(msg.clone()), Vec::new()));
                 if opts.verbose {
                     eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
                 }
@@ -232,26 +191,6 @@ pub fn name_json(names: &crate::name::Names, n: Name) -> Value {
     }
     parts.reverse();
     Value::Array(parts)
-}
-
-/// The type and value of `∀ P : T → Prop, P x → P v := fun P h => h`.
-fn val_check<C: Core>(e: &mut Elab<C>, t: Expr, x: Expr, v: Expr) -> (Expr, Expr) {
-    let st = &mut e.m.st();
-    let prop = st.prop();
-    let pn = st.names.of("P");
-    let hn = st.names.of("h");
-    let pt = st.pi(Name::ANON, BI::Default, t, prop);
-    // Under binder P (#0): `P x → P v`, with `P` as #0 then #1.
-    let p0 = st.bvar(0);
-    let px = st.app(p0, x);
-    let p1 = st.bvar(1);
-    let pv = st.app(p1, v);
-    let inner = st.pi(hn, BI::Default, px, pv);
-    let ty = st.pi(pn, BI::Default, pt, inner);
-    let h0 = st.bvar(0);
-    let lam_h = st.lam(hn, BI::Default, px, h0);
-    let val = st.lam(pn, BI::Default, pt, lam_h);
-    (ty, val)
 }
 
 /// The declaration as the replay elaborates it (`TermElab.stripForReplay`): without attributes.

@@ -2,13 +2,12 @@
 """board.py OUT BASELINE...: the file-build board of `leap-elab build` runs, one column per project (OUT/P/status.jsonl,
 stock's per-module baseline from baseline.sh in BASELINE/P/baseline.jsonl).
 
-Rows: the modules that are ours (no stock stand-in in their import closure): built, of them those whose public
-interface is compatible with stock's, equal to stock's exactly and equal only up to the renaming of hygienic names,
-failed, and the modules measured on stand-ins; the failed modules by the kind of their first blocker (the parser, a command the elaborator does not build yet, the kernel
+Rows: the modules that are ours (no stock stand-in in their import closure): built, of them those compatible with
+stock's under the contract (bench/file-build.md), failed, and the modules measured on stand-ins; the failed modules by the kind of their first blocker (the parser, a command the elaborator does not build yet, the kernel
 check, or code of the project itself that would have to run) and by stage; the measurement on stand-ins, every
 module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
-each stage over our equal modules against stock's for the same modules, with the geometric mean of stock's over
-ours; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
+each stage over our built and compatible modules against stock's for the same modules, with the geometric mean of
+stock's over ours; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
 runs, their instructions and their share of all modules' elaboration instructions."""
 import collections, json, math, os, sys
 
@@ -22,8 +21,7 @@ for b in baselines:
             stock[p] = {r['module']: r for r in map(json.loads, open(f))}
 
 rows = collections.defaultdict(collections.Counter)
-order = [('modules', k) for k in ('all', 'built on own imports', 'of those, public interface compatible with stock',
-                                  'built and equal to stock exactly', 'built and equal to stock up to hygienic names', 'failed',
+order = [('modules', k) for k in ('all', 'built on own imports', 'of those, compatible with stock', 'failed',
                                   "blocked by an import stock's export could not stand in for", 'measured on stand-ins (not ours)')]
 for r in order:
     rows[r]
@@ -73,15 +71,14 @@ for p in projects:
             continue
         if s['status'] == 'built':
             count(('modules', 'built on own imports'), p)
-            count(('modules', 'of those, public interface compatible with stock'), p, int(s['compatible']))
-            if s['equivalent']:
-                count(('modules', 'built and equal to stock exactly' if s['renamed'] == 0 else 'built and equal to stock up to hygienic names'), p)
+            if s['compatible']:
+                count(('modules', 'of those, compatible with stock'), p)
                 ours = sum(s['instructions'][k] for k in STAGES)
                 for k in STAGES:
-                    count(('instructions of the equivalent modules (G)', k), p, s['instructions'][k])
+                    count(('instructions of the compatible modules (G)', k), p, s['instructions'][k])
                 st = stock.get(p, {}).get(s['module'])
                 if st and st['ok']:
-                    count(('instructions of the equivalent modules (G)', 'stock'), p, st['instructions'])
+                    count(('instructions of the compatible modules (G)', 'stock'), p, st['instructions'])
                     logs.append(math.log(st['instructions'] / max(ours, 1)))
         elif s['status'] == 'failed':
             count(('modules', 'failed'), p)
@@ -96,7 +93,7 @@ for p in projects:
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
 SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
-            'instructions of the equivalent modules (G)', 'speed', 'interpreted core tactics')
+            'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:
     sys.exit(f'board.py: sections with no place in SECTIONS: {unplaced}')

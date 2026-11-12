@@ -4,6 +4,115 @@
 //! (tag 1: keys, values).
 use lean_rt::obj::*;
 
+pub trait Keys {
+    type Error;
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error>;
+    fn equal(&mut self, key: O, other: O) -> Result<bool, Self::Error>;
+}
+
+unsafe fn unique(node: O) -> O {
+    if unsafe { is_exclusive(node) } { node } else {
+        let copy = unsafe { copy_ctor(node) };
+        dec(node);
+        copy
+    }
+}
+
+/// Lean's `insertAux`, on owned nodes, keys and values. Collision expansion preserves array order.
+pub unsafe fn phm_insert<K: Keys>(keys: &mut K, node: O, hash: u64, depth: u64, key: O, value: O) -> Result<O, K::Error> {
+    unsafe {
+        let node = unique(node);
+        if tag(node) == 1 {
+            let (ks, vs) = (ctor_get(node, 0), ctor_get(node, 1));
+            let n = array_size(ks);
+            let mut i = 0;
+            while i < n && !keys.equal(key, array_get(ks, i))? { i += 1; }
+            let extra = usize::from(i == n);
+            let ks = lean_rt::prims::array::exclusive(ks, extra);
+            let vs = lean_rt::prims::array::exclusive(vs, extra);
+            ctor_set(node, 0, ks); ctor_set(node, 1, vs);
+            if i < n { dec(array_get(ks, i)); dec(array_get(vs, i)); }
+            *array_data(ks).add(i) = key;
+            *array_data(vs).add(i) = value;
+            set_array_size(ks, n + extra); set_array_size(vs, n + extra);
+            if depth >= 7 || n + extra < 4 { return Ok(node); }
+            let mut root = alloc_ctor(0, 1, 0);
+            ctor_set(root, 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
+            for i in 0..array_size(ks) {
+                let (k, v) = (array_get(ks, i), array_get(vs, i));
+                let h = keys.hash(k)? >> (5 * (depth - 1));
+                inc(k); inc(v);
+                root = phm_insert(keys, root, h, depth, k, v)?;
+            }
+            dec(node);
+            return Ok(root);
+        }
+        let entries = lean_rt::prims::array::exclusive(ctor_get(node, 0), 0);
+        ctor_set(node, 0, entries);
+        let i = (hash & 31) as usize;
+        assert!(i < array_size(entries));
+        let entry = array_get(entries, i);
+        *array_data(entries).add(i) = bx(2);
+        let entry = if is_scalar(entry) {
+            let entry = alloc_ctor(0, 2, 0);
+            ctor_set(entry, 0, key); ctor_set(entry, 1, value);
+            entry
+        } else if tag(entry) == 1 {
+            let entry = unique(entry);
+            let child = phm_insert(keys, ctor_get(entry, 0), hash >> 5, depth + 1, key, value)?;
+            ctor_set(entry, 0, child);
+            entry
+        } else if keys.equal(key, ctor_get(entry, 0))? {
+            let entry = unique(entry);
+            dec(ctor_get(entry, 0)); dec(ctor_get(entry, 1));
+            ctor_set(entry, 0, key); ctor_set(entry, 1, value);
+            entry
+        } else {
+            let (old_key, old_value) = (ctor_get(entry, 0), ctor_get(entry, 1));
+            inc(old_key); inc(old_value);
+            dec(entry);
+            let (ks, vs) = (alloc_array(2, 4), alloc_array(2, 4));
+            *array_data(ks) = old_key; *array_data(ks).add(1) = key;
+            *array_data(vs) = old_value; *array_data(vs).add(1) = value;
+            let collision = alloc_ctor(1, 2, 0);
+            ctor_set(collision, 0, ks); ctor_set(collision, 1, vs);
+            let entry = alloc_ctor(1, 1, 0);
+            ctor_set(entry, 0, collision);
+            entry
+        };
+        *array_data(entries).add(i) = entry;
+        Ok(node)
+    }
+}
+
+/// A borrowed entry along Lean's five-bit hash path, with collision keys compared in array order.
+pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -> Result<bool, E>) -> Result<Option<(O, O)>, E> {
+    unsafe {
+        loop {
+            if tag(node) == 0 {
+                let entries = ctor_get(node, 0);
+                let i = (hash & 31) as usize;
+                assert!(i < array_size(entries));
+                let entry = array_get(entries, i);
+                if is_scalar(entry) { return Ok(None); }
+                if tag(entry) == 0 {
+                    let key = ctor_get(entry, 0);
+                    return Ok(if equal(key)? { Some((key, ctor_get(entry, 1))) } else { None });
+                }
+                node = ctor_get(entry, 0);
+                hash >>= 5;
+            } else {
+                let (keys, values) = (ctor_get(node, 0), ctor_get(node, 1));
+                for i in 0..array_size(keys) {
+                    let key = array_get(keys, i);
+                    if equal(key)? { return Ok(Some((key, array_get(values, i)))); }
+                }
+                return Ok(None);
+            }
+        }
+    }
+}
+
 pub unsafe fn phm_empty(n: O) -> bool {
     let mut v = Vec::new();
     unsafe { phm_all(n, &mut v) };

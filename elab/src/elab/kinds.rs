@@ -58,6 +58,7 @@ kinds! {
     type_star = "Lean.Elab.Term.termType*",
     sort_star = "Lean.Elab.Term.termSort*",
     let_ = "Lean.Parser.Term.let",
+    let_delayed = "Lean.Parser.Term.let_delayed",
     have_ = "Lean.Parser.Term.have",
     let_i = "Lean.Parser.Term.letI",
     have_i = "Lean.Parser.Term.haveI",

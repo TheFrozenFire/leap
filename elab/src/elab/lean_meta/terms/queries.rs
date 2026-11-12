@@ -1,4 +1,4 @@
-//! Pure queries used by Lean's symbolic simplifier and grind.
+//! Core expression queries and immutable cache lookups used by the symbolic simplifier and grind.
 use super::*;
 use lean_rt::interp::Own;
 
@@ -6,7 +6,7 @@ fn level_list_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(levels_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
 
-fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: O) -> R<bool> {
         loop {
             if is_scalar(u) { return Ok(true); }
@@ -53,7 +53,7 @@ fn parent_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(0)
 }
 
-fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (x, y) = (a[0] as O, a[1] as O);
     if x == y { return Ok(1); }
     let t = tag_of(rt, x)?;
@@ -68,13 +68,78 @@ fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             && lean_rt::prims::num::big(field(rt, x, 1)?) == lean_rt::prims::num::big(field(rt, y, 1)?)
             && field(rt, x, 2)? == field(rt, y, 2)?,
         MDATA => {
-            // Metadata equality is Lean's DataValue-map equality; expression equality ignores metadata.
-            let f = rt.current();
-            return rt.call_ir(f, a);
+            if field(rt, x, 1)? != field(rt, y, 1)? { return Ok(0); }
+            let args = [field(rt, x, 0)? as u64, field(rt, y, 0)? as u64];
+            return rt.call_borrowing(rt.host.fns.kvmap_eqv, &args);
         }
         _ => unreachable!("expression constructor"),
     };
     Ok(same as u64)
+}
+
+pub(super) fn alpha_find<C: Core>(rt: &mut Rt<H<C>>, node: O, hash: u64, key: O) -> R<Option<(O, O)>> {
+    unsafe { super::super::phm::phm_find(node, hash, |other| alpha_eq(rt, &[key as u64, other as u64]).map(|v| v != 0)) }
+}
+
+fn alpha_find_key<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let key = alpha_find(rt, a[0] as O, a[1], a[2] as O)?.map_or(a[3] as O, |(key, _)| key);
+    inc(key);
+    Ok(key as u64)
+}
+
+fn alpha_find_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some((key, value)) = alpha_find(rt, a[0] as O, a[1], a[2] as O)? else { return Ok(bx(0) as u64); };
+    unsafe {
+        inc(key); inc(value);
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, key); ctor_set(pair, 1, value);
+        let some = alloc_ctor(1, 1, 0);
+        ctor_set(some, 0, pair);
+        Ok(some as u64)
+    }
+}
+
+fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], state: usize) -> R<u64> {
+    unsafe {
+        let name = ctor_get(a[0] as O, 0);
+        let cache = ctor_get(*cell_val(a[state] as O), 5);
+        let map = ctor_get(cache, 0);
+        let found = super::super::phm::phm_find(map, lean_rt::name::name_hash(name), |other| Ok::<_, lean_rt::interp::Trap>(name_eq(name, other)))?;
+        if let Some((_, pair)) = found {
+            if levels_eq(rt, a[1] as O, ctor_get(pair, 0))? {
+                let result = ctor_get(pair, 1);
+                inc(result);
+                return Ok(lean_rt::prims::sys::io_ok(result) as u64);
+            }
+        }
+    }
+    // Lean's miss path instantiates the type and inserts its result into this Core.State's cache.
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
+
+fn core_type_cache_reduced<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { core_type_cache(rt, a, 2) }
+fn core_type_cache_full<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { core_type_cache(rt, a, 3) }
+
+fn expr_assoc_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut list = a[1] as O;
+    while !is_scalar(list) {
+        let key = unsafe { ctor_get(list, 0) };
+        if super::super::boundary::eq_go(rt, &[a[0], key as u64], true)? != 0 {
+            unsafe {
+                let value = ctor_get(list, 1);
+                inc(value);
+                let result = alloc_ctor(1, 1, 0);
+                ctor_set(result, 0, value);
+                return Ok(result as u64);
+            }
+        }
+        list = unsafe { ctor_get(list, 2) };
+    }
+    Ok(bx(0) as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -82,6 +147,16 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq, Own::Borrow);
     rt.over("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0", parent_contains, Own::Borrow);
     rt.over("_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaEq", alpha_eq, Own::Borrow);
+    rt.over("Lean.PersistentHashMap.findKeyDAux._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.save.spec_0._redArg", alpha_find_key, Own::Borrow);
+    rt.over("Lean.PersistentHashMap.findEntryAux._at_.Lean.PersistentHashMap.findEntry?._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go.spec_0.spec_0._redArg", alpha_find_entry, Own::Borrow);
+    rt.over("Lean.Core.instantiateTypeLevelParams._redArg", core_type_cache_reduced, Own::Borrow);
+    rt.over("Lean.Core.instantiateTypeLevelParams", core_type_cache_full, Own::Borrow);
+    for name in [
+        "Std.DHashMap.Internal.AssocList.get?._at_.Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Transform.0.Lean.Core.transform.visit._at_.Lean.Core.transform._at_.Lean.Meta.Sym.normalizeLevels.spec_1.spec_1.spec_4.spec_5._redArg",
+        "Std.DHashMap.Internal.AssocList.get?._at_.Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Transform.0.Lean.Meta.transformWithCache.visit._at_.Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0.spec_0.spec_4.spec_5._redArg",
+    ] {
+        rt.over(name, expr_assoc_find, Own::Borrow);
+    }
 }
 
 #[cfg(test)]
@@ -148,6 +223,74 @@ mod tests {
                     assert_eq!(actual, expected, "alpha equality");
                 }
             }
+            let find_key = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "Lean.PersistentHashMap.findKeyDAux._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.save.spec_0._redArg").unwrap() as u32;
+            let find_entry = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "Lean.PersistentHashMap.findEntryAux._at_.Lean.PersistentHashMap.findEntry?._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go.spec_0.spec_0._redArg").unwrap() as u32;
+            for f in [find_key, find_entry] {
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+            }
+            let node = |kind, fields: &[O]| unsafe {
+                let out = alloc_ctor(kind, fields.len(), 0);
+                for (i, &field) in fields.iter().enumerate() { ctor_set(out, i, field); }
+                out
+            };
+            // Collision order, empty slots, direct entries, and shared nested references.
+            for length in [0, 1, pool.len() / 2, pool.len()] {
+                for &e in &pool[..length] { inc(e); }
+                let keys = lean_rt::prims::array::mk_array(&pool[..length]);
+                let values = lean_rt::prims::array::mk_array(&(0..length).map(bx).collect::<Vec<_>>());
+                let collision = node(1, &[keys, values]);
+                inc(pool[0]);
+                let direct = node(0, &[pool[0], bx(17)]);
+                inc(collision);
+                let reference = node(1, &[collision]);
+                let mut slots = vec![bx(2); 32];
+                slots[3] = direct; slots[7] = reference;
+                let branch = node(0, &[lean_rt::prims::array::mk_array(&slots)]);
+                for (root, hash) in [(collision, 0), (branch, 3), (branch, 7), (branch, 15)] {
+                    for &key in &pool {
+                        let args = [root as u64, hash, key as u64, pool[0] as u64];
+                        let expected = rt.call_borrowing(find_key, &args).unwrap() as O;
+                        let actual = alpha_find_key(rt, &args).unwrap() as O;
+                        assert_eq!(actual, expected);
+                        dec(actual); dec(expected);
+                        let expected = rt.call_borrowing(find_entry, &args[..3]).unwrap() as O;
+                        let actual = alpha_find_entry(rt, &args[..3]).unwrap() as O;
+                        unsafe {
+                            assert_eq!(is_scalar(actual), is_scalar(expected));
+                            if is_scalar(actual) { assert_eq!(actual, expected); }
+                            if !is_scalar(actual) {
+                                let (actual, expected) = (ctor_get(actual, 0), ctor_get(expected, 0));
+                                assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0));
+                                assert_eq!(ctor_get(actual, 1), ctor_get(expected, 1));
+                            }
+                        }
+                        dec(actual); dec(expected);
+                    }
+                }
+                dec(branch); dec(collision);
+            }
+            let assoc = rt.fns.iter().position(|f| {
+                let n = lean_rt::name::name_string(f.name);
+                n.starts_with("Std.DHashMap.Internal.AssocList.get?.") && n.contains("normalizeLevels") && n.ends_with("._redArg")
+            }).unwrap() as u32;
+            rt.fns[assoc as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[assoc as usize].host = false;
+            let mut associations = bx(0);
+            for (i, &key) in pool.iter().enumerate() {
+                inc(key);
+                associations = node(1, &[key, bx(i), associations]);
+                for &query in &pool {
+                    let args = [query as u64, associations as u64];
+                    let expected = rt.call_borrowing(assoc, &args).unwrap() as O;
+                    let actual = expr_assoc_find(rt, &args).unwrap() as O;
+                    assert_eq!(is_scalar(actual), is_scalar(expected));
+                    if is_scalar(actual) { assert_eq!(actual, expected); }
+                    else { unsafe { assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0)); } }
+                    dec(actual); dec(expected);
+                }
+            }
+            dec(associations);
             let mut xs = bx(0);
             for &a in &pool {
                 inc(a);
@@ -184,6 +327,42 @@ mod tests {
                     assert_eq!(level_list_eq(rt, &args).unwrap(), rt.call_borrowing(levels, &args).unwrap());
                 }
             }
+            let instantiate = rt.find(mk_name("Lean.Core.instantiateTypeLevelParams._redArg")).unwrap();
+            rt.fns[instantiate as usize].host = false;
+            let empty_map = node(0, &[lean_rt::prims::array::mk_array(&[bx(2); 32])]);
+            inc(empty_map);
+            let cache = node(0, &[empty_map, empty_map]);
+            inc(cache);
+            let state = |cache| {
+                let mut fields = [bx(0); 9]; fields[5] = cache;
+                unsafe { alloc_cell(REF, node(0, &fields), bx(0)) }
+            };
+            let (expected_state, actual_state) = (state(cache), state(cache));
+            inc(x);
+            let params = node(1, &[x, bx(0)]);
+            let ty = rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[u as u64]).unwrap() as O;
+            inc(x);
+            let cv = node(0, &[x, params, ty]);
+            for &us in lists.iter().chain(lists.iter().rev()).chain(lists.iter()) {
+                rt.fns[instantiate as usize].kind = lean_rt::interp::Kind::Ir;
+                let expected = rt.call_borrowing(instantiate, &[cv as u64, us as u64, expected_state as u64, 0]).unwrap() as O;
+                rt.fns[instantiate as usize].kind = lean_rt::interp::Kind::Prim(core_type_cache_reduced, Own::Borrow);
+                let actual = rt.call_borrowing(instantiate, &[cv as u64, us as u64, actual_state as u64, 0]).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(actual), tag(expected));
+                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                    let cached = |state| ctor_get(ctor_get(*cell_val(state), 5), 0);
+                    let (mut a, mut e) = (Vec::new(), Vec::new());
+                    super::super::super::phm::phm_all(cached(actual_state), &mut a);
+                    super::super::super::phm::phm_all(cached(expected_state), &mut e);
+                    assert_eq!(a.len(), 1); assert_eq!(e.len(), 1);
+                    assert!(name_eq(a[0].0, e[0].0));
+                    assert!(levels_eq(rt, ctor_get(a[0].1, 0), ctor_get(e[0].1, 0)).unwrap());
+                    assert!(eq(rt, ctor_get(a[0].1, 1), ctor_get(e[0].1, 1), true).unwrap());
+                }
+                dec(actual); dec(expected);
+            }
+            dec(cv); dec(actual_state); dec(expected_state);
             for a in lists { dec(a); }
             dec(u); dec(v); dec(max);
             for a in pool { dec(a); }

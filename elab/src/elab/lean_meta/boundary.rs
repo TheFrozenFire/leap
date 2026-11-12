@@ -124,6 +124,60 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
 }
+
+fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
+    let mut e = a[0] as O;
+    loop {
+        match terms::tag_of(rt, e)? {
+            3 | 6 | 7 | 9 => { inc(e); return ok(e); }
+            4 if constant => { inc(e); return ok(e); }
+            10 => e = terms::field(rt, e, 1)?,
+            _ => break,
+        }
+    }
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
+
+fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_easy(rt, a, false) }
+fn whnf_core_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_easy(rt, a, true) }
+
+/// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
+fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    if let Some(info) = super::env::lookup_constant(rt, env, a[0] as O)? {
+        let kind = unsafe { tag(info) };
+        if kind == 1 {
+            inc(info);
+            let args = [info as u64, a[1], a[2], a[3], a[4], a[5]];
+            let allowed = rt.call_borrowing(rt.host.fns.can_unfold, &args)? as O;
+            if unsafe { tag(allowed) } != 0 { dec(info); return Ok(allowed as u64); }
+            let yes = unsafe { ctor_get(allowed, 0) } != bx(0);
+            dec(allowed);
+            if yes {
+                let some = unsafe { alloc_ctor(1, 1, 0) };
+                unsafe { ctor_set(some, 0, info); }
+                return ok(some);
+            }
+            dec(info);
+            return ok(bx(0));
+        }
+        if !no_exception || kind != 0 { return ok(bx(0)); }
+        // The NoEx query records unfolding axioms, through Lean's original implementation.
+    } else if no_exception { return ok(bx(0)); }
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
+
+fn get_unfoldable_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, false) }
+fn get_unfoldable_const_no_ex<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
+
 fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let Some(e) = handles::try_expr(&mut rt.host, a[0] as O)? else {
@@ -144,6 +198,30 @@ fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
+}
+
+fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let found = super::env::find_const_val(rt, &[env as u64, a[0]])? as O;
+    if !is_scalar(found) {
+        let cv = unsafe { ctor_get(found, 0) };
+        let (mut ps, mut us) = (unsafe { ctor_get(cv, 1) }, a[1] as O);
+        while !is_scalar(ps) && !is_scalar(us) {
+            unsafe { ps = ctor_get(ps, 1); us = ctor_get(us, 1); }
+        }
+        if is_scalar(ps) && is_scalar(us) {
+            let result = rt.call_borrowing(rt.host.fns.core_type_inst, &[cv as u64, a[1], a[5], a[6]]);
+            dec(found);
+            return result;
+        }
+        dec(found);
+    }
+    // Unknown constants and incorrect universe arities use Lean's diagnostic construction.
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
 }
 fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O)?;
@@ -202,6 +280,9 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// does not know (those of instance search's own local context, in its traces).
 fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
+    if (handles::expr_data(rt, a[1] as O)? >> 41) & 3 == 0 {
+        return unchanged_instantiation(m, a[1] as O);
+    }
     state::sync(rt, m)?;
     let h = if rt.host.sync.versions.last().is_some_and(|v| v.lean_only) {
         // Assignments only Lean's context has.
@@ -221,8 +302,23 @@ fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(p as u64)
     }
 }
+/// Metavariable-free terms leave both the term and Lean's metavariable context unchanged.
+fn unchanged_instantiation(mctx: O, term: O) -> R<u64> {
+    inc(mctx); inc(term);
+    unsafe {
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, mctx); ctor_set(pair, 1, term);
+        Ok(pair as u64)
+    }
+}
+
 fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
+    let l = a[1] as O;
+    let data = if is_scalar(l) { 0 } else if unsafe { tag(l) } == EXTERNAL {
+        handles::level_data(rt, l)?
+    } else { unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) } };
+    if data & (1 << 32) == 0 { return unchanged_instantiation(m, l); }
     state::sync(rt, m)?;
     let l = to_level(&mut rt.host, a[1] as O)?;
     let r = rt.host.elab().m.instantiate_level(l);
@@ -1053,6 +1149,11 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Lean.Meta.whnf", whnf),
+        ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const),
+        ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex),
+        ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
+        ("Lean.Meta.whnfEasyCases._at_.Lean.Meta.whnfImp.spec_3", whnf_easy_cases),
+        ("Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3", whnf_core_easy_cases),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
@@ -1060,6 +1161,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Lean.Meta.inferType", infer_type),
+        ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type),
         ("Lean.Meta.isExprDefEqAux", is_def_eq),
         ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),
         ("Lean.Meta.synthPending", synth_pending),

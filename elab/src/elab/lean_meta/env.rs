@@ -351,14 +351,15 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let m = &h.elab().m;
-    let c = m.find(n)?;
-    let imported = m.env().get_indexed(n).and_then(|(i, original)| {
-        (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
-            && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
-            .then_some((i, matches!(c.kind, Kind::Axiom)))
-    });
-    let c = c.clone();
+    let imported = {
+        let m = &h.elab().m;
+        let c = m.find(n)?;
+        m.env().get_indexed(n).and_then(|(i, original)| {
+            (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
+                && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
+                .then_some((i, matches!(c.kind, Kind::Axiom)))
+        })
+    };
     let cached = match imported {
         Some(key) => h.exts.imported_consts.get(&key),
         None => h.exts.consts.get(&n.0),
@@ -366,6 +367,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     if let Some(&o) = cached {
         return Some(o);
     }
+    let c = h.elab().m.find(n)?.clone();
     let name = lean_name(h, c.name);
     let lps = names(h, &c.lparams);
     let ty = expr(h, c.ty);
@@ -538,14 +540,17 @@ fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
 
+/// A borrowed constant, after this environment's visibility and hidden-target checks.
+pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+    check_env(env)?;
+    let n = native_name(&mut rt.host, name);
+    if hidden(rt, env, n) { return Ok(None); }
+    Ok(constant_info(&mut rt.host, n))
+}
+
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    Ok(match constant_info(&mut rt.host, n) {
+    Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(c);
             some(c) as u64
@@ -557,13 +562,8 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn constant_val(ci: O) -> O {
     unsafe { ctor_get(ctor_get(ci, 0), 0) }
 }
-fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    Ok(match constant_info(&mut rt.host, n) {
+pub(super) fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(constant_val(c));
             some(constant_val(c)) as u64
@@ -577,12 +577,7 @@ fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    if hidden(rt, a[0] as O, n) {
-        return Ok(bx(0) as u64);
-    }
-    let Some(c) = constant_info(&mut rt.host, n) else { return Ok(bx(0) as u64) };
+    let Some(c) = lookup_constant(rt, a[0] as O, a[1] as O)? else { return Ok(bx(0) as u64) };
     let kind = match unsafe { tag(c) } {
         1 => 0,
         2 => 1,

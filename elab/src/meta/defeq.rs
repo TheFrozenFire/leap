@@ -92,6 +92,8 @@ pub type FunInfo = Rc<Vec<ParamInfo>>;
 pub struct DefEqState {
     pub transient: FxHashMap<(Expr, Expr), bool>,
     pub fun_info: FxHashMap<(Expr, u32), FunInfo>,
+    /// Metavariable-free terms whose free variables all belong to an immutable local context.
+    pub(super) assignment_scopes: super::ctx::Membership,
     /// The information of constants, which does not depend on the declaration: by name, universe levels (as
     /// level tokens) and number of arguments.
     pub const_fun_info: FxHashMap<(Name, Vec<u32>, u32), (FunInfo, super::Found)>,
@@ -726,7 +728,10 @@ impl Meta {
     /// A let-bound free variable outside the context, a metavariable with a delayed assignment and
     /// one whose context needs restricting are left to `ca_check`.
     fn ca_quick(&self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, e: Expr, seen: &mut TCache) -> bool {
-        if !self.st.has_mvar(e) && !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+        let has_mvar = self.st.has_mvar(e);
+        if !has_mvar && (!self.st.has_fvar(e) || self.dq.assignment_scopes.get(lctx, e.0) == Some(true))
+            || seen.get(e, 0).is_some()
+        {
             return true;
         }
         let ok = match self.st.get(e) {
@@ -755,6 +760,9 @@ impl Meta {
         };
         if ok {
             seen.put(e, 0, e);
+            // Success without extra variables certifies membership in the context itself. It remains
+            // valid across assignments and backtracking, since this term contains no expression mvars.
+            if !has_mvar && fvars.is_empty() { self.dq.assignment_scopes.put(lctx, e.0, true); }
         }
         ok
     }
@@ -2380,6 +2388,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn assignment_scope_memo_preserves_erasure_extra_variables_and_metavariable_checks() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let p = m.st.prop();
+        let a = m.push_local_raw(Name::ANON, p, None, BI::Default);
+        let ca = m.lctx;
+        let b = m.push_local_raw(Name::ANON, p, None, BI::Default);
+        let cb = m.lctx;
+        let (ai, bi) = (m.fvar_id(a), m.fvar_id(b));
+        let erased = m.ctx_erase(cb, &[ai]);
+        let e = m.st.app(a, b);
+        let mut seen = m.st.pool.take();
+        for (ctx, extra, expected) in [
+            (cb, vec![], true), (cb, vec![], true),
+            (ca, vec![], false), (ca, vec![bi], true), (ca, vec![], false),
+            (erased, vec![], false), (erased, vec![ai], true), (erased, vec![], false),
+        ] {
+            assert_eq!(m.ca_quick(u32::MAX, ctx, &extra, false, e, &mut seen), expected);
+            m.st.pool.give(seen); seen = m.st.pool.take();
+        }
+        let n = m.new_mvar(p, MKind::Natural);
+        let E::MVar(ni) = m.st.get(n) else { unreachable!() };
+        let t = m.st.app(e, n);
+        assert!(m.ca_quick(u32::MAX, cb, &[], false, t, &mut seen));
+        m.st.pool.give(seen); seen = m.st.pool.take();
+        assert!(!m.ca_quick(ni, cb, &[], false, t, &mut seen));
+        m.st.pool.give(seen); seen = m.st.pool.take();
+        m.set_assignment(ni, a);
+        assert!(!m.ca_quick(u32::MAX, cb, &[], false, t, &mut seen));
+        m.st.pool.give(seen);
+        assert_eq!(m.dq.assignment_scopes.get(cb, e.0), Some(true));
+        m.clear_ctx_membership();
+        assert_eq!(m.dq.assignment_scopes.get(cb, e.0), None);
+        let mut seen = m.st.pool.take();
+        assert!(m.ca_quick(u32::MAX, cb, &[], false, e, &mut seen));
+        m.st.pool.give(seen);
+        m.reset();
+        assert_eq!(m.dq.assignment_scopes.get(cb, e.0), None);
     }
 
 }
