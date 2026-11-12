@@ -84,6 +84,26 @@ impl<C: Core> Elab<C> {
                 })?;
                 return Ok(Some(name));
             }
+            // `copyPrivateUnfoldTheorem`: a definition by well-founded recursion of another module that does not
+            // expose its body has its eagerly proved `eq_def` private to that module; this module's aliases it.
+            if let Some(module) = self.m.module_of(c) {
+                let user = self.private_to_user(c);
+                let user_eq = self.m.st().names.str(user, "eq_def");
+                let p = self.m.k().private_prefix;
+                let p = self.m.st().names.append(p, module);
+                let p = self.m.st().names.num(p, 0);
+                let theirs = self.m.st().names.append(p, user_eq);
+                if let Some(k) = self.m.find(theirs).cloned()
+                    && matches!(k.kind, Kind::Thm { .. })
+                {
+                    let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
+                    let value = self.m.st().cnst(theirs, &us);
+                    self.realize_const(name, |me| {
+                        me.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })
+                    })?;
+                    return Ok(Some(name));
+                }
+            }
             // `PartialFixpoint.getUnfoldFor?`; well-founded recursion proves `c.eq_def` eagerly.
             return Ok(self.pf_unfold_eq(c, name)?.then_some(name));
         }
@@ -115,6 +135,11 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
+    fn try_urefl(&mut self, l: Expr, r: Expr) -> bool {
+        self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r))).unwrap_or(false)
+    }
+
     /// `∀ xs, c xs = body` for the value `fun xs => body` (with `letToHave` left out: realized statements keep
     /// `let`s), and whether `Eq.refl` proves it (Lean's `tryURefl`).
     fn unfold_eq_type(&mut self, c: Name, lparams: &[Name], value: Expr, cleanup: bool) -> R<(Expr, bool)> {
@@ -125,7 +150,7 @@ impl<C: Core> Elab<C> {
             let f = self.cnst(c, &us);
             let lhs = self.m.st().apps(f, &xs);
             let eq = self.mk_eq(lhs, body)?;
-            let rfl = self.m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, body)).unwrap_or(false);
+            let rfl = self.try_urefl(lhs, body);
             Ok((self.m.mk_forall(&xs, eq)?, rfl))
         })();
         self.m.set_lctx(saved);
@@ -244,7 +269,7 @@ impl<C: Core> Elab<C> {
                 let saved = self.m.lctx();
                 let (_, body) = self.m.forall_telescope(ty);
                 let r = match self.match_eq(body) {
-                    Some((_, l, r)) => self.m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)).unwrap_or(false),
+                    Some((_, l, r)) => self.try_urefl(l, r),
                     None => false,
                 };
                 self.m.set_lctx(saved);

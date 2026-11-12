@@ -267,6 +267,8 @@ pub struct Meta {
     /// Lean's `Meta.Config.etaStruct` as `.all` (on) or `.none` (off): structure eta in `whnf_core`'s recursor
     /// reduction and in `is_def_eq`.
     pub eta_struct: bool,
+    /// Lean's `smartUnfolding` option: definitions with a `_sunfold` unfold through it.
+    pub smart_unfolding: bool,
     /// Lean's `Meta.Config.zetaDelta`: whether `whnf` unfolds let-bound free variables; off, only those of
     /// `zeta_delta_set` (Lean's `zetaDeltaSet`) unfold.
     pub zeta_delta: bool,
@@ -419,6 +421,7 @@ impl Meta {
             allow_level_assign: false,
             transparency: Transparency::Default,
             eta_struct: true,
+            smart_unfolding: true,
             zeta_delta: true,
             zeta_delta_set: FxHashSet::default(),
             zeta_stash: [None, None],
@@ -1045,6 +1048,21 @@ impl Meta {
         self.eta_struct = on;
         let r = f(self);
         self.eta_struct = !on;
+        self.caches = caches;
+        self.whnf_memo = memo;
+        r
+    }
+    /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
+    /// `with_eta_struct`).
+    pub fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.smart_unfolding == on {
+            return f(self);
+        }
+        let caches = std::mem::take(&mut self.caches);
+        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        self.smart_unfolding = on;
+        let r = f(self);
+        self.smart_unfolding = !on;
         self.caches = caches;
         self.whnf_memo = memo;
         r

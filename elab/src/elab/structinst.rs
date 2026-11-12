@@ -90,7 +90,9 @@ impl<C: Core> Elab<C> {
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
         let e = self.build_struct(sname, &us, &params, &fields, &srcs, &mut values, &mut holes)?;
         self.resolve_defaults(sname, &values, &holes)?;
-        let e = self.m.instantiate_mvars(e);
+        // `finalize`: the constructors compacted, for the structure and its parents.
+        let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
+        let e = self.eta_struct_reduce(e, &structs)?;
         self.ensure_has_type(Some(ty), e)
     }
 
@@ -312,7 +314,9 @@ impl<C: Core> Elab<C> {
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
                 let d = self.m.instantiate_mvars(d);
+                // `elabStructField`'s `normalizeExpr`.
                 let d = self.reduce_field_projs(d, &si.resolution_order);
+                let d = self.eta_struct_reduce(d, &si.resolution_order)?;
                 let v = self.elab(&f.val, Some(d))?;
                 self.ensure_has_type(Some(d), v)?
             } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {
@@ -519,5 +523,117 @@ impl<C: Core> Elab<C> {
             val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
         }
         Ok(val)
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `etaStructReduce` (`finalize`'s constructor compaction): every `S.mk params x.1 … x.n` in `e`, `n > 0`
+    /// and `S` among `structs`, replaced by `x`, inside out (`Meta.transform`'s `post`).
+    fn eta_struct_reduce(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
+        let e = self.m.instantiate_mvars(e);
+        let saved = self.m.lctx();
+        let r = self.eta_struct_reduce_go(e, structs);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn eta_struct_reduce_go(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
+        match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                let args = args.to_vec();
+                let f2 = self.eta_struct_reduce_go(f, structs)?;
+                let mut args2 = Vec::with_capacity(args.len());
+                for &a in &args {
+                    args2.push(self.eta_struct_reduce_go(a, structs)?);
+                }
+                let e2 = if f2 == f && args2 == args { e } else { self.m.st().apps(f2, &args2) };
+                Ok(self.eta_struct(e2, structs)?.unwrap_or(e2))
+            }
+            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                let pi = matches!(self.m.st_ref().get(e), E::Pi(..));
+                let d = self.eta_struct_reduce_go(d, structs)?;
+                let xv = self.m.push_local(x, d, None, bi, false);
+                let b = self.m.st().instantiate1(b, xv);
+                let b = self.eta_struct_reduce_go(b, structs)?;
+                if pi { self.m.mk_forall(&[xv], b) } else { self.m.mk_lambda(&[xv], b) }
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.eta_struct_reduce_go(t, structs)?;
+                let v = self.eta_struct_reduce_go(v, structs)?;
+                let xv = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                let b = self.m.st().instantiate1(b, xv);
+                let b = self.eta_struct_reduce_go(b, structs)?;
+                let id = self.m.fvar_id(xv);
+                let b = self.m.st().abstract_fvars(b, &[id]);
+                Ok(self.m.st().mk(E::Let(x, t, v, b, nd)))
+            }
+            E::MData(kv, b) => {
+                let b = self.eta_struct_reduce_go(b, structs)?;
+                Ok(self.m.st().mdata(kv, b))
+            }
+            E::Proj(s, i, b) => {
+                let b = self.eta_struct_reduce_go(b, structs)?;
+                Ok(self.m.st().mk(E::Proj(s, i, b)))
+            }
+            _ => Ok(e),
+        }
+    }
+
+    /// Lean's `etaStruct?`: `x` for `S.mk params x.1 … x.n`, `n > 0` and `S` among `structs`, each `x.i` a native
+    /// projection or a projection function application with the same parameters.
+    fn eta_struct(&mut self, e: Expr, structs: &[Name]) -> R<Option<Expr>> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let E::Const(ctor, _) = self.m.st_ref().get(f) else { return Ok(None) };
+        let Some(crate::env::Kind::Ctor { induct, nparams, nfields, .. }) = self.m.find(ctor).map(|k| k.kind.clone()) else { return Ok(None) };
+        let (np, nf) = (nparams as usize, nfields as usize);
+        if !structs.contains(&induct) || nf == 0 || args.len() != np + nf {
+            return Ok(None);
+        }
+        let args = args.to_vec();
+        let params = &args[..np];
+        let Some(x) = self.projected_expr(ctor, induct, params, 0, args[np], None)? else { return Ok(None) };
+        for i in 1..nf {
+            match self.projected_expr(ctor, induct, params, i, args[np + i], Some(x))? {
+                Some(y) if y == x => {}
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(x))
+    }
+
+    /// `etaStruct?`'s `getProjectedExpr`: the object `e` projects as field `idx` of `ctor` with parameters `params`
+    /// (and `x`, when given).
+    fn projected_expr(&mut self, ctor: Name, induct: Name, params: &[Expr], idx: usize, e: Expr, x: Option<Expr>) -> R<Option<Expr>> {
+        if let E::Proj(s, i, y) = self.m.st_ref().get(e) {
+            if i as usize == idx && s == induct && x.is_none_or(|x| x == y) {
+                let t = self.m.infer(e)?;
+                let t = self.m.whnf(t);
+                let ps = self.m.st_ref().app_args(t).1.to_vec();
+                if self.same_params(params, &ps) {
+                    return Ok(Some(y));
+                }
+            }
+            return Ok(None);
+        }
+        let (h, args) = self.m.st_ref().app_args(e);
+        let args = args.to_vec();
+        if let E::Const(fname, _) = self.m.st_ref().get(h)
+            && let Some(pi) = self.m.info().projections.get(&fname).copied()
+            && pi.ctor == ctor
+            && pi.i as usize == idx
+            && args.len() == pi.nparams as usize + 1
+        {
+            let y = *args.last().unwrap();
+            if x.is_none_or(|x| x == y) && self.same_params(params, &args[..args.len() - 1]) {
+                return Ok(Some(y));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `etaStruct?`'s `sameParams`: pairwise definitionally equal, at a new metavariable context depth.
+    fn same_params(&mut self, a: &[Expr], b: &[Expr]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(&p, &q)| self.m.new_depth(|m| m.is_def_eq(p, q).unwrap_or(false)))
     }
 }

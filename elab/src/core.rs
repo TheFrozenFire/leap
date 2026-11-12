@@ -131,6 +131,8 @@ pub trait Core: 'static {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Run `f` with Lean's `smartUnfolding` option as `on`.
+    fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with Lean's `Meta.Config.zetaDelta` as `on`, the let variables of `set` unfolding regardless
     /// (`zetaDeltaSet`).
     fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -431,6 +433,9 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::with_smart_unfolding(self, on, f)
     }
     fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_zeta_delta(self, on, set, f)

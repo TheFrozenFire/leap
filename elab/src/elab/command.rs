@@ -255,7 +255,7 @@ impl<C: Core> Elab<C> {
         for (c, e) in consts {
             let name = c.name;
             self.m.add_const(c, e);
-            if !self.realized_aux.remove(&name) {
+            if !self.branch_aux.remove(&name) {
                 self.register_name_prefixes(name)?;
             }
             // The environment's copy, whose terms outlive this declaration's.

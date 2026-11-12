@@ -107,6 +107,9 @@ impl<C: Core> Elab<C> {
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
             AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
+        if self.async_proof {
+            self.branch_aux.insert(d.name);
+        }
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);

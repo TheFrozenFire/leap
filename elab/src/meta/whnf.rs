@@ -795,6 +795,9 @@ impl Meta {
 
     /// The `_sunfold` auxiliary definition of `c`, if any.
     pub(crate) fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
+        if !self.smart_unfolding {
+            return None;
+        }
         if let Some(&r) = self.caches.sunfold.get(&c) {
             return r;
         }
