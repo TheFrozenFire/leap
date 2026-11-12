@@ -21,11 +21,36 @@ enum Logged {
     Expr(Expr),
 }
 
+/// Sparse pages cover the environment and persistent expression segments without allocating their gap.
+#[derive(Default)]
+struct ExprMemo {
+    pages: Vec<Option<Box<[Option<kt::Expr>; 1024]>>>,
+}
+
+impl ExprMemo {
+    fn get(&self, e: Expr) -> Option<kt::Expr> {
+        let page = self.pages.get(e.0 as usize / 1024)?.as_ref()?;
+        page[e.0 as usize % 1024]
+    }
+
+    fn insert(&mut self, e: Expr, h: kt::Expr) {
+        let i = e.0 as usize / 1024;
+        if i >= self.pages.len() {
+            self.pages.resize_with(i + 1, || None);
+        }
+        self.pages[i].get_or_insert_with(|| Box::new([None; 1024]))[e.0 as usize % 1024] = Some(h);
+    }
+
+    fn remove(&mut self, e: Expr) {
+        self.pages[e.0 as usize / 1024].as_mut().unwrap()[e.0 as usize % 1024] = None;
+    }
+}
+
 #[derive(Default)]
 pub struct ToKernel {
     names: FxHashMap<Name, kt::Name>,
     levels: FxHashMap<Level, kt::Level>,
-    exprs: FxHashMap<Expr, kt::Expr>,
+    exprs: ExprMemo,
     local_levels: FxHashMap<Level, kt::Level>,
     local_exprs: FxHashMap<Expr, kt::Expr>,
     log: Vec<Logged>,
@@ -68,10 +93,10 @@ impl ToKernel {
     pub fn rollback(&mut self, cp: Checkpoint) {
         for l in self.log.drain(cp.0..) {
             match l {
-                Logged::Name(n) => self.names.remove(&n),
-                Logged::Level(l) => self.levels.remove(&l),
-                Logged::Expr(e) => self.exprs.remove(&e),
-            };
+                Logged::Name(n) => { self.names.remove(&n); }
+                Logged::Level(l) => { self.levels.remove(&l); }
+                Logged::Expr(e) => self.exprs.remove(e),
+            }
         }
         self.reset();
     }
@@ -118,7 +143,7 @@ impl ToKernel {
     }
 
     fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
-        if self.rename.is_empty() && st.ex.is_lasting(e) { self.exprs.get(&e) } else { self.local_exprs.get(&e) }.copied()
+        if self.rename.is_empty() && st.ex.is_lasting(e) { self.exprs.get(e) } else { self.local_exprs.get(&e).copied() }
     }
     fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
         if self.rename.is_empty() && st.ex.is_lasting(e) {
@@ -1002,6 +1027,32 @@ mod kernel_query_tests {
         let body = m.st.lam(Name::ANON, BI::Default, x, x);
         let value = m.st.lam(Name::ANON, BI::Default, p, body);
         Const { name, lparams: vec![], ty, kind: Kind::Thm { value }, unsafe_: false }
+    }
+
+    #[test]
+    fn conversion_memo_rollback_preserves_prefix_and_separates_renames() {
+        let mut st = Store::empty();
+        let c = st.names.of("c");
+        let renamed = st.names.of("renamed");
+        let prop = st.prop();
+        let term = st.cnst(c, &[]);
+        st.ex.set_checkpoint();
+        let mut k = Input::new(NonZeroUsize::MIN);
+        let mut to = ToKernel::new();
+        let p = to.expr(&st, &mut k, prop);
+        let cp = k.checkpoint().unwrap();
+        let memo = to.checkpoint();
+        let h = to.expr(&st, &mut k, term);
+        to.rename(c, renamed);
+        let r = to.expr(&st, &mut k, term);
+        assert_ne!(h, r);
+        k.rollback(cp).unwrap();
+        to.rollback(memo);
+        assert_eq!(to.get(&st, prop), Some(p));
+        assert_eq!(to.get(&st, term), None);
+        let fresh = to.expr(&st, &mut k, term);
+        let name = to.name(&st, &mut k, c);
+        assert_eq!(k.t.nodes[fresh as usize], Node::Const(name, kt::universe_args(&[])));
     }
 
     #[test]
