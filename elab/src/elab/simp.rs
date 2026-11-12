@@ -1001,7 +1001,13 @@ impl<C: Core> Elab<C> {
             }
             let mut proof = self.get_proof(r)?;
             if is_iff {
-                proof = self.mk_const_app("iff_of_eq", &[], &[lhs, r.expr, proof]);
+                // `mkIffOfEq`: `h` of `propext h`, else `Iff.of_eq`.
+                let (f, pargs) = self.m.st_ref().app_args(proof);
+                proof = if self.m.st_ref().const_name(f) == Some(self.m.n("propext")) && pargs.len() == 3 {
+                    pargs[2]
+                } else {
+                    self.mk_const_app("Iff.of_eq", &[], &[lhs, r.expr, proof])
+                };
             }
             let pl = self.m.mk_lambda(&locals, proof)?;
             if !self.m.is_def_eq(h, pl)? {
@@ -1126,29 +1132,54 @@ impl<C: Core> Elab<C> {
         self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, &args, &infos))
     }
 
-    /// `simpAppUsingCongr`: the function and the arguments simplified, combined by `congrArg`/`congrFun`.
+    /// `mkCongr'`: `e = f a` from results for `f` and `a`, by `congrFun'`, `congrArg` or `congr` over the types of
+    /// `a` and `e`.
+    fn congr_app_nondep(&mut self, e: Expr, rf: SRes, ra: SRes) -> R<SRes> {
+        let e2 = self.m.st().app(rf.expr, ra.expr);
+        let (hf, ha) = (rf.proof, ra.proof);
+        if hf.is_none() && ha.is_none() {
+            return Ok(SRes { expr: e2, proof: None });
+        }
+        let E::App(f, a) = self.m.st_ref().get(e) else { return err("congr: application expected") };
+        let alpha = self.m.infer(a)?;
+        let u = self.m.get_level(alpha)?;
+        let beta = self.m.infer(e)?;
+        let v = self.m.get_level(beta)?;
+        let proof = match (hf, ha) {
+            (Some(hf), None) => self.mk_const_app("congrFun'", &[u, v], &[alpha, beta, f, rf.expr, hf, ra.expr]),
+            (None, Some(ha)) => self.mk_const_app("congrArg", &[u, v], &[alpha, beta, a, ra.expr, rf.expr, ha]),
+            (Some(hf), Some(ha)) => self.mk_const_app("congr", &[u, v], &[alpha, beta, f, rf.expr, a, ra.expr, hf, ha]),
+            (None, None) => unreachable!("a proof"),
+        };
+        Ok(SRes { expr: e2, proof: Some(proof) })
+    }
+
+    /// `simpAppUsingCongr`: the function and the arguments simplified, combined by `congrArg`/`congrFun'`/`congr`
+    /// (`mkCongr'`) or `congrFun` (`mkCongrFun'`).
     fn simp_app_using_congr(&mut self, ctx: &mut SimpCtx, f: Expr, args: &[Expr], infos: &[ParamDeps]) -> R<SRes> {
         let mut r = self.simp(ctx, f)?;
+        let mut e = f;
         let fty_arrow = |el: &mut Self, h: Expr| -> R<bool> {
             let t = el.m.infer(h)?;
             let t = el.m.with_transparency(T::Default, |m| m.whnf(t));
             Ok(matches!(el.m.st_ref().get(t), E::Pi(_, _, _, b) if el.m.st_ref().ex.lbr(b) == 0))
         };
         for (i, &a) in args.iter().enumerate() {
+            e = self.m.st().app(e, a);
             if i < infos.len() {
                 let (inst, fwd) = (infos[i].inst, infos[i].fwd);
                 if inst {
                     r = self.congr_fun_res(r, a)?;
                 } else if !fwd || fty_arrow(self, r.expr)? {
                     let ra = self.simp(ctx, a)?;
-                    r = self.congr_app(r, ra)?;
+                    r = self.congr_app_nondep(e, r, ra)?;
                 } else {
                     let a2 = self.dsimp(ctx, a)?;
                     r = self.congr_fun_res(r, a2)?;
                 }
             } else if fty_arrow(self, r.expr)? {
                 let ra = self.simp(ctx, a)?;
-                r = self.congr_app(r, ra)?;
+                r = self.congr_app_nondep(e, r, ra)?;
             } else {
                 let a2 = self.dsimp(ctx, a)?;
                 r = self.congr_fun_res(r, a2)?;
@@ -3589,11 +3620,13 @@ impl<C: Core> Elab<C> {
                     break 'run true;
                 }
                 if r.expr != ty {
+                    // `applySimpResult`: a change without a proof is a type hint.
+                    let proof2 = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
                     // The hypothesis as it was is no longer a theorem; its new form is, by a new id.
                     ctx.erased.insert(fvar_ids[i]);
                     let id2 = self.m.st().names.num(id_base, next_id);
                     next_id += 1;
-                    let hint = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
+                    let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]);
                     self.add_hyp_thm_as(&mut ctx, hint, false, false, Some(id2), DEFAULT_PRIO)?;
                     entries[i].ty = r.expr;
                     entries[i].proof = proof2;

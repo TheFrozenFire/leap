@@ -781,14 +781,15 @@ impl<C: Core> Elab<C> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
         // In the exporting context of a public declaration: what the attributes make for it is public.
         let exporting = std::mem::replace(&mut self.exporting, !self.m.st_ref().names.is_private(decl));
-        let r = (|| {
+        // `applyAttributesCore` under `withDeclName`.
+        let r = self.with_aux_name_base(decl, |me| {
             for a in attrs {
-                if self.attr_after_compilation(a) == after_compilation {
-                    self.apply_attr(decl, a)?;
+                if me.attr_after_compilation(a) == after_compilation {
+                    me.apply_attr(decl, a)?;
                 }
             }
             Ok(())
-        })();
+        });
         self.exporting = exporting;
         r
     }

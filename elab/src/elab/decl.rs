@@ -153,11 +153,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
-    /// (`withDeclNameForAuxNaming`); unless the branch has `key` already (`realizes`), it runs on a branch
-    /// (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past one.
+    /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
+    /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
+    /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
+        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
+        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
         let r = self.with_aux_name_base(key, realize);
+        self.tactic_hygienic = hygienic;
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
@@ -364,7 +368,8 @@ impl<C: Core> Elab<C> {
                     // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
                     for (n, _) in self.resolve_global(t) {
                         self.realize_reserved(n)?;
-                        self.apply_attr(n, a)?;
+                        // `applyAttributes` under `withDeclName`.
+                        self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
                     }
                 }
                 continue;
