@@ -204,6 +204,79 @@ impl<C: Core> Elab<C> {
         self.elab_let(&stx, expected, false)
     }
 
+    /// Lean's `waitExpectedType`.
+    fn wait_expected_type(&mut self, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        Ok(match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        })
+    }
+
+    /// Lean's `elabNoMatch`: `nomatch d₁, …, dₙ`, the match of the discriminants without alternatives, the
+    /// non-atomic ones bound first by `let_mvar%`.
+    pub(super) fn elab_no_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let discrs: Vec<Syntax> = stx.arg(1).args().iter().filter(|d| d.atom_val() != Some(",")).cloned().collect();
+        if discrs.iter().all(|d| self.is_atomic_discr(d)) {
+            let expected = self.wait_expected_type(expected)?;
+            // Wait for the discriminants' types.
+            for d in &discrs {
+                let e = self.elab(d, None)?;
+                let t = self.m.infer(e)?;
+                self.try_postpone_if_mvar(t)?;
+            }
+            let null = Syntax::node(self.k.null, vec![]);
+            let discrs: Vec<Syntax> = discrs.into_iter().map(|d| Syntax::node(self.k.match_discr, vec![null.clone(), d])).collect();
+            return self.elab_match_aux(None, &discrs, Vec::new(), &null, expected);
+        }
+        let mut new_discrs = Vec::new();
+        let mut lets = Vec::new();
+        for d in discrs {
+            if self.is_atomic_discr(&d) {
+                new_discrs.push(d);
+                continue;
+            }
+            let x = self.macro_scoped("x");
+            new_discrs.push(Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(x)]));
+            lets.push((x, d));
+        }
+        let mut sep = Vec::new();
+        for (i, d) in new_discrs.into_iter().enumerate() {
+            if i > 0 {
+                sep.push(Syntax::atom(","));
+            }
+            sep.push(d);
+        }
+        let mut args = stx.args().to_vec();
+        args[1] = Syntax::node(self.k.null, sep);
+        let mut body = Syntax::node(stx.kind(), args);
+        for (x, t) in lets.into_iter().rev() {
+            body = Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(x), Syntax::atom(":="), t, Syntax::atom(";"), body]);
+        }
+        self.elab_term(&body, expected, true, true)
+    }
+
+    /// Lean's `elabNoFun`: `nofun`, `fun a₁ … aₙ => nomatch a₁, …, aₙ` over the expected type's binders.
+    pub(super) fn elab_no_fun(&mut self, _stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let expected_ty = self.wait_expected_type(expected)?;
+        let lctx = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(expected_ty);
+        self.m.set_lctx(lctx);
+        let binders: Vec<Syntax> = xs.iter().map(|_| Syntax::ident(self.macro_scoped("a"))).collect();
+        let mut sep = Vec::new();
+        for (i, b) in binders.iter().enumerate() {
+            if i > 0 {
+                sep.push(Syntax::atom(","));
+            }
+            sep.push(b.clone());
+        }
+        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let body = Syntax::node(self.k.nomatch, vec![Syntax::atom("nomatch"), null(self, sep)]);
+        let bf = Syntax::node(self.k.basic_fun, vec![null(self, binders), null(self, vec![]), Syntax::atom("=>"), body]);
+        let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
+        self.elab_term(&f, expected, true, true)
+    }
+
     /// Lean's `isAtomicDiscr`.
     fn is_atomic_discr(&self, d: &Syntax) -> bool {
         d.is_ident() || (d.kind() == self.k.explicit && d.arg(1).is_ident()) || d.kind() == self.k.synthetic_hole

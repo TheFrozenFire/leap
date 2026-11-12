@@ -65,6 +65,8 @@ kinds! {
     let_pat_decl = "Lean.Parser.Term.letPatDecl",
     let_config = "Lean.Parser.Term.letConfig",
     let_mvar = "Lean.Parser.Term.letMVar",
+    nomatch = "Lean.Parser.Term.nomatch",
+    nofun = "Lean.Parser.Term.nofun",
     wait_if_type_mvar = "Lean.Parser.Term.waitIfTypeMVar",
     show = "Lean.Parser.Term.show",
     from_term = "Lean.Parser.Term.fromTerm",
