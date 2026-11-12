@@ -127,6 +127,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.grind_pattern {
             return self.lean_meta_grind_pattern(stx);
         }
+        if let Some(r) = self.config_eval_command(&c) {
+            return r;
+        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
@@ -554,6 +557,29 @@ impl<C: Core> Elab<C> {
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
+        // `resolveFieldDefaults`: a parent's field takes the inherited default of the ancestor first in the
+        // resolution order, `S.x._inherited_default`; the parents' fields come before the structure's own.
+        let inherited = std::mem::take(&mut self.struct_inherited_defaults);
+        let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
+        for (field, from, value) in inherited {
+            let Some(i) = order.iter().position(|&n| n == from) else { continue };
+            match resolved.iter_mut().find(|(f, _, _)| *f == field) {
+                Some(r) => {
+                    if i < r.1 {
+                        *r = (field, i, value);
+                    }
+                }
+                None => resolved.push((field, i, value)),
+            }
+        }
+        for (field, _, value) in resolved {
+            let proj = self.m.st().names.append(s, field);
+            let name = self.m.st().names.str(proj, "_inherited_default");
+            let ty = self.m.infer(value)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            self.add_derived(c, exported, &[])?;
+        }
         for (field, value) in std::mem::take(&mut self.struct_defaults) {
             let proj = self.m.st().names.append(s, field);
             let name = self.m.st().names.str(proj, "_default");
@@ -759,6 +785,7 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "ext" => return self.ext_attr(decl, inst),
+            "partial_fixpoint_monotone" => return self.monotone_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
             _ => return self.other_attr(decl, inst, &name),

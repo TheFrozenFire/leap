@@ -1022,6 +1022,9 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
   for e in Meta.Rfl.reflExt.ext.getModuleEntries env i do
     let (scope, (decl, keys)) := scopeOf e
     o.emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]
+  for e in Meta.Monotonicity.monotoneExt.ext.getModuleEntries env i do
+    let (scope, (decl, keys)) := scopeOf e
+    o.emit [("partialFixpointMonotone", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]
   let keyed := Elab.Term.termElabAttribute.ext.ext.getModuleEntries env i |>.map (("termElab", ·))
     |>.append (Elab.macroAttribute.ext.ext.getModuleEntries env i |>.map (("macro", ·)))
   for (kind, e) in keyed do

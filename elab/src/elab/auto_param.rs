@@ -200,6 +200,16 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &[])
     }
 
+    /// `declareTacticSyntax` within a declaration: `tactic`'s syntax as the auxiliary definition `name`.
+    pub(super) fn declare_tactic_syntax_aux(&mut self, tactic: &Syntax, name: Name) -> R<()> {
+        let value = self.quote_auto_tactic(tactic)?;
+        let ty = self.cnst_named("Lean.Syntax", &[]);
+        let kind = super::decl::AuxKind::Def(crate::env::Hints::Opaque);
+        let exported = self.aux_export(name, kind);
+        self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false }, None, None);
+        Ok(())
+    }
+
     /// Lean's `quoteAutoTactic`: the term that builds `stx` without source information.
     fn quote_auto_tactic(&mut self, stx: &Syntax) -> R<Expr> {
         match &*stx.0 {

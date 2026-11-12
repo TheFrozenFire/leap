@@ -7,6 +7,7 @@ pub mod binders;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
+mod config_eval;
 mod inductive;
 pub mod congr;
 pub mod congr_simp;
@@ -183,6 +184,9 @@ pub struct Elab<C: Core> {
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
+    /// The defaults the structure being elaborated inherits, by field: from each ancestor that has one for the field
+    /// (`getFieldDefault?`), as `struct_defaults`; the first in the resolution order is the field's.
+    pub struct_inherited_defaults: Vec<(Name, Name, Expr)>,
     /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
@@ -345,6 +349,7 @@ impl<C: Core> Elab<C> {
             in_file: false,
             struct_subobjects: Vec::new(),
             struct_defaults: Vec::new(),
+            struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),

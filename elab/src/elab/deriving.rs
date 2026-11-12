@@ -58,7 +58,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `realizeGlobalConstNoOverload`.
-    fn resolve_global_const(&mut self, id: Name) -> R<Name> {
+    pub(super) fn resolve_global_const(&mut self, id: Name) -> R<Name> {
         let rs = self.resolve_global(id);
         match rs.as_slice() {
             [(n, fs)] if fs.is_empty() => Ok(*n),
@@ -149,7 +149,13 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let hints = self.regular_hints(aux_val);
         let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_: false };
-        let export = if !self.module_file || self.scope.expose { crate::modules::Exported::AsIs } else { crate::modules::Exported::Axiom };
+        // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
+        // the body is public unless the constructor is private.
+        let export = if !self.module_file || !self.m.st_ref().names.is_private(ctor) {
+            crate::modules::Exported::AsIs
+        } else {
+            crate::modules::Exported::Axiom
+        };
         self.m.add_const(c, export);
         self.register_name_prefixes(aux)?;
         let added = self.m.env().get(aux).cloned().expect("a constant add_const added");

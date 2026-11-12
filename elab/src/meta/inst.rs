@@ -194,12 +194,11 @@ impl Meta {
                             self.st.apps(f, &args2)
                         }
                     }
+                    // Lean's `instantiateMVars` beta-reduces only an application whose head was a metavariable.
                     _ => {
                         let f2 = self.imv(f, cache);
                         let args2: crate::term::Args = args.iter().map(|&a| self.imv(a, cache)).collect();
-                        if f2 != f && matches!(self.st.get(f2), E::Lam(..)) {
-                            self.st.beta(f2, &args2)
-                        } else if f2 == f && args2 == args {
+                        if f2 == f && args2 == args {
                             e
                         } else {
                             self.st.apps(f2, &args2)

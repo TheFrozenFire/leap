@@ -313,7 +313,16 @@ impl<C: Core> Elab<C> {
                         }
                         h
                     }
-                    None => return err("partial_fixpoint: the monotonicity tactic is not supported yet"),
+                    None => {
+                        // `solveMono` on a synthetic opaque goal.
+                        let h = self.m.new_mvar(goal, MKind::SyntheticOpaque);
+                        let hid = self.mvar_id(h);
+                        self.solve_mono(hid).map_err(|ex| match ex {
+                            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Could not prove '{}' to be monotone in its recursive calls:\n{m}", self.m.st_ref().names.display(p.name))),
+                            ex => ex,
+                        })?;
+                        self.m.instantiate_mvars(h)
+                    }
                 };
                 hmonos.push((goal, hmono));
             }
