@@ -57,6 +57,12 @@ struct ScopedImports {
     finalized: FxHashMap<usize, O>,
 }
 
+struct RegistryArray {
+    source: u32,
+    input: O,
+    output: O,
+}
+
 /// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
 /// their attribute first, so unrelated sets need not decode each other's theorem expressions.
 struct RecordDecoder {
@@ -148,6 +154,8 @@ pub struct Exts {
     /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, with the kind of their records, on
     /// first use.
     decoded: Option<FxHashMap<String, RecordDecoder>>,
+    /// Sorted attribute registries, retained until their source reference changes.
+    registries: FxHashMap<u32, RegistryArray>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
     pub applied: FxHashMap<usize, (O, usize)>,
@@ -1677,9 +1685,60 @@ fn advance_decl_ngen(state: O) -> R<()> {
     Ok(())
 }
 
+/// Attribute registration changes an IO reference. Retaining its value makes identity an exact key even
+/// for the reference's copy-on-write maps; the sorted arrays depend only on that map and immutable globals.
+fn registry_array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], source_name: &str) -> R<u64> {
+    let f = rt.current();
+    let source = if let Some(cached) = rt.host.exts.registries.get(&f) {
+        cached.source
+    } else {
+        let name = lean_rt::images::mk_name(source_name);
+        let source = rt.find(name).expect("attribute registry reference");
+        dec(name);
+        source
+    };
+    let reference = rt.call(source, &[])? as O;
+    let input = unsafe { *cell_val(reference) };
+    inc(input);
+    dec(reference);
+    if let Some(cached) = rt.host.exts.registries.get(&f)
+        && cached.input == input
+    {
+        let output = cached.output;
+        inc(output);
+        dec(input);
+        return Ok(lean_rt::prims::sys::io_ok(output) as u64);
+    }
+    let result = match rt.call_ir(f, a) {
+        Ok(result) => result as O,
+        Err(error) => { dec(input); return Err(error); }
+    };
+    if unsafe { tag(result) } == 0 {
+        let output = unsafe { ctor_get(result, 0) };
+        inc(output);
+        if let Some(old) = rt.host.exts.registries.insert(f, RegistryArray { source, input, output }) {
+            dec(old.input);
+            dec(old.output);
+        }
+    } else {
+        dec(input);
+    }
+    Ok(result as u64)
+}
+
+fn simp_sets<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    registry_array(rt, a, "Lean.Meta.simpExtensionMapRef")
+}
+
+fn grind_extensions<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    registry_array(rt, a, "Lean.Meta.Grind.extensionMapRef")
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
+        ("Leap.simpSets", simp_sets),
+        ("Leap.grindExtensions", grind_extensions),
         ("Lean.Environment.find?", find),
         ("Lean.Kernel.Environment.find?", find),
         ("Lean.Environment.contains", contains),
@@ -1907,6 +1966,63 @@ mod import_tests {
         assert!(decoder.accepts(r#"{"simp":["alias"],"unfold":["f"]}"#));
         assert!(!decoder.accepts(r#"{"simp":["foo.bar","0","x\"y"],"unfold":["f"]}"#));
         assert!(!decoder.accepts(r#"{"grind":["alias"],"ext":["f"]}"#));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn sorted_extension_registries_follow_reference_updates() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            for (name, source) in [("Leap.simpSets", "Lean.Meta.simpExtensionMapRef"), ("Leap.grindExtensions", "Lean.Meta.Grind.extensionMapRef")] {
+                let f = rt.find(lean_rt::images::mk_name(name)).unwrap();
+                let source = rt.find(lean_rt::images::mk_name(source)).unwrap();
+                let reference = rt.call(source, &[]).unwrap() as O;
+                unsafe {
+                    let original = *cell_val(reference);
+                    inc(original);
+                    for phase in 0..3 {
+                        if phase == 1 {
+                            // A registry with no registered attributes, retaining its bucket count.
+                            let empty = copy_ctor(original);
+                            dec(ctor_get(empty, 0));
+                            ctor_set(empty, 0, bx(0));
+                            let buckets = ctor_get(empty, 1);
+                            let n = array_size(buckets);
+                            dec(buckets);
+                            ctor_set(empty, 1, lean_rt::prims::array::mk_array(&vec![bx(0); n]));
+                            dec(*cell_val(reference));
+                            *cell_val(reference) = empty;
+                        } else if phase == 2 {
+                            dec(*cell_val(reference));
+                            *cell_val(reference) = original;
+                        }
+                        let expected = rt.call_ir(f, &[bx(0) as u64]).unwrap() as O;
+                        let expected = est_value(rt, expected, "sorted registry").unwrap();
+                        for _ in 0..2 {
+                            let actual = rt.call(f, &[bx(0) as u64]).unwrap() as O;
+                            let actual = est_value(rt, actual, "cached sorted registry").unwrap();
+                            assert_eq!(array_size(expected), array_size(actual));
+                            for j in 0..array_size(expected) {
+                                let (a, b) = (array_get(expected, j), array_get(actual, j));
+                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
+                            }
+                            assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));
+                            // A consumer may mutate its returned array without changing the cached one.
+                            let actual = lean_rt::prims::array::exclusive(actual, 0);
+                            for j in 0..array_size(actual) { dec(array_get(actual, j)); }
+                            set_array_size(actual, 0);
+                            dec(actual);
+                        }
+                        dec(expected);
+                    }
+                }
+                dec(reference);
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]
