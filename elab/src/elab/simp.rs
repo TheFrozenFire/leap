@@ -3185,7 +3185,7 @@ impl<C: Core> Elab<C> {
             }
             // A term: a proof of an equation or proposition, its tactic blocks run (Lean's
             // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
-            let e = self.with_synthesize_as(super::Postpone::Partial, |el| el.elab_term(&term, None, true, true))?;
+            let e = self.with_synthesize_stuck_tc(super::Postpone::No, true, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
             let (e, ps) = self.abstract_term_mvars(e)?;
             self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
