@@ -103,7 +103,7 @@ impl<C: Core> omega::Atoms for BmodAtoms<'_, C> {
     fn bmod_atom(&mut self, m: &Int, c: &Coeffs) -> usize {
         let list = self.el.list_expr(self.atoms);
         let list = self.el.oapp("Coeffs.ofList", &[list]);
-        let me = self.el.nat_raw(m);
+        let me = self.el.omega_nat(m);
         let ce = self.el.list_int(c);
         let a = self.el.oapp("bmod_div_term", &[me, ce, list]);
         let a = self.el.omega_canon(self.canon, a).unwrap_or(a);
@@ -176,16 +176,13 @@ impl<C: Core> Elab<C> {
             None => self.m.mk_nat_big(n.to_biguint().unwrap_or_default()),
         }
     }
-    /// An integer as `Int.ofNat n` or `Int.negSucc n`.
+    /// Lean's `toExpr (n : Nat)` of a natural number.
+    fn omega_nat(&mut self, n: &Int) -> Expr {
+        self.nat_expr(n.to_biguint().expect("a natural number"))
+    }
+    /// Lean's `toExpr (i : Int)`.
     fn int_expr(&mut self, i: &Int) -> Expr {
-        if i.is_negative() {
-            let k = -i - Int::one();
-            let l = self.nat_raw(&k);
-            self.mk_const_app("Int.negSucc", &[], &[l])
-        } else {
-            let l = self.nat_raw(i);
-            self.mk_const_app("Int.ofNat", &[], &[l])
-        }
+        self.int_lit_expr(i.clone())
     }
     fn list_int(&mut self, xs: &[Int]) -> Expr {
         let t = self.int_ty();
@@ -570,15 +567,23 @@ impl<C: Core> Elab<C> {
     }
 
     /// The proof a `Prf` describes.
-    fn prf_term(&mut self, p: &Prf, atoms: Expr) -> R<Expr> {
+    fn prf_term(&mut self, p: &Prf, atoms: Expr, atom_list: &[Expr]) -> R<Expr> {
         match p {
             Prf::EvalRfl(e, lc) => {
                 let le = self.lc_expr(lc);
                 let ev = self.oapp("LinearCombo.eval", &[le, atoms]);
                 self.eq_refl_hint(*e, ev)
             }
+            // `mkCoordinateEvalAtomsEq`.
+            Prf::Atom(_, i) if *i < 10 => {
+                let tail = self.list_expr(&atom_list[i + 1..]);
+                let mut args = atom_list[..=*i].to_vec();
+                args.push(tail);
+                let ev = self.oapp(&format!("LinearCombo.coordinate_eval_{i}"), &args);
+                self.mk_eq_symm(ev)
+            }
             Prf::Atom(e, i) => {
-                let ie = self.m.st().nat_lit(*i as u64);
+                let ie = self.omega_nat(&Int::from(*i));
                 let get = self.oapp("Coeffs.get", &[atoms, ie]);
                 let h1 = self.eq_refl_hint(*e, get)?;
                 let ce = self.oapp("LinearCombo.coordinate_eval", &[ie, atoms]);
@@ -586,7 +591,7 @@ impl<C: Core> Elab<C> {
                 self.eq_trans(h1, h2)
             }
             Prf::AddSub(add, l1, l2, p1, p2) => {
-                let (p1, p2) = (self.prf_term(p1, atoms)?, self.prf_term(p2, atoms)?);
+                let (p1, p2) = (self.prf_term(p1, atoms, atom_list)?, self.prf_term(p2, atoms, atom_list)?);
                 let (le1, le2) = (self.lc_expr(l1), self.lc_expr(l2));
                 let ev = self.oapp(if *add { "LinearCombo.add_eval" } else { "LinearCombo.sub_eval" }, &[le1, le2, atoms]);
                 let c = self.app_m_s(if *add { "Int.add_congr" } else { "Int.sub_congr" }, &[p1, p2])?;
@@ -594,7 +599,7 @@ impl<C: Core> Elab<C> {
                 self.eq_trans(c, s)
             }
             Prf::Neg(l, p) => {
-                let p = self.prf_term(p, atoms)?;
+                let p = self.prf_term(p, atoms, atom_list)?;
                 let le = self.lc_expr(l);
                 let ev = self.oapp("LinearCombo.neg_eval", &[le, atoms]);
                 let c = self.app_m_s("Int.neg_congr", &[p])?;
@@ -602,7 +607,7 @@ impl<C: Core> Elab<C> {
                 self.eq_trans(c, s)
             }
             Prf::Mul(l1, l2, p1, p2) => {
-                let (p1, p2) = (self.prf_term(p1, atoms)?, self.prf_term(p2, atoms)?);
+                let (p1, p2) = (self.prf_term(p1, atoms, atom_list)?, self.prf_term(p2, atoms, atom_list)?);
                 let (c1, c2) = (self.list_int(&l1.coeffs), self.list_int(&l2.coeffs));
                 let z1 = self.oapp("Coeffs.isZero", &[c1]);
                 let z2 = self.oapp("Coeffs.isZero", &[c2]);
@@ -615,15 +620,15 @@ impl<C: Core> Elab<C> {
                 self.eq_trans(c, s)
             }
             Prf::Rewrite(rw, p) => {
-                let p = self.prf_term(p, atoms)?;
+                let p = self.prf_term(p, atoms, atom_list)?;
                 self.eq_trans(*rw, p)
             }
         }
     }
 
     /// The proof of `lc.sat atoms` for an assumption (Lean's `addEquality_sat`/`addInequality_sat` step).
-    fn assumption_term(&mut self, a: &Assumption, atoms: Expr) -> R<Expr> {
-        let prf = self.prf_term(&a.prf, atoms)?;
+    fn assumption_term(&mut self, a: &Assumption, atoms: Expr, atom_list: &[Expr]) -> R<Expr> {
+        let prf = self.prf_term(&a.prf, atoms, atom_list)?;
         let p = if a.exact {
             let s = self.mk_eq_symm(prf)?;
             self.eq_trans(s, a.h)?
@@ -701,10 +706,7 @@ impl<C: Core> Elab<C> {
                 }
                 // A positive divisor as a literal (`toExpr i`), so that the atom's facts bound it.
                 Some(i) => {
-                    let l = self.nat_raw(&i);
-                    let it = self.int_ty();
-                    let inst = self.mk_const_app("instOfNat", &[], &[l]);
-                    let k = self.mk_const_app("OfNat.ofNat", &[LevelStore::ZERO], &[it, l, inst]);
+                    let k = self.int_expr(&i);
                     let (f, args) = self.m.st_ref().app_args(e);
                     let mut args = args.to_vec();
                     args[5] = k;
@@ -835,9 +837,10 @@ impl<C: Core> Elab<C> {
                     ("OfNat.ofNat", 3) => match (m, matches!(self.m.st_ref().get(xa[1]), E::Nat(_) | E::BigNat(_)).then(|| self.nat_lit_val(xa[1])).flatten()) {
                         (Some(m), Some(y)) if !m.is_zero() => {
                             let r = &y % &m;
-                            let m1 = self.nat_raw(&(&m - Int::one()));
-                            let (yl, rl) = (self.nat_raw(&y), self.nat_raw(&r));
-                            let rfl = self.mk_eq_refl(rl)?;
+                            let m1 = self.omega_nat(&(&m - Int::one()));
+                            let (yl, rl) = (self.omega_nat(&y), self.nat_raw(&r));
+                            let re = self.omega_nat(&r);
+                            let rfl = self.mk_eq_refl(re)?;
                             self.oapp("Fin.ofNat_val_natCast", &[m1, yl, rl, rfl])
                         }
                         _ => return self.atom_lc(st, e),
@@ -1098,7 +1101,7 @@ impl<C: Core> Elab<C> {
                 if let Some(&p) = st.built.borrow().get(i) {
                     return Ok(p);
                 }
-                let p = self.assumption_term(&st.assumptions[*i], atoms)?;
+                let p = self.assumption_term(&st.assumptions[*i], atoms, &st.atoms)?;
                 st.built.borrow_mut().insert(*i, p);
                 p
             }
@@ -1121,8 +1124,8 @@ impl<C: Core> Elab<C> {
             }
             Just::Bmod(m, r, i, g) => {
                 let w = self.just_proof(st, g, atoms)?;
-                let (me, re) = (self.nat_raw(m), self.int_expr(r));
-                let ie = self.m.st().nat_lit(*i as u64);
+                let (me, re) = (self.omega_nat(m), self.int_expr(r));
+                let ie = self.omega_nat(&Int::from(*i));
                 let x = self.list_int(&g.coeffs);
                 let nat = self.nat_ty();
                 let len = self.oapp("Coeffs.length", &[x]);
