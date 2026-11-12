@@ -699,7 +699,6 @@ impl<C: Core> Elab<C> {
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
-        let attr = inst.arg(1);
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.

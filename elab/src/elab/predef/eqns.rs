@@ -91,14 +91,13 @@ impl<C: Core> Elab<C> {
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
                 let pos = self.m.info().structural_rec[&c] as usize;
-                self.realize_const(name, |me| {
-                    if me.in_file && !rfl
-                        && let Some(value) = me.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
-                    {
-                        return me.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false });
-                    }
-                    me.realize_unfold_eqn(c, name, lparams, ty, rfl)
-                })?;
+                if self.in_file && !rfl
+                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(ty, pos))?
+                {
+                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    return Ok(Some(name));
+                }
+                self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
                 return Ok(Some(name));
             }
             // `copyPrivateUnfoldTheorem`: a definition by well-founded recursion of another module that does not
@@ -115,9 +114,7 @@ impl<C: Core> Elab<C> {
                 {
                     let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
                     let value = self.m.st().cnst(theirs, &us);
-                    self.realize_const(name, |me| {
-                        me.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })
-                    })?;
+                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
             }
@@ -130,7 +127,7 @@ impl<C: Core> Elab<C> {
         let k = self.m.find(c).cloned().unwrap();
         let v = k.value().unwrap();
         let (ty, rfl) = self.unfold_eq_type(c, &k.lparams, v, true)?;
-        self.realize_const(name, |me| me.realize_unfold_eqn(c, name, k.lparams, ty, rfl))?;
+        self.realize_unfold_eqn(c, name, k.lparams, ty, rfl)?;
         Ok(Some(name))
     }
 
@@ -306,23 +303,19 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             };
-            let lparams = lparams.clone();
-            self.realize_const(n, |me| {
-                if me.in_file && rfl {
-                    me.add_rfl_eqn(c, n, lparams, ty)
-                } else if me.in_file
-                    && let Some(value) = me.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
-                {
-                    me.add_realized_const(c, Const { name: n, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
-                } else if me.in_file
-                    && let Some(value) = me.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
-                {
-                    me.add_realized_const(c, Const { name: n, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
-                } else {
-                    me.realize_eqn(n, lparams, ty, rfl);
-                    Ok(())
-                }
-            })?;
+            if self.in_file && rfl {
+                self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
+            } else if self.in_file
+                && let Some(value) = self.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
+            {
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+            } else if self.in_file
+                && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
+            {
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+            } else {
+                self.realize_eqn(n, lparams.clone(), ty, rfl);
+            }
             names.push(n);
         }
         Ok(Some(names))

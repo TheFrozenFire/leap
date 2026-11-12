@@ -452,7 +452,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.realize_const(name, |me| me.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }))?;
+        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
         Ok(true)
     }
 

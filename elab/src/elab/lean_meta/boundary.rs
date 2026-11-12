@@ -877,18 +877,8 @@ fn mk_forall_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let n = super::syntax::native_name(&mut rt.host, a[0] as O);
-    // `realizeConst` keyed on the splitter: a realization moves the caller's generator past a child.
-    let r = super::options::with_core(rt, a[3] as O, a[4] as O, |e| {
-        let base = e.mk_private_name(n);
-        let splitter = e.m.st().names.str(base, "splitter");
-        let fresh = e.realizes(splitter);
-        let r = e.match_eqns(n)?;
-        if fresh {
-            e.note_realized(splitter);
-            e.aux_name_idx += 1;
-        }
-        Ok(r)
-    })?;
+    // `match_eqns` is the `realizeConst` keyed on the splitter.
+    let r = super::options::with_core(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n))?;
     leave(rt, a[2] as O, old, &[])?;
     let eqns = match r {
         Ok(x) => x,

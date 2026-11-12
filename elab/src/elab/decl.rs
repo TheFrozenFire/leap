@@ -158,12 +158,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
-    /// (`withDeclNameForAuxNaming`); unless `key` is in the environment already, it runs on a branch
+    /// (`withDeclNameForAuxNaming`); unless the branch has `key` already (`realizes`), it runs on a branch
     /// (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let fresh = self.m.find(key).is_none();
+        let fresh = self.realizes(key);
         let r = self.with_aux_name_base(key, realize);
         if fresh {
+            self.note_realized(key);
             self.aux_name_idx += 1;
         }
         r
