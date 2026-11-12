@@ -54,6 +54,7 @@ struct ScopedImports {
     insert: u32,
     /// By entry key.
     states: FxHashMap<usize, (O, O)>,
+    finalized: FxHashMap<usize, O>,
 }
 
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
@@ -91,9 +92,9 @@ pub struct Exts {
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
-    /// extension, parent key and source.
+    /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<(usize, usize), usize>,
-    entry_key_ids: FxHashMap<(usize, usize, ImportSource), usize>,
+    entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, usize), O>,
     owners: ImageOwners,
@@ -985,7 +986,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         let insert = rt.find(lean_rt::images::mk_name("Lean.ScopedEnvExtension.ScopedEntries.insert")).expect("scoped entry insertion");
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
-        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states });
+        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states, finalized: FxHashMap::default() });
     }
     // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
     // sources with entries (an entry key), which layer chains differing only in other modules share.
@@ -1008,7 +1009,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         };
         if unsafe { array_size(entries) } > 0 {
             let next = rt.host.exts.entry_key_ids.len() + 1;
-            let nk = *rt.host.exts.entry_key_ids.entry((i, key, source)).or_insert(next);
+            let nk = *rt.host.exts.entry_key_ids.entry((i, key, entries as usize)).or_insert(next);
             if !rt.host.exts.scoped_imports[&i].states.contains_key(&nk) {
                 let imports = &rt.host.exts.scoped_imports[&i];
                 let (mut state, mut scoped) = imports.states[&key];
@@ -1039,6 +1040,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         }
         rt.host.exts.entry_keys.insert((i, layer), key);
     }
+    if let Some(&state) = rt.host.exts.scoped_imports[&i].finalized.get(&key) {
+        inc(state);
+        rt.host.exts.dependency_states.insert((target, i), state);
+        inc(state);
+        return Ok(state);
+    }
     let imports = &rt.host.exts.scoped_imports[&i];
     let (state, scoped) = imports.states[&key];
     let finalize = unsafe { ctor_get(imports.descr, 5) };
@@ -1049,7 +1056,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
     unsafe { *ctor_scalar(state, 2, 0) = 1 };
     let state = mk(0, &[mk(1, &[state, bx(0)], 0), scoped, bx(0)], 0);
     inc(state);
+    rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state);
+    inc(state);
     rt.host.exts.dependency_states.insert((target, i), state);
+
     Ok(state)
 }
 
@@ -1821,18 +1831,36 @@ mod import_tests {
                 let entries = lean_rt::prims::array::mk_array(&[a, b]);
                 let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
                 let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
-                for (target, expected_entries) in [(first, lean_rt::prims::array::mk_array(&[a])), (second, entries)] {
+                let alternate = rt.host.exts.imports.extend(0, ImportSource::Image(0, true));
+                let gap = rt.host.exts.imports.extend(alternate, ImportSource::Image(2, false));
+                let after_gap = rt.host.exts.imports.extend(gap, ImportSource::Image(1, true));
+                let reverse = rt.host.exts.imports.extend(0, ImportSource::Image(1, false));
+                let reverse = rt.host.exts.imports.extend(reverse, ImportSource::Image(0, false));
+                inc(a);
+                inc(b);
+                let dependency_entries = lean_rt::prims::array::mk_array(&[a, b, lean_rt::prims::array::mk_array(&[])]);
+                let mut first_state = None;
+                for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
+                    (after_gap, vec![a, b]), (reverse, vec![b, a])] {
+                    for &es in &arrays { inc(es); }
+                    let expected_entries = lean_rt::prims::array::mk_array(&arrays);
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, p, descr, env, ctx, entries, target).unwrap();
+                    let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, target).unwrap();
+                    if target == first { first_state = Some(got); }
+                    if target == alternate { assert_eq!(Some(got), first_state); }
                     let add = unsafe { ctor_get(p, 2) };
                     for o in [add, expected_entries, ctx] { inc(o); }
                     let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
                     let expected = est_value(rt, out, "reference import").unwrap();
                     assert!(same(got, expected));
+                    dec(expected_entries);
                     dec(got);
                     dec(expected);
                 }
-                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 3);
+                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 5);
+                assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 3);
+                dec(dependency_entries);
+                dec(entries);
             }
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();

@@ -373,6 +373,22 @@ fn text_hash(n: O) -> u64 {
     h
 }
 
+fn expr_builtin(mut n: O) -> Option<Bi> {
+    unsafe {
+        if is_scalar(n) || tag(n) != 1 { return None; }
+        let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
+            b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
+            b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
+            _ => return None,
+        };
+        for p in parents {
+            n = ctor_get(n, 0);
+            if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != p.as_bytes() { return None; }
+        }
+        (ctor_get(n, 0) == bx(0)).then_some(bi)
+    }
+}
+
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
     pub by_name: FxHashMap<NameKey, u32>,
@@ -544,7 +560,7 @@ impl<H: Host> Rt<H> {
 
     fn inline_body_of(&mut self, g: u32) -> Option<Code> {
         let fun = &self.fns[g as usize];
-        if !matches!(fun.kind, Kind::Ir) {
+        if !matches!(fun.kind, Kind::Ir) || expr_builtin(fun.name).is_some() {
             return None;
         }
         let h = fun.head.as_ref()?;
@@ -566,19 +582,23 @@ impl<H: Host> Rt<H> {
         Some(code)
     }
 
-    /// The inline form of calls of `f`: a primitive of lean-rt's (not one the host registered with `over`, but for
-    /// `Lean.Expr.data`) with an inline form, which either consumes its owned arguments as the inline form does or has
-    /// only borrowed object parameters.
+    /// The inline form of a runtime primitive or core expression operation with a matching ownership ABI.
     fn builtin(&self, f: u32) -> Option<Bi> {
         let fun = &self.fns[f as usize];
         let h = fun.head.as_ref()?;
+        // These core expression operations have the same owned-object ABI as their IR bodies.
+        if matches!(fun.kind, Kind::Ir) {
+            let bi = expr_builtin(fun.name)?;
+            let n = if bi == Bi::ExprApp { 2 } else { 1 };
+            return (h.params.len() == n && h.params.iter().all(|p| p.ty.is_obj() && !p.borrow)).then_some(bi);
+        }
         let Kind::Prim(_, own) = fun.kind else { return None };
         if h.params.len() > INLINE_ARGS {
             return None;
         }
         let bi = builtin(&name_string(fun.name))?;
         // Host replacements stay calls, except `Lean.Expr.data`, whose inline form is the replacement's own read.
-        if fun.host && bi != Bi::ExprData {
+        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData) {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
@@ -902,6 +922,58 @@ impl<H: Host> Rt<H> {
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
+    fn expr_tag(&mut self, e: O) -> R<usize> {
+        if unsafe { tag(e) } == EXTERNAL { H::ext_tag(self, e) } else { Ok(unsafe { tag(e) } as usize) }
+    }
+
+    fn expr_field(&mut self, e: O, i: usize) -> R<O> {
+        if unsafe { tag(e) } == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(unsafe { ctor_get(e, i) }) }
+    }
+
+    fn expr_data(&mut self, e: O) -> R<u64> {
+        if unsafe { tag(e) } == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) }) }
+    }
+
+    /// `Expr.app._override` on owned arguments, including the computed field in `Lean/Expr.lean`.
+    fn expr_app(&mut self, f: O, a: O) -> R<O> {
+        let data = expr_app_data(self.expr_data(f)?, self.expr_data(a)?);
+        unsafe {
+            let r = alloc_ctor(5, 2, 8);
+            ctor_set(r, 0, f);
+            ctor_set(r, 1, a);
+            *(ctor_scalar(r, 2, 0) as *mut u64) = data;
+            Ok(r)
+        }
+    }
+
+    /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
+    fn cleanup_annotations(&mut self, root: O) -> R<O> {
+        let mut e = root;
+        loop {
+            match self.expr_tag(e)? {
+                10 => e = self.expr_field(e, 1)?,
+                5 => {
+                    let f = self.expr_field(e, 0)?;
+                    let (head, n) = if self.expr_tag(f)? == 5 { (self.expr_field(f, 0)?, 2) } else { (f, 1) };
+                    if self.expr_tag(head)? != 4 { break; }
+                    let name = self.expr_field(head, 0)?;
+                    unsafe {
+                        if is_scalar(name) || tag(name) != 1 || ctor_get(name, 0) != bx(0) { break; }
+                        let s = str_bytes(ctor_get(name, 1));
+                        if n == 1 && matches!(s, b"outParam" | b"semiOutParam") {
+                            e = self.expr_field(e, 1)?;
+                        } else if n == 2 && matches!(s, b"optParam" | b"autoParam") {
+                            e = self.expr_field(f, 1)?;
+                        } else { break; }
+                    }
+                }
+                _ => break,
+            }
+        }
+        if e != root { inc(e); dec(root); }
+        Ok(e)
+    }
+
     /// Run function `f`'s body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
     /// callee's frame follows the words of its return ([`RET`]: the caller's body, its frame, and the operation after
     /// the call with the variable the result goes to), and `depth` counts the calls the loop is in.
@@ -1077,8 +1149,11 @@ impl<H: Host> Rt<H> {
                     #[cfg(feature = "rc-check")]
                     let _ = bi;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline && let Some(r) = eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] })
-                    {
+                    if inline && let Some(r) = match bi {
+                        Bi::ExprApp => Some(self.expr_app(rd!(y), rd!(z))? as u64),
+                        Bi::ExprCleanup => Some(self.cleanup_annotations(rd!(y))? as u64),
+                        _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
+                    } {
                         self.calls += 1;
                         wr!(x, r);
                         continue;
@@ -1495,4 +1570,78 @@ mod tests {
         assert!(trace.contains("root"), "{trace}");
         assert!(rt.trap_frames().is_empty());
     }
+    unsafe fn node(t: u8, fields: &[O]) -> O {
+        unsafe {
+            let e = alloc_ctor(t, fields.len(), 8);
+            for (i, &f) in fields.iter().enumerate() { ctor_set(e, i, f); }
+            *(ctor_scalar(e, fields.len(), 0) as *mut u64) = 0;
+            e
+        }
+    }
+
+    unsafe fn constant(n: &str) -> O {
+        unsafe { node(4, &[crate::images::mk_name(n), bx(0)]) }
+    }
+
+    #[test]
+    fn cleanup_strips_only_saturated_outer_annotations_and_preserves_shared_terms() {
+        let mut rt = Rt::new(TestHost);
+        unsafe {
+            let ty = constant("Nat");
+            inc(ty);
+            let default = constant("Nat.zero");
+            let opt = node(5, &[node(5, &[constant("optParam"), ty]), default]);
+            let root = node(10, &[bx(0), node(5, &[constant("outParam"), opt])]);
+            inc(root);
+            let result = rt.cleanup_annotations(root).unwrap();
+            assert_eq!(result, ty);
+            assert_eq!((*root).rc, 1);
+            dec(root);
+            assert_eq!((*ty).rc, 2);
+            dec(result);
+            dec(ty);
+
+            // Partial applications and gadgets below a binder are retained.
+            let partial = node(5, &[constant("optParam"), constant("Nat")]);
+            assert_eq!(rt.cleanup_annotations(partial).unwrap(), partial);
+            let binder = node(7, &[bx(0), constant("Nat"), partial]);
+            assert_eq!(rt.cleanup_annotations(binder).unwrap(), binder);
+            dec(binder);
+        }
+    }
+
+    #[test]
+    fn expression_intrinsics_read_external_views_without_materializing_them() {
+        struct ViewHost;
+        impl Host for ViewHost {
+            fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> {
+                Ok(unsafe { tag(external_data(e) as O) } as usize)
+            }
+            fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> {
+                Ok(unsafe { ctor_get(external_data(e) as O, i) })
+            }
+            fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {
+                let e = unsafe { external_data(e) } as O;
+                Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) })
+            }
+        }
+        let mut rt = Rt::new(ViewHost);
+        unsafe {
+            let ty = constant("Nat");
+            let gadget = node(5, &[constant("outParam"), ty]);
+            let view = alloc_external(0, gadget as usize);
+            assert_eq!(rt.cleanup_annotations(view).unwrap(), ty);
+            let handle = alloc_external(0, ty as usize);
+            let arg = constant("Nat.zero");
+            let before = heartbeats();
+            let app = rt.expr_app(handle, arg).unwrap();
+            assert_eq!(heartbeats() - before, 1);
+            assert_eq!(ctor_get(app, 0), handle);
+            assert_eq!(ctor_get(app, 1), arg);
+            dec(app);
+            dec(gadget);
+            dec(ty);
+        }
+    }
+
 }

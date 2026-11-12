@@ -1364,11 +1364,12 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(Some(r))
             }
+            // `trySynthInstance`'s `.none`: the search found none; `.undef` when it got stuck on a metavariable, which
+            // delays the coercion. Lean's search gets stuck on an instance problem still pending in the query (it cannot
+            // assign it from its own depth); ours reports none there, so a pending instance problem counts as stuck.
             None => {
                 let ty = self.m.instantiate_mvars(ty);
-                if self.m.st().ex.has_any_mvar(ty) {
-                    // Lean's `trySynthInstance` reports stuck problems as undefined;
-                    // with metavariables a later attempt may succeed.
+                if self.m.collect_mvars(ty).iter().any(|m| matches!(self.synth.get(m), Some(SynthKind::TypeClass))) {
                     return Err(Ex::Stuck);
                 }
                 Ok(None)

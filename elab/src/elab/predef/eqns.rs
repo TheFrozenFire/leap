@@ -306,7 +306,18 @@ impl<C: Core> Elab<C> {
             None => {
                 let k = self.m.find(c).cloned().unwrap();
                 let v = k.value().unwrap();
-                self.unfold_eq_type(c, &k.lparams, v, true)?.0
+                // `unfoldThmType` constructs only the statement; `tryURefl` belongs to proof construction.
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let (xs, body) = self.lambda_telescope_clean(v);
+                    let us: Vec<crate::level::Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+                    let f = self.cnst(c, &us);
+                    let lhs = self.m.st().apps(f, &xs);
+                    let eq = self.mk_eq(lhs, body)?;
+                    self.m.mk_forall(&xs, eq)
+                })();
+                self.m.set_lctx(saved);
+                r?
             }
         };
         let saved = self.m.lctx();
