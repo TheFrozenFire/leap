@@ -39,6 +39,11 @@ impl Meta {
     pub fn module_view(&self) -> Vec<(Name, bool)> {
         self.modules.as_ref().expect("modules").view(self.visible.as_ref().expect("module_view before enter_module"))
     }
+    /// [`Meta::module_view`] in the order of the current module's imports (`Modules::import_order`).
+    pub fn module_import_order(&self) -> Vec<(Name, bool)> {
+        let modules = self.modules.as_ref().expect("modules");
+        modules.import_order(modules.current.expect("module_import_order before enter_module"), self.visible.as_ref().expect("module_import_order before enter_module"))
+    }
     /// The well-founded-recursion equation information of function `n` (Lean's `WF.eqnInfoExt`), if it has some.
     pub fn wf_eqn_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> {
         self.env.wf.get(&n)

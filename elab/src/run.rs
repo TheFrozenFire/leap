@@ -54,8 +54,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
-            let view = e.m.module_view();
-            crate::elab::lean_meta::enter_module(e, &view);
+            let (view, order) = (e.m.module_view(), e.m.module_import_order());
+            crate::elab::lean_meta::enter_module(e, &view, &order);
             // Theorems made of constants under one module's entries.
             e.simp_const_thms.clear();
         }

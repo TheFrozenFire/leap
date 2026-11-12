@@ -870,11 +870,12 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Go
 
 /// Elaborate the following declarations as declarations of a module, as `Meta::enter_module` does on the engine's
 /// side: Lean code sees the extension entries, macros and tactic elaborators of the modules of `view` (the engine's
-/// `module_view`), each module's private ones only where the flag says its private part is visible.
-pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
+/// `module_view`), each module's private ones only where the flag says its private part is visible; `order` is the
+/// view in the order of the module's imports (`module_import_order`).
+pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], order: &[(crate::name::Name, bool)]) {
     if let Some(m) = Meta::<C>::get() {
-        let view: Vec<(String, bool)> = view.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect();
-        env::enter_module(&mut m.rt, &view);
+        let names = |v: &[(crate::name::Name, bool)]| -> Vec<(String, bool)> { v.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect() };
+        env::enter_module(&mut m.rt, &names(view), &names(order));
     }
 }
 

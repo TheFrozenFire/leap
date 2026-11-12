@@ -301,8 +301,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
     // Lean code run for the module sees what a build of it imports, as the engine does.
-    let view = cx.e.m.module_view();
-    crate::elab::lean_meta::enter_module(&cx.e, &view);
+    let (view, order) = (cx.e.m.module_view(), cx.e.m.module_import_order());
+    crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
     // Theorems made of constants under one module's entries.
     cx.e.simp_const_thms.clear();
     stages.load += crate::instr::raw() - i0;

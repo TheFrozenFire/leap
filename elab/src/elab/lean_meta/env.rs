@@ -52,6 +52,7 @@ struct ScopedImports {
     descr: O,
     template: O,
     insert: u32,
+    /// By entry key.
     states: FxHashMap<usize, (O, O)>,
 }
 
@@ -77,9 +78,22 @@ pub struct Exts {
     dependency_layer: usize,
     import_layer: usize,
     layers_ready: bool,
+    /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
+    /// each one's private part is visible.
+    order: Vec<(String, bool)>,
+    /// The layers of the scoped extensions, which fold every module's entries in that order (the build's modules
+    /// among the dependencies): of the dependencies' entries alone, with the build's modules' records, and with their
+    /// exported entries.
+    scoped_dependency_layer: usize,
+    scoped_import_layer: usize,
+    scoped_entries_layer: usize,
     scoped_imports: FxHashMap<usize, ScopedImports>,
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
+    /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
+    /// extension, parent key and source.
+    entry_keys: FxHashMap<(usize, usize), usize>,
+    entry_key_ids: FxHashMap<(usize, usize, ImportSource), usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, usize), O>,
     owners: ImageOwners,
@@ -658,6 +672,22 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         layer = rt.host.exts.imports.extend(layer, ImportSource::Entries(module.clone(), *private));
     }
     rt.host.exts.entries_layer = layer;
+    let current = project.last().map(|p| p.0.clone());
+    let (mut dependency, mut import, mut entries) = (0, 0, 0);
+    for (module, private) in rt.host.exts.order.clone() {
+        let ls = &mut rt.host.exts.imports;
+        if let Some(&i) = rt.host.exts.module_indices.get(&module) {
+            let source = ImportSource::Image(i, private);
+            dependency = ls.extend(dependency, source.clone());
+            import = ls.extend(import, source.clone());
+            entries = ls.extend(entries, source);
+            continue;
+        }
+        let count = record_count(&module);
+        if count > 0 { import = rt.host.exts.imports.extend(import, ImportSource::Project(module.clone(), private, count)); }
+        if Some(&module) != current.as_ref() { entries = rt.host.exts.imports.extend(entries, ImportSource::Entries(module, private)); }
+    }
+    (rt.host.exts.scoped_dependency_layer, rt.host.exts.scoped_import_layer, rt.host.exts.scoped_entries_layer) = (dependency, import, entries);
 }
 
 /// The entries build module `module` exports to extension `name` at the private level or the exported one
@@ -957,49 +987,60 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         states.insert(0, (state, scoped));
         rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states });
     }
+    // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
+    // sources with entries (an entry key), which layer chains differing only in other modules share.
+    let mut chain = Vec::new();
     let mut layer = target;
-    let mut pending = Vec::new();
-    while !rt.host.exts.scoped_imports[&i].states.contains_key(&layer) {
-        pending.push(layer);
+    while layer != 0 && !rt.host.exts.entry_keys.contains_key(&(i, layer)) {
+        chain.push(layer);
         layer = rt.host.exts.imports.node(layer).0;
     }
-    for layer in pending.into_iter().rev() {
-        let (parent, source) = rt.host.exts.imports.node(layer).clone();
-        let imports = &rt.host.exts.scoped_imports[&i];
-        let (mut state, mut scoped) = imports.states[&parent];
-        let (descr, insert) = (imports.descr, imports.insert);
-        inc(state);
-        inc(scoped);
-        let entries = match source {
-            ImportSource::Image(m, _) => unsafe { array_get(dependency_entries, m) },
-            ImportSource::Project(m, private, count) => source_entries(rt, p, env, &m, private, count)?,
+    let mut key = if layer == 0 { 0 } else { rt.host.exts.entry_keys[&(i, layer)] };
+    for layer in chain.into_iter().rev() {
+        let source = rt.host.exts.imports.node(layer).1.clone();
+        let entries = match &source {
+            ImportSource::Image(m, _) => unsafe { array_get(dependency_entries, *m) },
+            ImportSource::Project(m, private, count) => source_entries(rt, p, env, m, *private, *count)?,
             ImportSource::Entries(m, private) => {
                 let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-                module_entries(rt, &m, private, &name)
+                module_entries(rt, m, *private, &name)
             }
         };
-        for k in 0..unsafe { array_size(entries) } {
-            let entry = unsafe { array_get(entries, k) };
-            let global = unsafe { tag(entry) == 0 };
-            let alpha = unsafe { ctor_get(entry, if global { 0 } else { 1 }) };
-            let decode = unsafe { ctor_get(descr, 2) };
-            for o in [decode, state, alpha, ctx] { inc(o); }
-            let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
-            let beta = est_value(rt, out, "scoped imported entry")?;
-            if global {
-                let add = unsafe { ctor_get(descr, 4) };
-                inc(add);
-                state = rt.apply(add, &[state, beta])?;
-            } else {
-                let ns = unsafe { ctor_get(entry, 0) };
-                inc(ns);
-                scoped = helper(rt, insert, &[scoped, ns, beta])?;
+        if unsafe { array_size(entries) } > 0 {
+            let next = rt.host.exts.entry_key_ids.len() + 1;
+            let nk = *rt.host.exts.entry_key_ids.entry((i, key, source)).or_insert(next);
+            if !rt.host.exts.scoped_imports[&i].states.contains_key(&nk) {
+                let imports = &rt.host.exts.scoped_imports[&i];
+                let (mut state, mut scoped) = imports.states[&key];
+                let (descr, insert) = (imports.descr, imports.insert);
+                inc(state);
+                inc(scoped);
+                for k in 0..unsafe { array_size(entries) } {
+                    let entry = unsafe { array_get(entries, k) };
+                    let global = unsafe { tag(entry) == 0 };
+                    let alpha = unsafe { ctor_get(entry, if global { 0 } else { 1 }) };
+                    let decode = unsafe { ctor_get(descr, 2) };
+                    for o in [decode, state, alpha, ctx] { inc(o); }
+                    let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
+                    let beta = est_value(rt, out, "scoped imported entry")?;
+                    if global {
+                        let add = unsafe { ctor_get(descr, 4) };
+                        inc(add);
+                        state = rt.apply(add, &[state, beta])?;
+                    } else {
+                        let ns = unsafe { ctor_get(entry, 0) };
+                        inc(ns);
+                        scoped = helper(rt, insert, &[scoped, ns, beta])?;
+                    }
+                }
+                rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(nk, (state, scoped));
             }
+            key = nk;
         }
-        rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(layer, (state, scoped));
+        rt.host.exts.entry_keys.insert((i, layer), key);
     }
     let imports = &rt.host.exts.scoped_imports[&i];
-    let (state, scoped) = imports.states[&target];
+    let (state, scoped) = imports.states[&key];
     let finalize = unsafe { ctor_get(imports.descr, 5) };
     let active = unsafe { ctor_get(ctor_get(ctor_get(imports.template, 0), 0), 1) };
     for o in [state, scoped, finalize, active] { inc(o); }
@@ -1101,11 +1142,11 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     };
     let st = if let Some(descr) = scoped_descr(rt, i)? {
         let target = if from_records {
-            rt.host.exts.import_layer
+            rt.host.exts.scoped_import_layer
         } else if exported && !module_arrays_empty {
-            rt.host.exts.entries_layer
+            rt.host.exts.scoped_entries_layer
         } else {
-            rt.host.exts.dependency_layer
+            rt.host.exts.scoped_dependency_layer
         };
         scoped_state(rt, p, descr, env, ctx, imported, target)?
     } else if exported && !module_arrays_empty {
@@ -1158,9 +1199,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 }
 
 /// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
-/// engine's `module_view`, Lean's import rules). Imported extension states and constants share their import
-/// layers; declaration-local extension versions and temporary constants belong to this view.
-pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
+/// engine's `module_view`, Lean's import rules), `order` being `view` in the order of the current module's imports.
+/// Imported extension states and constants share their import layers; declaration-local extension versions and
+/// temporary constants belong to this view.
+pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
     if rt.host.exts.module_indices.is_empty() {
         rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     }
@@ -1178,9 +1220,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
         visible.insert(i, *private);
     }
     rt.host.exts.module_error = missing;
-    if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project {
+    if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project && rt.host.exts.order == order {
         return;
     }
+    rt.host.exts.order = order.to_vec();
     rt.host.exts.owners_ready = false;
     rt.host.exts.visible = Some(visible);
     rt.host.exts.project = project;
@@ -1728,7 +1771,7 @@ mod import_tests {
             assert_eq!(unsafe { tag(axiom) }, 0);
             e.m.aux.clear();
             rt.host.hs.end_declaration();
-            enter_module(rt, &[]);
+            enter_module(rt, &[], &[]);
             assert_eq!(constant_info(&mut rt.host, name), Some(full));
             e.m.set_hidden_names(&[name]);
             assert!(constant_info(&mut rt.host, name).is_none());
