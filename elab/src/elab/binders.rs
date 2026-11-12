@@ -39,11 +39,18 @@ impl<C: Core> Elab<C> {
             let id = self.binder_ident_name(b);
             return Ok(vec![BinderView { id, bi: BI::Default, ty: self.hole(), tactic: None }]);
         }
-        if k == self.k.type_ascription && (b.arg(1).is_ident() || b.arg(1).kind() == self.k.hole) {
-            // `fun (x : T) => …`, parsed as an ascription (Lean's `expandFunBinders`).
-            let id = self.binder_ident_name(&b.arg(1));
+        if k == self.k.type_ascription
+            && let Some(ids) = self.fun_binder_ids(&b.arg(1))
+        {
+            // `fun (x y : T) => …`, parsed as an ascription: a binder for each identifier (Lean's `expandFunBinders`).
             let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
-            return Ok(vec![BinderView { id, bi: BI::Default, ty, tactic: None }]);
+            return Ok(ids.iter().map(|i| BinderView { id: self.binder_ident_name(i), bi: BI::Default, ty: ty.clone(), tactic: None }).collect());
+        }
+        if k == self.k.paren
+            && let Some(ids) = self.fun_binder_ids(&b.arg(1))
+        {
+            // `fun (x y) => …`, not a pattern (`expand_fun_binders` decided): binders of unknown types.
+            return Ok(ids.iter().map(|i| BinderView { id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole(), tactic: None }).collect());
         }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))

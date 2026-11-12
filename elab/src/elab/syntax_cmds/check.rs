@@ -90,8 +90,9 @@ impl Host for Checker<'_> {
         self.fresh += 1;
         hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
     }
-    fn quot_var(&mut self, base: &str) -> Name {
-        hygienic(&mut self.e.m.st.names, base, self.e.module, 0)
+    fn quot_vars(&mut self) -> [Name; 3] {
+        self.fresh += 1;
+        ["info", "scp", "quotCtx"].map(|b| hygienic(&mut self.e.m.st.names, b, self.e.module, self.fresh))
     }
     fn is_node_kind(&self, n: Name) -> bool {
         self.scope.kinds.contains(&n) || self.kinds.contains(&n)

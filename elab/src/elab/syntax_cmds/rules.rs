@@ -68,7 +68,7 @@ fn resolve_syntax_kind<H: Host>(h: &mut H, k: Name) -> R<Name> {
 /// The kind of an alternative's first pattern's quotation (`inferMacroRulesAltKind`).
 fn alt_kind<H: Host>(h: &mut H, alt: &Stx) -> R<Name> {
     let pat = super::quot::alt_pats(alt)?.into_iter().next().ok_or("unsupported syntax")?;
-    let q = Q { h: &mut *h };
+    let q = Q::new(&mut *h);
     if !q.is_quot(&pat) {
         return Err(format!("macro_rules alternative whose pattern is no quotation ({})", q.kind_pub(&pat)));
     }
@@ -129,7 +129,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
                     return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
                 }
             }
-            let mut q = Q { h: &mut *h };
+            let mut q = Q::new(&mut *h);
             let mut compiled = Vec::new();
             // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
             let mut pure = Some(Vec::new());
@@ -164,7 +164,7 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
     let private = matches!(kind, Kind::Local);
     let mr = h.st().names.of("macroRules");
     let name = aux_def_name(h, &[mr, k], private);
-    let mut q = Q { h: &mut *h };
+    let mut q = Q::new(&mut *h);
     let x = q.fresh_pub("x");
     let throw = q.throw_unsupported("Lean.Macro.Exception.unsupportedSyntax");
     alts.push((vec![Pat::Hole], throw));
@@ -187,7 +187,7 @@ pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs:
 /// (`native_macro`) when each alternative is covered and its quotation's variables are its pattern's.
 pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, alts: &[(Pat, Stx)], out: &mut Out) {
     let built = (|| {
-        let mut q = Q { h: &mut *h };
+        let mut q = Q::new(&mut *h);
         let mut native = Vec::new();
         for (p, t) in alts {
             let p = q.native_pattern(p)?;

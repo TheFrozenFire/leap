@@ -451,9 +451,10 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let head = format!("stock {{{}}}{} : {}\nours  {{{}}}{} : {}\n", lps(a), hints(a), show_expr(&st, a.ty, depth), lps(b), hints(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
         Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
-        None => match value(a) {
-            Some(v) => format!("{head}value {}\nno difference up to hygienic names", show_expr(&st, v, depth)),
-            None => format!("{head}no difference up to hygienic names"),
+        // A hygienic-name bijection conflict: both values, to compare their names.
+        None => match (value(a), value(b)) {
+            (Some(v), Some(w)) => format!("{head}stock value {}\nours value  {}\nno difference up to hygienic names", show_expr(&st, v, depth), show_expr(&st, w, depth)),
+            _ => format!("{head}no difference up to hygienic names"),
         },
     }
 }

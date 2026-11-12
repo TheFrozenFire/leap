@@ -18,7 +18,8 @@ impl<C: Core> Elab<C> {
             return err("Early returning but the info said there is no early return");
         }
         if returns_early {
-            let u = self.m.get_level(ret_ty)?;
+            // `Option.{u}` of `ret_ty : Type u`.
+            let u = self.dec_level_of(ret_ty)?;
             defs.push(match e {
                 None => self.mk_const_app("Option.none", &[u], &[ret_ty]),
                 Some(e) => self.mk_const_app("Option.some", &[u], &[ret_ty, e]),

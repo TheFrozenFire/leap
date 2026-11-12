@@ -597,8 +597,9 @@ impl<C: Core> Meta<C> {
         dec(ctx);
         unsafe {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
-            // The scopes the expansion used are taken.
-            crate::elab::hygiene::set_next_scope((unbx(ctor_get(s, 0)) + 1) as u64);
+            // `liftMacroM`'s `setNextMacroScope`: the scopes the expansion took (`withFreshMacroScope`'s, the context's
+            // current one, and those it took itself) are taken.
+            crate::elab::hygiene::set_next_scope(unbx(ctor_get(s, 0)) as u64);
             if tag(r) == 0 {
                 inc(v);
                 dec(r);
@@ -1562,6 +1563,8 @@ impl<C: Core> Elab<C> {
                         Ok(Some(e)) => {
                             let s = syntax::of_lean(&mut meta.rt.host, e);
                             dec(e);
+                            // `evalTactic` of the expansion, under its fresh scope.
+                            self.fresh_macro_scope();
                             Ok(Some(s))
                         }
                         Ok(None) => Ok(None),

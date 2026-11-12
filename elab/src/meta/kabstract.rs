@@ -4,11 +4,20 @@ use crate::env::TCache;
 use crate::expr::{E, Expr};
 
 impl Meta {
-    /// Lean's `toHeadIndex`, through metadata.
-    fn head_index(&self, e: Expr) -> (u8, u32) {
+    /// Lean's `toHeadIndex`, through metadata and `let` bodies (`toHeadIndexQuick?`), a `let` whose body's head is
+    /// its variable with the value substituted (`toHeadIndexSlow`).
+    fn head_index(&mut self, e: Expr) -> (u8, u32) {
         let f = self.st.app_fn(e);
         match self.st.get(f) {
             E::MData(_, x) => self.head_index(x),
+            E::Let(_, _, v, b, _) => {
+                if matches!(self.st.get(self.st.app_fn(b)), E::BVar(_)) {
+                    let b = self.st.instantiate1(b, v);
+                    self.head_index(b)
+                } else {
+                    self.head_index(b)
+                }
+            }
             E::Const(c, _) => (1, c.0),
             E::FVar(x) => (2, x),
             E::MVar(m) => (3, m),
@@ -22,11 +31,11 @@ impl Meta {
         }
     }
 
-    /// Lean's `headNumArgs`, through metadata.
+    /// Lean's `headNumArgs`, through metadata and `let` bodies.
     fn head_num_args(&self, e: Expr) -> usize {
         let (f, n) = (self.st.app_fn(e), self.st.app_nargs(e));
         match self.st.get(f) {
-            E::MData(_, x) => n + self.head_num_args(x),
+            E::MData(_, x) | E::Let(_, _, _, x, _) => n + self.head_num_args(x),
             _ => n,
         }
     }

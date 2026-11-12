@@ -162,7 +162,7 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     // other is still made.
     let r = (|| {
         let rhs = term_quot(h, qrhs.clone());
-        let rhs = Q { h: &mut *h }.conv(&rhs)?;
+        let rhs = Q::new(&mut *h).conv(&rhs)?;
         super::rules::rules(h, kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out)?;
         super::rules::native(h, kind, k, &[(Pat::Quot(pat.clone()), qrhs.clone())], out);
         Ok(())
@@ -233,7 +233,7 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     if has_duplicate_antiquot(h, &args) {
         return Ok(());
     }
-    let mut q = Q { h: &mut *h };
+    let mut q = Q::new(&mut *h);
     let f = q.fresh_pub("f");
     let f_id = Stx::Ident(Info::None, (0, 0), f, Vec::new());
     // `$f:ident`, its kind named.
@@ -331,8 +331,16 @@ fn expand_macros<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
 /// `mkSyntaxAndPat`: the parser `syntax` of a `macro` argument and its pattern, which binds `id` (a fresh `x`
 /// for an unnamed argument).
 fn syntax_and_pat<H: Host>(h: &mut H, named: bool, id: &Stx, stx: &Stx) -> R<(Stx, Stx)> {
-    let alias = |h: &H, s: &Stx| -> Option<String> {
-        if kind_is(h, s, "Lean.Parser.Syntax.unary") && arg(s, 2).args().len() == 1 { ident(&arg(s, 0)).map(|n| h.st_ref().names.display(n)) } else { None }
+    // A quotation pattern's identifier matches up to macro scopes (an expansion's `optional`).
+    let alias = |h: &mut H, s: &Stx| -> Option<String> {
+        if kind_is(h, s, "Lean.Parser.Syntax.unary") && arg(s, 2).args().len() == 1 {
+            ident(&arg(s, 0)).map(|n| {
+                let n = h.st().names.erase_macro_scopes(n);
+                h.st_ref().names.display(n)
+            })
+        } else {
+            None
+        }
     };
     let lit = if kind_is(h, stx, "Lean.Parser.Syntax.atom") {
         Some(arg(stx, 0))
@@ -459,7 +467,7 @@ pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let rhs = arg(&arg(&tail, 3), 0);
     // The `macro_rules` is a command of its own, whose error is logged.
     let r = (|| {
-        let mut q = Q { h: &mut *h };
+        let mut q = Q::new(&mut *h);
         let cat = q.h.st_ref().names.erase_macro_scopes(cat);
         let raw = q.explicit("Lean.TSyntax.raw");
         let cat = q.q_name(cat);

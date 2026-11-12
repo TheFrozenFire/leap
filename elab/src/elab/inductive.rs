@@ -1572,7 +1572,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f args` reduced when `f` is a projection function of one of `ancestors` and its structure argument a full
-    /// application of the constructor.
+    /// application of the constructor: the field applied to the remaining arguments, beta-reduced. Lean's structure
+    /// instances state field types over the flat constructor, whose fields are bound variables that
+    /// `instantiateBetaRevRange` beta-reduces where they are applied; the fields here are locals or those values.
     fn field_proj_step(&mut self, f: Expr, args: &[Expr], ancestors: &[Name]) -> Option<Expr> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
         let p = self.m.info().projections.get(&c).copied()?;
@@ -1586,7 +1588,7 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let field = margs[(p.nparams + p.i) as usize];
-        Some(self.m.st().apps(field, &args[p.nparams as usize + 1..]))
+        Some(self.m.st().beta(field, &args[p.nparams as usize + 1..]))
     }
 }
 
