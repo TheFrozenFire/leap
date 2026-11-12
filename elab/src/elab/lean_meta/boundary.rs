@@ -1186,6 +1186,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
         ("Lean.Meta.whnfEasyCases._at_.Lean.Meta.whnfImp.spec_3", whnf_easy_cases),
         ("Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3", whnf_core_easy_cases),
+        ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core_easy_cases),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),

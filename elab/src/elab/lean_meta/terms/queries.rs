@@ -6,6 +6,39 @@ fn level_list_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(levels_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
 
+/// `FunInfo.collectDeps` returns the sorted indices of free variables occurring in the expression.
+fn collect_deps<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !has_fvar(rt, a[1] as O)? { return Ok(lean_rt::prims::array::mk_array(&[]) as u64); }
+    let fvars = a[0] as O;
+    let mut indices = FxHashMap::default();
+    for i in 0..unsafe { array_size(fvars) } {
+        let e = unsafe { array_get(fvars, i) };
+        if tag_of(rt, e)? == FVAR {
+            indices.entry(lean_rt::name::NameKey(field(rt, e, 0)?)).or_insert(i);
+        }
+    }
+    let mut deps = FxHashSet::default();
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![a[1] as O];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e as usize) || !has_fvar(rt, e)? { continue; }
+        match tag_of(rt, e)? {
+            FVAR => {
+                if let Some(&i) = indices.get(&lean_rt::name::NameKey(field(rt, e, 0)?)) { deps.insert(i); }
+            }
+            APP => todo.extend([field(rt, e, 0)?, field(rt, e, 1)?]),
+            LAM | FORALL => todo.extend([field(rt, e, 1)?, field(rt, e, 2)?]),
+            LET => todo.extend([field(rt, e, 1)?, field(rt, e, 2)?, field(rt, e, 3)?]),
+            MDATA => todo.push(field(rt, e, 1)?),
+            PROJ => todo.push(field(rt, e, 2)?),
+            _ => {}
+        }
+    }
+    let mut deps: Vec<_> = deps.into_iter().collect();
+    deps.sort_unstable();
+    Ok(lean_rt::prims::array::mk_array(&deps.into_iter().map(bx).collect::<Vec<_>>()) as u64)
+}
+
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: O) -> R<bool> {
         loop {
@@ -169,6 +202,7 @@ fn grind_const_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps", collect_deps, Own::Borrow);
     rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
     rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
     rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(a[0] as O, a[1] as O).is_lt() } as u64), Own::Borrow);
@@ -273,6 +307,32 @@ mod tests {
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[metadata, pool[i] as u64]).unwrap() as O);
             }
             dec(metadata as O);
+            let dependencies = super::super::super::fun(rt, "_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps");
+            rt.fns[dependencies as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[dependencies as usize].host = false;
+            // Include repeated variables, non-variables and structurally equal but distinct terms.
+            let mut vars = pool.clone();
+            vars.extend(pool.iter().rev().copied());
+            for &e in &vars { inc(e); }
+            let vars = lean_rt::prims::array::mk_array(&vars);
+            let mut applications = Vec::new();
+            for &e in &pool {
+                for &arg in &pool {
+                    applications.push(rt.call_borrowing(rt.host.hs.expr_ctor[APP], &[e as u64, arg as u64]).unwrap() as O);
+                }
+            }
+            for &e in pool.iter().chain(&applications) {
+                let args = [vars as u64, e as u64];
+                let expected = rt.call_borrowing(dependencies, &args).unwrap() as O;
+                let actual = collect_deps(rt, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(array_size(actual), array_size(expected));
+                    for i in 0..array_size(actual) { assert_eq!(array_get(actual, i), array_get(expected, i)); }
+                }
+                dec(actual); dec(expected);
+            }
+            for e in applications { dec(e); }
+            dec(vars);
             for &a in &pool {
                 for &b in &pool {
                     let args = [a as u64, b as u64];
