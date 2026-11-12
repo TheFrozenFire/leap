@@ -142,7 +142,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
-                gated.check(e.m.st(), &block(None, steps));
+                gated.check(&e.m.st, &e.m.env, &block(None, steps));
                 if opts.verbose {
                     eprintln!("[{i}] ok {tname} ({} M) : {}", instr / 1_000_000, crate::pp::pp(&e.m, d.ty, 40));
                 }
@@ -159,7 +159,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
-                gated.check(e.m.st(), &block(Some(msg.clone()), Vec::new()));
+                gated.check(&e.m.st, &e.m.env, &block(Some(msg.clone()), Vec::new()));
                 if opts.verbose {
                     eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
                 }

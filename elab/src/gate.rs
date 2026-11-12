@@ -10,13 +10,13 @@
 //!   later parts mention;
 //! - `decl`: the elaborated declaration, as `leap.gate.dI`.
 //!
-//! Once the kernel accepts the parts, the declaration is compared with the stock constant (read back from the kernel's
-//! environment) under the contract: its type exactly, and unless it is a theorem or an opaque constant its value
+//! Once the kernel accepts the parts, the declaration is compared with the stock constant (the export's, as the
+//! elaborator's environment holds it; the kernel's copy has its levels simplified) under the contract: its type exactly, and unless it is a theorem or an opaque constant its value
 //! exactly, both up to a renaming of auxiliary declarations. Exactly is Lean's `==` on terms: binder names and kinds
 //! and metadata do not count. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a component
 //! starting with `_`) or has macro scopes; a constant of ours of such a name corresponds to the stock constant at the
 //! same place, one stock constant to each of ours, and each such pair is compared in turn (its type, and its value
-//! when both are definitions). The other constants the command added are compared with stock's of their name, when the
+//! when stock's is a definition). The other constants the command added are compared with stock's of their name, when the
 //! environment has one. A theorem's proof is checked by the kernel only.
 //!
 //! A declaration passes when the kernel accepts all parts, the comparisons hold, the universe parameters of each
@@ -31,7 +31,7 @@
 //! lines' results. The lines after a restart are elaborated without the cross-declaration caches the earlier lines
 //! filled. A crash the process cannot outlive (a stack overflow, running out of memory) ends the elaboration of the
 //! remaining lines too.
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Env, Hints, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::name::Name;
 use std::collections::HashMap;
@@ -163,40 +163,58 @@ impl Compare<'_> {
     }
 
     /// The first pair of differing subterms of our `a` and stock's `b` under Lean's `==` (binder names and kinds and
-    /// metadata ignored) and the renaming, `None` when they agree.
-    fn diff(&mut self, st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
-        let mut todo = vec![(a, b)];
-        while let Some((a, b)) = todo.pop() {
+    /// metadata ignored) and the renaming, with the pairs of terms that enclose it, innermost first; `None` when they
+    /// agree.
+    fn diff(&mut self, st: &Store, a: Expr, b: Expr) -> Option<((Expr, Expr), Vec<(Expr, Expr)>)> {
+        // The pairs met, each with the index of the pair enclosing it and whether it is that application's function.
+        let mut nodes: Vec<((Expr, Expr), usize, bool)> = Vec::new();
+        let mut todo = vec![((a, b), usize::MAX, false)];
+        // The enclosing pairs, but for an application's function part (the applications' spines collapse).
+        let ancestors = |nodes: &[((Expr, Expr), usize, bool)], mut i: usize| {
+            let mut out = Vec::new();
+            while i != usize::MAX {
+                if !nodes[i].2 {
+                    out.push(nodes[i].0);
+                }
+                i = nodes[i].1;
+            }
+            out
+        };
+        while let Some(((a, b), parent, is_fn)) = todo.pop() {
             if !self.seen.insert((a, b)) {
                 continue;
             }
+            nodes.push(((a, b), parent, is_fn));
+            let at = nodes.len() - 1;
+            let mut push = |todo: &mut Vec<_>, xs: &[(Expr, Expr)]| todo.extend(xs.iter().map(|&x| (x, at, false)));
             let ex = &st.ex;
             let same = match (ex.get(a), ex.get(b)) {
                 (E::MData(_, x), _) => {
-                    todo.push((x, b));
+                    todo.push(((x, b), parent, is_fn));
                     true
                 }
                 (_, E::MData(_, y)) => {
-                    todo.push((a, y));
+                    todo.push(((a, y), parent, is_fn));
                     true
                 }
                 (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) => i == j,
                 (E::Sort(u), E::Sort(v)) => u == v,
                 (E::Const(c, us), E::Const(d, vs)) => st.lv.list_get(us) == st.lv.list_get(vs) && self.name(st, c, d),
                 (E::App(f, x), E::App(g, y)) => {
-                    todo.extend([(f, g), (x, y)]);
+                    todo.push(((f, g), at, true));
+                    push(&mut todo, &[(x, y)]);
                     true
                 }
                 (E::Lam(_, _, t, e), E::Lam(_, _, s, f)) | (E::Pi(_, _, t, e), E::Pi(_, _, s, f)) => {
-                    todo.extend([(t, s), (e, f)]);
+                    push(&mut todo, &[(t, s), (e, f)]);
                     true
                 }
                 (E::Let(_, t, v, e, _), E::Let(_, s, w, f, _)) => {
-                    todo.extend([(t, s), (v, w), (e, f)]);
+                    push(&mut todo, &[(t, s), (v, w), (e, f)]);
                     true
                 }
                 (E::Proj(n, i, x), E::Proj(m, j, y)) => {
-                    todo.push((x, y));
+                    push(&mut todo, &[(x, y)]);
                     n == m && i == j
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
@@ -205,32 +223,34 @@ impl Compare<'_> {
                 _ => false,
             };
             if !same {
-                return Some((a, b));
+                return Some(((a, b), ancestors(&nodes, parent)));
             }
         }
         None
     }
 
-    /// Our declaration `c` against stock's `stock`: universe parameters, the type, and the value when both are
-    /// definitions (stock adds an instance of a proposition as a theorem, whose value is a proof). A stock constant
+    /// Our declaration `c` against stock's `stock` in `env`: universe parameters, the type, and the value when stock's
+    /// is a definition (stock adds an instance of a proposition as a theorem, whose value is a proof). A stock constant
     /// outside the environment is not compared (the kernel checked ours).
-    fn decl(
-        &mut self,
-        k: &mut crate::kernel::Kernel,
-        st: &mut Store,
-        fk: &mut crate::kernel::FromKernel,
-        c: &Const,
-        stock: Name,
-        stages: (&'static str, &'static str),
-    ) -> Result<(), (&'static str, String)> {
-        let Some((params, ty, value)) = k.stock(st, fk, stock) else { return Ok(()) };
+    fn decl(&mut self, env: &Env, st: &Store, c: &Const, stock: Name, stages: (&'static str, &'static str)) -> Result<(), (&'static str, String)> {
+        let Some(s) = env.get(stock) else { return Ok(()) };
+        let (params, ty) = (s.lparams.clone(), s.ty);
+        let value = match s.kind {
+            Kind::Def { value, .. } => Some(value),
+            _ => None,
+        };
         if c.lparams != params {
             let show = |ps: &[Name]| ps.iter().map(|&p| st.names.display(p)).collect::<Vec<_>>();
             return Err(("lparams", format!("{} {:?} vs stock {:?}", st.names.display(stock), show(&c.lparams), show(&params))));
         }
-        let at = |st: &Store, what: &str, (x, y): (Expr, Expr)| {
-            let show = |e| crate::build::equiv::show_expr(st, e, 6);
-            format!("{} {what}: ours {} vs stock {}", st.names.display(stock), show(x), show(y))
+        let at = |st: &Store, what: &str, ((x, y), up): ((Expr, Expr), Vec<(Expr, Expr)>)| {
+            let show = |e, d| crate::build::equiv::show_expr(st, e, d);
+            let mut r = format!("{} {what}: ours {} vs stock {}", st.names.display(stock), show(x, 6), show(y, 6));
+            // The enclosing applications that differ in their arguments, a few levels up.
+            for (px, py) in up.into_iter().take(3) {
+                r.push_str(&format!(" in ours {} vs stock {}", show(px, 3), show(py, 3)));
+            }
+            r
         };
         if let Some(d) = self.diff(st, c.ty, ty) {
             return Err((stages.0, at(st, "type", d)));
@@ -308,14 +328,14 @@ impl Gate {
     }
 
     /// Check block `b` and write its verdict.
-    pub fn check(&mut self, st: &mut Store, b: &Block) {
+    pub fn check(&mut self, st: &Store, env: &Env, b: &Block) {
         let name = st.names.display(b.target);
         *self.watch.name.lock().unwrap() = name.clone();
         self.watch.stage.store(0, Ordering::SeqCst);
         self.watch.start.store(cpu_ticks(), Ordering::SeqCst);
         self.watch.current.store(b.index, Ordering::SeqCst);
         let watch = self.watch.clone();
-        let verdict = self.kernel.block(|k| check(k, st, b, &watch), |e| ("decl", e));
+        let verdict = self.kernel.block(|k| check(k, st, env, b, &watch), |e| ("decl", e));
         let start = self.watch.start.load(Ordering::SeqCst);
         let secs = cpu_ticks().saturating_sub(start) as f64 / TICKS_PER_SEC as f64;
         // The watchdog may have claimed this block already.
@@ -333,7 +353,7 @@ impl Gate {
 }
 
 /// A block's checks, in the kernel's transaction for it.
-fn check(k: &mut crate::kernel::Kernel, st: &mut Store, b: &Block, watch: &Watch) -> Result<(), (&'static str, String)> {
+fn check(k: &mut crate::kernel::Kernel, st: &Store, env: &Env, b: &Block, watch: &Watch) -> Result<(), (&'static str, String)> {
     if let Some(e) = &b.error {
         return Err(("elab", e.clone()));
     }
@@ -395,19 +415,18 @@ fn check(k: &mut crate::kernel::Kernel, st: &mut Store, b: &Block, watch: &Watch
     // command added by their names.
     let mut cmp = Compare { ours: ours.iter().copied().collect(), map: HashMap::new(), back: HashMap::new(), todo: Vec::new(), seen: Default::default() };
     cmp.map.insert(b.target, b.target);
-    let mut fk = crate::kernel::FromKernel::default();
     at("ty");
-    cmp.decl(k, st, &mut fk, decl, b.target, ("ty", "val"))?;
+    cmp.decl(env, st, decl, b.target, ("ty", "val"))?;
     at("auxty");
     loop {
         while let Some((a, s)) = cmp.todo.pop() {
             let c = cmp.ours[&a];
-            cmp.decl(k, st, &mut fk, c, s, ("auxty", "auxval"))?;
+            cmp.decl(env, st, c, s, ("auxty", "auxval"))?;
         }
         let Some(&(a, c)) = ours.iter().find(|(a, _)| !cmp.map.contains_key(a) && !renamable(st, *a)) else { break };
         cmp.map.insert(a, a);
         cmp.back.insert(a, a);
-        cmp.decl(k, st, &mut fk, c, a, ("auxty", "auxval"))?;
+        cmp.decl(env, st, c, a, ("auxty", "auxval"))?;
     }
     Ok(())
 }

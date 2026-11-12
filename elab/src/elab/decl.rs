@@ -874,6 +874,9 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_lctx(saved);
         let body = body?;
+        // The type stays uninstantiated until `levelMVarToParam` on the bound type (`levelMVarToParamTypesPreDecls`),
+        // whose traversal resolves its universe metavariables with `mkLevelMax'`.
+        let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
         let value = self.m.instantiate_mvars(value);
@@ -897,7 +900,7 @@ impl<C: Core> Elab<C> {
             None => self.used_vars(&var_ids, &[header, value]),
         };
         let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-        let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
+        let fty = self.m.mk_binding(false, &used_ordered, header_raw, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
         let fval = self.level_mvar_to_param(fval, false);
