@@ -123,12 +123,154 @@ fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     }
 }
 
+fn never_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
+    if is_scalar(u) { return Ok(false); }
+    Ok(match tag_of(rt, u)? {
+        1 => true,
+        2 => {
+            let a = field(rt, u, 0)?;
+            let b = field(rt, u, 1)?;
+            never_zero(rt, a)? || never_zero(rt, b)?
+        }
+        3 => { let b = field(rt, u, 1)?; never_zero(rt, b)? }
+        _ => false,
+    })
+}
+
+fn root_name(n: O, text: &[u8]) -> bool {
+    unsafe { !is_scalar(n) && tag(n) == 1 && ctor_get(n, 0) == bx(0) && str_bytes(ctor_get(n, 1)) == text }
+}
+
+fn check_prop<C: Core>(rt: &mut Rt<H<C>>, mut e: O) -> R<usize> {
+    loop {
+        match tag_of(rt, e)? {
+            SORT => {
+                let u = field(rt, e, 0)?;
+                return Ok(if never_zero(rt, u)? { 0 } else if is_scalar(u) || tag_of(rt, u)? == 0 { 1 } else { 2 });
+            }
+            APP => {
+                let f = field(rt, e, 0)?;
+                if tag_of(rt, f)? != CONST || !root_name(field(rt, f, 0)?, b"outParam") { return Ok(2); }
+                e = field(rt, e, 1)?;
+            }
+            _ => return Ok(2),
+        }
+    }
+}
+
+/// `isArrowProposition'` resolves a result bound variable through the peeled binders' types.
+fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    if !is_scalar(args[1] as O) { return original(rt, rt.current(), args); }
+    let (mut e, mut n) = (args[0] as O, unbx(args[1] as O));
+    let mut binders = Vec::new();
+    loop {
+        match tag_of(rt, e)? {
+            FORALL if n != 0 => { binders.push(field(rt, e, 1)?); e = field(rt, e, 2)?; n -= 1; }
+            LET => { binders.push(field(rt, e, 1)?); e = field(rt, e, 3)?; }
+            MDATA => e = field(rt, e, 1)?,
+            BVAR if n == 0 => {
+                let idx = field(rt, e, 0)?;
+                if !is_scalar(idx) { return answer(2); }
+                let idx = unbx(idx);
+                return match binders.len().checked_sub(idx + 1) {
+                    Some(i) => answer(check_prop(rt, binders[i])?),
+                    None => answer(2),
+                };
+            }
+            _ if n == 0 => {
+                let mut a = [0; 6];
+                a[0] = e as u64; a[1..].copy_from_slice(&args[2..]);
+                return rt.call_borrowing(rt.host.fns.grind_classify[3], &a);
+            }
+            _ => return answer(2),
+        }
+    }
+}
+
+fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: O, ctx: &[u64]) -> R<u64> {
+    let mut head = ty;
+    while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; }
+    if tag_of(rt, head)? == CONST && root_name(field(rt, head, 0)?, b"Decidable") { return answer(2); }
+    let mut a = [0; 6]; a[0] = ty as u64; a[1..].copy_from_slice(ctx);
+    let out = rt.call_borrowing(rt.host.fns.grind_classify[3], &a)? as O;
+    if unsafe { tag(out) } != 0 { return Ok(out as u64); }
+    let prop = unsafe { unbx(ctor_get(out, 0)) }; dec(out);
+    if prop != 0 { return answer(if prop == 1 { 1 } else { 3 }); }
+    if matches!(tag_of(rt, ty)?, SORT | FORALL) { return answer(0); }
+    if tag_of(rt, head)? != CONST { return answer(3); }
+    let name = field(rt, head, 0)?;
+    a[0] = name as u64;
+    let out = rt.call_borrowing(rt.host.fns.grind_classify[0], &a)? as O;
+    if unsafe { tag(out) } != 0 { return Ok(out as u64); }
+    let inductive = unsafe { tag(ctor_get(out, 0)) } == 5;
+    dec(out);
+    answer(if inductive { 0 } else { 3 })
+}
+
+fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    let mut e = args[0] as O;
+    let mut lambda = false;
+    let result = loop {
+        match tag_of(rt, e)? {
+            SORT | FORALL | 9 => break answer(0),
+            BVAR | MVAR | PROJ => break answer(3),
+            MDATA => e = field(rt, e, 1)?,
+            LET => e = field(rt, e, 3)?,
+            LAM => { lambda = true; e = field(rt, e, 2)?; }
+            CONST | FVAR | APP => {
+                let mut head = e;
+                let mut rev = Vec::new();
+                while tag_of(rt, head)? == APP { rev.push(field(rt, head, 1)?); head = field(rt, head, 0)?; }
+                let t = tag_of(rt, head)?;
+                let typed = if t == CONST {
+                    let name = field(rt, head, 0)?;
+                    let mut a = [0; 6]; a[0] = name as u64; a[1..].copy_from_slice(&args[1..]);
+                    let info = rt.call_borrowing(rt.host.fns.grind_classify[0], &a)? as O;
+                    if unsafe { tag(info) } != 0 { return Ok(info as u64); }
+                    let value = unsafe { ctor_get(info, 0) };
+                    let levels = field(rt, head, 1)?;
+                    let ty = rt.call_borrowing(rt.host.fns.grind_classify[1], &[value as u64, levels as u64])? as O;
+                    dec(info);
+                    lean_rt::prims::sys::io_ok(ty)
+                } else if t == FVAR {
+                    let mut a = [0; 6]; a[0] = field(rt, head, 0)? as u64; a[1..].copy_from_slice(&args[1..]);
+                    rt.call_borrowing(rt.host.fns.grind_classify[2], &a)? as O
+                } else { break answer(3); };
+                if unsafe { tag(typed) } != 0 { return Ok(typed as u64); }
+                let mut ty = unsafe { ctor_get(typed, 0) };
+                let mut i = 0;
+                while i < rev.len() {
+                    match tag_of(rt, ty)? {
+                        FORALL => { ty = field(rt, ty, 2)?; i += 1; }
+                        MDATA => ty = field(rt, ty, 1)?,
+                        _ => break,
+                    }
+                }
+                let out = if i != rev.len() { answer(3) }
+                    else if !rev.is_empty() && tag_of(rt, ty)? == BVAR {
+                        let idx = field(rt, ty, 0)?;
+                        if is_scalar(idx) && unbx(idx) < i { result_type(rt, rev[unbx(idx)], &args[1..]) } else { answer(3) }
+                    } else { result_type(rt, ty, &args[1..]) };
+                dec(typed);
+                break out;
+            }
+            _ => unreachable!("expression constructor"),
+        }
+    }? as O;
+    if !lambda || unsafe { tag(result) } != 0 { return Ok(result as u64); }
+    let value = unsafe { unbx(ctor_get(result, 0)) };
+    dec(result);
+    answer(if matches!(value, 1 | 3) { value } else { 0 })
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.isPropQuick", quick::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isProofQuick", quick::<C, true>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isPropQuickApp", quick_app::<C, false>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isProofQuickApp", quick_app::<C, true>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProp", arrow_prop, Own::Borrow);
+    rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProposition", arrow_proposition, Own::Borrow);
+    rt.over("_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidableQuick", grind_quick, Own::Borrow);
 }
 
 #[cfg(test)]
@@ -165,6 +307,8 @@ mod tests {
                 ("_private.Lean.Meta.InferType.0.Lean.Meta.isPropQuickApp", quick_app::<Native, false>, 7),
                 ("_private.Lean.Meta.InferType.0.Lean.Meta.isProofQuickApp", quick_app::<Native, true>, 7),
                 ("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProp", arrow_prop, 7),
+                ("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProposition", arrow_proposition, 7),
+                ("_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidableQuick", grind_quick, 6),
             ];
             let functions: Vec<_> = natives.iter().map(|&(name, native, n)| {
                 let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == name).unwrap() as u32;

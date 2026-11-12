@@ -641,6 +641,9 @@ impl<H: Host> Rt<H> {
         if h.ext.is_some() || h.params.is_empty() {
             return None;
         }
+        if !unsafe { crate::inline::within_budget(h.body, crate::inline::MAX_OPS) } {
+            return None;
+        }
         struct Res<'a, H: Host>(&'a mut Rt<H>);
         impl<H: Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: O) -> u32 {
@@ -650,7 +653,7 @@ impl<H: Host> Rt<H> {
         let head = self.fns[g as usize].head.take().unwrap();
         let code = unsafe { decode_code(&head, &mut Res(self)) };
         self.fns[g as usize].head = Some(head);
-        if crate::inline::size(&code) > crate::inline::MAX_OPS || calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
+        if calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
             return None;
         }
         Some(code)
