@@ -356,6 +356,9 @@ pub struct Meta {
     pub visible: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
     pub import_all_modules: Vec<Name>,
+    /// The position of each module in the current module's import order (`Modules::import_rank`): the order its
+    /// imported instances entered Lean's instance tree.
+    pub import_rank: Vec<u32>,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
     pub lasting: lasting::Lasting,
@@ -475,6 +478,7 @@ impl Meta {
             kernel_pending: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
+            import_rank: Vec::new(),
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),

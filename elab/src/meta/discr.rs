@@ -582,7 +582,7 @@ impl Meta {
                 return Ok(out);
             }
             if let Some(s) = trie.star(0) {
-                out.extend_from_slice(trie.vals(s));
+                m.dt_push_leaf(trie.vals(s), &mut out);
             }
             if let Some(c) = trie.child(0, k) {
                 let mut todo = args;
@@ -591,8 +591,19 @@ impl Meta {
             Ok(out)
         })
     }
+    /// A leaf's instances in the order the current module's import inserted them into Lean's tree (the builtin ones
+    /// first; `Meta::import_rank`).
+    fn dt_push_leaf(&self, vals: &[u32], out: &mut Vec<u32>) {
+        let start = out.len();
+        out.extend_from_slice(vals);
+        let rank = |i: u32| match self.info.instances[i as usize].module {
+            crate::info::ALWAYS => 0,
+            m => self.import_rank.get(m as usize).map_or(u32::MAX, |&r| r.saturating_add(1)),
+        };
+        out[start..].sort_by_key(|&i| (rank(i), i));
+    }
     fn dt_all<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
-        out.extend_from_slice(trie.vals(n));
+        self.dt_push_leaf(trie.vals(n), out);
         if let Some(s) = trie.star(n) {
             self.dt_all(trie, s, out);
         }
@@ -651,7 +662,7 @@ impl Meta {
             return Ok(());
         }
         if todo.is_empty() {
-            out.extend_from_slice(trie.vals(n));
+            self.dt_push_leaf(trie.vals(n), out);
             return Ok(());
         }
         if trie.is_leaf(n) {
@@ -687,7 +698,7 @@ impl Meta {
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
             if let Some(s) = trie.star(0) {
-                out.extend_from_slice(trie.vals(s));
+                m.dt_push_leaf(trie.vals(s), &mut out);
             }
             let (k, args) = m.dt_key_args_mode(e, true, true)?;
             if k != Key::Star && let Some(c) = trie.child(0, k) {
@@ -699,7 +710,7 @@ impl Meta {
     }
     fn dt_match_loop<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         if todo.is_empty() {
-            out.extend_from_slice(trie.vals(n));
+            self.dt_push_leaf(trie.vals(n), out);
             return Ok(());
         }
         if trie.is_leaf(n) {
