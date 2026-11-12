@@ -3,7 +3,7 @@
 # the meta layer's image) and runs, with that one binary, the term-elab corpus (elab/score.sh's run), the verification
 # board (elab/verif-run.sh on $s/verif-elab) and the file-build board (bench/file-build/board.sh's builds, board.py and
 # standin_causes.py). OUT keeps the boards, the logs, each project's file-build status.jsonl and passes.txt, the
-# passing term and verification lines and the modules built on own imports, compatible with stock and equal to it.
+# passing term and verification lines and the modules built on own imports and compatible with stock.
 # Prints the changes of passes.txt against the previous run (the latest other directory beside OUT that has one) and
 # the headline numbers. The worktree and the bulky outputs are removed at the end; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) stay. Run it as a systemd user unit.
@@ -81,9 +81,7 @@ for d in sorted(p for p in (out / 'files').iterdir() if p.is_dir()):
         passes.add(f'built {d.name} {r["module"]}')
         if r['compatible']:
             passes.add(f'compatible {d.name} {r["module"]}')
-        if r['equivalent']:
-            passes.add(f'equal {d.name} {r["module"]}')
-    heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible, {sum(r["equivalent"] for r in rows)} equal')
+    heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
 (out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(passes)))
 runs = [p for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists()]
 if runs:

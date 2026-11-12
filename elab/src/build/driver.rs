@@ -22,7 +22,7 @@ use std::path::Path;
 
 /// How far a module got.
 enum Status {
-    Built { equivalent: bool, renamed: usize, first_difference: Option<String>, compatible: bool },
+    Built { compatible: bool, first_difference: Option<String> },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -182,9 +182,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             stood_in = Some(r.err());
         }
         let line = match s {
-            Status::Built { equivalent, renamed, first_difference, compatible } => {
-                json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference,
-                    "compatible": compatible})
+            Status::Built { compatible, first_difference } => {
+                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -577,7 +576,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
-    let compatible = super::equiv::compatible(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
@@ -585,19 +584,8 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
-    let first_difference = if let Some(n) = r.missing.first() {
-        Some(format!("missing {}", st.names.display(*n)))
-    } else if let Some(n) = r.extra.first() {
-        Some(format!("extra {}", st.names.display(*n)))
-    } else if let Some((n, f)) = r.differ.first() {
-        Some(format!("{} differs: {f}", st.names.display(*n)))
-    } else if let Some(x) = r.missing_records.first() {
-        Some(format!("missing record {x}"))
-    } else {
-        r.extra_records.first().map(|x| format!("extra record {x}"))
-    };
     stages.compare += crate::instr::raw() - i0;
-    Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference, compatible }
+    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility }
 }
 
 /// The constants the constants `cs` mention, in their types and values.

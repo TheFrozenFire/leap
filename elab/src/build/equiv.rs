@@ -1,10 +1,12 @@
-//! The equivalence check of a file build (bench/file-build.md): a module's output from our stack against stock's
-//! export of the same module. Both are read into one store. The constants must be the same names, private and
-//! auxiliary ones included, with the same universe parameters, kinds and fields, the same types, and the same values
-//! for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same set. Names compare
-//! exactly, except stock's hygienic names (those carrying macro scopes), which compare up to one injective renaming
-//! per module. The compatibility check compares what importers read: the exported constants in their export forms,
-//! the elaboration-data records and the parser entries.
+//! The compatibility check of a file build (bench/file-build.md): a module's output from our stack against stock's
+//! export of the same module, under the contract. Both are read into one store. Names users can write in source and
+//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
+//! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
+//! component starting with `_`) or carries macro scopes; such names compare up to one injective renaming per module,
+//! and one present on one side only does not count. The constants compare in their universe parameters, kinds and
+//! fields, types, and values for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same
+//! set. A module is compatible when what importers read is: the exported constants in their export forms, the
+//! elaboration-data records and the parser entries.
 use crate::env::{Const, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level, Levels};
@@ -24,22 +26,30 @@ pub struct Report {
     pub missing_records: Vec<String>,
     /// Elaboration-data records ours has and stock's does not.
     pub extra_records: Vec<String>,
-    /// The renaming's pairs of a hygienic name of stock's and a different name of ours.
+    /// The renaming's pairs of an auxiliary name of stock's and a different name of ours.
     pub renamed: Vec<(Name, Name)>,
 }
 
 impl Report {
-    /// Equal up to the renaming of hygienic names.
-    pub fn equivalent(&self) -> bool {
-        self.missing.is_empty()
-            && self.extra.is_empty()
-            && self.differ.is_empty()
-            && self.missing_records.is_empty()
-            && self.extra_records.is_empty()
+    /// The first difference, `None` when the outputs are compatible.
+    pub fn first_difference(&self, names: &crate::name::Names) -> Option<String> {
+        if let Some(n) = self.missing.first() {
+            Some(format!("missing {}", names.display(*n)))
+        } else if let Some(n) = self.extra.first() {
+            Some(format!("extra {}", names.display(*n)))
+        } else if let Some((n, f)) = self.differ.first() {
+            Some(format!("{} differs: {f}", names.display(*n)))
+        } else if let Some(x) = self.missing_records.first() {
+            Some(format!("missing record {x}"))
+        } else {
+            self.extra_records.first().map(|x| format!("extra record {x}"))
+        }
     }
-    pub fn exact(&self) -> bool {
-        self.equivalent() && self.renamed.is_empty()
-    }
+}
+
+/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal`) or carrying macro scopes.
+pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
+    names.has_macro_scopes(n) || names.parts(n).iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_')))
 }
 
 /// What the renaming made: undone back to a checkpoint when a comparison fails.
@@ -49,8 +59,8 @@ enum Undo {
     Seen(Expr, Expr),
 }
 
-/// The renaming from stock's names to ours, made as the comparison meets them: a name with macro scopes may map to any
-/// one name, every other name to itself, and no two names to the same.
+/// The renaming from stock's names to ours, made as the comparison meets them: an auxiliary name may map to any one
+/// auxiliary name, every other name to itself, and no two names to the same.
 struct Renaming<'a> {
     st: &'a Store,
     map: FxHashMap<Name, Name>,
@@ -80,7 +90,7 @@ impl Renaming<'_> {
         if let Some(&m) = self.map.get(&a) {
             return m == b;
         }
-        if (a != b && !self.st.names.has_macro_scopes(a)) || self.inv.contains_key(&b) {
+        if (a != b && !(auxiliary(&self.st.names, a) && auxiliary(&self.st.names, b))) || self.inv.contains_key(&b) {
             return false;
         }
         self.map.insert(a, b);
@@ -215,8 +225,8 @@ impl Renaming<'_> {
 }
 
 /// The check of the constants: `stock` and `ours` are module outputs in the binary form of the per-module export.
-/// Stock's constants pair with ours of the same name, a hygienic one with ours of the name the renaming gives it;
-/// one the renaming has not met pairs with the first of our unpaired constants it is equal to.
+/// Stock's constants pair with ours of the same name, an auxiliary one with ours of the name the renaming gives it;
+/// one the renaming has not met pairs with the first of our unpaired auxiliary constants it agrees with.
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
@@ -224,7 +234,8 @@ pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     (st, r)
 }
 
-/// Structural comparison in a shared store, extending an established hygienic renaming.
+/// Structural comparison in a shared store, extending an established renaming of auxiliary names. An auxiliary
+/// constant one side has and the other does not is not a difference.
 pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)]) -> Report {
     let mut r = Report::default();
     {
@@ -239,10 +250,10 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
         loop {
             let before = pending.len();
             pending.retain(|c| {
-                let hygienic = st.names.has_macro_scopes(c.name);
+                let aux = auxiliary(&st.names, c.name);
                 let target = match rn.map.get(&c.name) {
                     Some(&m) => m,
-                    None if hygienic && !by_name.contains_key(&c.name) => return true,
+                    None if aux && !by_name.contains_key(&c.name) => return true,
                     None => c.name,
                 };
                 match by_name.get(&target) {
@@ -252,6 +263,7 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
                             r.differ.push((c.name, f));
                         }
                     }
+                    _ if aux => {}
                     _ => r.missing.push(c.name),
                 }
                 false
@@ -260,17 +272,15 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
                 break;
             }
             if pending.len() == before {
-                // A hygienic constant no comparison has named: the first unpaired one of ours equal to it.
+                // An auxiliary constant no comparison has named: the first unpaired auxiliary one of ours it agrees
+                // with, if any.
                 let c = pending.remove(0);
-                match o.iter().find(|d| !paired.contains(&d.name) && !stock_names.contains(&d.name) && rn.difference(c, d).is_none()) {
-                    Some(d) => {
-                        paired.insert(d.name);
-                    }
-                    None => r.missing.push(c.name),
+                if let Some(d) = o.iter().find(|d| auxiliary(&st.names, d.name) && !paired.contains(&d.name) && !stock_names.contains(&d.name) && rn.difference(c, d).is_none()) {
+                    paired.insert(d.name);
                 }
             }
         }
-        r.extra = o.iter().filter(|c| !paired.contains(&c.name)).map(|c| c.name).collect();
+        r.extra = o.iter().filter(|c| !paired.contains(&c.name) && !auxiliary(&st.names, c.name)).map(|c| c.name).collect();
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
     }
@@ -304,7 +314,7 @@ fn rename(v: serde_json::Value, to: &FxHashMap<String, serde_json::Value>) -> se
     }
 }
 
-/// Ordered exported data, with the constants' hygienic renaming applied to stock's names.
+/// Ordered exported data, with the constants' renaming applied to stock's names.
 pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ours: &serde_json::Value, r: &Report) -> bool {
     let to = r.renamed.iter().map(|&(a, b)| (canonical(&crate::run::name_json(names, a)), crate::run::name_json(names, b))).collect();
     canonical(&rename(stock.clone(), &to)) == canonical(ours)
@@ -378,11 +388,12 @@ pub fn parser_entries(names: &crate::name::Names, module: &crate::parse::state::
     serde_json::Value::Array(module.entries.iter().map(entry).collect())
 }
 
-/// Whether a module's public interface is stock's: what an importer sees of its constants (none of an absent one, a
-/// theorem exported as an axiom in that form, every other one with its value) is stock's up to the renaming of
-/// hygienic names `r` established, and so are its elaboration-data records and parser entries. `visibility` gives the
-/// export forms of stock's constants and of ours; a constant of ours of unknown form is not compatible.
-pub fn compatible(st: &Store, stock: &[Const], ours: &[Const], r: &Report, visibility: [&serde_json::Value; 2], parser: [&serde_json::Value; 2]) -> bool {
+/// Why a module's public interface is not compatible with stock's, `None` when it is: what an importer sees of its
+/// constants (none of an absent one, a theorem exported as an axiom in that form, every other one with its value)
+/// against stock's under the contract and the renaming `r` established, its elaboration-data records and its parser
+/// entries. `visibility` gives the export forms of stock's constants and of ours; a constant of ours of unknown form
+/// is not compatible.
+pub fn incompatibility(st: &Store, stock: &[Const], ours: &[Const], r: &Report, visibility: [&serde_json::Value; 2], parser: [&serde_json::Value; 2]) -> Option<String> {
     use crate::modules::Exported;
     let seen = |cs: &[Const], v: &serde_json::Value| -> Option<Vec<Const>> {
         let names = |k: &str| -> FxHashSet<String> { v[k].as_array().into_iter().flatten().map(canonical).collect() };
@@ -406,11 +417,11 @@ pub fn compatible(st: &Store, stock: &[Const], ours: &[Const], r: &Report, visib
         }
         Some(out)
     };
-    let (Some(s), Some(o)) = (seen(stock, visibility[0]), seen(ours, visibility[1])) else { return false };
-    declarations(st, &s, &o, &r.renamed).equivalent()
-        && r.missing_records.is_empty()
-        && r.extra_records.is_empty()
-        && ordered_records(&st.names, parser[0], parser[1], r)
+    let (Some(s), Some(o)) = (seen(stock, visibility[0]), seen(ours, visibility[1])) else { return Some("a constant of unknown export form".to_string()) };
+    let mut p = declarations(st, &s, &o, &r.renamed);
+    p.missing_records = r.missing_records.clone();
+    p.extra_records = r.extra_records.clone();
+    p.first_difference(&st.names).or_else(|| (!ordered_records(&st.names, parser[0], parser[1], r)).then(|| "parser entries differ".to_string()))
 }
 
 /// The first pair of subterms where the values (else the types) of the constant `name` in the modules `stock` and
@@ -492,7 +503,7 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
     }
 }
 
-fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
+pub(crate) fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
     if depth == 0 {
         return "…".into();
     }
