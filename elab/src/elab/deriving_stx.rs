@@ -275,6 +275,32 @@ impl<C: Core> Elab<C> {
         )
     }
 
+    /// `instance binders : ty where f := v …`, anonymous.
+    pub(super) fn ds_instance_where(&mut self, binders: Vec<Syntax>, ty: Syntax, fields: Vec<(Syntax, Syntax)>) -> Syntax {
+        let mods = self.ds_modifiers(false);
+        let mut fs = Vec::new();
+        for (i, (x, v)) in fields.into_iter().enumerate() {
+            if i > 0 {
+                fs.push(self.stx("(null)", &[]));
+            }
+            fs.push(self.stx(
+                r#"(Lean.Parser.Term.structInstField (Lean.Parser.Term.structInstLVal $x (null)) (null (null) (null) (Lean.Parser.Term.structInstFieldDef ":=" (null) $v)))"#,
+                &[("x", One(x)), ("v", One(v))],
+            ));
+        }
+        let val = self.stx(r#"(Lean.Parser.Command.whereStructInst "where" (Lean.Parser.Term.structInstFields (null $fs*)) (null))"#, &[("fs", Many(fs))]);
+        self.stx(
+            r#"(Lean.Parser.Command.declaration $mods (Lean.Parser.Command.instance (Lean.Parser.Term.attrKind (null)) "instance" (null) (null) (Lean.Parser.Command.declSig (null $binders*) (Lean.Parser.Term.typeSpec ":" $ty)) $val))"#,
+            &[("mods", One(mods)), ("binders", Many(binders)), ("ty", One(ty)), ("val", One(val))],
+        )
+    }
+
+    /// A tactic of the syntax kind `kind` made of the one atom `atom`.
+    pub(super) fn ds_tactic_kind(&mut self, kind: &str, atom: &str) -> Syntax {
+        let k = self.m.n(kind);
+        Syntax::node(k, vec![Syntax::atom(atom)])
+    }
+
     /// `set_option match.ignoreUnusedAlts true in cmd`.
     pub(super) fn ds_ignore_unused_alts_in(&mut self, cmd: Syntax) -> Syntax {
         self.stx(
