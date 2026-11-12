@@ -22,6 +22,9 @@ fn calls(b: &Block, g: u32) -> bool {
         || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, b)| calls(b, g)))
 }
 
+/// The most parameters a primitive with an inline form has (erased ones included).
+const INLINE_ARGS: usize = 6;
+
 pub fn trap<T>(s: impl Into<String>) -> R<T> {
     Err(Trap(s.into()))
 }
@@ -63,6 +66,8 @@ enum Entry<H: Host> {
     /// A primitive, with the arguments it receives owned and the interpreter releases after it (bit `i` for argument
     /// `i`).
     Prim(Prim<H>, u64),
+    /// A constant's value, once computed (persistent).
+    Const(u64),
 }
 
 impl<H: Host> Clone for Entry<H> {
@@ -568,7 +573,7 @@ impl<H: Host> Rt<H> {
         let fun = &self.fns[f as usize];
         let h = fun.head.as_ref()?;
         let Kind::Prim(_, own) = fun.kind else { return None };
-        if h.params.len() > 4 {
+        if h.params.len() > INLINE_ARGS {
             return None;
         }
         let bi = builtin(&name_string(fun.name))?;
@@ -845,6 +850,7 @@ impl<H: Host> Rt<H> {
             mark_persistent(v as O);
         }
         self.fns[f as usize].cval = Some(v);
+        self.entry[f as usize] = Entry::Const(v);
         Ok(v)
     }
 
@@ -958,6 +964,10 @@ impl<H: Host> Rt<H> {
                         (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                         continue;
                     }
+                    if let Entry::Const(v) = unsafe { *self.entry.get_unchecked(g as usize) } {
+                        wr!(x, v);
+                        continue;
+                    }
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
                 }
@@ -1050,7 +1060,7 @@ impl<H: Host> Rt<H> {
                     let _ = (bi, inline);
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let mut v = [0u64; 4];
+                        let mut v = [0u64; INLINE_ARGS];
                         for (d, &y) in v.iter_mut().zip(sl!(a, n)) {
                             *d = unsafe { val(fp, y) };
                         }

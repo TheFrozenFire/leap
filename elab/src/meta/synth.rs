@@ -635,9 +635,8 @@ impl Meta {
     /// The global instances that may unify with `body`, in trying order, and whether one of them was left out
     /// for being hidden.
     fn global_candidates(&mut self, body: Expr) -> R<(Vec<Cand>, bool)> {
-        let trie = std::mem::take(&mut self.inst_trie);
+        let trie = self.inst_trie.clone();
         let found = self.inst_unify(&trie, body);
-        self.inst_trie = trie;
         let found = found?;
         let maybe_hidden = self.hidden_may_be_instance();
         let mut out = Vec::with_capacity(found.len());
