@@ -267,6 +267,12 @@ pub fn decode_interp_str_lit(src: &str) -> Option<String> {
     decode_quoted(src.get(first..src.len().checked_sub(last)?)?, true)
 }
 
+/// Lean's `decodeCharLit`: the character of a character literal's source (`'a'`, `'\\n'`).
+pub fn decode_char_lit(src: &str) -> Option<char> {
+    let body = src.get(1..src.len().checked_sub(1)?)?;
+    decode_quoted(body, false)?.chars().next()
+}
+
 /// The characters of a string literal's body (`decodeQuotedChar`, `decodeInterpStrQuotedChar` when `interp`).
 fn decode_quoted(body: &str, interp: bool) -> Option<String> {
     let mut out = String::new();

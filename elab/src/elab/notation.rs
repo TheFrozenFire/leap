@@ -145,6 +145,15 @@ impl<C: Core> Elab<C> {
             let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
+        if k == kk.char_lit {
+            // Lean's `elabCharLit`: `Char.ofNat` of the code point as a raw literal.
+            let src = stx.arg(0).atom_val().unwrap_or("").to_string();
+            let Some(c) = super::syntax_cmds::decode_char_lit(&src) else { return err("ill-formed syntax") };
+            let f = self.m.n("Char.ofNat");
+            let f = self.m.st().cnst(f, &[]);
+            let n = self.m.st().mk(E::Nat(c as u64));
+            return Ok(self.m.st().app(f, n));
+        }
         if k == kk.type_ {
             let l = if stx.arg(1).nargs() > 0 { self.elab_level(&stx.arg(1).arg(0))? } else { Level(0) };
             let l = self.m.st().lv.succ(l);
@@ -415,22 +424,9 @@ impl<C: Core> Elab<C> {
             return self.elab_default_or_of_nonempty(expected);
         }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
-        // elaborates), expanded with a fresh scope and its expansion elaborated. The module's own macros take
-        // theirs as they expand.
-        if let Some(x) = self.module_macro_expand(stx) {
-            return self.elab_term(&x, expected, true, true);
-        }
-        let expanded = match self.lean_meta_expand_core_macro(stx) {
-            Some(Some(Ok(x))) => return self.elab_term(&x, expected, true, true),
-            Some(Some(Err(m))) => return err(m),
-            Some(None) => None,
-            None => self.lean_meta_expand_interpreted_macro(stx),
-        };
-        match expanded {
-            Some(Ok(x)) => {
-                self.fresh_macro_scope();
-                return self.elab_term(&x, expected, true, true);
-            }
+        // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
+        match self.lean_meta_expand_macro(stx) {
+            Some(Ok(x)) => return self.elab_term(&x, expected, true, true),
             Some(Err(m)) => return err(m),
             None => {}
         }

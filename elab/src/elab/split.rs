@@ -2,7 +2,7 @@
 //! the condition of the first `if` in the target or a hypothesis, each case's `if`s on that
 //! condition reduced by `if_pos`/`if_neg`/`dif_pos`/`dif_neg`.
 use super::Elab;
-use super::tactic::{Goals, Rule};
+use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::meta::{R, err};
@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
             let c = self.m.n(c);
             self.add_local_thm_pub(&mut ctx, c)?;
         }
-        ctx.split_disch = Some(self.m.ctx_fvars(self.m.lctx()));
+        ctx.split_disch = Some((self.m.ctx_fvars(self.m.lctx()), true));
         self.simp_location_pub(&mut ctx, loc, goals)
     }
 
@@ -229,14 +229,14 @@ impl<C: Core> Elab<C> {
         let tags = self.by_cases_dec_tags(g);
         let (gp, gn) = self.by_cases_core(g, cond, h, tags)?;
         let mut out = Vec::new();
-        for (sg, pos) in [(gp, true), (gn, false)] {
+        let mut changed = false;
+        for sg in [gp, gn] {
             let mut gs: Goals = vec![sg];
-            self.goal_type(sg);
-            let lctx = self.m.lctx();
-            let Some(&hv) = self.m.ctx_fvars(lctx).last() else { unreachable!() };
-            let hv = self.m.st().fvar(hv);
-            self.simp_if(cond, hv, pos, hyp, &mut gs)?;
+            changed |= self.simp_if(hyp, &mut gs)?;
             out.extend(gs);
+        }
+        if !changed {
+            return err("split: failed to simplify the target using the new hypotheses");
         }
         goals.splice(0..1, out);
         Ok(())
@@ -310,70 +310,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `simpIfTarget`/`simpIfLocalDecl`: rewrite the closed `if`s on `cond` by `hc : cond` (`pos`) or
-    /// `hc : ¬cond`, until none is left.
-    fn simp_if(&mut self, cond: Expr, hc: Expr, pos: bool, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<()> {
-        loop {
-            let g = self.main_goal_pub(goals)?;
-            let target = self.goal_type(g);
-            let x = match hyp {
-                None => None,
-                Some(n) => {
-                    let Some((x, _)) = self.resolve_local(n) else { return err("split at: the hypothesis is gone") };
-                    Some(self.m.fvar_id(x))
-                }
-            };
-            let e = match x {
-                None => target,
-                Some(x) => {
-                    let t = self.m.fdecl(x).ty;
-                    self.m.instantiate_mvars(t)
-                }
-            };
-            let Some(app) = self.find_if_on(e, cond, &mut rustc_hash::FxHashSet::default()) else {
-                // `simpIfTarget` is a simp pass: the congruence theorems its visit realizes.
-                return self.realize_simp_congrs(e);
-            };
-            let (f, args) = self.m.st_ref().app_args(app);
-            let us = match self.m.st_ref().get(f) {
-                E::Const(_, us) => self.m.st_ref().lv.list_get(us).to_vec(),
-                _ => unreachable!(),
-            };
-            let dite = self.m.st_ref().names.display(self.m.st_ref().const_name(f).unwrap()) == "dite";
-            let lemma = match (dite, pos) {
-                (false, true) => "if_pos",
-                (false, false) => "if_neg",
-                (true, true) => "dif_pos",
-                (true, false) => "dif_neg",
-            };
-            // `if_pos {c} {h : Decidable c} (hc : c) {α} {t e : α}`.
-            let pf = self.mk_const_app(lemma, &us, &[args[1], args[2], hc, args[0], args[3], args[4]]);
-            match x {
-                None => self.rewrite_target(Rule::Term(pf), false, goals)?,
-                Some(x) => self.rewrite_hyp(Rule::Term(pf), false, x, goals)?,
+    /// `simpIfTarget`/`simpIfLocalDecl` (`backward.split`): simp with `ite_eq_left`, `ite_eq_right`, `dite_eq_left` and
+    /// `dite_eq_right`, their conditions discharged by the goal's hypotheses (`SplitIf.discharge?`), without dsimp
+    /// or simprocs, the goal left open. Whether the goal changed.
+    fn simp_if(&mut self, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<bool> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let cfg = super::simp::SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..Default::default() };
+        let mut ctx = super::simp::SimpCtx::new(Vec::new(), cfg);
+        ctx.simprocs = false;
+        ctx.may_close_goal = false;
+        for c in ["ite_eq_left", "ite_eq_right", "dite_eq_left", "dite_eq_right"] {
+            let c = self.m.n(c);
+            self.add_local_thm_pub(&mut ctx, c)?;
+        }
+        ctx.split_disch = Some((self.m.ctx_fvars(self.m.lctx()), false));
+        let ng = match hyp {
+            None => self.simp_target(&mut ctx, g)?,
+            Some(n) => {
+                let Some((x, _)) = self.resolve_local(n) else { return err("split at: the hypothesis is gone") };
+                let x = self.m.fvar_id(x);
+                self.simp_hyp_open(&mut ctx, g, x)?
             }
-        }
-    }
-
-    /// The first closed `ite`/`dite` application on `cond` in `e`.
-    fn find_if_on(&mut self, e: Expr, cond: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> Option<Expr> {
-        if !seen.insert(e) {
-            return None;
-        }
-        let (f, args) = self.m.st_ref().app_args(e);
-        if let Some(c) = self.m.st_ref().const_name(f) {
-            let n = self.m.st_ref().names.display(c);
-            // The condition up to binder names (`Expr.eqv`, Lean's `==`).
-            if (n == "ite" || n == "dite") && args.len() == 5 && self.alpha_eq(args[1], cond) && self.m.st_ref().ex.lbr(e) == 0 {
-                return Some(e);
-            }
-        }
-        match self.m.st_ref().get(e) {
-            E::App(..) => std::iter::once(f).chain(args).find_map(|a| self.find_if_on(a, cond, seen)),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.find_if_on(t, cond, seen).or_else(|| self.find_if_on(b, cond, seen)),
-            E::Let(_, t, v, b, _) => self.find_if_on(t, cond, seen).or_else(|| self.find_if_on(v, cond, seen)).or_else(|| self.find_if_on(b, cond, seen)),
-            E::Proj(_, _, x) | E::MData(_, x) => self.find_if_on(x, cond, seen),
-            _ => None,
-        }
+        };
+        let ng = ng.expect("a goal left open");
+        goals[0] = ng;
+        Ok(ng != g)
     }
 }

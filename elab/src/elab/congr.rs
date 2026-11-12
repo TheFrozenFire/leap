@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
         // Mathlib's `elabTermForConvert`: run term synthesis and tactic blocks, allowing
         // unresolved instances to be determined by congruence or returned as goals.
         let saved = std::mem::replace(&mut self.collecting_tc_goals, true);
-        let e = self.with_synthesize(|el| el.elab_term(&stx.arg(4), None, true, true));
+        let e = self.with_synthesize_stuck_tc(super::Postpone::No, true, |el| el.elab_term(&stx.arg(4), None, true, true));
         self.collecting_tc_goals = saved;
         let e = e?;
         let e = self.m.instantiate_mvars(e);

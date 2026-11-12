@@ -247,10 +247,8 @@ pub struct Elab<C: Core> {
     pub local_names: rustc_hash::FxHashMap<u32, Name>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
-    /// `convert` elaborates with `ignoreTCFailures` and `ignoreStuckTC`, collecting unresolved instances as goals.
+    /// `Term.Context.ignoreTCFailures` (`convert`'s): a failed instance problem stays pending.
     collecting_tc_goals: bool,
-    /// `synthesizeSyntheticMVars (ignoreStuckTC := true)`: stuck instance problems are dropped, not reported.
-    ignore_stuck_tc: bool,
     /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
     /// than in a declaration's own elaboration.
     pub(crate) realizing_async: bool,
@@ -375,7 +373,6 @@ impl<C: Core> Elab<C> {
             heed_elab_as_elim: true,
             run_tactics: false,
             collecting_tc_goals: false,
-            ignore_stuck_tc: false,
             realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
@@ -833,20 +830,23 @@ impl<C: Core> Elab<C> {
         self.with_synthesize_as(Postpone::Yes, f)
     }
     pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesize_stuck_tc(postpone, false, f)
+    }
+    /// `withSynthesize` whose synthesis is `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
+    pub(super) fn with_synthesize_stuck_tc<T>(&mut self, postpone: Postpone, ignore_stuck_tc: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize(postpone).map(|()| x));
+        let r = f(self).and_then(|x| self.synthesize_stuck_tc(postpone, ignore_stuck_tc).map(|()| x));
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
         r
     }
-    /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
-    pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
-        let old = std::mem::replace(&mut self.ignore_stuck_tc, ignore_stuck_tc);
-        let r = self.synthesize(postpone);
-        self.ignore_stuck_tc = old;
-        r
-    }
+    /// `synthesizeSyntheticMVars (postpone)`.
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
+        self.synthesize_stuck_tc(postpone, false)
+    }
+    /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`: stuck instance problems are dropped, not reported, when
+    /// `ignore_stuck_tc`.
+    pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
         loop {
             if self.pending.is_empty() {
                 break;
@@ -881,7 +881,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if postpone == Postpone::No {
-                if self.collecting_tc_goals || self.ignore_stuck_tc {
+                if ignore_stuck_tc {
                     // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
                     // from pending synthesis; their remaining metavariables are tactic goals.
                     for id in std::mem::take(&mut self.pending) {
