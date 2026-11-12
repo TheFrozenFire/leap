@@ -4,6 +4,7 @@ use super::H;
 use crate::core::Core;
 use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
+use lean_rt::name::name_quick_cmp;
 
 mod map;
 
@@ -14,31 +15,6 @@ fn nat_cmp(a: O, b: O) -> std::cmp::Ordering {
         if is_scalar(a) && is_scalar(b) { return unbx(a).cmp(&unbx(b)); }
         let value = |o| if is_scalar(o) { num_bigint::BigInt::from(unbx(o)) } else { mpz_value(o) };
         value(a).cmp(&value(b))
-    }
-}
-
-/// Lean's `Name.quickCmp`: hash first, then `quickCmpAux` from the last component to the prefix.
-fn name_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
-    use std::cmp::Ordering::*;
-    unsafe {
-        if a == b { return Equal; }
-        let cmp = lean_rt::name::name_hash(a).cmp(&lean_rt::name::name_hash(b));
-        if cmp != Equal { return cmp; }
-        loop {
-            if a == b { return Equal; }
-            if is_scalar(a) { return Less; }
-            if is_scalar(b) { return Greater; }
-            let cmp = match (tag(a), tag(b)) {
-                (2, 2) => nat_cmp(ctor_get(a, 1), ctor_get(b, 1)),
-                (2, 1) => Less,
-                (1, 2) => Greater,
-                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
-                _ => unreachable!("a name component"),
-            };
-            if cmp != Equal { return cmp; }
-            a = ctor_get(a, 0);
-            b = ctor_get(b, 0);
-        }
     }
 }
 
@@ -57,7 +33,7 @@ fn key_lt(a: O, b: O) -> bool {
                 if tag(a) == 0 { nat_cmp(x, y).is_lt() } else { str_bytes(x) < str_bytes(y) }
             }
             3 | 4 | 6 => {
-                let cmp = name_cmp(ctor_get(a, 0), ctor_get(b, 0));
+                let cmp = name_quick_cmp(ctor_get(a, 0), ctor_get(b, 0));
                 if cmp != Equal { return cmp.is_lt(); }
                 let cmp = nat_cmp(ctor_get(a, 1), ctor_get(b, 1));
                 if cmp != Equal || ta != 6 { return cmp.is_lt(); }
@@ -181,6 +157,7 @@ fn insert_aux<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over(INSERT, insert_aux, Own::Decl);
+    rt.over("Lean.Meta.DiscrTree.Key.lt", |_, a| Ok(key_lt(a[0] as O, a[1] as O) as u64), Own::Borrow);
     map::register(rt);
 }
 
@@ -236,6 +213,11 @@ mod tests {
             rt.fns[f as usize].host = false;
             let mut versions = Vec::new();
             let cmp = rt.find(mk_name("Lean.Meta.DiscrTree.Key.lt")).unwrap();
+            rt.fns[cmp as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[cmp as usize].host = false;
+            let name_lt = rt.find(mk_name("Lean.Name.quickLt")).unwrap();
+            rt.fns[name_lt as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[name_lt as usize].host = false;
             unsafe {
                 let mut cases: Vec<_> = (0..35).map(test_key).collect();
                 let big = alloc_ctor(2, 1, 0);

@@ -1625,6 +1625,71 @@ fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(value as u64)
 }
 
+/// Imported declaration extensions search the declaring module's immutable, sorted entries.
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<O>>> {
+    check_env(env)?;
+    let Some(i) = module_of_const(rt, name)? else { return Ok(None); };
+    let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
+    let s = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(exts)?)?;
+    let modules = unsafe { ctor_get(s, 0) };
+    if i >= unsafe { array_size(modules) } { return Ok(None); }
+    let entries = unsafe { array_get(modules, i) };
+    let n = unsafe { array_size(entries) };
+    if n == 0 { return Ok(Some(None)); }
+    // Array.binSearchAux uses inclusive endpoints, including its choice among equal keys.
+    let (mut lo, mut hi) = (0, n - 1);
+    loop {
+        let mid = lo + (hi - lo) / 2;
+        let entry = unsafe { array_get(entries, mid) };
+        let key = if pair { unsafe { ctor_get(entry, 0) } } else { entry };
+        match unsafe { lean_rt::name::name_quick_cmp(key, name) } {
+            std::cmp::Ordering::Less => {
+                if mid == hi { return Ok(Some(None)); }
+                lo = mid + 1;
+            }
+            std::cmp::Ordering::Greater => {
+                if mid == lo { return Ok(Some(None)); }
+                hi = mid - 1;
+            }
+            std::cmp::Ordering::Equal => return Ok(Some(Some(entry))),
+        }
+    }
+}
+
+fn original_declaration_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
+
+fn map_declaration_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, a[5], true)? {
+        Some(Some(entry)) => {
+            let value = unsafe { ctor_get(entry, 1) };
+            inc(value);
+            Ok(some(value) as u64)
+        }
+        Some(None) => Ok(bx(0) as u64),
+        None => original_declaration_query(rt, a),
+    }
+}
+
+fn map_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, 0, true)? {
+        Some(found) => Ok(found.is_some() as u64),
+        None => original_declaration_query(rt, a),
+    }
+}
+
+fn tag_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, false)? {
+        Some(found) => Ok(found.is_some() as u64),
+        None => original_declaration_query(rt, a),
+    }
+}
+
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
@@ -1644,19 +1709,20 @@ fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
 /// declaration or the closure of a function, from its IR.
 fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a[3] as O;
-    let Some(f) = rt.find(n).filter(|&f| rt.arity(f).is_some()) else {
-        // A declaration of the build's modules: its code waits for the compiler.
-        let c = native_name(&mut rt.host, n);
-        let msg = if rt.host.elab().m.find(c).is_some() && module_of_const(rt, n)?.is_none() {
-            format!("compiled code for {} (compiler session)", lean_rt::name::name_string(n))
-        } else {
-            format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))
-        };
-        let msg = mk_string(&msg);
+    let (env, n) = (a[1] as O, a[3] as O);
+    // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
+    rt.host.eval_envs.push(env);
+    let r = eval_const_in(rt, n);
+    rt.host.eval_envs.pop();
+    r
+}
+fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
+    let f = rt.fun_id(n);
+    if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
+        let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
         return Ok(mk(0, &[msg], 0) as u64);
-    };
-    let v = match rt.arity(f).unwrap() {
+    }
+    let v = match rt.arity(f).expect("a function with IR") {
         0 => {
             let v = rt.call(f, &[])? as O;
             inc(v);
@@ -1779,18 +1845,6 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     added_constants(rt, &names, a[3] as O);
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
-}
-
-// `compileDecl (decl) (logErrors)` and `compileDecls (decls) (logErrors)`: a file build compiles no declaration, the
-// native elaborator's included; a command that runs a declaration's code fails at `evalConst`.
-fn compile_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
-}
-
-// `hasCompileError (env) (constName)`: `false`: compiling nothing is no compile error, and `evalConst` then says
-// whose code is missing.
-fn has_compile_error<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(0)
 }
 
 // `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
@@ -1964,14 +2018,14 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
         ("Lean.addDecl", add_decl),
-        ("Lean.compileDecl", compile_decl),
-        ("Lean.compileDecls", compile_decl),
-        ("Lean.hasCompileError", has_compile_error),
         ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
         ("Lean.PersistentEnvExtension.getState._redArg", persistent_state),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state),
+        ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find),
+        ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains),
+        ("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains),
         ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),
         ("_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", eval_check_meta),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
@@ -2067,6 +2121,57 @@ mod import_tests {
             }
         }
         true
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn declaration_extension_queries_match_lean_on_imported_and_local_names() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut e;
+            let rt = &mut layer.rt;
+            let env = environment(rt, Name::ANON).unwrap();
+            let lt = rt.find(lean_rt::images::mk_name("Lean.Name.quickLt")).unwrap();
+            rt.fns[lt as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[lt as usize].host = false;
+            for (ext_name, pair) in [("Lean.projectionFnInfoExt", true), ("Lean.noConfusionExt", true), ("Lean.auxRecExt", false), ("Lean.protectedExt", false)] {
+                let ext_f = rt.find(lean_rt::images::mk_name(ext_name)).expect("declaration extension");
+                let ext = rt.call(ext_f, &[]).unwrap() as O;
+                let queries: &[(&str, lean_rt::interp::Prim<MetaHost<Native>>, bool)] = if pair { &[
+                    ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find, false),
+                    ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains, true),
+                ] } else { &[("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains, true)] };
+                for &(query, native, boolean) in queries {
+                    let f = rt.find(lean_rt::images::mk_name(query)).unwrap();
+                    for name in ["Prod.fst", "Prod.snd", "Lean.Environment.base", "Nat.noConfusion", "Nat.casesOn", "Nat.add", "Nat.rec", "DeclarationExtensionTest.absent"] {
+                        let name = lean_rt::images::mk_name(name);
+                        for level in 0..3 {
+                            let args = if !pair { vec![ext as u64, env as u64, name as u64, bx(0) as u64] }
+                                else if boolean { vec![bx(0) as u64, ext as u64, env as u64, name as u64] }
+                                else { vec![bx(0) as u64, ext as u64, env as u64, name as u64, bx(0) as u64, level] };
+                            assert_eq!(rt.arity(f), Some(args.len()));
+                            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                            rt.fns[f as usize].host = false;
+                            let expected = rt.call_borrowing(f, &args).unwrap();
+                            rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native, lean_rt::interp::Own::Borrow);
+                            rt.fns[f as usize].host = true;
+                            let actual = rt.call_borrowing(f, &args).unwrap();
+                            if boolean { assert_eq!(actual, expected, "{ext_name} {query}"); }
+                            else {
+                                assert!(same(actual as O, expected as O), "{ext_name} {query}");
+                                dec(actual as O); dec(expected as O);
+                            }
+                        }
+                        dec(name);
+                    }
+                }
+                dec(ext);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
     }
 
     #[test]
