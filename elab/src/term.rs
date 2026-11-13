@@ -728,6 +728,29 @@ impl Store {
         }
         self.apps(f, &args[i..])
     }
+    /// Lean's `Expr.betaRev (useZeta := true)`: `beta`, with a `let` met before the arguments run out
+    /// zeta-reduced and metadata skipped, as `instantiateMVars` beta-reduces an assigned metavariable's value.
+    pub fn beta_zeta(&mut self, f: Expr, args: &[Expr]) -> Expr {
+        let mut e = f;
+        let mut i = 0;
+        let mut pending: Vec<Expr> = Vec::new();
+        while i < args.len() {
+            match self.get(e) {
+                E::Lam(_, _, _, body) => {
+                    pending.push(args[i]);
+                    e = body;
+                    i += 1;
+                }
+                E::Let(_, _, v, body, _) => {
+                    e = self.instantiate1(body, v);
+                }
+                E::MData(_, b) => e = b,
+                _ => break,
+            }
+        }
+        let e = self.instantiate_rev(e, &pending);
+        self.apps(e, &args[i..])
+    }
     pub fn head_beta(&mut self, e: Expr) -> Expr {
         let (f, args) = self.app_args(e);
         if args.is_empty() || !matches!(self.get(f), E::Lam(..)) {

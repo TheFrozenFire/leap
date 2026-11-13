@@ -195,7 +195,8 @@ impl Meta {
                             if v2 != v {
                                 self.reassign_pub(m, v2);
                             }
-                            let r = self.st.beta(v2, &args2);
+                            // `betaRev (useZeta := true)`.
+                            let r = self.st.beta_zeta(v2, &args2);
                             // Beta may expose new assigned heads.
                             if self.st.ex.has_any_mvar(r) { self.imv(r, cache) } else { r }
                         } else if let Some(d) = self.dassign.get(&m).cloned() {
@@ -210,8 +211,7 @@ impl Meta {
                                     let ab = self.abstract_fvars_newer(pv, &d.fvars);
                                     let n = d.fvars.len();
                                     let body = self.st.instantiate_rev(ab, &args2[..n]);
-                                    let r = self.st.beta(body, &args2[n..]);
-                                    r
+                                    self.st.beta_zeta(body, &args2[n..])
                                 }
                             }
                         } else {
