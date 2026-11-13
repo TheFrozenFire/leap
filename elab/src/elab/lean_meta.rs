@@ -1159,9 +1159,6 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
         written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
         let region = lean_rt::region::read(path, &[]).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
         env::add_module_entries(rt, &module, region.root);
-        // Where the compiler's entries differ from stock's build of the module.
-        let diff = env::compiler_entry_diff(rt, &module, region.root)?;
-        std::fs::write(path.with_extension("compiler.json"), diff.to_string()).map_err(|e| format!("writing the compiler entries' differences: {e}"))?;
         Ok(())
     })();
     meta.rt.host.elab = saved;
