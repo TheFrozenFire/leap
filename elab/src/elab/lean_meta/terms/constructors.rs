@@ -139,7 +139,33 @@ fn app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+fn name_node(a: &[u64], kind: u8) -> O {
+    unsafe {
+        let parent = a[0] as O;
+        let value = a[1] as O;
+        let value_hash = if kind == 1 { lean_rt::name::string_hash(str_bytes(value)) }
+            else if is_scalar(value) { unbx(value) as u64 }
+            else {
+                let n = mpz_value(value);
+                if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
+            };
+        object(kind as usize, a, mix_hash(name_hash(parent), value_hash))
+    }
+}
+
+fn name_str<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(name_node(a, 1) as u64) }
+fn name_num<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(name_node(a, 2) as u64) }
+
+fn name_strings<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut name = bx(0);
+    for &s in a { name = name_node(&[name as u64, s], 1); }
+    Ok(name as u64)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Name.str._override", name_str, Own::Decl);
+    rt.over("Lean.Name.num._override", name_num, Own::Decl);
+    for n in 1..=8 { rt.over(&format!("Lean.Name.mkStr{n}"), name_strings, Own::Decl); }
     rt.over("Lean.Expr.sort._override", sort, Own::Decl);
     rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
     rt.over("Lean.Expr.mvar._override", mvar, Own::Decl);
@@ -158,6 +184,113 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn expression_query_operations_equal_lean_on_objects_and_views() {
+        use lean_rt::prog::{Bi, Op, Prog};
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let prop = rt.host.elab().m.st.prop();
+            let handle = expr(&mut rt.host, prop);
+            let name = lean_rt::images::mk_name("Query.x");
+            let mut pool = vec![handle, mk_bvar(rt, 3).unwrap()];
+            for kind in [FVAR, MVAR] { pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[name as u64]).unwrap() as O); }
+            for kind in [4, 5] {
+                let u = rt.call_borrowing(rt.host.hs.level_ctor[kind], &[name as u64]).unwrap() as O;
+                pool.push(rt.call(rt.host.hs.expr_ctor[SORT], &[u as u64]).unwrap() as O);
+            }
+            for e in pool.clone() {
+                for kind in [APP, LAM, FORALL, LET, MDATA, PROJ] {
+                    let args = match kind {
+                        APP => vec![e as u64, handle as u64],
+                        LAM | FORALL => vec![name as u64, handle as u64, e as u64, 0],
+                        LET => vec![name as u64, handle as u64, handle as u64, e as u64, 0],
+                        MDATA => vec![bx(0) as u64, e as u64],
+                        _ => vec![name as u64, bx(0) as u64, e as u64],
+                    };
+                    pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &args).unwrap() as O);
+                }
+            }
+            let mut queries = vec![
+                ("hasFVar", Bi::ExprHas { shift: 40, width: 1 }),
+                ("hasExprMVar", Bi::ExprHas { shift: 41, width: 1 }),
+                ("hasLevelMVar", Bi::ExprHas { shift: 42, width: 1 }),
+                ("hasMVar", Bi::ExprHas { shift: 41, width: 2 }),
+                ("hasLevelParam", Bi::ExprHas { shift: 43, width: 1 }),
+                ("hasLooseBVars", Bi::ExprHas { shift: 44, width: 20 }),
+                ("getAppFn", Bi::ExprAppFn { mdata: false }),
+                ("getAppFn'", Bi::ExprAppFn { mdata: true }),
+                ("getAppNumArgs", Bi::ExprAppNumArgs { mdata: false }),
+                ("getAppNumArgs'", Bi::ExprAppNumArgs { mdata: true }),
+            ];
+            queries.extend(["isBVar", "isFVar", "isMVar", "isSort", "isConst", "isApp", "isLambda", "isForall", "isLet", "isLit", "isMData", "isProj"].into_iter().enumerate().map(|(tag, name)| (name, Bi::ExprIs(tag as u8))));
+            for (name, bi) in queries {
+                let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
+                let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
+                for &e in &pool {
+                    let expected = rt.call_ir(f, &[e as u64]).unwrap();
+                    let original = rt.fns[f as usize].code.replace(probe);
+                    let actual = rt.call_ir(f, &[e as u64]).unwrap();
+                    rt.fns[f as usize].code = original;
+                    if matches!(bi, Bi::ExprAppFn { .. }) {
+                        assert!(eq(rt, expected as O, actual as O, false).unwrap(), "{name}");
+                        dec(expected as O); dec(actual as O);
+                    } else { assert_eq!(actual, expected, "{name}"); }
+                }
+            }
+            for e in pool { dec(e); }
+            dec(name);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_constructors_equal_lean_including_large_numerals() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let mut names = vec!["Lean.Name.str._override".to_string(), "Lean.Name.num._override".to_string()];
+            names.extend((1..=8).map(|n| format!("Lean.Name.mkStr{n}")));
+            let fs: Vec<_> = names.iter().map(|n| super::super::super::fun(rt, n)).collect();
+            let kinds: Vec<_> = fs.iter().map(|&f| match rt.fns[f as usize].kind {
+                lean_rt::interp::Kind::Prim(native, own) => (native, own),
+                _ => panic!("native name constructor"),
+            }).collect();
+            let strings: Vec<_> = ["", "Lean", "λ", "a.b", "_hyg", "x", "123", "last"].into_iter().map(mk_string).collect();
+            let max = lean_rt::prims::num::mk_nat_u64(u64::MAX);
+            let large = lean_rt::prims::num::mk_nat(lean_rt::prims::num::big(max) + 1);
+            let numbers = [bx(0), bx(usize::MAX >> 1), max, large];
+            let parent = lean_rt::images::mk_name("Names.test");
+            let compare = |rt: &mut Rt<H<Native>>, i: usize, args: &[u64]| {
+                for &f in &fs { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
+                let expected = rt.call_borrowing(fs[i], args).unwrap() as O;
+                for (&f, &(native, own)) in fs.iter().zip(&kinds) { rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native, own); rt.fns[f as usize].host = true; }
+                let actual = rt.call_borrowing(fs[i], args).unwrap() as O;
+                unsafe {
+                    assert_eq!(name_hash(expected), name_hash(actual));
+                    assert!(lean_rt::name::name_eq(expected, actual));
+                }
+                dec(expected); dec(actual);
+            };
+            for p in [bx(0), parent] {
+                for &s in &strings { compare(rt, 0, &[p as u64, s as u64]); }
+                for &n in &numbers { compare(rt, 1, &[p as u64, n as u64]); }
+            }
+            for n in 1..=8 { compare(rt, n + 1, &strings[..n].iter().map(|&s| s as u64).collect::<Vec<_>>()); }
+            for s in strings { dec(s); }
+            for n in numbers { dec(n); }
+            dec(parent);
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

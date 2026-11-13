@@ -708,6 +708,7 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
 
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
+    if rt.profile.is_none() { return sync_go(rt, m); }
     let t = crate::instr::count();
     let r = sync_go(rt, m);
     rt.host.sync_instr += crate::instr::count() - t;
@@ -961,6 +962,7 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
 /// After an engine call: `m` (the synchronized context, consumed) with what the engine added that Lean code
 /// reaches from `roots` (the terms and goals it receives) or from what it has, as a new version.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+    if rt.profile.is_none() { return write_back_go(rt, m, roots); }
     let t = crate::instr::count();
     let r = write_back_go(rt, m, roots);
     rt.host.sync_instr += crate::instr::count() - t;
