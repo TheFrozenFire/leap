@@ -52,6 +52,9 @@ pub enum Bi {
     NatLt,
     NatLe,
     NameEq,
+    /// Lean's name constructors, consuming their parent and string or numeral.
+    NameStr,
+    NameNum,
     Add(u8),
     Sub(u8),
     Mul(u8),
@@ -106,7 +109,7 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
@@ -135,6 +138,8 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
         "Lean.Name.beq" => Bi::NameEq,
+        "Lean.Name.str._override" => Bi::NameStr,
+        "Lean.Name.num._override" => Bi::NameNum,
         "Array.size" => Bi::ArraySize,
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
@@ -224,6 +229,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
         Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
+        Bi::NameStr | Bi::NameNum => Some(crate::name::name_node(a[0] as O, a[1] as O, if bi == Bi::NameStr { 1 } else { 2 }) as u64),
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
         Bi::Mul(b) => Some(mask(b, a[0].wrapping_mul(a[1]))),

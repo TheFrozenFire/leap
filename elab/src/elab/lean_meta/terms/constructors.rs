@@ -140,21 +140,15 @@ fn app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn name_node(a: &[u64], kind: u8) -> O {
-    unsafe {
-        let parent = a[0] as O;
-        let value = a[1] as O;
-        let value_hash = if kind == 1 { lean_rt::name::string_hash(str_bytes(value)) }
-            else if is_scalar(value) { unbx(value) as u64 }
-            else {
-                let n = mpz_value(value);
-                if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
-            };
-        object(kind as usize, a, mix_hash(name_hash(parent), value_hash))
-    }
+    lean_rt::name::name_node(a[0] as O, a[1] as O, kind)
 }
 
 fn name_str<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(name_node(a, 1) as u64) }
 fn name_num<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { Ok(name_node(a, 2) as u64) }
+
+fn name_append<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    Ok(lean_rt::name::name_append(a[0] as O, a[1] as O) as u64)
+}
 
 fn name_strings<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut name = bx(0);
@@ -165,6 +159,7 @@ fn name_strings<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Name.str._override", name_str, Own::Decl);
     rt.over("Lean.Name.num._override", name_num, Own::Decl);
+    rt.over("Lean.Name.appendCore", name_append, Own::Borrow);
     for n in 1..=8 { rt.over(&format!("Lean.Name.mkStr{n}"), name_strings, Own::Decl); }
     rt.over("Lean.Expr.sort._override", sort, Own::Decl);
     rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
@@ -260,6 +255,7 @@ mod tests {
             let rt = &mut layer.rt;
             let mut names = vec!["Lean.Name.str._override".to_string(), "Lean.Name.num._override".to_string()];
             names.extend((1..=8).map(|n| format!("Lean.Name.mkStr{n}")));
+            names.push("Lean.Name.appendCore".to_string());
             let fs: Vec<_> = names.iter().map(|n| super::super::super::fun(rt, n)).collect();
             let kinds: Vec<_> = fs.iter().map(|&f| match rt.fns[f as usize].kind {
                 lean_rt::interp::Kind::Prim(native, own) => (native, own),
@@ -279,6 +275,15 @@ mod tests {
                     assert_eq!(name_hash(expected), name_hash(actual));
                     assert!(lean_rt::name::name_eq(expected, actual));
                 }
+                if i < 2 {
+                    for &arg in args { inc(arg as O); }
+                    let inline = lean_rt::prog::eval_bi(if i == 0 { lean_rt::prog::Bi::NameStr } else { lean_rt::prog::Bi::NameNum }, [args[0], args[1]]).unwrap() as O;
+                    unsafe {
+                        assert_eq!(name_hash(expected), name_hash(inline));
+                        assert!(lean_rt::name::name_eq(expected, inline));
+                    }
+                    dec(inline);
+                }
                 dec(expected); dec(actual);
             };
             for p in [bx(0), parent] {
@@ -286,6 +291,19 @@ mod tests {
                 for &n in &numbers { compare(rt, 1, &[p as u64, n as u64]); }
             }
             for n in 1..=8 { compare(rt, n + 1, &strings[..n].iter().map(|&s| s as u64).collect::<Vec<_>>()); }
+            let mut suffixes = vec![bx(0), parent];
+            inc(parent);
+            for (&s, &n) in strings.iter().zip(numbers.iter()) {
+                let tail = *suffixes.last().unwrap();
+                inc(tail); inc(s);
+                let tail = name_node(&[tail as u64, s as u64], 1);
+                inc(n);
+                suffixes.push(name_node(&[tail as u64, n as u64], 2));
+            }
+            for &prefix in &suffixes {
+                for &suffix in &suffixes { compare(rt, 10, &[prefix as u64, suffix as u64]); }
+            }
+            for suffix in suffixes { dec(suffix); }
             for s in strings { dec(s); }
             for n in numbers { dec(n); }
             dec(parent);

@@ -3,6 +3,41 @@
 use crate::obj::*;
 use std::hash::{Hash, Hasher};
 
+/// A `Name.str` or `Name.num` node, consuming its parent and component, with Lean's computed hash.
+pub fn name_node(parent: O, component: O, kind: u8) -> O {
+    unsafe {
+        let h = if kind == 1 { string_hash(str_bytes(component)) }
+            else if is_scalar(component) { unbx(component) as u64 }
+            else {
+                let n = mpz_value(component);
+                if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
+            };
+        let result = alloc_ctor(kind, 2, 8);
+        ctor_set(result, 0, parent);
+        ctor_set(result, 1, component);
+        *(ctor_scalar(result, 2, 0) as *mut u64) = mix_hash(name_hash(parent), h);
+        result
+    }
+}
+
+/// `Name.appendCore`, borrowing both names. The suffix's components retain their exact Nat values.
+pub fn name_append(prefix: O, mut suffix: O) -> O {
+    let mut components = Vec::new();
+    unsafe {
+        while !is_scalar(suffix) {
+            components.push((tag(suffix), ctor_get(suffix, 1)));
+            suffix = ctor_get(suffix, 0);
+        }
+    }
+    inc(prefix);
+    let mut result = prefix;
+    for (kind, component) in components.into_iter().rev() {
+        inc(component);
+        result = name_node(result, component, kind);
+    }
+    result
+}
+
 pub unsafe fn name_hash(n: O) -> u64 {
     if is_scalar(n) {
         1723

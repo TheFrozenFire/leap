@@ -725,7 +725,7 @@ impl<H: Host> Rt<H> {
         }
         let bi = builtin(&name_string(fun.name))?;
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
-        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp) {
+        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum) {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
