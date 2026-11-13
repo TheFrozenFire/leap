@@ -409,12 +409,13 @@ unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
 opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
   Array EnvExtensionEntry
 
-/-- The compilations `env`'s module postponed and has not resumed, each group once. -/
+/-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
+imports, which its importers take from those modules). -/
 def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
   let mut seen : NameSet := {}
   let mut out := #[]
   for (_, e) in Compiler.LCNF.postponedCompileDeclsExt.getState env do
-    if !e.declNames.any seen.contains then
+    if !e.declNames.any seen.contains && e.declNames.all (env.getModuleIdxFor? · |>.isNone) then
       seen := e.declNames.foldl (·.insert ·) seen
       out := out.push e
   return out
