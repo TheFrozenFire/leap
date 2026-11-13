@@ -238,7 +238,6 @@ impl<C: Core> Elab<C> {
         Ok(Some(g))
     }
 
-    /// Lean's `MVarId.heqOfEq`: a goal `a ≍ b` with `a` and `b` of one type becomes `a = b`.
     /// Lean's `MVarId.eqOfHEq`: `eq_of_heq` applied to an equation `a = b`, the goal `HEq a b`; else `g`.
     fn eq_of_heq(&mut self, g: u32) -> R<u32> {
         let t = self.goal_type(g);
@@ -251,6 +250,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
+    /// Lean's `MVarId.heqOfEq`: a goal `a ≍ b` with `a` and `b` of one type becomes `a = b`.
     fn heq_of_eq(&mut self, g: u32) -> R<u32> {
         let t = self.goal_type(g);
         let t = self.m.whnf_r(t);
