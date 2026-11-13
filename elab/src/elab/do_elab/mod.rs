@@ -312,6 +312,8 @@ impl<C: Core> Elab<C> {
             let b = k(self)?;
             let b = self.m.instantiate_mvars(b);
             let id = self.m.fvar_id(x);
+            // `replaceFVarsM`: `abstractM`, which eliminates the metavariables' dependencies on `x` first.
+            let b = self.m.elim_mvar_deps(&[id], b)?;
             let b = self.m.st().abstract_fvars(b, &[id]);
             Ok(self.m.st().instantiate1(b, val))
         })();
@@ -499,6 +501,7 @@ impl<C: Core> Elab<C> {
                 self.m.mk_let_fvars(&[jid], body, true)
             } else {
                 let body = self.m.instantiate_mvars(body);
+                let body = self.m.elim_mvar_deps(&[jid], body)?;
                 let b = self.m.st().abstract_fvars(body, &[jid]);
                 Ok(self.m.instantiate_beta_rev(b, &[rhs]))
             }
