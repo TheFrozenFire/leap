@@ -240,10 +240,11 @@ thread_local! {
 
 /// Take up a record that module `module` of a file build adds (its own or, for a module that failed, stock's):
 /// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
-/// build's own modules cannot take from an image, enter those states for the modules that see it.
+/// build's own modules cannot take from an image, enter those states for the modules that see it. A class's record
+/// is the one with `outParams`.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
-        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike"].iter().any(|k| v.get(*k).is_some()) {
+        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }
