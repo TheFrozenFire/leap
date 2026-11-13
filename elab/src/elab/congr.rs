@@ -239,6 +239,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `MVarId.heqOfEq`: a goal `a ≍ b` with `a` and `b` of one type becomes `a = b`.
+    /// Lean's `MVarId.eqOfHEq`: `eq_of_heq` applied to an equation `a = b`, the goal `HEq a b`; else `g`.
+    fn eq_of_heq(&mut self, g: u32) -> R<u32> {
+        let t = self.goal_type(g);
+        let Some((a, l, r)) = self.match_eq(t) else { return Ok(g) };
+        let u = self.m.get_level(a)?;
+        let heq = self.mk_const_app("HEq", &[u], &[a, l, a, r]);
+        let ng = self.m.new_mvar(heq, MKind::SyntheticOpaque);
+        let v = self.mk_const_app("eq_of_heq", &[u], &[a, l, r, ng]);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
     fn heq_of_eq(&mut self, g: u32) -> R<u32> {
         let t = self.goal_type(g);
         let t = self.m.whnf_r(t);
@@ -284,6 +296,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.hcongr?`: on `HEq (f xs) rhs`, the `hcongr` theorem of `f` at `xs`'s arity
     /// applied, its equations of the arguments the new goals. `None` when it does not apply.
     fn hcongr_goals(&mut self, g: u32) -> R<Option<Goals>> {
+        let g = self.eq_of_heq(g)?;
         let t = self.goal_type(g);
         let t = self.m.whnf(t);
         let (h, args) = self.m.st_ref().app_args(t);
