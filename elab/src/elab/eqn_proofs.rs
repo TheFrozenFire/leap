@@ -643,6 +643,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let base = self.m.lctx();
         let (xs, body) = self.m.forall_telescope(ty);
         let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
         // `tryURefl`.
@@ -678,7 +679,14 @@ impl<C: Core> Elab<C> {
         let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return Ok(None) };
         let major_pos = (nparams + nmotives + nminors + nindices) as usize;
         let Some(&major) = rargs.get(major_pos) else { return Ok(None) };
-        let Some(i) = xs.iter().position(|&x| x == major) else { return Ok(None) };
+        let Some(i) = xs.iter().position(|&x| x == major) else {
+            // A variable of the context (a field of an earlier case): `cases` on it, as `casesOnStuckLHS` does.
+            if let E::FVar(m) = self.m.st_ref().get(major) {
+                self.m.set_lctx(base);
+                return self.prove_by_context_cases(ty, m, depth);
+            }
+            return Ok(None);
+        };
         let x = xs[i];
         let xt = self.m.infer(x)?;
         let xt = self.m.whnf(xt);
@@ -732,6 +740,30 @@ impl<C: Core> Elab<C> {
         }
         proof = self.m.st().apps(proof, &later);
         Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+
+    /// `ty` by `cases` on the context variable `x` (a goal of `ty` in the current context), each case proved by
+    /// `prove_by_cases` on its goal.
+    fn prove_by_context_cases(&mut self, ty: Expr, x: u32, depth: usize) -> R<Option<Expr>> {
+        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let r = (|| {
+            for sg in self.meta_cases(g, x, &[], false, None)? {
+                let t = self.goal_type(sg.g);
+                let t = self.m.instantiate_mvars(t);
+                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
+                self.m.assign(sg.g, p);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(lctx);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        Ok(Some(self.m.instantiate_mvars(mv)))
     }
 
     /// `∀ xs, lhs = rhs` by `cases` on `xs[i]` of an indexed family (the goal `∀ xs[i+1..], body` in the context of
