@@ -5,16 +5,31 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
-/// The completed grind simproc table, keyed by its immutable environment inputs.
+/// The completed grind simproc table, keyed by its immutable environment inputs. Its keys and closed procedures
+/// contain no declaration-local expressions, so the table can be shared by declarations of the module.
 #[derive(Default)]
 pub(super) struct Simprocs {
     helpers: Option<[u32; 3]>,
     last: Option<SimprocTable>,
+    reading: Option<Vec<ConstantRead>>,
 }
 
 struct SimprocTable {
-    inputs: [O; 5],
+    inputs: [O; 4],
+    constants: Vec<ConstantRead>,
     result: O,
+}
+
+struct ConstantRead {
+    name: O,
+    value: Option<O>,
+}
+
+impl Drop for ConstantRead {
+    fn drop(&mut self) {
+        dec(self.name);
+        if let Some(value) = self.value { dec(value); }
+    }
 }
 
 impl Drop for SimprocTable {
@@ -26,6 +41,16 @@ impl Drop for SimprocTable {
 
 impl Simprocs {
     pub fn clear(&mut self) { self.last = None; }
+
+    /// The closed simprocs' construction reads constant bindings through `Environment.find?`.
+    pub fn read_constant(&mut self, name: O, value: Option<O>) {
+        if let Some(reads) = &mut self.reading {
+            if reads.iter().any(|read| unsafe { lean_rt::name::name_eq(read.name, name) }) { return; }
+            inc(name);
+            if let Some(value) = value { inc(value); }
+            reads.push(ConstantRead { name, value });
+        }
+    }
 }
 
 fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -49,18 +74,31 @@ fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let builtin_ref = rt.call(helpers[2], &[])? as O;
             let builtin = *cell_val(builtin_ref);
             let options = ctor_get(ctor_get(a[0] as O, 0), 2);
-            let inputs = [ctor_get(seval, 0), declarations, env, builtin, options];
-            if let Some(table) = &rt.host.grind_simprocs.last && table.inputs == inputs {
-                inc(table.result);
-                let out = lean_rt::prims::sys::io_ok(table.result);
-                return Ok(out as u64);
+            let inputs = [ctor_get(seval, 0), declarations, builtin, options];
+            let previous = rt.host.grind_simprocs.last.take();
+            if let Some(table) = previous {
+                let mut same = table.inputs == inputs;
+                if same {
+                    for read in &table.constants {
+                        if super::env::lookup_constant(rt, env, read.name)? != read.value { same = false; break; }
+                    }
+                }
+                if same {
+                    inc(table.result);
+                    let out = lean_rt::prims::sys::io_ok(table.result);
+                    rt.host.grind_simprocs.last = Some(table);
+                    return Ok(out as u64);
+                }
             }
-            let out = rt.fallback(a)? as O;
+            rt.host.grind_simprocs.reading = Some(Vec::new());
+            let out = rt.fallback(a);
+            let constants = rt.host.grind_simprocs.reading.take().expect("simproc constant reads");
+            let out = out? as O;
             if tag(out) == 0 {
                 let result = ctor_get(out, 0);
                 for o in inputs { inc(o); }
                 inc(result);
-                rt.host.grind_simprocs.last = Some(SimprocTable { inputs, result });
+                rt.host.grind_simprocs.last = Some(SimprocTable { inputs, constants, result });
             }
             Ok(out as u64)
         })();
@@ -184,6 +222,35 @@ fn match_arg<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     out
 }
 
+/// Lean matches the last argument first, carrying each choice to the next argument.
+fn match_args<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (mut pattern, mut term) = (a[1] as O, a[2] as O);
+    let mut choice = a[0] as O;
+    inc(choice);
+    let result = (|| {
+        let mut args = a.to_vec();
+        while terms::tag_of(rt, pattern)? == 5 {
+            args[0] = choice as u64;
+            if terms::tag_of(rt, term)? != 5 {
+                // Lean's app projections supply the diagnostic for a malformed application spine.
+                args[1] = pattern as u64; args[2] = term as u64;
+                return rt.fallback(&args);
+            }
+            args[1] = terms::field(rt, pattern, 1)? as u64;
+            args[2] = terms::field(rt, term, 1)? as u64;
+            let out = rt.call_borrowing(rt.host.fns.ematch[8], &args)? as O;
+            if unsafe { tag(out) } != 0 || is_scalar(unsafe { ctor_get(out, 0) }) { return Ok(out as u64); }
+            let next = unsafe { ctor_get(ctor_get(out, 0), 0) };
+            inc(next); dec(out); dec(choice); choice = next;
+            pattern = terms::field(rt, pattern, 0)?;
+            term = terms::field(rt, term, 0)?;
+        }
+        Ok(some_choice(choice))
+    })();
+    dec(choice);
+    result
+}
+
 struct ExprKeys;
 
 impl super::phm::Keys for ExprKeys {
@@ -248,6 +315,7 @@ fn register_parent<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.Grind.getSimprocs._redArg", get_simprocs, Own::Borrow);
     rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", match_arg, Own::Borrow);
+    rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?", match_args, Own::Borrow);
     rt.over("Lean.Meta.Grind.registerParent._redArg", register_parent, Own::Borrow);
 }
 
@@ -276,6 +344,48 @@ mod tests {
                 for j in 0..ctor_num_objs(a) { same(ctor_get(a, j), ctor_get(b, j)); }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn argument_spine_matching_preserves_choices_and_reference_counts() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let f = super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?");
+            let dontcare = lean_rt::images::mk_name("[grind_dontcare]");
+            let dontcare = rt.call(rt.host.hs.expr_ctor[4], &[dontcare as u64, bx(0) as u64]).unwrap() as O;
+            let choice = unsafe { alloc_ctor(0, 4, 0) };
+            unsafe { for i in 0..4 { ctor_set(choice, i, bx(0)); } }
+            let mut pattern = dontcare;
+            inc(pattern);
+            let mut term = rt.call(rt.host.hs.expr_ctor[3], &[bx(0) as u64]).unwrap() as O;
+            for _ in 0..64 {
+                let mut args = vec![bx(0) as u64; rt.arity(f).unwrap()];
+                args[0] = choice as u64; args[1] = pattern as u64; args[2] = term as u64;
+                let actual = rt.call_borrowing(f, &args).unwrap() as O;
+                for (p, &arg) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                    if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                }
+                let expected = rt.call_ir(f, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(actual), 0); assert_eq!(tag(expected), 0);
+                    assert_eq!(ctor_get(ctor_get(actual, 0), 0), choice);
+                    assert_eq!(ctor_get(ctor_get(expected, 0), 0), choice);
+                }
+                dec(actual); dec(expected);
+                unsafe { assert_eq!((*choice).rc, 1); }
+                inc(dontcare);
+                pattern = rt.call(rt.host.hs.expr_ctor[5], &[pattern as u64, dontcare as u64]).unwrap() as O;
+                inc(dontcare);
+                term = rt.call(rt.host.hs.expr_ctor[5], &[term as u64, dontcare as u64]).unwrap() as O;
+            }
+            dec(pattern); dec(term); dec(dontcare); dec(choice);
+        }).unwrap().join().unwrap();
     }
 
     #[test]
@@ -309,6 +419,11 @@ mod tests {
                 let repeated = rt.call_borrowing(f, &args).unwrap() as O;
                 assert_eq!(ctor_get(first, 0), ctor_get(repeated, 0));
                 dec(repeated);
+                rt.host.hs.end_declaration();
+                rt.host.exts.end_declaration();
+                let repeated = rt.call_borrowing(f, &args).unwrap() as O;
+                assert_eq!(ctor_get(first, 0), ctor_get(repeated, 0));
+                dec(repeated);
                 let mut previous = first;
                 for change in 0..4 {
                     match change {
@@ -328,11 +443,28 @@ mod tests {
                     }
                     let next = rt.call_borrowing(f, &args).unwrap() as O;
                     same(expected, next);
-                    assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "input {change}");
+                    if change == 1 { assert_eq!(ctor_get(previous, 0), ctor_get(next, 0), "identical constant bindings"); }
+                    else { assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "input {change}"); }
                     let repeated = rt.call_borrowing(f, &args).unwrap() as O;
                     assert_eq!(ctor_get(next, 0), ctor_get(repeated, 0));
                     dec(repeated); dec(previous); previous = next;
                 }
+                let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name;
+                let name = super::super::syntax::native_name(&mut rt.host, read);
+                let ty = rt.host.elab().m.st.prop();
+                rt.host.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+                super::super::env::added_constants(rt, &[name], core_state);
+                let next = rt.call_borrowing(f, &args).unwrap() as O;
+                same(expected, next);
+                assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "a queried constant binding changed");
+                dec(previous); previous = next;
+                let state = *cell_val(core_state);
+                let recent = ctor_get(state, 0);
+                inc(env); ctor_set(state, 0, env); dec(recent);
+                let next = rt.call_borrowing(f, &args).unwrap() as O;
+                same(expected, next);
+                assert_ne!(ctor_get(previous, 0), ctor_get(next, 0), "the environment hides the new binding");
+                dec(previous); previous = next;
                 rt.host.grind_simprocs.clear();
                 dec(previous); dec(expected); dec(ctx); dec(core_state);
             }

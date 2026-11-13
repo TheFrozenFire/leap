@@ -16,6 +16,7 @@ mod queries;
 mod sharing;
 mod normalize;
 mod classify;
+mod mark;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
@@ -24,6 +25,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     sharing::register(rt);
     normalize::register(rt);
     classify::register(rt);
+    mark::register(rt);
 }
 
 type H<C> = MetaHost<C>;
@@ -51,13 +53,13 @@ fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: O, n: usize) -> R<u64> {
     if unsafe { tag(o) } == EXTERNAL { sproj(rt, o, n, 8) } else { Ok(unsafe { *ctor_scalar(o, n, 8) } as u64) }
 }
 fn range<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<u32> {
-    Ok((expr_data(rt, o)? >> 44) as u32)
+    super::handles::expr_range(rt, o)
 }
 fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((expr_data(rt, o)? >> 40) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
 }
 fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((expr_data(rt, o)? >> 41) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
 }
 
 /// Lean's constructor of tag `t` on owned arguments.
@@ -80,10 +82,16 @@ fn replace<C: Core>(rt: &mut Rt<H<C>>, e: O, f: &mut dyn FnMut(&mut Rt<H<C>>, O,
 }
 
 fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>>, O, u32) -> R<Option<O>>, cache: &mut FxHashMap<(usize, u32), O>) -> R<O> {
-    if let Some(&r) = cache.get(&(e as usize, off)) {
+    let shared = unsafe { is_shared(e) };
+    if shared && let Some(&r) = cache.get(&(e as usize, off)) {
         inc(r);
         return Ok(r);
     }
+    let unchanged = |children: &[O]| {
+        for &o in children { dec(o); }
+        inc(e);
+        e
+    };
     let r = match f(rt, e, off)? {
         Some(r) => r,
         None => {
@@ -95,35 +103,46 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>
             };
             match t {
                 APP => {
-                    let a = { let x = field(rt, e, 0)?; go(rt, x, off, f, cache)? };
-                    let b = { let x = field(rt, e, 1)?; go(rt, x, off, f, cache)? };
-                    build(rt, APP, &[a as u64, b as u64])?
+                    let (x, y) = (field(rt, e, 0)?, field(rt, e, 1)?);
+                    let a = go(rt, x, off, f, cache)?;
+                    let b = go(rt, y, off, f, cache)?;
+                    if a == x && b == y { unchanged(&[a, b]) }
+                    else { build(rt, APP, &[a as u64, b as u64])? }
                 }
                 LAM | FORALL => {
-                    let n = own(rt, 0)?;
-                    let ty = { let x = field(rt, e, 1)?; go(rt, x, off, f, cache)? };
-                    let b = { let x = field(rt, e, 2)?; go(rt, x, off + 1, f, cache)? };
-                    let bi = binder_byte(rt, e, 3)?;
-                    build(rt, t, &[n, ty as u64, b as u64, bi])?
+                    let (x, y) = (field(rt, e, 1)?, field(rt, e, 2)?);
+                    let ty = go(rt, x, off, f, cache)?;
+                    let b = go(rt, y, off + 1, f, cache)?;
+                    if ty == x && b == y { unchanged(&[ty, b]) }
+                    else {
+                        let n = own(rt, 0)?;
+                        let bi = binder_byte(rt, e, 3)?;
+                        build(rt, t, &[n, ty as u64, b as u64, bi])?
+                    }
                 }
                 LET => {
-                    let n = own(rt, 0)?;
-                    let ty = { let x = field(rt, e, 1)?; go(rt, x, off, f, cache)? };
-                    let v = { let x = field(rt, e, 2)?; go(rt, x, off, f, cache)? };
-                    let b = { let x = field(rt, e, 3)?; go(rt, x, off + 1, f, cache)? };
-                    let nd = binder_byte(rt, e, 4)?;
-                    build(rt, LET, &[n, ty as u64, v as u64, b as u64, nd])?
+                    let (x, y, z) = (field(rt, e, 1)?, field(rt, e, 2)?, field(rt, e, 3)?);
+                    let ty = go(rt, x, off, f, cache)?;
+                    let v = go(rt, y, off, f, cache)?;
+                    let b = go(rt, z, off + 1, f, cache)?;
+                    if ty == x && v == y && b == z { unchanged(&[ty, v, b]) }
+                    else {
+                        let n = own(rt, 0)?;
+                        let nd = binder_byte(rt, e, 4)?;
+                        build(rt, LET, &[n, ty as u64, v as u64, b as u64, nd])?
+                    }
                 }
                 MDATA => {
-                    let d = own(rt, 0)?;
-                    let x = { let x = field(rt, e, 1)?; go(rt, x, off, f, cache)? };
-                    build(rt, MDATA, &[d, x as u64])?
+                    let old = field(rt, e, 1)?;
+                    let x = go(rt, old, off, f, cache)?;
+                    if x == old { unchanged(&[x]) }
+                    else { let d = own(rt, 0)?; build(rt, MDATA, &[d, x as u64])? }
                 }
                 PROJ => {
-                    let s = own(rt, 0)?;
-                    let i = own(rt, 1)?;
-                    let x = { let x = field(rt, e, 2)?; go(rt, x, off, f, cache)? };
-                    build(rt, PROJ, &[s, i, x as u64])?
+                    let old = field(rt, e, 2)?;
+                    let x = go(rt, old, off, f, cache)?;
+                    if x == old { unchanged(&[x]) }
+                    else { let s = own(rt, 0)?; let i = own(rt, 1)?; build(rt, PROJ, &[s, i, x as u64])? }
                 }
                 _ => {
                     inc(e);
@@ -132,8 +151,10 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>
             }
         }
     };
-    inc(r);
-    cache.insert((e as usize, off), r);
+    if shared {
+        inc(r);
+        cache.insert((e as usize, off), r);
+    }
     Ok(r)
 }
 
@@ -146,7 +167,7 @@ fn keep(e: O) -> R<Option<O>> {
 /// (owned).
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
     replace(rt, e, &mut |rt, m, _| {
-        if (expr_data(rt, m)? >> 41) & 3 == 0 {
+        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
         match try_expr(&mut rt.host, m)? {
@@ -270,7 +291,7 @@ fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: O, args: &[O]) -> R<O> {
 /// (`?` before a metavariable's), to show it (owned).
 pub fn name_unknown<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
     replace(rt, e, &mut |rt, m, _| {
-        if (expr_data(rt, m)? >> 40) & 3 == 0 {
+        if (super::handles::expr_flags(rt, m)? >> 40) & 3 == 0 {
             return keep(m);
         }
         let t = tag_of(rt, m)?;
@@ -811,6 +832,43 @@ fn kvmap_lt(mut a: O, mut b: O) -> bool {
 mod tests {
     use super::*;
     use lean_rt::interp::{Kind, Own};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn replacement_preserves_unchanged_expression_nodes() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let name = lean_rt::images::mk_name("replace.unassigned");
+            let var = build(rt, MVAR, &[name as u64]).unwrap();
+            let ty = build(rt, SORT, &[bx(0) as u64]).unwrap();
+            let mut nodes = vec![var, ty];
+            for (kind, fields) in [
+                (APP, vec![var as u64, var as u64]),
+                (LAM, vec![bx(0) as u64, ty as u64, var as u64, 1]),
+                (FORALL, vec![bx(0) as u64, ty as u64, var as u64, 2]),
+                (LET, vec![bx(0) as u64, ty as u64, var as u64, var as u64, 0]),
+                (MDATA, vec![bx(0) as u64, var as u64]),
+                (PROJ, vec![bx(0) as u64, bx(1) as u64, var as u64]),
+            ] {
+                let objects = match kind { APP | MDATA => 2, LET => 4, _ => 3 };
+                for &o in &fields[..objects] { inc(o as O); }
+                nodes.push(build(rt, kind, &fields).unwrap());
+            }
+            for &node in &nodes {
+                for shared in [false, true] {
+                    if shared { inc(node); }
+                    let replaced = replace(rt, node, &mut |_, _, _| Ok(None)).unwrap();
+                    assert_eq!(replaced, node);
+                    dec(replaced);
+                    if shared { dec(node); }
+                }
+            }
+            for node in nodes { dec(node); }
+        }).unwrap().join().unwrap();
+    }
 
     struct FindHost {
         target: O,

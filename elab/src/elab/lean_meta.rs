@@ -66,10 +66,13 @@ pub struct HostFns {
     can_unfold: u32,
     lit_to_ctor: u32,
     classify: [u32; 5],
+    unfold_queries: [u32; 2],
     whnf_core_queries: [u32; 2],
     grind_classify: [u32; 4],
+    grind_proof: [u32; 3],
+    grind_mark: [u32; 7],
     head_beta: u32,
-    ematch: [u32; 8],
+    ematch: [u32; 9],
     grind_root: u32,
 }
 
@@ -175,6 +178,9 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
         handles::sproj(rt, o, n, off)
+    }
+    fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
+        handles::expr_flags(rt, o)
     }
 }
 
@@ -427,8 +433,11 @@ impl<C: Core> Meta<C> {
         };
         rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
+            unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
+            grind_proof: ["Lean.Meta.inferType", "Lean.Meta.isProp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isDecidable"].map(|n| fun(&mut rt, n)),
+            grind_mark: ["Lean.Meta.Grind.isMarkedSubsingletonApp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_4", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_5"].map(|n| fun(&mut rt, n)),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             lit_to_ctor: fun(&mut rt, "Lean.Meta.litToCtor"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
@@ -441,6 +450,7 @@ impl<C: Core> Meta<C> {
                 "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
                 "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
                 "Lean.Meta.Grind.GenPatternInfo.assign?",
+                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
             ].map(|n| fun(&mut rt, n)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
@@ -475,7 +485,7 @@ impl<C: Core> Meta<C> {
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
-            rt.profile = Some(lean_rt::interp::Profile::new(4096, crate::instr::raw));
+            rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
         }
         if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
         let m = Box::new(Meta { rt, methods });
@@ -1084,7 +1094,7 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
                 sync as f64 / 1e6,
                 by[1] as f64 / 1e6,
                 by[2] as f64 / 1e6,
-                top(&p.incl, 60, &|_| true),
+                top(&p.incl, 60, &|f| p.own.get(&f).copied().unwrap_or(0) >= 500_000),
                 top(&p.own, 40, &|f| kind(f) == 2),
                 top(&p.own, 15, &|f| kind(f) == 0),
                 top(&p.own, 15, &|f| kind(f) == 1)
@@ -1098,7 +1108,6 @@ pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
         report_profile_of(m);
         m.rt.host.reducibility.clear();
-        m.rt.host.grind_simprocs.clear();
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;

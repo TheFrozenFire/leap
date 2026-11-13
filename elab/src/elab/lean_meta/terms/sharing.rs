@@ -38,7 +38,7 @@ unsafe fn unique(node: O) -> O {
     }
 }
 
-unsafe fn pointer_find(map: O, key: O) -> Option<O> {
+pub(super) unsafe fn pointer_find(map: O, key: O) -> Option<O> {
     unsafe {
         let buckets = ctor_get(map, 1);
         let mut bucket = array_get(buckets, pointer_bucket(key, array_size(buckets)));
@@ -51,7 +51,7 @@ unsafe fn pointer_find(map: O, key: O) -> Option<O> {
 }
 
 /// Raw₀.insert for ExprPtr keys, consuming its map, key and value.
-unsafe fn pointer_insert(map: O, key: O, value: O) -> O {
+pub(super) unsafe fn pointer_insert(map: O, key: O, value: O) -> O {
     unsafe {
         let found = pointer_find(map, key).is_some();
         let map = unique(map);

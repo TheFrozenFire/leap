@@ -75,6 +75,8 @@ pub enum Bi {
     /// Whether a bit range in `Expr.data` is nonzero.
     ExprHas { shift: u8, width: u8 },
     ExprIs(u8),
+    ExprIsAtomic,
+    ExprIsAppOf,
     /// The head of an application spine, optionally stripping metadata.
     ExprAppFn { mdata: bool },
     ExprAppNumArgs { mdata: bool },
@@ -113,7 +115,8 @@ impl Bi {
 
     pub(crate) fn bool_args(self) -> Option<usize> {
         match self {
-            Bi::ExprHas { .. } | Bi::ExprIs(_) => Some(1),
+            Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
+            Bi::ExprIsAppOf => Some(2),
             Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
@@ -355,6 +358,8 @@ pub enum Op {
     Incs { a: u32, n: u32 },
     /// `proj` and `inc` of the result.
     ProjInc { x: u32, i: u32, y: u32, n: u32 },
+    /// `proj`, `inc` of the result and `dec` of the source constructor.
+    TakeProj { x: u32, i: u32, y: u32, n: u32 },
     Dec { x: u32 },
     /// `dec` of the `n` variables from `a`.
     Decs { a: u32, n: u32 },
@@ -595,6 +600,9 @@ impl Fl<'_> {
     fn dec(&mut self, start: u32, x: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
+            Some(Op::ProjInc { x: result, i, y, n }) if x == y && result != y && n > 0 => {
+                self.replace_last(Op::TakeProj { x: result, i, y, n });
+            }
             Some(Op::Dec { x: y }) => {
                 self.replace_last(Op::Decs { a: end, n: 2 });
                 self.p.args.extend([y, x]);
