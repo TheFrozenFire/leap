@@ -54,7 +54,7 @@ EOF
     d="$out/$part/$p"
     # The run's exit status: a crash leaves the declarations after it without results, which verif.py counts.
     status=0
-    KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
+    KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
       "$here/target/release/leap-elab" run "$env" "$d/corpus.jsonl" "$corpus/$p-env/export.ndjson" "$d" --module-env > "$d/run.log" 2>&1 || status=$?
     echo "$part $p: $(grep elaborated "$d/run.log" || echo 'no summary') (exit $status)"
   done

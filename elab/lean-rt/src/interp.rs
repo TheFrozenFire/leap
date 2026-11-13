@@ -1324,6 +1324,9 @@ impl<H: Host> Rt<H> {
                 Op::Ret { y } => {
                     return_value!(unsafe { val(fp, y) });
                 }
+                Op::ValRet { v } => {
+                    return_value!(v);
+                }
                 Op::CtorRet { cidx, size, scalar, a } => {
                     let o = unsafe { alloc_ctor(cidx as u8, size as usize, scalar as usize) };
                     for i in 0..size as usize {
@@ -1753,6 +1756,43 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn literal_returns_preserve_values_and_caller_continuations() {
+        for trace in [false, true] {
+            for through_join in [false, true] {
+                for (ty, value) in [(Ty::U64, u64::MAX), (Ty::Object, bx(7) as u64),
+                    (Ty::Object, mk_string("literal") as u64)] {
+                    let mut rt = Rt::new(TestHost);
+                    rt.trace = trace;
+                    let leaf = ir(&mut rt, "literal_return", 1, vec![], vec![]);
+                    let literal = if ty == Ty::Object && !is_scalar(value as O) {
+                        mark_persistent(value as O);
+                        Lit::Str(value as O)
+                    } else { Lit::Num(if ty == Ty::Object { value as O } else { crate::prims::num::mk_nat(value.into()) }) };
+                    let code = Code { params: vec![0], nvars: 3,
+                        body: Block { instrs: vec![Instr::VDecl(1, ty.clone(), Expr::Lit(literal))],
+                            term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
+                                else { Term::Ret(Arg::Var(1)) }) },
+                        jps: vec![JoinPoint { params: vec![Param { x: 2, borrow: false, ty: ty.clone() }],
+                            body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) } }] };
+                    let p = Box::leak(Box::new(flatten(leaf, code, &|_| None)));
+                    assert_eq!(p.ops.len(), 1);
+                    assert!(matches!(p.ops[0], Op::ValRet { v } if v == value));
+                    rt.fns[leaf as usize].code = Some(p);
+                    rt.entry[leaf as usize] = Entry::Ir(p);
+                    let caller = ir(&mut rt, "literal_caller", 1, vec![
+                        Op::Fap { x: 1, f: leaf, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
+                    for f in [leaf, caller] { rt.fns[f as usize].head.as_mut().unwrap().ret = ty.clone(); }
+                    for f in [leaf, caller] {
+                        assert_eq!(rt.call_borrowing(f, &[0]).unwrap(), value);
+                        assert!(rt.frames.is_empty());
+                        assert_eq!(rt.stack.top, 0);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
