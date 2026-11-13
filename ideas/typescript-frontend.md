@@ -15,9 +15,9 @@ What ties the Lean function to the code is a compiler in the other direction. A 
 ### Why the compiler goes from Lean to JavaScript
 
 - JavaScript is the target language, not the source. Proofs are only ever about programs the compiler emits, and a compiler that knows its types never emits code that reaches implicit conversions or prototype lookups on unknown objects. The correctness proof meets the well-behaved part of the JavaScript semantics.
-- Lean's type system does the work a sound type system for TypeScript would have to do. TypeScript's own annotations are hints for the lifter.
+- Lean's type system does the work a sound type system for TypeScript would have to do. TypeScript's annotations and type-checking options are hints for the lifter; the model depends on the project's tsconfig only through the options that change which JavaScript runs.
 - Generics are Lean polymorphism and closures are Lean functions, lowered to JavaScript closures.
-- The lifter is checked by the round trip, so it can be as clever as it likes: rules, heuristics, or a language model proposing the idiomatic Lean function.
+- The lifter is checked by the round trip, so it can be as clever as it likes, and a function written by hand or by a language model can stand in for its result.
 - The same compiler is a backend for code written in Lean first (DypeScript, below).
 
 ### The imported function
@@ -38,7 +38,7 @@ Functions live in one monad `M` with four outcomes: a value, a thrown JavaScript
 
 - A `number` used as an index, counter or length is an `Int`; `chk` makes the model stuck when a result leaves the range JavaScript represents exactly. A `number` used as data is an exact binary64 value with total operations. The lifter chooses per variable.
 - `T | undefined` is `Option T`, and reading an array is the pure `array[i]?`, as in JavaScript. `Option` is over types whose values are never `undefined`, so reading an array of optional elements gives the element type.
-- `defined` takes an `Option T` to a `T`, is stuck on `none` and lowers to nothing: the model does not describe arithmetic and comparisons on `undefined`. The lifter puts it where TypeScript treats a possibly `undefined` value as a `T`: at a `!`, and at an array read when `noUncheckedIndexedAccess` is off.
+- `defined` takes an `Option T` to a `T`, is stuck on `none` and lowers to nothing: the model does not describe arithmetic and comparisons on `undefined`. The lifter puts it where an `Option T` is used as a `T`: at a `!`, and wherever `tsc` under its strictest settings reports a possibly `undefined` value. It moves the `defined` to the variable's binding when no use of the variable tests for `undefined`.
 - A write outside an array is stuck, where JavaScript appends, leaves holes or sets an ordinary property; a second primitive that appends at the length lowers to the same assignment.
 - Several primitives may lower to the same JavaScript and differ in where they are stuck. The lifter picks the simplest one the code needs; a wrong choice costs provability, not soundness.
 - A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../refs/aeneas.md).
@@ -89,7 +89,7 @@ Its proof is 22 lines on a 65-line library and checks in 1.5 s. What the library
 
 ### In the stack
 
-The frontend is Rust: a TypeScript parser (oxc and swc exist), the lifter, the lowering compiler and the round-trip check, at declaration granularity on the [content-addressed store](content-addressed-store.md), so editing a `.ts` file rechecks only the proofs about functions whose Lean function changed. The Lean function of an imported function is stored next to the TypeScript, since proofs refer to it and a lifter need not be deterministic; every build repeats the round trip.
+The frontend is Rust: a TypeScript parser (oxc and swc exist), the lifter, the lowering compiler and the round-trip check, at declaration granularity on the [content-addressed store](content-addressed-store.md), so editing a `.ts` file rechecks only the proofs about functions whose Lean function changed. The lifter is deterministic, so the Lean function of an imported function is derived from the source and not stored. Where its result does not round-trip, or is not the function one wants to prove about, a Lean function written by hand or by a language model is stored next to the TypeScript and takes its place; the round trip checks it the same way.
 
 ### DypeScript (`.ds`)
 
@@ -119,5 +119,5 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 - **The Rust compiler's proof.** The specification works on the fragment as data and the Rust code on the stack's terms; the refinement needs a reading of stored terms as the kernel proof has. How much of that proof's machinery carries over?
 - **Exceptions, promises and generators.** `throw` is an outcome of `M`; `try`/`catch`, `async` functions and generators need their own models and lowering.
 - **Strings and the standard library.** Which parts of `String`, `Array`, `Map`, `Set` and `JSON` need Lean models and implements lemmas before typical code imports?
-- **The lifter.** Rules for the common shapes and a language model for the rest: what does it need to see (types from `tsc`, usage of each variable) to choose integers, immutability and ownership well?
+- **The lifter.** For which share of functions do its rules give the function one would write by hand, and what does it need to see (types from `tsc`, usage of each variable) to choose integers, immutability and ownership well? Proofs depend on the shape of its output, so a change to the lifter can break them.
 - **DypeScript's syntax.** Can TypeScript's syntax take binders for dependent types, implicit arguments, universe levels and tactic blocks without ambiguity, so that DypeScript without proofs is exactly TypeScript?
