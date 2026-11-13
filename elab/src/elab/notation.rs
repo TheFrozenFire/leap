@@ -295,18 +295,6 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.elab_struct_inst(stx, expected);
         }
-        if k == kk.subset_stx || k == kk.ssubset_stx || k == kk.supset_stx || k == kk.ssupset_stx {
-            let (le, le_cls, sub, sub_cls) = if k == kk.subset_stx {
-                ("LE.le", "LE", "HasSubset.Subset", "HasSubset")
-            } else if k == kk.ssubset_stx {
-                ("LT.lt", "LT", "HasSSubset.SSubset", "HasSSubset")
-            } else if k == kk.supset_stx {
-                ("GE.ge", "LE", "Superset", "HasSubset")
-            } else {
-                ("GT.gt", "LT", "SSuperset", "HasSSubset")
-            };
-            return self.elab_subset_like(&stx.arg(0), &stx.arg(2), [le, le_cls, sub, sub_cls], expected);
-        }
         if k == kk.set_builder {
             return self.elab_set_builder(stx, expected);
         }
@@ -796,41 +784,6 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().apps(c, &[alpha, lhs, motive, h, rhs, heq]))
     }
 
-    /// Mathlib's `⊆`-like notations: the order relation when the type uses set
-    /// notation for its order, the subset relation otherwise.
-    fn elab_subset_like(&mut self, x: &Syntax, y: &Syntax, rels: [&str; 4], expected: Option<Expr>) -> R<Expr> {
-        let aux = self.n("Mathlib.Meta.SetNotationForOrder.SubsetElabAux");
-        let f = self.mk_const(aux, &[])?;
-        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false, true)?;
-        let e = self.m.instantiate_mvars(e);
-        let (h, args) = self.m.st().app_args(e);
-        let E::Const(_, us) = self.m.st().get(h) else { return err("unexpected result of ⊆") };
-        if args.len() != 3 {
-            return err("unexpected result of ⊆");
-        }
-        let alpha = args[0];
-        let is_mvar = |me: &mut Self| {
-            let a = me.m.instantiate_mvars(alpha);
-            matches!(me.m.st_ref().get(me.m.st_ref().app_fn(a)), E::MVar(_))
-        };
-        if is_mvar(self) {
-            self.try_postpone()?;
-            self.synthesize_with_defaults()?;
-        }
-        let uses = self.n("UsesSetNotationForOrder");
-        let uses_c = self.mk_const(uses, &[])?;
-        let uses_ty = self.m.st().app(uses_c, alpha);
-        let set_notation = matches!(self.m.synth_instance(uses_ty), Ok(Some(_)));
-        let (rel, cls) = if set_notation { (rels[0], rels[1]) } else { (rels[2], rels[3]) };
-        let (rel, cls) = (self.n(rel), self.n(cls));
-        let cls_c = self.m.st().cnst_l(cls, us);
-        let ity = self.m.st().app(cls_c, alpha);
-        let inst = self.mk_inst_mvar(ity)?;
-        let rel_c = self.m.st().cnst_l(rel, us);
-        Ok(self.m.st().apps(rel_c, &[alpha, inst, args[1], args[2]]))
-    }
-
-    /// `(↑)`: `fun x => ↑x` at the expected function type.
     /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its
     /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
     /// (`wrapInstance`).

@@ -881,8 +881,35 @@ impl<C: Core> Meta<C> {
             }
             names.reverse();
             rt.host.elab().level_names = names;
-            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
             state::sync(rt, m).map_err(tr)?;
+            // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
+            let pending = ctor_get(o, 5);
+            for &p in boundary::objs(pending).iter() {
+                let mv = handles::to_expr(&mut rt.host, ctor_get(p, 0)).map_err(tr)?;
+                let e = rt.host.elab();
+                let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
+                if e.m.is_assigned(id) {
+                    continue;
+                }
+                let lctx = e.m.mdecl(id).lctx;
+                let kind = match tag(p) {
+                    0 => crate::elab::SynthKind::TypeClass,
+                    1 => {
+                        let expected = handles::to_expr(&mut rt.host, ctor_get(p, 1)).map_err(tr)?;
+                        let v = handles::to_expr(&mut rt.host, ctor_get(p, 2)).map_err(tr)?;
+                        crate::elab::SynthKind::Coe { e: v, expected }
+                    }
+                    2 => {
+                        // The `by` block's tactic sequence, as `runTactic` takes it.
+                        let code = syntax::of_lean(&mut rt.host, ctor_get(p, 1));
+                        let decl_name = rt.host.elab().decl_name;
+                        crate::elab::SynthKind::Tactic { stx: code.arg(1), lctx, decl_name }
+                    }
+                    _ => crate::elab::SynthKind::Postponed { stx: syntax::of_lean(&mut rt.host, ctor_get(p, 1)), lctx },
+                };
+                rt.host.elab().register(id, kind);
+            }
+            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
             let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
             dec(r);
             Ok(TermOut::Term(e))
