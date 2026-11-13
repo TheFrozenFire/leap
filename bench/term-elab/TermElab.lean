@@ -925,6 +925,8 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if isProtected env n then o.emit [("protected", j)]
   if defeqAttr.hasTag env n then o.emit [("defeq", j)]
   if isAuxRecursor env n then o.emit [("auxRecursor", j)]
+  if isMarkedMeta env n then o.emit [("meta", j)]
+  if isNoncomputable env n then o.emit [("noncomputable", j)]
   if hasMatchPatternAttribute env n then o.emit [("matchPattern", j)]
   if let some info := noConfusionExt.find? env n then
     o.emit <| ("noConfusion", j) :: match info with

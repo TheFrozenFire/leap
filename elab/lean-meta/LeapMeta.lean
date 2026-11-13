@@ -930,8 +930,18 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name] ++
+      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
+      noncomputableExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
+
+/-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
+unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
+  let some e := (← persistentEnvExtensionsRef.get).find? (·.name == ext) | throw <| IO.userError s!"no extension {ext}"
+  let e : SimplePersistentEnvExtension Name NameSet := unsafeCast e
+  return e.getState env
+
+@[implemented_by tagStateUnsafe]
+opaque tagState (ext : Name) (env : Environment) : IO NameSet
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -1011,6 +1021,12 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for (n, info) in (funIndInfoExt.getState env).toList do
       unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
         out := out.push (funIndInfoRecord info)
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
+    if changed.contains ext then
+      let old ← tagState ext env₀
+      for n in (← tagState ext env).toList do
+        unless old.contains n do
+          out := out.push <| record [(key, nameToJson n)]
   return out
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
