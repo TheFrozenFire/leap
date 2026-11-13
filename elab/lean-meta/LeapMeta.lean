@@ -374,9 +374,12 @@ def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
   return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
 
 /-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
-syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
-def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
-  let decls {γ} (attr : KeyedDeclsAttribute γ) := (attr.getEntries env kind).toArray.map (·.declName)
+syntax kind `kind` in `env` with the namespaces `active` open (their scoped entries active), the latest first
+(`KeyedDeclsAttribute.getEntries`). -/
+def keyedDecls (env : Environment) (table : Nat) (kind : Name) (active : Array Name) : IO (Array Name) := do
+  let decls {γ} (attr : KeyedDeclsAttribute γ) :=
+    let env := active.foldl attr.ext.activateScoped env
+    (attr.getEntries env kind).toArray.map (·.declName)
   return match table with
     | 0 => decls macroAttribute
     | 1 => decls Command.commandElabAttribute

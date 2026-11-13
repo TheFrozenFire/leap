@@ -633,9 +633,12 @@ impl<C: Core> Meta<C> {
         }
         let rt = &mut self.rt;
         let module = rt.host.elab().module;
+        let active: Vec<crate::name::Name> = rt.host.elab().scope.active.clone();
+        let active: Vec<O> = active.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+        let active = lean_rt::prims::array::mk_array(&active);
         let decls = env::environment(rt, module).and_then(|env| {
             let k = lean_rt::images::mk_name(kind);
-            rt.call(rt.host.fns.keyed_decls, &[env as u64, bx(which as usize) as u64, k as u64, bx(0) as u64])
+            rt.call(rt.host.fns.keyed_decls, &[env as u64, bx(which as usize) as u64, k as u64, active as u64, bx(0) as u64])
                 .and_then(|out| env::est_value(rt, out as O, "an attribute's entries"))
         }).unwrap_or_else(|Trap(t)| panic!("meta layer: keyedDecls: {t}"));
         let mut fs = Vec::new();
