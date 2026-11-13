@@ -135,7 +135,7 @@ pub struct MetaHost<C: Core> {
     /// name generator as it began.
     tasks: Vec<(usize, usize, usize, Vec<usize>)>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
-    /// is found, as Lean's interpreter finds it.
+    /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
 }
 
@@ -164,8 +164,18 @@ impl<C: Core> Host for MetaHost<C> {
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }
+    /// Lean's interpreter finds a function's IR in the environment it runs in: an `evalConst`'s, else the current
+    /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
-        let Some(&env) = rt.host.eval_envs.last() else { return Ok(false) };
+        let env = match rt.host.eval_envs.last() {
+            Some(&env) => env,
+            // No module is being elaborated (the runtime's initializers).
+            None if rt.host.elab.is_null() => return Ok(false),
+            None => {
+                let module = rt.host.elab().module;
+                env::environment(rt, module)?
+            }
+        };
         let n = rt.fns[f as usize].name;
         inc(env);
         inc(n);
