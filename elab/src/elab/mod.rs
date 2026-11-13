@@ -310,6 +310,9 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
+    /// The build's modules whose code a module of the build runs at compile time (an effective import with
+    /// compile-time IR phases): compiled as they are declared, the others' compilation postponed.
+    pub compiled_at_once: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -431,6 +434,7 @@ impl<C: Core> Elab<C> {
             inline_marks: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
+            compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             module_macros: Vec::new(),

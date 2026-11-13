@@ -120,7 +120,18 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         .map(String::from)
         .collect();
     startup_phase("parser import plan", &mut phase);
+    // The project's modules whose code another one runs at compile time: their imports with compile-time IR phases.
+    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
+        let modules = m.modules.as_ref().expect("the build's modules");
+        (layout.deps..layout.names.len())
+            .filter_map(|k| modules.index(m.st.names.of(&layout.names[k])))
+            .flat_map(|i| modules.effective_imports(i))
+            .filter(|x| x.ir_phases != crate::modules::IrPhases::Runtime && x.module as usize >= layout.deps)
+            .map(|x| modules.name(x.module))
+            .collect()
+    };
     let mut e = crate::elab::Elab::new(m);
+    e.compiled_at_once = compiled_at_once;
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);

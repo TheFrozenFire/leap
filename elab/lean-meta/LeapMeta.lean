@@ -1119,15 +1119,16 @@ def sourceText : String := include_str "LeapMeta.lean"
 /-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
 `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
 `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
-def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     for (n, k) in inlines do
       let kind : Compiler.InlineAttributeKind := match k with
         | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
-    -- Lean's checks run now and code is generated when something needs it (`compiler.postponeCompile`): `meta`
-    -- definitions at once, others when a compilation that runs code reaches them (`resumeCompilation`).
-    withOptions (Compiler.compiler.postponeCompile.set · true) do
+    -- With `postpone`, Lean's checks run now and code is generated when something needs it
+    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
       for (names, noncomputableSection) in groups do
         compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
