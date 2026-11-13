@@ -519,16 +519,277 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabMatchAltViews` (without discriminant refinement): each alternative elaborated against the match
-    /// type, after generalizing the variables that depend on the discriminants.
+    /// Lean's `elabMatchAltViews`: each alternative elaborated against the match type, after generalizing the
+    /// variables that depend on the discriminants; a pattern whose type mismatch an index of its discriminant's type
+    /// explains has that index (and the variables depending on it) added as discriminants, and the alternatives
+    /// elaborated again ("discriminant refinement").
     #[allow(clippy::type_complexity)]
     fn elab_match_alt_views(&mut self, generalizing: Option<bool>, discrs: Vec<Discr>, match_type: Expr, alts: Vec<AltView>) -> R<(Vec<Discr>, Expr, Vec<(AltLhs, Expr)>, bool)> {
-        let (discrs, to_clear, match_type, alts, refined) = self.match_generalize(discrs, match_type, alts, generalizing)?;
-        let mut out = Vec::new();
-        for alt in &alts {
-            out.push(self.elab_match_alt_view(&discrs, alt, match_type, &to_clear)?);
+        let (mut discrs, mut match_type, mut alts) = (discrs, match_type, alts);
+        let mut to_clear: Vec<u32> = Vec::new();
+        let mut first: Option<(super::app::ElabSaved<C>, crate::meta::Ex)> = None;
+        loop {
+            let s = self.save_elab();
+            let (discrs2, to_clear2, match_type2, alts2, refined) = self.match_generalize(discrs.clone(), match_type, alts.clone(), generalizing)?;
+            let clear: Vec<u32> = to_clear.iter().chain(&to_clear2).copied().collect();
+            let mut out = Vec::new();
+            let mut failure = None;
+            self.pattern_refinement = None;
+            for alt in &alts2 {
+                match self.elab_match_alt_view(&discrs2, alt, match_type2, &clear) {
+                    Ok(x) => out.push(x),
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                }
+            }
+            let Some(ex) = failure else { return Ok((discrs2, match_type2, out, first.is_some() || refined)) };
+            let throw = |me: &mut Self, first: Option<(super::app::ElabSaved<C>, crate::meta::Ex)>, ex: crate::meta::Ex| -> R<(Vec<Discr>, Expr, Vec<(AltLhs, Expr)>, bool)> {
+                match first {
+                    Some((st, e)) => {
+                        me.restore_elab(&st);
+                        Err(e)
+                    }
+                    None => Err(ex),
+                }
+            };
+            let Some((idx, path)) = self.pattern_refinement.take() else { return throw(self, first, ex) };
+            let discr = discrs[idx].clone();
+            let Some(index) = self.index_to_include(discr.expr, &path)? else { return throw(self, first, ex) };
+            let mut present = false;
+            for d in &discrs {
+                if self.m.is_def_eq(d.expr, index)? {
+                    present = true;
+                    break;
+                }
+            }
+            if present {
+                return throw(self, first, ex);
+            }
+            if first.is_none() {
+                first = Some((self.save_elab(), ex));
+            }
+            self.restore_elab(&s);
+            let exprs: Vec<Expr> = discrs.iter().map(|d| d.expr).collect();
+            let indices = self.match_collect_deps(&[index], &exprs)?;
+            match self.update_match_type(&indices, match_type) {
+                Ok(t) => match_type = t,
+                Err(_) => return throw(self, first, crate::meta::Ex::Error(String::new())),
+            }
+            let mut wildcards = Vec::new();
+            for &ix in &indices {
+                let w = match self.m.st_ref().get(ix) {
+                    E::FVar(x) if !self.m.st_ref().names.has_macro_scopes(self.m.fdecl(x).name) => {
+                        let n = self.m.fdecl(x).name;
+                        Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(n)])
+                    }
+                    _ => Syntax::node(self.k.hole, vec![Syntax::atom("_")]),
+                };
+                wildcards.push(w);
+            }
+            alts = alts
+                .into_iter()
+                .map(|a| {
+                    let mut patterns = wildcards.clone();
+                    patterns.extend(a.patterns);
+                    AltView { patterns, rhs: a.rhs }
+                })
+                .collect();
+            let mut new_discrs = Vec::new();
+            for &ix in &indices {
+                let h = discr.h.map(|h| self.inaccessible(h));
+                new_discrs.push(Discr { expr: ix, h });
+            }
+            new_discrs.extend(discrs);
+            discrs = new_discrs;
+            to_clear.extend(indices.iter().filter_map(|&ix| match self.m.st_ref().get(ix) {
+                E::FVar(x) => Some(x),
+                _ => None,
+            }));
         }
-        Ok((discrs, match_type, out, refined))
+    }
+
+    /// Lean's `getIndexToInclude?`: the argument of the discriminant's type along `path`.
+    fn index_to_include(&mut self, discr: Expr, path: &[usize]) -> R<Option<Expr>> {
+        let mut e = self.m.infer(discr)?;
+        for &i in path {
+            e = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e));
+            let args = self.m.st_ref().app_args(e).1;
+            let Some(&a) = args.get(i) else { return Ok(None) };
+            e = a;
+        }
+        Ok(Some(e))
+    }
+
+    /// `collectDeps`: the indices, with the variables the discriminants' types mention that depend on an index, in
+    /// context order, the indices that are not variables after them.
+    fn match_collect_deps(&mut self, indices: &[Expr], discrs: &[Expr]) -> R<Vec<Expr>> {
+        let mut fvs: Vec<u32> = Vec::new();
+        for &d in discrs {
+            let t = self.m.infer(d)?;
+            let t = self.m.instantiate_mvars(t);
+            self.collect_fvars_into(t, &mut fvs);
+        }
+        let is_fvar_in = |me: &Self, es: &[Expr], x: u32| es.iter().any(|&e| me.m.st_ref().get(e) == E::FVar(x));
+        let index_fvars: Vec<u32> = indices.iter().filter_map(|&e| match self.m.st_ref().get(e) { E::FVar(x) => Some(x), _ => None }).collect();
+        let mut chosen = index_fvars.clone();
+        for x in fvs {
+            if is_fvar_in(self, discrs, x) || is_fvar_in(self, indices, x) || chosen.contains(&x) {
+                continue;
+            }
+            if index_fvars.iter().any(|&i| self.decl_depends_on(x, i)) {
+                chosen.push(x);
+            }
+        }
+        let order = self.m.ctx_fvars(self.m.lctx());
+        chosen.sort_by_key(|x| order.iter().position(|y| y == x).unwrap_or(usize::MAX));
+        let mut out: Vec<Expr> = chosen.iter().map(|&x| self.m.st().fvar(x)).collect();
+        out.extend(indices.iter().copied().filter(|&e| !matches!(self.m.st_ref().get(e), E::FVar(_))));
+        Ok(out)
+    }
+
+    fn collect_fvars_into(&self, e: Expr, out: &mut Vec<u32>) {
+        let mut stack = vec![e];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(e) = stack.pop() {
+            if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::FVar(x) => {
+                    if !out.contains(&x) {
+                        out.push(x);
+                    }
+                }
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::MData(_, x) | E::Proj(_, _, x) => stack.push(x),
+                _ => {}
+            }
+        }
+    }
+
+    /// `updateMatchType`: the match type over the new discriminants, each abstracted where it occurs (`kabstract`);
+    /// an error when the result is not type correct.
+    fn update_match_type(&mut self, indices: &[Expr], match_type: Expr) -> R<Expr> {
+        let mut t = match_type;
+        for &ix in indices.iter().rev() {
+            let it = self.m.infer(ix)?;
+            let body = self.m.kabstract(t, ix)?;
+            let name = match self.m.st_ref().get(ix) {
+                E::FVar(x) => {
+                    let n = self.m.fdecl(x).name;
+                    self.inaccessible(n)
+                }
+                _ => {
+                    let n = self.m.n("x");
+                    self.inaccessible(n)
+                }
+            };
+            t = self.m.st().pi(name, BI::Default, it, body);
+        }
+        if !self.type_correct(t) {
+            return err("match: the refined match type is not type correct");
+        }
+        Ok(t)
+    }
+
+    /// Lean's `eraseIndices`: the inductive type `ty` with its indices fresh metavariables (and its parameters'
+    /// indices erased too).
+    fn erase_indices(&mut self, ty: Expr) -> R<Expr> {
+        let w = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(ty));
+        let (f, args) = self.m.st_ref().app_args(w);
+        let args = args.to_vec();
+        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(ty) };
+        let Some(Kind::Induct { nparams, .. }) = self.m.const_kind(c).cloned() else { return Ok(ty) };
+        let np = (nparams as usize).min(args.len());
+        let mut params = Vec::new();
+        for &a in &args[..np] {
+            params.push(self.erase_indices(a)?);
+        }
+        let result = self.m.st().apps(f, &params);
+        let rt = self.m.infer(result)?;
+        let mut t = rt;
+        let mut idx = Vec::new();
+        for _ in np..args.len() {
+            t = self.whnf_forall_pub(t);
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
+            let mv = self.m.new_mvar(d, crate::meta::MKind::Natural);
+            idx.push(mv);
+            t = self.m.st().instantiate1(b, mv);
+        }
+        Ok(self.m.st().apps(result, &idx))
+    }
+
+    /// Lean's `findDiscrRefinementPath`: the path from the pattern's type to an index argument where it differs from
+    /// the expected type `d` at a variable.
+    fn find_discr_refinement_path(&mut self, pattern: Expr, d: Expr) -> R<Option<Vec<usize>>> {
+        let t = self.m.infer(pattern)?;
+        let t = self.m.instantiate_mvars(t);
+        self.refine_go_type(t, d)
+    }
+
+    fn refine_compatible_apps(&mut self, t: Expr, d: Expr) -> R<bool> {
+        let (tf, ta) = self.m.st_ref().app_args(t);
+        let (df, da) = self.m.st_ref().app_args(d);
+        if da.is_empty() || ta.len() != da.len() {
+            return Ok(false);
+        }
+        if !matches!(self.m.st_ref().get(tf), E::Const(..)) || !matches!(self.m.st_ref().get(df), E::Const(..)) {
+            return Ok(false);
+        }
+        self.m.is_def_eq(tf, df)
+    }
+
+    fn refine_go_type(&mut self, t: Expr, d: Expr) -> R<Option<Vec<usize>>> {
+        let t = self.m.whnf(t);
+        let d = self.m.whnf(d);
+        if !self.refine_compatible_apps(t, d)? {
+            return Ok(None);
+        }
+        let Some(c) = self.m.st_ref().head_const(t) else { return Ok(None) };
+        let Some(Kind::Induct { nparams, .. }) = self.m.const_kind(c).cloned() else { return Ok(None) };
+        let (ta, da) = (self.m.st_ref().app_args(t).1.to_vec(), self.m.st_ref().app_args(d).1.to_vec());
+        for i in 0..ta.len() {
+            if self.m.is_def_eq(ta[i], da[i])? {
+                continue;
+            }
+            let rest = if i < nparams as usize { self.refine_go_type(ta[i], da[i])? } else { self.refine_go_index(ta[i], da[i])? };
+            return Ok(rest.map(|mut r| {
+                r.insert(0, i);
+                r
+            }));
+        }
+        Ok(None)
+    }
+
+    fn refine_go_index(&mut self, t: Expr, d: Expr) -> R<Option<Vec<usize>>> {
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
+        let d = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(d));
+        if matches!(self.m.st_ref().get(t), E::FVar(_)) || matches!(self.m.st_ref().get(d), E::FVar(_)) {
+            return Ok(Some(Vec::new()));
+        }
+        if !self.refine_compatible_apps(t, d)? {
+            return Ok(None);
+        }
+        let Some(c) = self.m.st_ref().head_const(t) else { return Ok(None) };
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return Ok(None) };
+        let (ta, da) = (self.m.st_ref().app_args(t).1.to_vec(), self.m.st_ref().app_args(d).1.to_vec());
+        for i in 0..ta.len() {
+            if self.m.is_def_eq(ta[i], da[i])? {
+                continue;
+            }
+            if i < nparams as usize {
+                return Ok(None);
+            }
+            return Ok(self.refine_go_index(ta[i], da[i])?.map(|mut r| {
+                r.insert(0, i);
+                r
+            }));
+        }
+        Ok(None)
     }
 
     /// Lean's `generalize`: the variables that depend on the discriminants become further discriminants.
@@ -772,13 +1033,33 @@ impl<C: Core> Elab<C> {
         }
         let mut mt = match_type;
         let mut out = Vec::new();
-        for p in stxs.drain(..) {
+        for (idx, p) in stxs.drain(..).enumerate() {
             mt = self.m.whnf(mt);
             let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else { return err("Failed to elaborate match expression: more discriminants were found") };
+            let s = self.save_elab();
             let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
             let r = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d)));
             self.in_pattern = saved_pattern;
-            let e = r?;
+            let e = match r {
+                Ok(e) => e,
+                Err(ex) => {
+                    // The pattern against its discriminant's type with the indices erased: a type it has that differs
+                    // from the expected one at an index is a refinement (`PatternElabException`).
+                    self.restore_elab(&s);
+                    let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
+                    let r = (|| {
+                        let d2 = self.erase_indices(d)?;
+                        let e = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d2)))?;
+                        self.find_discr_refinement_path(e, d)
+                    })();
+                    self.in_pattern = saved_pattern;
+                    self.restore_elab(&s);
+                    if let Ok(Some(path)) = r {
+                        self.pattern_refinement = Some((idx, path));
+                    }
+                    return Err(ex);
+                }
+            };
             mt = self.m.st().instantiate1(b, e);
             out.push(e);
         }

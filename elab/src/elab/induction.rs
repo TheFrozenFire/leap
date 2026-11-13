@@ -339,6 +339,21 @@ impl<C: Core> Elab<C> {
         Ok(Some((g, fsub)))
     }
 
+    /// Lean's `isConstructorApp?` (after `litToCtor`): the constructor of `e`, a natural number literal or
+    /// `OfNat.ofNat Nat k _` being `Nat.zero` or `Nat.succ`.
+    fn constructor_app_of_lit(&mut self, e: Expr) -> Option<Name> {
+        match self.nat_lit_of(e) {
+            Some(0) => Some(self.m.k().nat_zero),
+            Some(_) => Some(self.m.k().nat_succ),
+            None => self.m.is_constructor_app(e),
+        }
+    }
+
+    /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
+    pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
+        Ok(self.unify_eq(g, h, Default::default())?.map(|(g, _, _)| g))
+    }
+
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
     fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {
@@ -395,8 +410,8 @@ impl<C: Core> Elab<C> {
                     let g2 = self.clear(g, h)?;
                     return Ok(Some((g2, fsub, 0)));
                 }
-                let ac = self.m.is_constructor_app(a);
-                let bc = self.m.is_constructor_app(b);
+                let ac = self.constructor_app_of_lit(a);
+                let bc = self.constructor_app_of_lit(b);
                 if ac.is_some() && bc.is_some() {
                     return Ok(self.injection_core(g, h)?.map(|(g, k)| (g, fsub, k)));
                 }
@@ -484,11 +499,11 @@ impl<C: Core> Elab<C> {
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
         let a = self.m.whnf(a);
         let b = self.m.whnf(b);
-        let (Some(ac), Some(bc)) = (self.m.is_constructor_app(a), self.m.is_constructor_app(b)) else {
+        let (Some(ac), Some(bc)) = (self.constructor_app_of_lit(a), self.constructor_app_of_lit(b)) else {
             return err("injection: equality of constructor applications expected");
         };
-        let nfields = match self.m.const_kind(ac) {
-            Some(crate::env::Kind::Ctor { nfields, .. }) => *nfields as usize,
+        let (nparams, nfields) = match self.m.const_kind(ac) {
+            Some(crate::env::Kind::Ctor { nparams, nfields, .. }) => (*nparams as usize, *nfields as usize),
             _ => return err("injection: constructor expected"),
         };
         let val = self.mk_no_confusion(target, he)?;
@@ -503,7 +518,27 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, nt);
         let v = self.m.st().app(val, ng);
         self.m.assign(g, v);
-        Ok(Some((self.mvar_id(ng), nfields)))
+        let ng = self.mvar_id(ng);
+        let ng = self.try_clear(ng, h);
+        // `noConfusion` has no equations for the fields that are proofs (`getCtorNumPropFields`).
+        let props = self.ctor_num_prop_fields(ac, nparams, nfields)?;
+        Ok(Some((ng, nfields - props)))
+    }
+
+    /// Lean's `getCtorNumPropFields`: the number of fields of the constructor `c` whose types are propositions.
+    fn ctor_num_prop_fields(&mut self, c: Name, nparams: usize, nfields: usize) -> R<usize> {
+        let Some(ty) = self.m.find(c).map(|k| k.ty) else { return err("injection: unknown constructor") };
+        let saved = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(ty);
+        let mut n = 0;
+        for &x in xs.iter().skip(nparams).take(nfields) {
+            let t = self.m.infer(x)?;
+            if self.m.is_prop(t) {
+                n += 1;
+            }
+        }
+        self.m.set_lctx(saved);
+        Ok(n)
     }
 
     /// Lean's `evalAlts`.

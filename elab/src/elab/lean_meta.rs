@@ -7,6 +7,7 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod env;
+mod externs;
 mod fun_ind;
 mod grind;
 mod handles;
@@ -67,6 +68,7 @@ pub struct HostFns {
     check_system: u32,
     normalize_level: u32,
     can_unfold: u32,
+    lit_to_ctor: u32,
     classify: [u32; 5],
     whnf_core_queries: [u32; 2],
     grind_classify: [u32; 4],
@@ -410,6 +412,7 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
+            externs::register(rt);
             simp::register(rt);
             env::register(rt);
             fun_ind::register(rt);
@@ -460,6 +463,7 @@ impl<C: Core> Meta<C> {
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
+            lit_to_ctor: fun(&mut rt, "Lean.Meta.litToCtor"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
             ematch: [
                 "Lean.Meta.Grind.isPatternDontCare",

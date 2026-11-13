@@ -643,6 +643,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let base = self.m.lctx();
         let (xs, body) = self.m.forall_telescope(ty);
         let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
         // `tryURefl`.
@@ -674,18 +675,34 @@ impl<C: Core> Elab<C> {
             w = self.m.whnf(b);
         }
         let (rf, rargs) = self.m.st_ref().app_args(w);
-        let Some(rec) = self.m.st_ref().const_name(rf) else { return Ok(None) };
-        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return Ok(None) };
+        let rec_kind = self.m.st_ref().const_name(rf).and_then(|rec| self.m.find(rec).map(|k| k.kind.clone()));
+        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = rec_kind else {
+            // Not stuck on a recursor: `splitIfTarget?` on the left side's `if`.
+            self.m.set_lctx(base);
+            return self.prove_by_split_if(ty, depth);
+        };
         let major_pos = (nparams + nmotives + nminors + nindices) as usize;
         let Some(&major) = rargs.get(major_pos) else { return Ok(None) };
-        let Some(i) = xs.iter().position(|&x| x == major) else { return Ok(None) };
+        let Some(i) = xs.iter().position(|&x| x == major) else {
+            // A variable of the context (a field of an earlier case): `cases` on it, as `casesOnStuckLHS` does.
+            self.m.set_lctx(base);
+            if let E::FVar(m) = self.m.st_ref().get(major) {
+                return self.prove_by_context_cases(ty, m, depth);
+            }
+            // Stuck on a term (a decision procedure's result): `splitIfTarget?`.
+            return self.prove_by_split_if(ty, depth);
+        };
         let x = xs[i];
         let xt = self.m.infer(x)?;
         let xt = self.m.whnf(xt);
         let (ih, iargs) = self.m.st_ref().app_args(xt);
         let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
         let Some(Kind::Induct { nparams: inp, nindices: ini, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
-        if ini != 0 || iargs.len() != inp as usize {
+        if ini != 0 {
+            // An indexed family: `cases` on the argument, its indices unified in each case.
+            return self.prove_by_indexed_cases(&xs, i, body, depth);
+        }
+        if iargs.len() != inp as usize {
             return Ok(None);
         }
         let ius = self.m.st_ref().lv.list_get(ius).to_vec();
@@ -728,6 +745,137 @@ impl<C: Core> Elab<C> {
         }
         proof = self.m.st().apps(proof, &later);
         Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+
+    /// `ty` by `splitIfTarget?` (Lean's `proveCondEqThm` step): its binders introduced, `by_cases` on the condition of
+    /// the first `if` of the equation's left side and the `if`s simplified by it (`simpIf`), the new hypothesis
+    /// substituted where it is an equation with a variable side (`trySubst`), each case proved by `prove_by_cases`.
+    fn prove_by_split_if(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let base = self.m.lctx();
+        let base_len = self.m.ctx_fvars(base).len();
+        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let saved = self.m.save();
+        let r = (|| {
+            let mut n = 0;
+            let mut t = ty;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            let (_, g) = self.intro_n(g, n, &[], false, true)?;
+            let target = self.goal_type(g);
+            let target = self.m.instantiate_mvars(target);
+            let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
+            // `deltaTarget` of the matchers and `modifyTargetEqLHS whnfCore`: the goal over the unfolded left side.
+            let mut lhs = self.m.whnf_core(lhs);
+            loop {
+                let (f, args) = self.m.st_ref().app_args(lhs);
+                let E::Const(c, us) = self.m.st_ref().get(f) else { break };
+                if !self.m.info().matchers.contains_key(&c) {
+                    break;
+                }
+                let Some(v) = self.m.instantiate_value(c, us) else { break };
+                let b = self.m.st().beta(v, &args);
+                lhs = self.m.whnf_core(b);
+            }
+            let unfolded = self.mk_eq(lhs, rhs)?;
+            let ng = self.new_goal_of(g, unfolded);
+            self.m.assign(g, ng);
+            let g = self.mvar_id(ng);
+            let Some(c) = self.find_ite_cond(lhs) else { return Ok(false) };
+            let h = self.m.n("h");
+            let h = self.inaccessible(h);
+            let tags = self.by_cases_dec_tags(g);
+            let (gp, gn) = self.by_cases_core(g, c, h, tags)?;
+            for (k, sg) in [gp, gn].into_iter().enumerate() {
+                let mut gs = vec![sg];
+                self.simp_if(None, &mut gs)?;
+                let mut sg = gs[0];
+                if k == 0 {
+                    self.goal_type(sg);
+                    if let Some(&hx) = self.m.ctx_fvars(self.m.lctx()).last() {
+                        let s = self.save_elab();
+                        match self.subst(sg, hx) {
+                            Ok(g2) => sg = g2,
+                            Err(_) => self.restore_elab(&s),
+                        }
+                    }
+                }
+                // The case's goal with its hypotheses as binders again, proved in the context of `ty`.
+                let t = self.goal_type(sg);
+                let t = self.m.instantiate_mvars(t);
+                let locals: Vec<Expr> = self.m.ctx_fvars(self.m.lctx())[base_len..].iter().map(|&x| self.m.st().fvar(x)).collect();
+                let closed = self.m.mk_forall(&locals, t)?;
+                let inner = self.m.lctx();
+                self.m.set_lctx(base);
+                let p = self.prove_by_cases(closed, depth + 1)?;
+                self.m.set_lctx(inner);
+                let Some(p) = p else { return Ok(false) };
+                let v = self.m.st().apps(p, &locals);
+                self.m.assign(sg, v);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(base);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        Ok(Some(self.m.instantiate_mvars(mv)))
+    }
+
+    /// `ty` by `cases` on the context variable `x` (a goal of `ty` in the current context), each case proved by
+    /// `prove_by_cases` on its goal.
+    fn prove_by_context_cases(&mut self, ty: Expr, x: u32, depth: usize) -> R<Option<Expr>> {
+        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let r = (|| {
+            for sg in self.meta_cases(g, x, &[], false, None)? {
+                let t = self.goal_type(sg.g);
+                let t = self.m.instantiate_mvars(t);
+                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
+                self.m.assign(sg.g, p);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(lctx);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        Ok(Some(self.m.instantiate_mvars(mv)))
+    }
+
+    /// `∀ xs, lhs = rhs` by `cases` on `xs[i]` of an indexed family (the goal `∀ xs[i+1..], body` in the context of
+    /// `xs`), each case proved by `prove_by_cases` on its goal.
+    fn prove_by_indexed_cases(&mut self, xs: &[Expr], i: usize, body: Expr, depth: usize) -> R<Option<Expr>> {
+        let later = xs[i + 1..].to_vec();
+        let rest = self.m.mk_forall(&later, body)?;
+        let mv = self.m.new_mvar(rest, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let x = self.m.fvar_id(xs[i]);
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let r = (|| {
+            for sg in self.meta_cases(g, x, &[], false, None)? {
+                let t = self.goal_type(sg.g);
+                let t = self.m.instantiate_mvars(t);
+                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
+                self.m.assign(sg.g, p);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(lctx);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        let proof = self.m.instantiate_mvars(mv);
+        let proof = self.m.st().apps(proof, &later);
+        Ok(Some(self.m.mk_lambda(xs, proof)?))
     }
 
     /// A proof of `False` from the local `h : ∀ ys, a₁ = b₁ → … → False` (or `¬ a = b`) whose equations hold by
@@ -794,6 +942,8 @@ pub(in crate::elab) enum Reserved {
     FixpointInduct(Name, bool),
     /// A sparse `casesOn`'s `else_eq` (`SparseCasesOnEq.isName`).
     SparseCasesOnEq(Name),
+    /// A spec theorem of an instance with `@[method_specs]` (`isSpecThmNameFor`).
+    MethodSpec(Name),
 }
 
 impl<C: Core> Elab<C> {
@@ -805,6 +955,9 @@ impl<C: Core> Elab<C> {
         }
         if let Some((d, mutual)) = self.reserved_fixpoint_induct_name(n) {
             return Some(Reserved::FixpointInduct(d, mutual));
+        }
+        if let Some(i) = self.spec_theorem_instance(n) {
+            return Some(Reserved::MethodSpec(i));
         }
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
@@ -882,6 +1035,9 @@ impl<C: Core> Elab<C> {
                     me.add_aux_decl(d, None, None);
                     Ok(())
                 })?;
+            }
+            Some(Reserved::MethodSpec(i)) => {
+                self.gen_specs(i)?;
             }
             None => {}
         }

@@ -13,6 +13,80 @@ fn original<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<u64> {
     rt.call_ir(f, args)
 }
 
+/// `litToCtor` instantiates metavariables, then recognizes raw naturals, `OfNat.ofNat` and `Neg.neg`.
+fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let e = a[0] as O;
+    if expr_data(rt, e)? & (3 << 41) == 0 {
+        let mut head = e;
+        loop {
+            match tag_of(rt, head)? {
+                APP => head = field(rt, head, 0)?,
+                MDATA => head = field(rt, head, 1)?,
+                _ => break,
+            }
+        }
+        let mut literal = tag_of(rt, head)? == 9;
+        if tag_of(rt, head)? == CONST {
+            let n = field(rt, head, 0)?;
+            unsafe {
+                if !is_scalar(n) && tag(n) == 1 {
+                    let parent = ctor_get(n, 0);
+                    if !is_scalar(parent) && tag(parent) == 1 && ctor_get(parent, 0) == bx(0) {
+                        let root = str_bytes(ctor_get(parent, 1));
+                        let leaf = str_bytes(ctor_get(n, 1));
+                        literal = (root == b"OfNat" && leaf == b"ofNat") || (root == b"Neg" && leaf == b"neg");
+                    }
+                }
+            }
+        }
+        if !literal { inc(e); return Ok(lean_rt::prims::sys::io_ok(e) as u64); }
+    }
+    rt.fallback(a)
+}
+
+fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: O, state: O, arguments: bool) -> R<u64> {
+    let (mut head, mut n) = (e, 0usize);
+    while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; n += 1; }
+    if tag_of(rt, head)? != CONST { return answer(0); }
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let name = field(rt, head, 0)?;
+    let Some(info) = super::super::env::lookup_constant(rt, env, name)? else { return answer(0); };
+    unsafe {
+        if tag(info) != 6 { return answer(0); }
+        let val = ctor_get(info, 0);
+        let params = ctor_get(val, 3);
+        let fields = ctor_get(val, 4);
+        if unbx(params) + unbx(fields) != n { return answer(0); }
+        let result = if arguments {
+            let args = alloc_array(n, n);
+            let mut cursor = e;
+            for i in (0..n).rev() {
+                let arg = field(rt, cursor, 1)?;
+                inc(arg); *array_data(args).add(i) = arg;
+                cursor = field(rt, cursor, 0)?;
+            }
+            let pair = alloc_ctor(0, 2, 0);
+            inc(val); ctor_set(pair, 0, val); ctor_set(pair, 1, args);
+            pair
+        } else { inc(val); val };
+        let some = alloc_ctor(1, 1, 0);
+        ctor_set(some, 0, result);
+        Ok(lean_rt::prims::sys::io_ok(some) as u64)
+    }
+}
+
+fn is_constructor_app_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    constructor_result(rt, a[0] as O, a[a.len() - 2] as O, false)
+}
+
+fn constructor_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let converted = rt.call_borrowing(rt.host.fns.lit_to_ctor, a)? as O;
+    if unsafe { tag(converted) } != 0 { return Ok(converted as u64); }
+    let out = constructor_result(rt, unsafe { ctor_get(converted, 0) }, a[4] as O, true);
+    dec(converted);
+    out
+}
+
 fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: O, n: O, ctx: &[u64]) -> R<u64> {
     let t = tag_of(rt, e)?;
     let mut a = [0; 7];
@@ -264,6 +338,10 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.litToCtor", lit_to_ctor, Own::Borrow);
+    rt.over("Lean.Meta.constructorApp?", constructor_app, Own::Borrow);
+    rt.over("Lean.Meta.isConstructorAppCore?", is_constructor_app_core, Own::Borrow);
+    rt.over("Lean.Meta.isConstructorAppCore?._redArg", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isPropQuick", quick::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isProofQuick", quick::<C, true>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isPropQuickApp", quick_app::<C, false>, Own::Borrow);
@@ -292,10 +370,14 @@ mod tests {
             let arrow = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, prop);
             let bvar = elab.m.st.bvar(0);
             let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bvar);
-            let atom_names: Vec<_> = [prop, type_, arrow].into_iter().enumerate().map(|(i, ty)| {
+            let atom_names: Vec<_> = [prop, type_, arrow, prop, prop, prop, prop].into_iter().enumerate().map(|(i, ty)| {
                 let text = format!("ClassifierTest.c{i}");
                 let name = elab.m.st.names.of(&text);
-                let kind = if i == 2 { crate::env::Kind::Def { value: identity, hints: crate::env::Hints::Abbrev } } else { crate::env::Kind::Axiom };
+                let kind = match i {
+                    0 | 1 => crate::env::Kind::Axiom,
+                    2 => crate::env::Kind::Def { value: identity, hints: crate::env::Hints::Abbrev },
+                    _ => crate::env::Kind::Ctor { induct: crate::name::Name::ANON, cidx: 0, nparams: (i as u32 - 3) / 2, nfields: (i as u32 - 3) % 2 },
+                };
                 elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind, unsafe_: false }, crate::modules::Exported::AsIs);
                 text
             }).collect();
@@ -355,7 +437,7 @@ mod tests {
                 }
             }
             let big = lean_rt::prims::num::mk_nat_u64(u64::MAX);
-            let mctx = rt.call(rt.host.sync.f.mctx_empty, &[]).unwrap() as O;
+            let mctx = super::super::super::state::initial(rt, &[]).unwrap();
             let meta_state = unsafe {
                 let state = alloc_ctor(0, 5, 0);
                 for i in 0..5 { ctor_set(state, i, bx(0)); }
@@ -423,6 +505,79 @@ mod tests {
                 }
                 dec(expected); dec(actual); dec(app);
             }
+            let lit_fn = super::super::super::fun(rt, "Lean.Meta.litToCtor");
+            let Kind::Prim(native, ownership) = rt.fns[lit_fn as usize].kind else { panic!("native literal recognition"); };
+            let mut literals = Vec::new();
+            for value in [bx(0), bx(1), bx(19), big] {
+                let literal = unsafe { alloc_ctor(0, 1, 0) };
+                inc(value);
+                unsafe { ctor_set(literal, 0, value); }
+                literals.push(build(rt, 9, &[literal as u64]).unwrap());
+            }
+            for text in ["Nat", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
+                let n = lean_rt::images::mk_name(text);
+                let mut e = build(rt, CONST, &[n as u64, bx(0) as u64]).unwrap();
+                literals.push(e);
+                for &arg in [ty, literals[0], ty].iter() {
+                    inc(e); inc(arg);
+                    e = build(rt, APP, &[e as u64, arg as u64]).unwrap();
+                    literals.push(e);
+                }
+            }
+            for kind in [FVAR, MVAR] {
+                inc(name);
+                literals.push(build(rt, kind, &[name as u64]).unwrap());
+            }
+            for e in literals.clone() {
+                inc(e);
+                literals.push(build(rt, MDATA, &[bx(0) as u64, e as u64]).unwrap());
+            }
+            for &e in pool.iter().chain(&literals) {
+                let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                rt.fns[lit_fn as usize].kind = Kind::Ir;
+                rt.fns[lit_fn as usize].host = false;
+                let expected = rt.call_borrowing(lit_fn, &args).unwrap() as O;
+                rt.fns[lit_fn as usize].kind = Kind::Prim(native, ownership);
+                rt.fns[lit_fn as usize].host = true;
+                let actual = rt.call_borrowing(lit_fn, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(actual), tag(expected));
+                    assert_eq!(tag(actual), 0);
+                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                }
+                dec(expected); dec(actual);
+            }
+            for (name, with_args) in [("Lean.Meta.isConstructorAppCore?", false), ("Lean.Meta.isConstructorAppCore?._redArg", false), ("Lean.Meta.constructorApp?", true)] {
+                let f = super::super::super::fun(rt, name);
+                let Kind::Prim(native, ownership) = rt.fns[f as usize].kind else { panic!("native constructor recognition"); };
+                for &e in pool.iter().chain(&literals) {
+                    let args = if name.ends_with("._redArg") { vec![e as u64, core_state as u64, 0] }
+                        else { vec![e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0] };
+                    rt.fns[f as usize].kind = Kind::Ir;
+                    rt.fns[f as usize].host = false;
+                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                    rt.fns[f as usize].kind = Kind::Prim(native, ownership);
+                    rt.fns[f as usize].host = true;
+                    let actual = rt.call_borrowing(f, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(actual), 0);
+                        assert_eq!(tag(expected), 0);
+                        let (a, b) = (ctor_get(actual, 0), ctor_get(expected, 0));
+                        assert_eq!(is_scalar(a), is_scalar(b));
+                        if !is_scalar(a) {
+                            let (a, b) = (ctor_get(a, 0), ctor_get(b, 0));
+                            if with_args {
+                                assert_eq!(ctor_get(a, 0), ctor_get(b, 0));
+                                let (a, b) = (ctor_get(a, 1), ctor_get(b, 1));
+                                assert_eq!(array_size(a), array_size(b));
+                                for i in 0..array_size(a) { assert!(eq(rt, array_get(a, i), array_get(b, i), false).unwrap()); }
+                            } else { assert_eq!(a, b); }
+                        }
+                    }
+                    dec(expected); dec(actual);
+                }
+            }
+            for e in literals { dec(e); }
             for e in pool { dec(e); }
             for u in levels { dec(u); }
             dec(name); dec(big); dec(meta_state); dec(meta_ctx); dec(core_ctx); dec(core_state);

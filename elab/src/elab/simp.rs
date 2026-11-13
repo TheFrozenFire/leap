@@ -2521,14 +2521,57 @@ impl<C: Core> Elab<C> {
             // `NormCast.prove`: a hypothesis of the type.
             return self.local_of_type(ty);
         }
-        // Hypotheses of the local context (as `dischargeUsingAssumption?` for equation lemmas, and
-        // what simp to `True` finds through `of_eq_true`).
+        // `dischargeDefault?`: the hypothesis of an equation lemma that a case does not apply, by a local of its type
+        // (`dischargeUsingAssumption?`) or by unifying its equations (`dischargeEqnThmHypothesis?`); else what simp
+        // to `True` finds through `of_eq_true`.
+        let e = self.cleanup_annotations(ty);
+        if self.is_eqn_thm_hypothesis(e) {
+            if let Some(h) = self.local_of_type(e)? {
+                return Ok(Some(h));
+            }
+            if let Some(h) = self.discharge_eqn_thm_hypothesis(e)? {
+                return Ok(Some(h));
+            }
+        }
         let r = self.simp(ctx, ty)?;
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_of_eq_true(h)?));
         }
         Ok(None)
+    }
+
+    /// Lean's `dischargeEqnThmHypothesis?`: `∀ xs, eqs → False` proved by introducing its binders and solving each
+    /// equation by `unifyEq?` until one closes the goal.
+    fn discharge_eqn_thm_hypothesis(&mut self, e: Expr) -> R<Option<Expr>> {
+        let mv = self.m.new_mvar(e, crate::meta::MKind::SyntheticOpaque);
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let mut g = self.mvar_id(mv);
+        let closed = loop {
+            let Ok((xs, g2)) = self.intro_n(g, 1, &[], false, false) else { break false };
+            let ty = self.m.fdecl(xs[0]).ty;
+            let (f, args) = self.m.st_ref().app_args(ty);
+            let is_eq = match self.m.st_ref().const_name(f) {
+                Some(c) => (c == self.m.k().eq && args.len() == 3) || (self.m.st_ref().names.display(c) == "HEq" && args.len() == 4),
+                None => false,
+            };
+            if !is_eq {
+                g = g2;
+                continue;
+            }
+            match self.unify_eq_pub(g2, xs[0]) {
+                Ok(None) => break true,
+                Ok(Some(g3)) => g = g3,
+                Err(_) => break false,
+            }
+        };
+        self.m.set_lctx(lctx);
+        if !closed {
+            self.m.restore(saved);
+            return Ok(None);
+        }
+        Ok(Some(self.m.instantiate_mvars(mv)))
     }
 
     /// Lean's `acLt` (without reduction): an AC-compatible term order for permutation lemmas.
@@ -2768,6 +2811,9 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.lit_dsimproc(ctx, e1) {
             return Ok(v);
         }
+        if let Some(v) = self.reduce_ctor_idx(ctx, e1) {
+            return Ok(v);
+        }
         let e1 = match if ctx.wf_param { self.wf_param_post(e1)? } else { None } {
             Some((x, true)) => return Ok(x),
             Some((x, false)) => x,
@@ -2914,7 +2960,50 @@ impl<C: Core> Elab<C> {
         {
             return Ok(Some(Step::Done(r)));
         }
+        if let Some(v) = self.reduce_ctor_idx(ctx, e) {
+            return Ok(Some(Step::Done(SRes::same(v))));
+        }
+        // `reduceBEq`, `reduceOrd`: by an instance's `@[method_specs]` theorems.
+        if args.len() == 4 && c == self.m.n("BEq.beq") && self.simproc_listed(ctx, "reduceBEq") {
+            return self.reduce_method(ctx, e, "beq");
+        }
+        if args.len() == 4 && c == self.m.n("Ord.compare") && self.simproc_listed(ctx, "reduceOrd") {
+            return self.reduce_method(ctx, e, "compare");
+        }
         Ok(None)
+    }
+
+    /// Whether the simproc `n`, not a default one, is given as an argument and not erased.
+    fn simproc_listed(&self, ctx: &SimpCtx, n: &str) -> bool {
+        let names = &self.m.st_ref().names;
+        ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+    }
+
+    /// `reduceCtorIdx`: `T.ctorIdx ps is (T.c …)` is the constructor index of `T.c`.
+    fn reduce_ctor_idx(&mut self, ctx: &SimpCtx, e: Expr) -> Option<Expr> {
+        if !self.simproc_listed(ctx, "reduceCtorIdx") {
+            return None;
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let c = self.m.st_ref().const_name(f)?;
+        if self.m.st_ref().names.last_str(c) != Some("ctorIdx") {
+            return None;
+        }
+        let ind = self.m.st_ref().names.prefix(c);
+        let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.find(ind).map(|i| &i.kind) else { return None };
+        if args.len() != (nparams + nindices + 1) as usize {
+            return None;
+        }
+        let ctor = self.m.is_constructor_app(*args.last()?)?;
+        let Some(crate::env::Kind::Ctor { cidx, .. }) = self.m.find(ctor).map(|i| &i.kind) else { return None };
+        let cidx = *cidx;
+        Some(self.m.st().nat_lit(cidx as u64))
+    }
+
+    /// `Simp.tryTheorem? e thm` of the theorem `proof` stands for.
+    pub(super) fn try_theorem_pub(&mut self, ctx: &mut SimpCtx, e: Expr, proof: LocalProof, perm: bool) -> R<Option<SRes>> {
+        self.try_theorem(ctx, e, proof, perm, false, 0)
     }
 
     /// `a = b ↦ False` by `eq_false' (fun h => noConfusion h)` when `a` and `b` are, at instances
@@ -3170,9 +3259,10 @@ impl<C: Core> Elab<C> {
                 // simproc by the name.
                 let cs = self.resolve_name(n, term.pre(), &[]).ok();
                 let c = cs.filter(|cs| cs.len() == 1 && cs[0].1.is_empty()).and_then(|cs| self.m.st_ref().const_name(cs[0].0));
+                let builtin = |me: &Self, c: Name| super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&me.m.st_ref().names.display(c).to_string().as_str());
                 let simproc = match c {
-                    Some(c) => self.is_simproc(c).then_some(c),
-                    None => self.is_simproc(n_plain).then_some(n_plain),
+                    Some(c) => (self.is_simproc(c) || builtin(self, c)).then_some(c),
+                    None => (self.is_simproc(n_plain) || builtin(self, n_plain)).then_some(n_plain),
                 };
                 if let Some(sp) = simproc {
                     ctx.listed_simprocs.insert(sp);

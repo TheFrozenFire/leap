@@ -21,6 +21,7 @@ type H<C> = MetaHost<C>;
 pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
+    stuck_heads: rustc_hash::FxHashMap<lean_rt::name::NameKey, bool>,
     get_status: Option<u32>,
 }
 
@@ -28,6 +29,10 @@ impl Reducibility {
     pub fn clear(&mut self) {
         if let Some(env) = self.env.take() { dec(env); }
         for (name, _) in self.values.drain() { dec(name.0); }
+        for (name, _) in self.stuck_heads.drain() { dec(name.0); }
+    }
+    fn at(&mut self, env: O) {
+        if self.env != Some(env) { self.clear(); inc(env); self.env = Some(env); }
     }
 }
 
@@ -117,12 +122,32 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 }
 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
-fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
+}
+
+/// `Core.checkSystem`'s common case; Lean constructs cancellation and timeout exceptions.
+pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let cold = ctor_get(a[1] as O, 0);
+        let cancel = ctor_get(cold, 10);
+        let max = ctor_get(cold, 7);
+        let init = ctor_get(cold, 6);
+        if is_scalar(cancel) && is_scalar(max) && (unbx(max) == 0
+            || is_scalar(init) && lean_rt::obj::heartbeats().saturating_sub(unbx(init) as u64) <= unbx(max) as u64)
+        {
+            return ok(bx(0));
+        }
+    }
+    let f = rt.host.fns.check_system;
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
 }
 
 fn whnf_tracing(ctx: O) -> bool {
@@ -132,11 +157,12 @@ fn whnf_tracing(ctx: O) -> bool {
     }
 }
 
-/// The constant-head application branch of `whnfCore.go`, when no reduction or unfolding is possible.
-fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
+/// The application branch of `whnfCore.go`, when its head and application cannot reduce.
+fn whnf_stuck_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     if whnf_tracing(a[3] as O) { return Ok(false); }
     let mut head = e;
     while terms::tag_of(rt, head)? == 5 { head = terms::field(rt, head, 0)?; }
+    if terms::tag_of(rt, head)? == 1 { return irreducible_local(rt, a[1] as O, head); }
     if terms::tag_of(rt, head)? != 4 { return Ok(false); }
     unsafe {
         let cfg = ctor_get(a[1] as O, 0);
@@ -144,16 +170,49 @@ fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     }
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let name = terms::field(rt, head, 0)?;
+    let key = lean_rt::name::NameKey(name);
+    rt.host.reducibility.at(env);
+    if let Some(&stuck) = rt.host.reducibility.stuck_heads.get(&key) { return Ok(stuck); }
     let matcher = rt.call_borrowing(rt.host.fns.whnf_core_queries[0], &[env as u64, name as u64])? as O;
     let is_matcher = !is_scalar(matcher);
     dec(matcher);
-    if is_matcher { return Ok(false); }
-    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(true); };
-    match unsafe { tag(info) } {
-        0 | 4 | 7 => Ok(false),
-        1 => Ok(rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0),
-        _ => Ok(true),
+    let stuck = if is_matcher { false }
+        else if let Some(info) = super::env::lookup_constant(rt, env, name)? {
+            match unsafe { tag(info) } {
+                0 | 4 | 7 => false,
+                1 => rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0,
+                _ => true,
+            }
+        } else { true };
+    rt.host.reducibility.at(env);
+    inc(name);
+    rt.host.reducibility.stuck_heads.insert(key, stuck);
+    Ok(stuck)
+}
+
+fn local_decl(context: O, id: O) -> R<Option<O>> {
+    unsafe {
+        let map = ctor_get(context, 0);
+        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
+        super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
+            .map(|entry| entry.map(|(_, decl)| decl))
     }
+}
+
+fn irreducible_local<C: Core>(rt: &mut Rt<H<C>>, context: O, e: O) -> R<bool> {
+    let lctx = unsafe { ctor_get(context, MCTX_LCTX) };
+    let id = terms::field(rt, e, 0)?;
+    Ok(local_decl(lctx, id)?.is_some_and(|decl| unsafe { tag(decl) == 0 || *ctor_scalar(decl, 5, 0) != 0 }))
+}
+
+fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let context = unsafe { ctor_get(a[1] as O, MCTX_LCTX) };
+    if let Some(decl) = local_decl(context, a[0] as O)? {
+        let ty = unsafe { ctor_get(decl, 3) };
+        inc(ty);
+        return ok(ty);
+    }
+    rt.fallback(a)
 }
 
 fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
@@ -162,7 +221,11 @@ fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
         match terms::tag_of(rt, e)? {
             3 | 6 | 7 | 9 => { inc(e); return ok(e); }
             4 if constant && !whnf_tracing(a[3] as O) => { inc(e); return ok(e); }
-            5 if constant && whnf_constant_app(rt, a, e)? => { inc(e); return ok(e); }
+            5 if constant && whnf_stuck_app(rt, a, e)? => { inc(e); return ok(e); }
+            1 => {
+                if irreducible_local(rt, a[a.len() - 5] as O, e)? { inc(e); return ok(e); }
+                break;
+            }
             10 => e = terms::field(rt, e, 1)?,
             _ => break,
         }
@@ -210,7 +273,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> 
 fn get_unfoldable_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, false) }
 fn get_unfoldable_const_no_ex<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
 
-fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let Some(e) = handles::try_expr(&mut rt.host, a[0] as O)? else {
         // A term with variables the engine does not know (grind's `introNext` takes the level of a type that
@@ -255,7 +318,7 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     rt.call_ir(f, a)
 }
-fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let x = to_expr(&mut rt.host, a[0] as O)?;
     let y = to_expr(&mut rt.host, a[1] as O)?;
@@ -270,7 +333,7 @@ fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, a[3] as O, old, &[])?;
     ok(bx(r as usize))
 }
-fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let x = to_level(&mut rt.host, a[0] as O)?;
     let y = to_level(&mut rt.host, a[1] as O)?;
@@ -282,7 +345,7 @@ fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `synthPending (mvarId)`: the engine resumes postponed problems itself; Lean's pending instance
 /// problems of interpreted code are not resumed here.
-fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+pub(super) fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     ok(bx(0))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
@@ -310,7 +373,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`, on Lean's objects where `e` mentions variables the engine
 /// does not know (those of instance search's own local context, in its traces).
-fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
     if (handles::expr_data(rt, a[1] as O)? >> 41) & 3 == 0 {
         return unchanged_instantiation(m, a[1] as O);
@@ -344,7 +407,7 @@ fn unchanged_instantiation(mctx: O, term: O) -> R<u64> {
     }
 }
 
-fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
     let l = a[1] as O;
     let data = if is_scalar(l) { 0 } else if unsafe { tag(l) } == EXTERNAL {
@@ -437,7 +500,7 @@ fn set_aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     set_decl_ngen(&mut rt.host, a[0] as O)?;
     Ok(bx(0) as u64)
 }
-fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     handles::expr_data(rt, a[0] as O)
 }
 /// `mkAppN`: a left fold of Lean's application constructor over borrowed arguments.
@@ -467,7 +530,7 @@ fn mk_app_n<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// `lean_expr_mk_data (hash) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
-fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let range = a[1] as O;
     if !is_scalar(range) || unbx(range) > 1048575 {
         return trap("too many bound variables");
@@ -475,11 +538,11 @@ fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let depth = a[2].min(255);
     Ok((a[0] as u32 as u64) + (depth << 32) + (a[3] << 40) + (a[4] << 41) + (a[5] << 42) + (a[6] << 43) + ((unbx(range) as u64) << 44))
 }
-fn mk_app_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn mk_app_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prog::expr_app_data(a[0], a[1]))
 }
 /// `lean_level_mk_data (hash) (depth) (hasMVar) (hasParam)`.
-fn level_mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn level_mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let depth = a[1] as O;
     if !is_scalar(depth) || unbx(depth) >= (1 << 24) {
         return trap("universe level depth is too big");
@@ -520,18 +583,18 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
         None => Ok(terms::instantiate(rt, e, 0, subst, rev)? as u64),
     }
 }
-fn instantiate<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let s = objs(a[1] as O);
     inst_go(rt, a[0] as O, &s, false)
 }
-fn instantiate1<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate1<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inst_go(rt, a[0] as O, &[a[1] as O], false)
 }
-fn instantiate_rev<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate_rev<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let s = objs(a[1] as O);
     inst_go(rt, a[0] as O, &s, true)
 }
-fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
     let s = objs(a[3] as O);
     if b > en || en > s.len() {
@@ -539,7 +602,7 @@ fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     inst_go(rt, a[0] as O, &s[b..en], false)
 }
-fn instantiate_rev_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn instantiate_rev_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
     let s = objs(a[3] as O);
     if b > en || en > s.len() {
@@ -566,16 +629,16 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
     }
     Ok(terms::abstract_(rt, e, xs)? as u64)
 }
-fn abstract_<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn abstract_<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let xs = objs(a[1] as O);
     abstract_go(rt, a[0] as O, &xs)
 }
-fn abstract_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn abstract_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let xs = objs(a[2] as O);
     let n = if is_scalar(a[1] as O) { unbx(a[1] as O).min(xs.len()) } else { xs.len() };
     abstract_go(rt, a[0] as O, &xs[..n])
 }
-fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
@@ -585,7 +648,7 @@ fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => Ok(terms::lift(rt, a[0] as O, s as u32, d as u32)? as u64),
     }
 }
-fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
@@ -595,7 +658,7 @@ fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => Ok(terms::lower(rt, a[0] as O, s as u32, d as u32)? as u64),
     }
 }
-fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let i = nat(a[1] as O)?;
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
@@ -704,22 +767,22 @@ pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u
         _ => Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64),
     }
 }
-fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, false)
 }
-fn equal<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn equal<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, true)
 }
-fn expr_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn expr_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::lt(rt, a[0] as O, a[1] as O, false)? as u64)
 }
-fn expr_quick_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn expr_quick_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::lt(rt, a[0] as O, a[1] as O, true)? as u64)
 }
-fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
-fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => e,
         None => {
@@ -733,7 +796,7 @@ fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(mk_string(&s) as u64)
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
-fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;
     // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
     if let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? {
@@ -793,7 +856,7 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
     Ok(Some(out))
 }
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
-fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
     let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
         return Ok(terms::find(rt, a[1] as O, p, false)? as u64);
@@ -826,7 +889,7 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `findExtImpl? (p : Expr → FindStep) (e)`: the first subterm `p` finds (`found`), pre-order, not entering
 /// subterms where `p` says `done`.
-fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
     let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
         return Ok(terms::find(rt, a[1] as O, p, true)? as u64);
@@ -1130,11 +1193,7 @@ fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let env = a[0] as O;
     let name = lean_rt::name::NameKey(a[1] as O);
-    if rt.host.reducibility.env != Some(env) {
-        rt.host.reducibility.clear();
-        inc(env);
-        rt.host.reducibility.env = Some(env);
-    }
+    rt.host.reducibility.at(env);
     if let Some(&value) = rt.host.reducibility.values.get(&name) { return Ok(value); }
     let f = rt.current();
     for (p, &x) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
@@ -1177,10 +1236,12 @@ fn can_unfold_default<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Core.checkSystem", check_system, Own::Borrow);
+    rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
+    rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
     terms::register(rt);
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
-        ("Lean.Meta.whnf", whnf),
         ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const),
         ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
@@ -1192,39 +1253,10 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.initHeartbeats", init_heartbeats),
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
-        ("Lean.Meta.inferType", infer_type),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type),
-        ("Lean.Meta.isExprDefEqAux", is_def_eq),
-        ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),
-        ("Lean.Meta.synthPending", synth_pending),
         ("Lean.Meta.synthInstance?", synth_instance),
         ("Lean.Meta.synthInstanceCore?", synth_instance),
-        ("Lean.instantiateExprMVarsImp", instantiate_mvars),
-        ("Lean.instantiateLevelMVarsImp", instantiate_lmvars),
-        ("Lean.Expr.data", e_data),
-        ("Lean.Expr.mkData", mk_data),
-        ("Lean.Expr.mkAppData", mk_app_data),
         ("Lean.mkAppN", mk_app_n),
-        ("Lean.Level.mkData", level_mk_data),
-        ("Lean.Expr.instantiate", instantiate),
-        ("Lean.Expr.instantiate1", instantiate1),
-        ("Lean.Expr.instantiateRev", instantiate_rev),
-        ("Lean.Expr.instantiateRange", instantiate_range),
-        ("Lean.Expr.instantiateRevRange", instantiate_rev_range),
-        ("Lean.Expr.abstract", abstract_),
-        ("Lean.Expr.abstractRange", abstract_range),
-        ("Lean.Expr.liftLooseBVars", lift_loose),
-        ("Lean.Expr.lowerLooseBVars", lower_loose),
-        ("Lean.Expr.hasLooseBVar", has_loose_bvar),
-        ("Lean.Expr.eqv", eqv),
-        ("Lean.Expr.equal", equal),
-        ("Lean.Expr.lt", expr_lt),
-        ("Lean.Expr.quickLt", expr_quick_lt),
-        ("Lean.Level.beq", level_beq),
-        ("Lean.Expr.dbgToString", dbg_to_string),
-        ("Lean.Expr.replaceImpl", replace),
-        ("Lean.Expr.findImpl?", find),
-        ("Lean.Expr.findExtImpl?", find_ext),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
         ("Lean.Elab.Term.elabTerm", elab_term),
         ("Lean.Elab.Command.elabCommand", elab_command),
@@ -1242,6 +1274,122 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn local_queries_match_lean_for_variables_and_opaque_lets() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let mut locals = Vec::new();
+            for i in 0..96 {
+                let name = elab.m.st.names.of(&format!("locals.x{i}"));
+                locals.push(elab.m.push_local(name, ty, if i % 2 == 0 { None } else { Some(prop) }, crate::expr::BI::Default, true));
+            }
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
+            let empty_ctx = rt.call(ctx_init, &[]).unwrap() as O;
+            let context = unsafe { copy_ctor(empty_ctx) };
+            dec(empty_ctx);
+            let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
+            unsafe { dec(ctor_get(context, MCTX_LCTX)); inc(lctx); ctor_set(context, MCTX_LCTX, lctx); }
+            let get_type = super::super::fun(rt, "Lean.FVarId.getType");
+            let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
+            for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
+            let whnf = super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let core_ctx = unsafe {
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options);
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
+                ctx
+            };
+            for e in locals {
+                let e = expr(&mut rt.host, e);
+                let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
+                let id = terms::field(rt, e, 0).unwrap();
+                let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
+                assert_eq!(unsafe { ctor_get(decl, 1) }, id);
+                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>), (whnf, app, whnf_core_easy_cases::<Native>)] {
+                    let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
+                    for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
+                    let expected = rt.call_ir(f, &args).unwrap() as O;
+                    let actual = handler(rt, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(expected), 0);
+                        assert_eq!(tag(actual), 0);
+                        assert!(terms::eq(rt, ctor_get(expected, 0), ctor_get(actual, 0), false).unwrap());
+                    }
+                    dec(expected); dec(actual);
+                }
+                dec(app); dec(e);
+            }
+            dec(core_ctx); dec(context);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn system_check_matches_lean_at_heartbeat_boundaries_and_cancellation() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = rt.host.fns.check_system;
+            let token_new = super::super::fun(rt, "IO.CancelToken.new");
+            let token_set = super::super::fun(rt, "IO.CancelToken.set");
+            let module = lean_rt::obj::mk_string("transform");
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let saved_beats = lean_rt::obj::heartbeats();
+            unsafe {
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options);
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                let args = [module as u64, ctx as u64, bx(0) as u64, 0];
+                for cancel in 0..3 {
+                    let tk = rt.call(token_new, &[0]).unwrap() as O;
+                    let token = tk;
+                    if cancel == 2 {
+                        let out = rt.call_borrowing(token_set, &[token as u64, 0]).unwrap() as O;
+                        dec(out);
+                    }
+                    let value = if cancel == 0 { bx(0) } else {
+                        let some = alloc_ctor(1, 1, 0);
+                        inc(token); ctor_set(some, 0, token); some
+                    };
+                    ctor_set(cold, 10, value);
+                    for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
+                        ctor_set(cold, 6, bx(init)); ctor_set(cold, 7, bx(max));
+                        lean_rt::obj::set_heartbeats(now);
+                        inc(module);
+                        let expected = rt.call_ir(f, &args).unwrap() as O;
+                        lean_rt::obj::set_heartbeats(now);
+                        let actual = check_system(rt, &args).unwrap() as O;
+                        assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
+                        if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
+                        else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
+                        dec(expected); dec(actual);
+                    }
+                    ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
+                }
+                dec(ctx); dec(module);
+            }
+            lean_rt::obj::set_heartbeats(saved_beats);
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

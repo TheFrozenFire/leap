@@ -208,8 +208,6 @@ kinds! {
     binder_pred_mem = "Lean.binderPred∈_",
     finset_stx = "finsetStx",
     category_star = "Mathlib.Tactic.CategoryStar.termCategory*__",
-    eventually_eq = "Filter.eventuallyEqStx",
-    eventually_le = "Filter.eventuallyLEStx",
     delta_stx = "Mathlib.Util.TermReduce.deltaStx",
     with_decl_name = "Lean.Parser.Term.withDeclName",
     decl_name_stx = "Lean.Parser.Term.declName",

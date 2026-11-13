@@ -230,7 +230,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Simp.isEqnThmHypothesis`: `∀ xs, eqs → False`, every binder an equation or depended on.
-    fn is_eqn_thm_hypothesis(&mut self, t: Expr) -> bool {
+    pub(in crate::elab) fn is_eqn_thm_hypothesis(&mut self, t: Expr) -> bool {
         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
             return false;
         }
