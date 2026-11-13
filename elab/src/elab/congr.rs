@@ -5,7 +5,6 @@ use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{MKind, R, Transparency as T, err};
-use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
@@ -18,181 +17,33 @@ impl<C: Core> Elab<C> {
         };
         let g = self.main_goal_pub(goals)?;
         let mut out = Vec::new();
-        self.congr_go(depth, g, None, &mut out)?;
-        goals.splice(0..1, out);
-        Ok(())
-    }
-
-    /// Mathlib's `convert ←? e (using n)?` (`MVarId.convert`): the goal closed by `Eq.mpr ?v e`
-    /// (`Eq.mp` with `←`), `?v : goal = type of e` reduced by congruence to depth `n`, as `congr!`;
-    /// the holes `e` leaves are goals after those of the congruence.
-    pub(super) fn tac_convert(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if stx.arg(6).nargs() > 0 {
-            return err("convert: `with` patterns are not supported");
-        }
-        if stx.arg(2).arg(0).nargs() > 0 {
-            return err("convert: configuration options are not supported yet");
-        }
-        let cfg = ConvertCfg { pre: T::Instances, post: if stx.arg(1).nargs() > 0 { T::Default } else { T::Reducible } };
-        let symm = stx.arg(3).nargs() > 0;
-        let depth = if stx.arg(5).nargs() > 0 {
-            stx.arg(5).arg(1).arg(0).atom_val().and_then(|n| n.parse().ok()).ok_or_else(|| crate::meta::Ex::Error("convert: depth expected".into()))?
-        } else {
-            1_000_000
-        };
-        let g = self.main_goal_pub(goals)?;
-        let tgt = self.goal_type(g);
-        let mark = self.m.num_mvars() as u32;
-        // Mathlib's `elabTermForConvert`: run term synthesis and tactic blocks, allowing
-        // unresolved instances to be determined by congruence or returned as goals.
-        let saved = std::mem::replace(&mut self.collecting_tc_goals, true);
-        let e = self.with_synthesize_stuck_tc(super::Postpone::No, true, |el| el.elab_term(&stx.arg(4), None, true, true));
-        self.collecting_tc_goals = saved;
-        let e = e?;
-        let e = self.m.instantiate_mvars(e);
-        let src = self.m.infer(e)?;
-        let src = self.m.instantiate_mvars(src);
-        let eq = if symm { self.mk_eq(src, tgt)? } else { self.mk_eq(tgt, src)? };
-        let v = self.m.new_mvar(eq, MKind::SyntheticOpaque);
-        let u = self.m.get_level(tgt)?;
-        let val = if symm { self.mk_const_app("Eq.mp", &[u], &[src, tgt, v, e]) } else { self.mk_const_app("Eq.mpr", &[u], &[tgt, src, v, e]) };
-        self.m.assign(g, val);
-        // `withCollectingNewGoalsFrom (allowNaturalHoles := true)` on the term with its type as a hint: its new holes,
-        // natural ones included, in creation order, become goals after the congruence goals.
-        let mut holes: Goals = Vec::new();
-        for m in self.mvars_no_delayed_pub(e).into_iter().chain(self.mvars_no_delayed_pub(src)) {
-            if m >= mark && !self.m.is_assigned(m) && !holes.contains(&m) {
-                holes.push(m);
-            }
-        }
-        holes.sort_unstable();
-        let mut out = Vec::new();
-        let vid = self.mvar_id(v);
-        self.congr_go(depth, vid, Some(cfg), &mut out)?;
-        out.extend(holes.into_iter().filter(|&m| !self.m.is_assigned(m)));
+        self.congr_go(depth, g, &mut out)?;
         goals.splice(0..1, out);
         Ok(())
     }
 
     /// `congrN.go`: `congrPre` at reducible transparency, then a congruence step on what is left.
-    /// With `bang`, Mathlib's `congrN!` as `convert` uses it, closing goals at its configuration's pre- and
-    /// post-transparency: an equation with a `fun` on one side also by `funext` (the new binders introduced), and
-    /// what is left an `Iff` where it is an equation of propositions.
-    fn congr_go(&mut self, n: u32, g: u32, bang: Option<ConvertCfg>, out: &mut Goals) -> R<()> {
+    fn congr_go(&mut self, n: u32, g: u32, out: &mut Goals) -> R<()> {
         let old = self.m.transparency();
-        self.m.set_transparency(bang.map_or(T::Reducible, |c| c.pre));
+        self.m.set_transparency(T::Reducible);
         let pre = self.congr_pre(g);
         self.m.set_transparency(old);
         let Some(g) = pre? else { return Ok(()) };
         if n == 0 {
-            return self.congr_finish(g, bang, out);
+            return self.congr_post(g, out);
         }
         let s = self.save_elab();
-        let step = if bang.is_some() {
-            match self.congr_user_lemma(g)? {
-                Some(gs) => Ok(gs),
-                None => self.congr_core(g).or_else(|_| self.obvious_funext(g)),
-            }
-        } else {
-            self.congr_core(g)
-        };
-        match step {
+        match self.congr_core(g) {
             Ok(gs) => {
                 for g in gs {
-                    let g = if bang.is_some() { self.intro_foralls(g)? } else { g };
-                    self.congr_go(n - 1, g, bang, out)?;
+                    self.congr_go(n - 1, g, out)?;
                 }
                 Ok(())
             }
             Err(_) => {
                 self.restore_elab(&s);
-                self.congr_finish(g, bang, out)
+                self.congr_post(g, out)
             }
-        }
-    }
-
-    fn congr_finish(&mut self, g: u32, bang: Option<ConvertCfg>, out: &mut Goals) -> R<()> {
-        let Some(cfg) = bang else {
-            return self.congr_post(g, out);
-        };
-        // `postCongr!`: closed by reflexivity or an assumption at the post-transparency, else `p = q` as `p ↔ q`.
-        let old = self.m.transparency();
-        self.m.set_transparency(cfg.post);
-        let post = self.congr_pre(g);
-        self.m.set_transparency(old);
-        if let Some(g) = post? {
-            let t = self.goal_type(g);
-            match self.match_eq(t) {
-                Some((a, l, r)) if self.m.st_ref().get(a) == crate::expr::E::Sort(crate::level::LevelStore::ZERO) => {
-                    let iff = self.mk_const_app("Iff", &[], &[l, r]);
-                    let ng = self.m.new_mvar(iff, MKind::SyntheticOpaque);
-                    let v = self.mk_const_app("propext", &[], &[l, r, ng]);
-                    self.m.assign(g, v);
-                    out.push(self.mvar_id(ng));
-                }
-                _ => out.push(g),
-            }
-        }
-        Ok(())
-    }
-
-    /// Mathlib's `userCongr?`: the `@[congr]` theorems of the head of the left side, then of the
-    /// right side, of an equation or `Iff`, in decreasing priority, applied at reducible
-    /// transparency. `None` when none applies.
-    fn congr_user_lemma(&mut self, g: u32) -> R<Option<Goals>> {
-        let t = self.goal_type(g);
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        let (eq, iff) = (self.m.k().eq, self.m.n("Iff"));
-        let sides = match self.m.st_ref().const_name(f) {
-            Some(c) if c == eq && args.len() == 3 => [args[1], args[2]],
-            Some(c) if c == iff && args.len() == 2 => [args[0], args[1]],
-            _ => return Ok(None),
-        };
-        for side in sides {
-            let side = self.cleanup_annotations(side);
-            let Some(head) = self.m.st_ref().head_const(side) else { continue };
-            let thms: Vec<Name> = self.m.info().congr_thms.get(&head).map(|ts| ts.iter().map(|t| t.name).collect()).unwrap_or_default();
-            for thm in thms {
-                let s = self.save_elab();
-                let c = self.const_fresh(thm);
-                let old = self.m.transparency();
-                self.m.set_transparency(T::Reducible);
-                let r = self.apply_core(g, c);
-                self.m.set_transparency(old);
-                match r {
-                    Ok(gs) => return Ok(Some(gs)),
-                    Err(_) => self.restore_elab(&s),
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    /// `obviousFunext?`: `funext` on an equation with a `fun` on one side.
-    fn obvious_funext(&mut self, g: u32) -> R<Goals> {
-        let t = self.goal_type(g);
-        let Some((_, l, r)) = self.match_eq(t) else { return err("funext: equation expected") };
-        let (l, r) = (self.cleanup_annotations(l), self.cleanup_annotations(r));
-        let lam = |e: crate::expr::Expr, me: &Self| matches!(me.m.st_ref().get(e), crate::expr::E::Lam(..));
-        if !lam(l, self) && !lam(r, self) {
-            return err("funext: no function on either side");
-        }
-        let c = self.m.n("funext");
-        let c = self.const_fresh(c);
-        self.apply_core(g, c)
-    }
-
-    /// `congrN!`'s loop: the goal's binders introduced.
-    fn intro_foralls(&mut self, g: u32) -> R<u32> {
-        let mut g = g;
-        loop {
-            let t = self.goal_type(g);
-            let t = self.m.whnf_r(t);
-            if !matches!(self.m.st_ref().get(t), crate::expr::E::Pi(..)) {
-                return Ok(g);
-            }
-            g = self.intro1(g, None)?;
         }
     }
 
@@ -402,12 +253,4 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         r
     }
-}
-
-/// The transparencies of Mathlib's `Convert.CheapConfig` (`convert`) and `Convert.ExpensiveConfig` (`convert!`):
-/// goals closed before congruence at instances transparency, after it at reducible (`convert!`: default).
-#[derive(Clone, Copy)]
-pub(super) struct ConvertCfg {
-    pre: T,
-    post: T,
 }
