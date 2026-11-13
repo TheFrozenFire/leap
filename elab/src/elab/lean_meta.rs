@@ -58,6 +58,8 @@ pub struct HostFns {
     command_options: u32,
     phm_empty: u32,
     pexts_ref: u32,
+    run_init_attr_for_mod: u32,
+    set_file: u32,
     original_kind: u32,
     io_error_to_string: u32,
     exception_to_string: u32,
@@ -88,6 +90,8 @@ pub struct MetaHost<C: Core> {
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
     native_names: FxHashMap<usize, crate::name::Name>,
+    /// The current module's text (a persistent Lean string), which source information spans.
+    source: O,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     /// Syntax kinds whose imported macro entries are all from Lean core.
@@ -376,6 +380,7 @@ impl<C: Core> Meta<C> {
             elab: std::ptr::null_mut(),
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
+            source: { let s = mk_string(""); mark_persistent(s); s },
             macros: FxHashMap::default(),
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
@@ -458,7 +463,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), compile_command: fun(&mut rt, "Leap.compileCommand"), compile_postponed: fun(&mut rt, "Leap.compilePostponedCommand"), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), compile_command: fun(&mut rt, "Leap.compileCommand"), compile_postponed: fun(&mut rt, "Leap.compilePostponedCommand"), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_init_attr_for_mod: fun(&mut rt, "_private.Lean.Compiler.InitAttr.0.Lean.runInitAttrForMod"), set_file: fun(&mut rt, "Leap.setFile"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
@@ -988,6 +993,28 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
+/// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
+/// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
+/// import runs them (`env::run_initializers`).
+pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+    if !file_build() {
+        return Ok(());
+    }
+    let saved = meta.rt.host.elab;
+    meta.rt.host.elab = e as *mut Elab<C>;
+    let rt = &mut meta.rt;
+    let source = mk_string(text);
+    mark_persistent(source);
+    rt.host.source = source;
+    let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
+        .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| env::run_initializers(rt, e.module))
+        .map_err(|Trap(t)| format!("meta layer: {t}"));
+    meta.rt.host.elab = saved;
+    r
+}
+
 /// Write what the current module of a file build exports to the persistent extensions without records (the entries
 /// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects whose root is the pair of
 /// the exported and the private level's `ModuleData.entries`; the engine's terms in them become Lean's own `Expr`s.
@@ -1216,7 +1243,10 @@ impl<C: Core> Elab<C> {
         let arity = meta.rt.arity(f).expect("Leap.compilePostponedCommand's arity");
         let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
         let run = meta.rt.host.fns.run_command;
+        // No heartbeat limit, for the engine's queries as for Lean's.
+        let limit = std::mem::replace(&mut self.m.opts_mut().max_heartbeats, 0);
         let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        self.m.opts_mut().max_heartbeats = limit;
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1339,6 +1369,22 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
+    /// `attrInstance`) through `LeapMeta.runAttribute`.
+    pub(super) fn lean_meta_handler(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
+        let meta = Meta::<C>::get()?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let n = self.m.n(name);
+        let out = match self.run_attribute(meta, decl, n, inst) {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err(format!("attribute {name} rejects its syntax")),
+            Err(msg) => err(msg),
+        };
+        meta.rt.host.elab = saved;
+        Some(out)
+    }
+
     /// Lean's own `grind` attribute `name` (`grind`, `lia` and their `?` and `!` forms) with a pattern kind applied to
     /// `decl` (`inst`, an `attrInstance`): Lean's handler (`mkGrindAttr`'s `add`) run through `LeapMeta.runAttribute`
     /// as a run of a Lean tactic (`coreTactics`, as `@[grind]`), and the records of the entries it adds. A
@@ -1414,7 +1460,11 @@ impl<C: Core> Elab<C> {
         let printed = lean_rt::name::name_string(reference);
         let in_core = match printed.strip_prefix("_private.") {
             Some(rest) => matches!(rest.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")),
-            None => env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m)),
+            None => match env::module_of_const(rt, reference).ok()? {
+                Some(m) => rt.host.core_modules.contains(&m),
+                // A builtin of a module outside the view, unless one of the build's modules declares it.
+                None => !env::is_build_constant(rt, reference),
+            },
         };
         dec(r);
         if in_core {

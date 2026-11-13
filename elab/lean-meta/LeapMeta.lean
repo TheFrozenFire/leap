@@ -72,6 +72,13 @@ def runError (s : Core.State) (opts : Options) (ex : Exception) : IO String := d
     return s!"internal exception {← id.getName}"
   msgString s.env opts ex.toMessageData
 
+/-- The file the build elaborates and its text's `FileMap`, which Lean code reads as `getFileName` and `getFileMap`. -/
+initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
+
+/-- The file Lean code runs in: `fileName`, whose text is `input`. -/
+def setFile (fileName input : String) : IO Unit :=
+  fileRef.set (fileName, FileMap.ofString input)
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -81,8 +88,9 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
     IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    fileName, fileMap, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
@@ -133,8 +141,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    fileName, fileMap, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
@@ -243,8 +252,9 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
     (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) := do
+  let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
+    fileName, fileMap, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
   let s : Command.State := { Command.mkState env {} opts with
     scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]

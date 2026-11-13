@@ -1,11 +1,11 @@
 //! Syntax and names between the elaborator and Lean objects.
 //!
 //! Lean's `Syntax`: `missing` (the scalar 0), `node info kind args` (1), `atom info val` (2) and
-//! `ident info rawVal val preresolved` (3); source information is `SourceInfo.none` (the scalar 2).
+//! `ident info rawVal val preresolved` (3), each with its `SourceInfo`.
 use super::MetaHost;
 use crate::core::Core;
 use crate::name::{Name, Part};
-use crate::syntax::{Node, Pre, Syntax as Stx};
+use crate::syntax::{Info, Node, Pre, Syntax as Stx};
 use lean_rt::name::{mk_name_num, mk_name_str};
 use lean_rt::obj::*;
 use std::rc::Rc;
@@ -76,11 +76,47 @@ fn list(xs: Vec<O>) -> O {
     l
 }
 
+/// Lean's `SourceInfo` of `i`, spanning the current module's text: `original` (with the leading and trailing
+/// whitespace as `Substring.Raw`s), `synthetic` or `none`.
+fn info_to_lean<C: Core>(h: &mut MetaHost<C>, i: Info) -> O {
+    match i {
+        Info::None => bx(NO_INFO),
+        Info::Orig { lead, pos, trail, end } => {
+            let src = h.source;
+            let sub = |a: u32, b: u32| mk(0, &[src, bx(a as usize), bx(b as usize)]);
+            mk(0, &[sub(lead, pos), bx(pos as usize), sub(end, trail), bx(end as usize)])
+        }
+        Info::Synth { pos, end, canonical } => unsafe {
+            let o = alloc_ctor(1, 2, 1);
+            ctor_set(o, 0, bx(pos as usize));
+            ctor_set(o, 1, bx(end as usize));
+            *ctor_scalar(o, 2, 0) = canonical as u8;
+            o
+        },
+    }
+}
+
+/// The source information of a Lean `SourceInfo` (borrowed).
+fn info_of_lean(o: O) -> Info {
+    if is_scalar(o) {
+        return Info::None;
+    }
+    let at = |p: O| unbx(p) as u32;
+    unsafe {
+        if tag(o) == 0 {
+            let (leading, trailing) = (ctor_get(o, 0), ctor_get(o, 2));
+            Info::Orig { lead: at(ctor_get(leading, 1)), pos: at(ctor_get(o, 1)), trail: at(ctor_get(trailing, 2)), end: at(ctor_get(o, 3)) }
+        } else {
+            Info::Synth { pos: at(ctor_get(o, 0)), end: at(ctor_get(o, 1)), canonical: *ctor_scalar(o, 2, 0) != 0 }
+        }
+    }
+}
+
 /// A native syntax tree as a Lean `Syntax` (owned).
 pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
     match &*s.0 {
         Node::Missing => bx(0),
-        Node::Atom(a) => mk(2, &[bx(NO_INFO), mk_string(a)]),
+        Node::Atom(a) => mk(2, &[info_to_lean(h, s.1), mk_string(a)]),
         Node::Ident(n, pre) => {
             let val = lean_name(h, *n);
             let raw_s = h.elab().m.st_ref().names.display(*n);
@@ -96,12 +132,13 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
                     }
                 })
                 .collect();
-            mk(3, &[bx(NO_INFO), raw, val, list(pres)])
+            mk(3, &[info_to_lean(h, s.1), raw, val, list(pres)])
         }
         Node::Node(k, args) => {
             let kind = lean_name(h, *k);
             let a: Vec<O> = args.iter().map(|x| to_lean(h, x)).collect();
-            mk(1, &[bx(NO_INFO), kind, lean_rt::prims::array::mk_array(&a)])
+            let info = info_to_lean(h, s.1);
+            mk(1, &[info, kind, lean_rt::prims::array::mk_array(&a)])
         }
     }
 }
@@ -117,9 +154,9 @@ pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> Stx {
                 let k = native_name(h, ctor_get(o, 1));
                 let args = ctor_get(o, 2);
                 let v = (0..array_size(args)).map(|i| of_lean(h, array_get(args, i))).collect();
-                Stx::node(k, v)
+                Stx::with_info(Node::Node(k, v), info_of_lean(ctor_get(o, 0)))
             }
-            2 => Stx::atom(str_ref(ctor_get(o, 1))),
+            2 => Stx::with_info(Node::Atom(str_ref(ctor_get(o, 1)).into()), info_of_lean(ctor_get(o, 0))),
             3 => {
                 let n = native_name(h, ctor_get(o, 2));
                 let mut pre = Vec::new();
@@ -140,7 +177,7 @@ pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> Stx {
                     }
                     l = ctor_get(l, 1);
                 }
-                Stx(Rc::new(Node::Ident(n, pre)))
+                Stx::with_info(Node::Ident(n, pre), info_of_lean(ctor_get(o, 0)))
             }
             _ => Stx::missing(),
         }

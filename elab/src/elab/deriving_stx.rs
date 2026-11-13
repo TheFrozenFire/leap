@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
             let hyg = names.str(internal, "_hyg");
             names.num(hyg, 0)
         };
-        Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(c, Vec::new())])))
+        Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(c, Vec::new())]))
     }
 
     /// `()`.

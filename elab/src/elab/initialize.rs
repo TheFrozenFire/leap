@@ -15,7 +15,6 @@ use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::{Node, Pre, Syntax};
 use std::cell::RefCell;
-use std::rc::Rc;
 
 /// A project's initializer: the declaration that runs it (the `opaque` or the `initFn`), and the names its code
 /// quotes.
@@ -89,18 +88,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// The `@[init f]` and `@[builtin_init f]` attributes (Lean's `registerInitAttr`): `decl` runs `f`, or itself
-    /// when no `f` is given, when the module is imported. No record carries them: the module's own build does not
-    /// run its initializers.
-    pub(super) fn apply_init_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
-        let arg = inst.arg(1).arg(1);
-        if arg.nargs() > 0 {
-            let f = arg.arg(0).ident_name().unwrap_or(Name::ANON);
-            if !self.resolve_global(f).iter().any(|(_, fields)| fields.is_empty()) {
-                return err(format!("unknown initializer {}", self.m.st_ref().names.display(f)));
-            }
-        }
-        let _ = decl;
-        Ok(())
+    /// when no `f` is given, when the module is imported. Lean's handler adds the entry to the attribute's extension,
+    /// which the module exports (`[init]` in its `.ir`); the module's own build does not run its initializers.
+    pub(super) fn apply_init_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
+        self.lean_meta_handler(decl, inst, name).unwrap_or_else(|| Err(self.unsupported_attribute(name)))
     }
 
     /// The error for an attribute the elaborator has no case for: a project initializer's that has not run when one
@@ -239,7 +230,7 @@ impl<C: Core> Elab<C> {
     /// An identifier that refers to the global constant `n` whatever is in scope, as a quotation's does.
     fn global_ident(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
-        Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(n, Vec::new())])))
+        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
     }
 
     fn io(&mut self, ty: Syntax) -> Syntax {

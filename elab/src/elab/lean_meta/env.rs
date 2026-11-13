@@ -861,6 +861,14 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     Ok(r)
 }
 
+/// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules.
+pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
+    let c = native_name(&mut rt.host, n);
+    let Some(m) = rt.host.elab().m.module_of(c) else { return false };
+    let m = rt.host.elab().m.st_ref().names.display(m);
+    !module_indices(rt).contains_key(&m)
+}
+
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
     for (m, _) in rt.host.exts.project.clone() {
@@ -1607,6 +1615,11 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.project = project;
     rt.host.exts.layers_ready = false;
     ensure_import_layers(rt);
+    forget_states(rt);
+}
+
+/// Forget the extension states and constant forms computed for the current module.
+fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
     for (_, s) in rt.host.exts.base.drain() {
@@ -1938,6 +1951,83 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
+/// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`runInitAttrForMod`,
+/// each module's at most once in the process): stock's modules ran theirs when the runtime started, as their native
+/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
+    let env = environment(rt, module)?;
+    let (header, srcs) = {
+        let i = imported(rt, module)?;
+        (i.header, i.srcs.clone())
+    };
+    if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
+        return Ok(());
+    }
+    let f = rt.host.fns.run_init_attr_for_mod;
+    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let modules = unsafe { ctor_get(header, 3) };
+    rt.initializing += 1;
+    let r = (|| {
+        for (k, (src, _)) in srcs.iter().enumerate() {
+            if !matches!(src, Src::Build(_)) {
+                continue;
+            }
+            let m = unsafe { array_get(modules, k) };
+            inc(opts);
+            let out = rt.call(f, &[env as u64, opts as u64, m as u64, bx(k) as u64, bx(0) as u64])? as O;
+            let v = est_value(rt, out, "the module's initializers")?;
+            dec(v);
+        }
+        Ok(())
+    })();
+    rt.initializing -= 1;
+    dec(opts);
+    // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
+    // `addImportedFn` takes from `attributeMapRef`.
+    let attrs = rt.find(lean_rt::images::mk_name("Lean.attributeExtension")).expect("attributeExtension");
+    let p = rt.call(attrs, &[])? as O;
+    let i = ext_idx(unsafe { ctor_get(p, 0) });
+    rt.host.exts.dependency_states.retain(|&(_, j), s| {
+        if j == i { dec(*s); }
+        j != i
+    });
+    forget_states(rt);
+    r
+}
+
+/// `runModInitCore (sym)`: `false`, as the build's modules have no native code.
+pub(super) fn run_mod_init_core<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+}
+
+/// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value as
+/// `decl`'s.
+pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (env, decl, init) = (a[0] as O, a[2] as O, a[3] as O);
+    rt.host.eval_envs.push(env);
+    let r = (|| {
+        let mut fs = [0; 2];
+        for (k, n) in [decl, init].into_iter().enumerate() {
+            let f = rt.fun_id(n);
+            if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
+                return Ok(Err(format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))));
+            }
+            fs[k] = f;
+        }
+        rt.inits.insert(fs[0], fs[1]);
+        rt.init_order.push(fs[0]);
+        Ok(match rt.run_inits().pop() {
+            None => Ok(()),
+            Some(failed) => Err(failed),
+        })
+    })();
+    rt.host.eval_envs.pop();
+    Ok(match r? {
+        Ok(()) => lean_rt::prims::sys::io_ok(bx(0)),
+        Err(m) => lean_rt::prims::sys::io_error_msg(&m),
+    } as u64)
+}
+
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
 pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)

@@ -589,7 +589,7 @@ impl<C: Core> Elab<C> {
     /// The identifier a quotation makes for the global constant `n`: resolved to it whatever is in scope.
     fn quoted_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
-        Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())])))
+        Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
     }
 
     /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions

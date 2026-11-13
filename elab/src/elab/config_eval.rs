@@ -9,7 +9,6 @@ use crate::meta::{Ex, R, Transparency, err};
 use crate::name::{Name, Part};
 use crate::parse::stx::Stx;
 use crate::syntax::{Node, Pre, Syntax};
-use std::rc::Rc;
 
 /// Which `declare_*_config_elab` command, by the monad of the elaborator it declares.
 #[derive(Clone, Copy, PartialEq)]
@@ -134,7 +133,7 @@ impl<C: Core> Elab<C> {
         let n = self.m.st().names.of(s);
         let n = self.add_scope(n, k);
         let full = self.m.st().names.of(full);
-        Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(full, Vec::new())])))
+        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(full, Vec::new())]))
     }
 
     /// `quote n` for a name: the name literal `` `n `` when its components can be written, else

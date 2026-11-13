@@ -6,7 +6,6 @@ use crate::expr::{E, Expr};
 use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::{Node, Pre, Syntax};
-use std::rc::Rc;
 
 /// The constants of `quoteAutoTactic`'s terms and of the `ToExpr` instances it uses.
 struct Quote {
@@ -91,7 +90,7 @@ impl<C: Core> Elab<C> {
             for p in self.quoted_list(q, a[3])? {
                 pre.push(self.quoted_preresolved(q, p)?);
             }
-            Ok(Syntax(Rc::new(Node::Ident(n, pre))))
+            Ok(Syntax::of_node(Node::Ident(n, pre)))
         } else if c == q.missing {
             Ok(Syntax::missing())
         } else {
