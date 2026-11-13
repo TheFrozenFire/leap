@@ -1616,11 +1616,13 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `constructor`: apply the first constructor of the target's inductive type that applies.
+    /// `constructor` (`MVarId.constructor`): apply the first constructor of the target's inductive type (the target
+    /// in whnf, `getType'`) that applies.
     fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
-        let t = self.m.whnf_r(t);
+        let t = self.m.instantiate_mvars(t);
+        let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
         let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
