@@ -7,7 +7,8 @@
 # samples 1,000 of them (at most 12 per file, seeded), replays each sampled declaration against what a
 # build of its module M sees (`import all M`, as ../verif-elab/corpus.sh does), one process per
 # module, and keeps the declarations whose replay reproduces the original. Writes OUT/corpus.jsonl (the
-# benchmark input, each line with its replay's auxiliary constants, `replayAux`), OUT/baseline.jsonl
+# benchmark input, each line with its replay's auxiliary constants, `replayAux`, and the instances the replay hides,
+# `laterInstances`), OUT/baseline.jsonl
 # (stock Lean's instructions per declaration) and OUT/aux-divergence.jsonl (the lines whose replay
 # names its auxiliary constants otherwise than the original build), and prints the totals.
 set -euo pipefail
@@ -74,7 +75,7 @@ for m in open(f'{out}/groups.txt').read().split():
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:
-        c.write(json.dumps({**s, 'replayAux': r['replayAux']}, separators=(',', ':')) + '\n')
+        c.write(json.dumps({**s, 'replayAux': r['replayAux'], 'laterInstances': r['laterInstances']}, separators=(',', ':')) + '\n')
         b.write(json.dumps({'name': r['name'], 'instructions': r['instructions']}) + '\n')
 with open(f'{out}/aux-divergence.jsonl', 'w') as d:
     for s, r in keep:

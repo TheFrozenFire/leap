@@ -210,12 +210,21 @@ def opensScope (stx : Syntax) : Bool :=
   [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
    `Lean.Parser.Command.noncomputableSection].contains stx.getKind
 
+/-- A syntax extension the file makes for itself (`local macro_rules`, `local notation`, …): importing the module
+does not bring it, so the declarations after it see it only through their preamble. -/
+def localSyntaxCommand (stx : Syntax) : Bool :=
+  [`Lean.Parser.Command.macro_rules, `Lean.Parser.Command.macro, `Lean.Parser.Command.notation,
+   `Lean.Parser.Command.mixfix, `Lean.Parser.Command.syntax, `Lean.Parser.Command.elab_rules,
+   `Lean.Parser.Command.elab].contains stx.getKind
+  && stx.getArgs.any fun a => a.getKind == `Lean.Parser.Term.attrKind && hasAtom "local" a
+
 /-- Commands whose effect on the scope a declaration's preamble must reproduce. -/
 def scopeCommand (stx : Syntax) : Bool :=
   [`Lean.Parser.Command.open, `Lean.Parser.Command.variable, `Lean.Parser.Command.universe,
    `Lean.Parser.Command.set_option, `Lean.Parser.Command.include, `Lean.Parser.Command.omit].contains stx.getKind
   || (stx.getKind == `Lean.Parser.Command.attribute
       && (hasAtom "local" stx || hasKind [`Lean.Parser.Command.eraseAttr] stx))
+  || localSyntaxCommand stx
 
 def errorCount (msgs : MessageLog) : Nat :=
   msgs.toList.filter (·.severity == .error) |>.length
@@ -790,7 +799,8 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let divergence : Json := if replayOnly.isEmpty && originalOnly.isEmpty then Json.null else
       Json.mkObj [("replayOnly", toJson (replayOnly.map nameToJson)), ("originalOnly", toJson (originalOnly.map nameToJson))]
     return result same (if same then "" else "not definitionally equal") (toJson kernel)
-      [("replayAux", toJson replayAux), ("auxDivergence", divergence)]
+      [("replayAux", toJson replayAux), ("auxDivergence", divergence),
+       ("laterInstances", toJson (later.map nameToJson))]
   match ← (act ctx |>.run (Command.mkState env {} opts)).toBaseIO with
   | .ok (j, _) => return j
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
