@@ -70,6 +70,7 @@ impl<C: Core> Elab<C> {
         let r = self.elab_command_core(stx);
         if r.is_err() {
             self.compile_queue.clear();
+            self.inline_marks.clear();
         }
         r?;
         // The namespaces the command registered, for importers.
@@ -836,9 +837,13 @@ impl<C: Core> Elab<C> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
-            // Code generation hints, which no record carries.
-            "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
-            | "never_extract" | "csimp" | "extern" => return Ok(()),
+            // Code generation hints, which no record carries: the inline attributes for the compiler.
+            "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
+                let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
+                self.set_inline(decl, kind as u8);
+                return Ok(());
+            }
+            "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => return Ok(()),
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its

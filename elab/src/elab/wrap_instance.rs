@@ -139,7 +139,9 @@ impl<C: Core> Elab<C> {
                 let name = self.mk_aux_decl_name("_aux");
                 let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(arg_ty, at))?;
                 let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
-                self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?
+                let v = self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?;
+                self.set_inline(name, 0);
+                v
             };
             self.m.assign(m, v);
         }

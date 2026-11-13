@@ -634,7 +634,12 @@ impl<C: Core> Elab<C> {
         } else if modifiers.noncomputable {
             self.new_entries.push(serde_json::json!({ "noncomputable": n }));
         }
+        let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, attr_expose, termination, modifiers);
+        // `mkDefViewOfAbbrev`'s `@[inline]`.
+        if abbrev {
+            self.set_inline(self.decl_name, 0);
+        }
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
@@ -1003,6 +1008,12 @@ impl<C: Core> Elab<C> {
             let j = crate::run::name_json(&self.m.st_ref().names, n);
             self.new_entries.push(serde_json::json!({ "meta": j }));
         }
+    }
+
+    /// Lean's `setInlineAttribute` of `n` with the kind numbered `kind` (`InlineAttributeKind`), set before the
+    /// command's definitions are compiled.
+    pub(in crate::elab) fn set_inline(&mut self, n: Name, kind: u8) {
+        self.inline_marks.push((n, kind));
     }
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
