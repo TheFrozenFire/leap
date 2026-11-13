@@ -1182,14 +1182,23 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }
+/// Compiler instructions, with native callbacks and interpreted/runtime instructions metered separately.
+#[derive(Clone, Copy, Default)]
+pub struct CompileInstructions {
+    pub total: u64,
+    pub runs: [u64; 2],
+}
+
 thread_local! {
     /// Instructions Lean's compiler has run since the driver last took them.
-    static COMPILE_INSTRUCTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static COMPILE_INSTRUCTIONS: std::cell::Cell<CompileInstructions> = const {
+        std::cell::Cell::new(CompileInstructions { total: 0, runs: [0; 2] })
+    };
 }
 
 /// The instructions Lean's compiler ran (`compileDecls` of the commands' definitions) since the last call.
-pub fn take_compile_instructions() -> u64 {
-    COMPILE_INSTRUCTIONS.replace(0)
+pub fn take_compile_instructions() -> CompileInstructions {
+    COMPILE_INSTRUCTIONS.replace(CompileInstructions::default())
 }
 
 /// Whether a file build runs (Lean code then takes up the compiler's attributes).
@@ -1333,8 +1342,15 @@ impl<C: Core> Elab<C> {
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
         let start = crate::instr::raw();
+        let metered = file_build();
+        let before = if metered { run_instructions::<C>() } else { [0; 2] };
         let r = self.lean_meta_compile_go();
-        COMPILE_INSTRUCTIONS.set(COMPILE_INSTRUCTIONS.get() + (crate::instr::raw() - start));
+        let after = if metered { run_instructions::<C>() } else { [0; 2] };
+        let elapsed = crate::instr::raw() - start;
+        let mut compile = COMPILE_INSTRUCTIONS.get();
+        compile.total += elapsed;
+        for i in 0..2 { compile.runs[i] += after[i].saturating_sub(before[i]); }
+        COMPILE_INSTRUCTIONS.set(compile);
         r
     }
 
