@@ -2,6 +2,7 @@
 use super::*;
 
 const CORE_ID: &str = "Lean.mkFreshId._at_.Lean.mkFreshFVarId._at_._private.Lean.Compiler.LCNF.Internalize.0.Lean.Compiler.LCNF.Internalize.mkNewFVarId.spec_0.spec_0";
+const FVAR_ID: &str = "Lean.mkFreshFVarId._at_._private.Lean.Compiler.LCNF.Internalize.0.Lean.Compiler.LCNF.Internalize.mkNewFVarId.spec_0";
 const REFRESH: &str = "_private.Lean.Compiler.LCNF.Internalize.0.Lean.Compiler.LCNF.Internalize.refreshBinderName";
 
 fn unique(o: O) -> O {
@@ -69,6 +70,7 @@ fn refresh_binder<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::inte
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over(FVAR_ID, core_id, Own::Borrow);
     for (name, f) in [(CORE_ID, core_id as lean_rt::interp::Prim<MetaHost<C>>),
         ("Lean.Compiler.LCNF.mkFreshBinderName", fresh_binder), (REFRESH, refresh_binder)] {
         rt.over(name, f, Own::Borrow);
@@ -97,14 +99,15 @@ mod tests {
             let mut layer = Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
             for (base, native) in [(CORE_ID, core_id as lean_rt::interp::Prim<MetaHost<Native>>),
-                ("Lean.Compiler.LCNF.mkFreshBinderName", fresh_binder), (REFRESH, refresh_binder)] {
+                (FVAR_ID, core_id), ("Lean.Compiler.LCNF.mkFreshBinderName", fresh_binder), (REFRESH, refresh_binder)] {
                 let full = fun(rt, base);
-                let reduced = fun(rt, &format!("{base}._redArg"));
-                for f in [full, reduced] {
+                let reduced = if base == FVAR_ID { full } else { fun(rt, &format!("{base}._redArg")) };
+                let functions = if base == FVAR_ID { vec![full] } else { vec![full, reduced] };
+                for &f in &functions {
                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                     rt.fns[f as usize].host = false;
                 }
-                for f in [full, reduced] {
+                for &f in &functions {
                     for large in [false, true] {
                         for shared in [false, true] {
                             for kind in 0..3 {
@@ -112,7 +115,7 @@ mod tests {
                                 let numbered = lean_rt::name::mk_name_num(mk_name("numbered"), 37);
                                 let input = if kind == 2 { numbered } else { prefix };
                                 let index = if large { lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(1u8) << 70) } else { bx(41) };
-                                let core = base == CORE_ID;
+                                let core = matches!(base, CORE_ID | FVAR_ID);
                                 let generator = object(&[prefix, index]);
                                 let initial = if core {
                                     let mut fields = [bx(0); 9]; fields[2] = generator; object(&fields)
@@ -129,7 +132,7 @@ mod tests {
                                     let (expected_before, actual_before) = unsafe { (*cell_val(expected_ref), *cell_val(actual_ref)) };
                                     if shared { inc(expected_before); inc(actual_before); retained.push((expected_before, actual_before)); }
                                     let args = |reference: O| {
-                                        if f == reduced {
+                                        if f == reduced && base != FVAR_ID {
                                             if core { vec![reference as u64, 0] }
                                             else if base == REFRESH { vec![input as u64, u64::from(kind != 0), reference as u64, 0] }
                                             else { vec![input as u64, reference as u64, 0] }
