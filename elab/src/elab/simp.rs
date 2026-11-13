@@ -3316,8 +3316,10 @@ impl<C: Core> Elab<C> {
                         for t in thms {
                             self.add_local_thm(ctx, t, false, !post, Some(c), DEFAULT_PRIO)?;
                         }
+                        // `unfoldEvenWithEqns`: a definition with smart unfolding, or a non-recursive one, is unfolded
+                        // too, where its equation theorems do not apply.
                         let sunfold = self.m.st().names.str(c, "_sunfold");
-                        if self.m.find(sunfold).is_some() {
+                        if self.m.find(sunfold).is_some() || !self.is_recursive_definition(c) {
                             ctx.unfold.insert(c);
                         }
                     }
