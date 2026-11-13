@@ -7,6 +7,58 @@ use crate::modules::Exported;
 
 #[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn tag_attributes_match_lean_for_present_absent_and_local_names() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let env = environment(rt, Name::ANON).unwrap();
+        let f = super::super::fun(rt, "Lean.TagAttribute.hasTag");
+        let srcs = imported(rt, Name::ANON).unwrap().srcs.clone();
+        let absent = lean_rt::images::mk_name("TagAttributeTest.absent");
+        let local = lean_rt::images::mk_name("TagAttributeTest.local");
+        let mut present = 0;
+        for attr in ["Lean.Compiler.nospecializeAttr", "Lean.Compiler.weakSpecializeAttr", "Lean.matchPatternAttr"] {
+            let init = super::super::fun(rt, attr);
+            let attr = rt.call(init, &[]).unwrap() as O;
+            let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
+            let s = state(rt, ext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
+            let entries = unsafe { ctor_get(s, 0) };
+            let mut names = vec![local];
+            for (position, (src, _)) in srcs.iter().enumerate() {
+                let Src::Image(image) = src else { continue };
+                let module = unsafe { array_get(entries, position) };
+                for i in 0..unsafe { array_size(module) }.min(2) {
+                    let name = unsafe { array_get(module, i) };
+                    rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                    names.push(name);
+                    present += 1;
+                }
+            }
+            rt.host.exts.extra_owners.insert(NameKey(absent), 0);
+            names.push(absent);
+            for name in names {
+                let args = [attr as u64, env as u64, name as u64];
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+                let expected = rt.call_borrowing(f, &args).unwrap();
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(attribute_has_tag, Own::Borrow);
+                rt.fns[f as usize].host = true;
+                assert_eq!(rt.call_borrowing(f, &args).unwrap(), expected, "{}", lean_rt::name::name_string(name));
+            }
+            dec(attr);
+        }
+        assert!(present > 0);
+        dec(absent); dec(local);
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn grind_attributes_admit_visible_realizations_only() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_attribute_declarations).unwrap().join().unwrap();
 }

@@ -3,6 +3,41 @@
 use crate::obj::*;
 use std::hash::{Hash, Hasher};
 
+/// A `Name.str` or `Name.num` node, consuming its parent and component, with Lean's computed hash.
+pub fn name_node(parent: O, component: O, kind: u8) -> O {
+    unsafe {
+        let h = if kind == 1 { string_hash(str_bytes(component)) }
+            else if is_scalar(component) { unbx(component) as u64 }
+            else {
+                let n = mpz_value(component);
+                if n.bits() <= 64 { n.iter_u64_digits().next().unwrap_or(0) } else { 17 }
+            };
+        let result = alloc_ctor(kind, 2, 8);
+        ctor_set(result, 0, parent);
+        ctor_set(result, 1, component);
+        *(ctor_scalar(result, 2, 0) as *mut u64) = mix_hash(name_hash(parent), h);
+        result
+    }
+}
+
+/// `Name.appendCore`, borrowing both names. The suffix's components retain their exact Nat values.
+pub fn name_append(prefix: O, mut suffix: O) -> O {
+    let mut components = Vec::new();
+    unsafe {
+        while !is_scalar(suffix) {
+            components.push((tag(suffix), ctor_get(suffix, 1)));
+            suffix = ctor_get(suffix, 0);
+        }
+    }
+    inc(prefix);
+    let mut result = prefix;
+    for (kind, component) in components.into_iter().rev() {
+        inc(component);
+        result = name_node(result, component, kind);
+    }
+    result
+}
+
 pub unsafe fn name_hash(n: O) -> u64 {
     if is_scalar(n) {
         1723
@@ -11,18 +46,21 @@ pub unsafe fn name_hash(n: O) -> u64 {
     }
 }
 
-pub unsafe fn name_eq(mut a: O, mut b: O) -> bool {
+#[inline(always)]
+pub unsafe fn name_eq(a: O, b: O) -> bool {
+    if a == b { return true; }
+    if is_scalar(a) || is_scalar(b) { return false; }
+    unsafe {
+        if name_hash(a) != name_hash(b) { return false; }
+        name_eq_same_hash(a, b)
+    }
+}
+
+#[inline(never)]
+unsafe fn name_eq_same_hash(mut a: O, mut b: O) -> bool {
     unsafe {
         loop {
-            if a == b {
-                return true;
-            }
-            if is_scalar(a) || is_scalar(b) {
-                return false;
-            }
-            if tag(a) != tag(b) || name_hash(a) != name_hash(b) {
-                return false;
-            }
+            if tag(a) != tag(b) { return false; }
             let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
             if tag(a) == 1 {
                 if str_bytes(x) != str_bytes(y) {
@@ -33,6 +71,8 @@ pub unsafe fn name_eq(mut a: O, mut b: O) -> bool {
             }
             a = ctor_get(a, 0);
             b = ctor_get(b, 0);
+            if a == b { return true; }
+            if is_scalar(a) || is_scalar(b) || name_hash(a) != name_hash(b) { return false; }
         }
     }
 }
@@ -191,5 +231,32 @@ pub fn mk_name_num(p: O, k: usize) -> O {
         ctor_set(o, 1, bx(k));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
         o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equality_checks_components_after_hash_collisions() {
+        unsafe {
+            let a = mk_name_str(mk_name_num(bx(0), 17), "a");
+            let same = mk_name_str(mk_name_num(bx(0), 17), "a");
+            let different_parent = mk_name_str(mk_name_num(bx(0), 18), "a");
+            let different_component = mk_name_str(mk_name_num(bx(0), 17), "b");
+            let different_tag = mk_name_num(mk_name_num(bx(0), 17), 1);
+            for n in [different_parent, different_component, different_tag] {
+                *(ctor_scalar(n, 2, 0) as *mut u64) = name_hash(a);
+            }
+            let names = [bx(0), a, same, different_parent, different_component, different_tag];
+            for (i, &left) in names.iter().enumerate() {
+                for (j, &right) in names.iter().enumerate() {
+                    let expected = i == j || (i == 1 && j == 2) || (i == 2 && j == 1);
+                    assert_eq!(name_eq(left, right), expected, "{i}, {j}");
+                }
+            }
+            for n in names { dec(n); }
+        }
     }
 }

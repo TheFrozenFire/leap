@@ -1,0 +1,178 @@
+//! Native computations in Lean's declaration-time realization environments. The term store and immutable
+//! declaration data are shared; metavariable names, local contexts, caches and auxiliary declarations are local
+//! to the computation.
+use super::{Meta, Opts};
+use crate::{env::{Env, Store}, info::Info, modules::ModuleSet, name::Name};
+
+pub struct Environment {
+    revision: usize,
+    constants: usize,
+    xcache: super::xcache::XCache,
+    xcands: super::xcands::XCands,
+    local: super::localinst::LocalInsts,
+    info: Info,
+    modules: Option<crate::modules::Modules>,
+    wf: rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>,
+    rank: Vec<u32>,
+    trie: super::discr::Trie,
+    visible: Option<ModuleSet>,
+    hidden: Vec<Name>,
+    hidden_instances: rustc_hash::FxHashSet<Name>,
+    import_all_modules: Vec<Name>,
+    aux: super::aux::AuxDecls,
+    opts: Opts,
+    active: Vec<Name>,
+    local_instances: Vec<(Name, u32)>,
+    erased: Vec<Name>,
+}
+
+impl Meta {
+    pub fn realization_environment(&mut self, imported: bool) -> Environment {
+        let mut visible = self.visible.clone();
+        if imported && let Some(modules) = &self.modules && let Some(current) = modules.current {
+            if let Some(visible) = &mut visible {
+                visible.remove(current);
+            }
+        }
+        let mut aux = super::aux::AuxDecls::default();
+        if !imported {
+            for mut c in self.aux.iter().cloned().collect::<Vec<_>>() {
+                let mut persist = |e| self.st.persist(e).expect("a realization environment's closed constant");
+                c.ty = persist(c.ty);
+                match &mut c.kind {
+                    crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value }
+                        | crate::env::Kind::Opaque { value } => *value = persist(*value),
+                    crate::env::Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
+                    _ => {}
+                }
+                aux.push(c);
+            }
+        }
+        let (info, trie) = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
+            let mut info = self.info.clone_module_view(&self.st.names, modules, visible, self.local.base);
+            let trie = std::mem::take(&mut info.inst_trie);
+            (info, trie)
+        } else {
+            let mut info = self.info.clone();
+            if imported && info.instances.len() > self.local.base { info.instances.truncate(self.local.base); }
+            (info, self.inst_trie.clone())
+        };
+        Environment {
+            revision: self.env.revision(), constants: self.env.len(),
+            xcache: self.xcache.environment(), xcands: self.xcands.environment(), local: self.local.environment(), info, modules: self.modules.clone(),
+            wf: self.env.wf.clone(), rank: self.import_rank.clone(), trie, visible,
+            hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
+            hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
+            import_all_modules: self.import_all_modules.clone(),
+            aux,
+            opts: if imported { self.project_opts } else { self.opts },
+            active: if imported { Vec::new() } else { self.active_ns.clone() },
+            local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
+            erased: if imported { Vec::new() } else { self.erased_insts.clone() },
+        }
+    }
+
+    pub fn fork_realization(&mut self, env: &Environment) -> Meta {
+        let mut inner = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        Self::swap_realization_data(self, &mut inner);
+        inner.visible = env.visible.clone();
+        inner.set_hidden_names(&env.hidden);
+        inner.hidden_instances = env.hidden_instances.clone();
+        inner.import_all_modules = env.import_all_modules.clone();
+        inner.aux = env.aux.clone();
+        inner.opts = env.opts;
+        inner.project_opts = env.opts;
+        inner.active_ns = env.active.clone();
+        inner.local_insts = env.local_instances.clone();
+        inner.erased_insts = env.erased.clone();
+        inner.k = self.k.clone();
+        inner.data_names = self.data_names;
+        inner.info = env.info.clone();
+        inner.modules = env.modules.clone();
+        inner.import_rank = env.rank.clone();
+        inner.inst_trie = env.trie.clone();
+        let revision = inner.env.revision();
+        inner.env.select(env.revision);
+        let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
+        inner.realization_parent = Some((revision, wf));
+        inner.hb.counted = inner.st.ex.local_len();
+        inner.hb.core_init = lean_rt::obj::heartbeats();
+        inner.environment_limit = env.constants;
+        inner.xcache = env.xcache.environment();
+        inner.xcands = env.xcands.environment();
+        inner.local = env.local.environment();
+        inner
+    }
+
+    pub fn restore_realization(&mut self, mut inner: Meta) {
+        inner.restore(super::Saved { trail: 0, postponed: Vec::new() });
+        let (revision, wf) = inner.realization_parent.take().expect("an isolated realization");
+        inner.env.select(revision);
+        inner.env.wf = wf;
+        Self::swap_realization_data(self, &mut inner);
+        if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
+        self.hb.counted = self.st.ex.local_len();
+    }
+
+    fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
+        macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
+        // Native variable IDs are unique within the shared term store. Each fresh context allocates after
+        // the existing IDs, while the Lean name maps determine which of them its context can reach.
+        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign);
+        std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Const, Kind}, expr::BI, info::Red};
+
+    #[test]
+    fn realization_context_discards_assignments_constants_and_metadata() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let n = m.st.names.of("frozen");
+        let late = m.st.names.of("late");
+        let prop = m.st.prop();
+        let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        m.env.push(c.clone());
+        m.info.red.insert(n, Red::Reducible);
+        m.opts.max_heartbeats = 123;
+        let local = m.push_local(n, prop, None, BI::Default, false);
+        let var = m.new_mvar(prop, super::super::MKind::Natural);
+        m.hidden_instances.insert(n);
+        m.import_all_modules.push(n);
+        let saved = m.realization_environment(false);
+        m.hidden_instances.clear();
+        m.import_all_modules.clear();
+        m.env.forget(n);
+        m.env.push(Const { name: late, ..c.clone() });
+        m.info.red.insert(n, Red::Irreducible);
+        m.opts.max_heartbeats = 456;
+        let lctx = m.lctx;
+        let mut inner = m.fork_realization(&saved);
+        assert!(inner.find(n).is_some());
+        assert!(inner.find(late).is_none());
+        assert_eq!(inner.info.red(n), Red::Reducible);
+        assert_eq!(inner.opts.max_heartbeats, 123);
+        assert!(inner.hidden_instances.contains(&n));
+        assert_eq!(inner.import_all_modules, vec![n]);
+        assert_eq!(inner.lctx, super::super::Ctx(0));
+        assert!(inner.local_insts.is_empty());
+        let fresh = inner.new_mvar(prop, super::super::MKind::Natural);
+        assert_ne!(var, fresh);
+        inner.info.red.insert(n, Red::Semireducible);
+        inner.env.forget(n);
+        m.restore_realization(inner);
+        assert!(m.find(n).is_none());
+        assert!(m.find(late).is_some());
+        assert_eq!(m.info.red(n), Red::Irreducible);
+        assert_eq!(m.opts.max_heartbeats, 456);
+        assert_eq!(m.lctx, lctx);
+        assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
+        let inner = m.fork_realization(&saved);
+        assert!(inner.find(n).is_some());
+        assert_eq!(inner.info.red(n), Red::Reducible);
+        m.restore_realization(inner);
+    }
+}

@@ -1,6 +1,6 @@
 //! References, thunks, tasks, `IO` and the rest of the runtime the meta code reaches.
 //!
-//! Tasks run to completion when created, so a task is a cell holding its value. `IO` actions take the
+//! Ready tasks run eagerly; continuations of unresolved promises run when their result is forced. `IO` actions take the
 //! world token (an erased argument) and return `EST.Out.ok a` (tag 0) or `EST.Out.error e` (tag 1);
 //! `BaseIO` actions, which cannot fail, return their value directly.
 use super::num::mk_nat_u64;
@@ -28,29 +28,50 @@ pub fn io_error_msg(msg: &str) -> O {
     }
 }
 
+/// Allocate a cell owned by this native invocation. Images and escaped cells have no owner.
+fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O {
+    let context = H::cell_context(rt);
+    unsafe {
+        let result = alloc_cell(tag, value, function);
+        set_cell_context(result, context);
+        result
+    }
+}
+
+/// Consume a value for storage in a cell that can outlive this native invocation.
+fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
+    if unsafe { cell_context(target) } == H::cell_context(rt) { return Ok(value); }
+    let result = H::retain_value(rt, value);
+    dec(value);
+    unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
+    result
+}
+
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
-pub(crate) fn ref_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(REF, a[2] as O, bx(0)) })
+pub(crate) fn ref_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    o(cell(rt, REF, a[2] as O, bx(0)))
 }
 pub(crate) fn ref_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let v = unsafe { *cell_val(a[2] as O) };
     inc(v);
     o(v)
 }
-pub(crate) fn ref_put<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ref_put<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let value = stored(rt, a[2] as O, a[3] as O)?;
     unsafe {
         let p = cell_val(a[2] as O);
         let old = *p;
-        *p = a[3] as O;
+        *p = value;
         dec(old);
     }
     o(bx(0))
 }
-pub(crate) fn ref_swap<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn ref_swap<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let value = stored(rt, a[2] as O, a[3] as O)?;
     unsafe {
         let p = cell_val(a[2] as O);
         let old = *p;
-        *p = a[3] as O;
+        *p = value;
         o(old)
     }
 }
@@ -67,11 +88,11 @@ pub(crate) fn ref_ptr_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
 }
 
 // Thunks: the value, or null while the closure (taking `Unit`) has not run.
-pub(crate) fn thunk_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(THUNK, std::ptr::null_mut(), a[1] as O) })
+pub(crate) fn thunk_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    o(cell(rt, THUNK, std::ptr::null_mut(), a[1] as O))
 }
-pub(crate) fn thunk_pure<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(THUNK, a[1] as O, bx(0)) })
+pub(crate) fn thunk_pure<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    o(cell(rt, THUNK, a[1] as O, bx(0)))
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     unsafe {
@@ -82,6 +103,7 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
         let f = *cell_fun(t);
         *cell_fun(t) = bx(0);
         let v = rt.apply(f, &[bx(0)])?;
+        let v = stored(rt, t, v)?;
         if is_persistent(t) {
             mark_persistent(v);
         }
@@ -96,35 +118,71 @@ pub(crate) fn thunk_get<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
 }
 
 // Tasks, run eagerly.
-pub(crate) fn task_pure<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(TASK, a[1] as O, bx(0)) })
+pub(crate) fn task_pure<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    o(cell(rt, TASK, a[1] as O, bx(0)))
 }
 /// `Task.get (t)`, consuming `t`.
-pub(crate) fn task_get_own<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let t = a[1] as O;
-    let v = unsafe { *cell_val(t) };
-    inc(v);
-    dec(t);
-    o(v)
+pub(crate) fn task_get_own<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    task_value(rt, a[1] as O).map(|v| v as u64)
 }
-fn task_value(t: O) -> O {
-    let v = unsafe { *cell_val(t) };
-    inc(v);
-    dec(t);
-    v
+
+fn task_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
+    unsafe {
+        if !(*cell_val(t)).is_null() { return Ok(*cell_val(t)); }
+        let continuation = *cell_fun(t);
+        if is_scalar(continuation) { return crate::interp::trap("waiting on an unresolved promise"); }
+        let source = ctor_get(continuation, 0);
+        let f = ctor_get(continuation, 1);
+        let kind = tag(continuation);
+        let value = task_force(rt, source)?;
+        inc(value); inc(f);
+        if kind >= 2 { H::task_begin(rt); }
+        let result = if kind >= 2 { rt.apply(f, &[value, bx(0)]) } else { rt.apply(f, &[value]) };
+        if kind >= 2 { H::task_end(rt); }
+        let mut result = result?;
+        if kind & 1 != 0 { result = task_value(rt, result)?; }
+        let result = stored(rt, t, result)?;
+        if is_persistent(t) { mark_persistent(result); }
+        if !(*cell_val(t)).is_null() { dec(*cell_val(t)); }
+        *cell_val(t) = result;
+        let continuation = *cell_fun(t);
+        *cell_fun(t) = bx(0);
+        dec(continuation);
+        Ok(result)
+    }
 }
+
+fn task_value<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
+    let result = task_force(rt, t).map(|v| { inc(v); v });
+    dec(t);
+    result
+}
+
+fn pending(t: O) -> bool { unsafe { (*cell_val(t)).is_null() } }
+
+fn continuation<H: Host>(rt: &mut Rt<H>, source: O, f: O, kind: u8) -> O {
+    unsafe {
+        let action = alloc_ctor(kind, 2, 0);
+        ctor_set(action, 0, source);
+        ctor_set(action, 1, f);
+        cell(rt, TASK, std::ptr::null_mut(), action)
+    }
+}
+
 /// `Task.map (f) (t) (prio) (sync)`.
 pub(crate) fn task_map<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = task_value(a[3] as O);
-    let r = rt.apply(a[2] as O, &[v])?;
     dec(a[4] as O);
-    o(unsafe { alloc_cell(TASK, r, bx(0)) })
+    if pending(a[3] as O) { return o(continuation(rt, a[3] as O, a[2] as O, 0)); }
+    let v = task_value(rt, a[3] as O)?;
+    let r = rt.apply(a[2] as O, &[v])?;
+    o(cell(rt, TASK, r, bx(0)))
 }
 /// `Task.bind (t) (f) (prio) (sync)`.
 pub(crate) fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = task_value(a[2] as O);
-    let r = rt.apply(a[3] as O, &[v])?;
     dec(a[4] as O);
+    if pending(a[2] as O) { return o(continuation(rt, a[2] as O, a[3] as O, 1)); }
+    let v = task_value(rt, a[2] as O)?;
+    let r = rt.apply(a[3] as O, &[v])?;
     o(r)
 }
 /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
@@ -134,21 +192,29 @@ pub(crate) fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     H::task_end(rt);
     let r = r?;
     dec(a[2] as O);
-    o(unsafe { alloc_cell(TASK, r, bx(0)) })
+    o(cell(rt, TASK, r, bx(0)))
 }
 /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
 pub(crate) fn io_map_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = task_value(a[3] as O);
+    if pending(a[3] as O) {
+        dec(a[4] as O);
+        return o(continuation(rt, a[3] as O, a[2] as O, 2));
+    }
+    let v = task_value(rt, a[3] as O)?;
     H::task_begin(rt);
     let r = rt.apply(a[2] as O, &[v, bx(0)]);
     H::task_end(rt);
     let r = r?;
     dec(a[4] as O);
-    o(unsafe { alloc_cell(TASK, r, bx(0)) })
+    o(cell(rt, TASK, r, bx(0)))
 }
 /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
 pub(crate) fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = task_value(a[2] as O);
+    if pending(a[2] as O) {
+        dec(a[4] as O);
+        return o(continuation(rt, a[2] as O, a[3] as O, 3));
+    }
+    let v = task_value(rt, a[2] as O)?;
     H::task_begin(rt);
     let r = rt.apply(a[3] as O, &[v, bx(0)]);
     H::task_end(rt);
@@ -156,11 +222,11 @@ pub(crate) fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
     o(r)
 }
-pub(crate) fn io_wait<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(task_value(a[1] as O))
+pub(crate) fn io_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    task_value(rt, a[1] as O).map(|v| v as u64)
 }
-pub(crate) fn io_task_state<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(2)
+pub(crate) fn io_task_state<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    Ok(if pending(a[1] as O) { 0 } else { 2 })
 }
 pub(crate) fn io_cancel<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     o(bx(0))
@@ -168,30 +234,38 @@ pub(crate) fn io_cancel<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
 pub(crate) fn io_check_canceled<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
-/// A promise is the task of its `Option` result: `none` until resolved. Tasks run eagerly, so a promise still
-/// unresolved when its result is read is one stock would drop, and reads as `none`.
-pub(crate) fn promise_new<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(TASK, bx(0), bx(0)) })
+/// A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to `none`.
+pub(crate) fn promise_new<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    let task = cell(rt, TASK, std::ptr::null_mut(), bx(0));
+    o(cell(rt, PROMISE, task, bx(0)))
 }
 /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
-pub(crate) fn promise_resolve<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+pub(crate) fn promise_resolve<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
-        let p = a[2] as O;
-        if *cell_val(p) != bx(0) {
+        let task = *cell_val(a[2] as O);
+        if !(*cell_val(task)).is_null() {
             dec(a[1] as O);
             return o(bx(0));
         }
         let r = alloc_ctor(1, 1, 0);
         ctor_set(r, 0, a[1] as O);
-        *cell_val(p) = r;
+        *cell_val(task) = stored(rt, task, r)?;
     }
     o(bx(0))
 }
-/// `IO.Promise.result? (p : @&)`: the promise itself.
+/// `IO.Promise.result? (p : @&)`.
 pub(crate) fn promise_result_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let p = a[1] as O;
-    inc(p);
-    o(p)
+    let task = unsafe { *cell_val(a[1] as O) };
+    inc(task);
+    o(task)
+}
+
+pub(crate) fn option_get_or_block<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let option = a[a.len() - 1] as O;
+    if is_scalar(option) { return crate::interp::trap("waiting on a dropped promise"); }
+    let value = unsafe { ctor_get(option, 0) };
+    inc(value);
+    o(value)
 }
 
 // Mutexes: one thread runs, so a mutex is a placeholder that is always free.
@@ -325,6 +399,20 @@ pub(crate) fn max_small_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
 /// `Lean.profileit (category : @&) (opts : @&) (fn : Unit → α) (decl)`: run `fn`.
 pub(crate) fn profileit<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
-    o(rt.apply(a[3] as O, &[bx(0)])?)
+    let start = rt.categories.as_ref().map(|p| {
+        let name = unsafe { str_ref(a[1] as O) }.to_owned();
+        (name, (p.clock)(), rt.meter.as_ref().map_or([0; 2], |m| m.totals()))
+    });
+    let result = rt.apply(a[3] as O, &[bx(0)]);
+    if let Some((name, start, before)) = start {
+        let after = rt.meter.as_ref().map_or([0; 2], |m| m.totals());
+        let profile = rt.categories.as_mut().expect("category profile");
+        let elapsed = (profile.clock)() - start;
+        let total = profile.totals.entry(name).or_default();
+        total[0] += 1;
+        total[1] += elapsed;
+        for i in 0..2 { total[i + 2] += after[i] - before[i]; }
+    }
+    o(result?)
 }
 

@@ -157,6 +157,8 @@ impl<C: Core> MetaHost<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
+    fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
+    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
@@ -228,6 +230,12 @@ pub struct Meta<C: Core> {
     methods: [u32; 5],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct RecordKey { count: usize, revision: usize }
+#[derive(Clone, Default)]
+struct RecordLog { key: RecordKey, entries: im::Vector<String> }
+type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
+
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -235,7 +243,8 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The records of a file build's own modules that `LeapMeta.recordEntriesUnsafe` decodes (simp sets, `grind`, `ext`), by
     /// module, in the order the modules added them.
-    static RECORDS: std::cell::RefCell<FxHashMap<String, Vec<String>>> = std::cell::RefCell::new(FxHashMap::default());
+    static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RECORDS: std::cell::RefCell<Records> = std::cell::RefCell::new(Records::default());
 }
 
 /// Take up a record that module `module` of a file build adds (its own or, for a module that failed, stock's):
@@ -245,7 +254,14 @@ thread_local! {
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
         "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams"].iter().any(|k| v.get(*k).is_some()) {
-        RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
+        RECORDS.with(|r| {
+            let mut records = r.borrow_mut();
+            let log = records.entry(module()).or_default();
+            log.entries.push_back(v.to_string());
+            let revision = RECORD_REVISION.get() + 1;
+            RECORD_REVISION.set(revision);
+            log.key = RecordKey { count: log.entries.len(), revision };
+        });
     }
 }
 
@@ -263,7 +279,7 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
 
 /// The records `take_record` kept of `module`, from the `from`-th on.
 fn records_of(module: &str, from: usize) -> Vec<String> {
-    RECORDS.with(|r| r.borrow().get(module).map(|v| v[from.min(v.len())..].to_vec()).unwrap_or_default())
+    RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).cloned().collect()).unwrap_or_default())
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -530,6 +546,9 @@ impl<C: Core> Meta<C> {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
         }
         if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
+        if std::env::var_os("LEAP_PROFILE_BUILD").is_some() {
+            rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
+        }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -812,6 +831,8 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
+            let env1 = completed.0;
             crate::elab::hygiene::set_next_scope(unbx(next) as u64);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
             let mut taken = Vec::new();
@@ -1109,6 +1130,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| env::run_initializers(rt, e.module))
+        .and_then(|()| env::environment(rt, e.module).map(|_| ()))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     meta.rt.host.elab = saved;
     r
@@ -1161,14 +1183,23 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }
+/// Compiler instructions, with native callbacks and interpreted/runtime instructions metered separately.
+#[derive(Clone, Copy, Default)]
+pub struct CompileInstructions {
+    pub total: u64,
+    pub runs: [u64; 2],
+}
+
 thread_local! {
     /// Instructions Lean's compiler has run since the driver last took them.
-    static COMPILE_INSTRUCTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static COMPILE_INSTRUCTIONS: std::cell::Cell<CompileInstructions> = const {
+        std::cell::Cell::new(CompileInstructions { total: 0, runs: [0; 2] })
+    };
 }
 
 /// The instructions Lean's compiler ran (`compileDecls` of the commands' definitions) since the last call.
-pub fn take_compile_instructions() -> u64 {
-    COMPILE_INSTRUCTIONS.replace(0)
+pub fn take_compile_instructions() -> CompileInstructions {
+    COMPILE_INSTRUCTIONS.replace(CompileInstructions::default())
 }
 
 /// Whether a file build runs (Lean code then takes up the compiler's attributes).
@@ -1238,6 +1269,13 @@ pub fn report_profile<C: Core>() {
 }
 
 fn report_profile_of<C: Core>(m: &mut Meta<C>) {
+    if let Some(profile) = &mut m.rt.categories {
+        let mut categories: Vec<_> = std::mem::take(&mut profile.totals).into_iter().collect();
+        categories.sort_unstable_by(|a, b| b.1[1].cmp(&a.1[1]).then(a.0.cmp(&b.0)));
+        for (name, [calls, total, ir, native]) in categories {
+            eprintln!("Lean category {name:?}: {calls} calls, {:.3} G instructions inclusive ({:.3} G IR/runtime, {:.3} G native callbacks)", total as f64 / 1e9, ir as f64 / 1e9, native as f64 / 1e9);
+        }
+    }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
@@ -1305,8 +1343,15 @@ impl<C: Core> Elab<C> {
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
         let start = crate::instr::raw();
+        let metered = file_build();
+        let before = if metered { run_instructions::<C>() } else { [0; 2] };
         let r = self.lean_meta_compile_go();
-        COMPILE_INSTRUCTIONS.set(COMPILE_INSTRUCTIONS.get() + (crate::instr::raw() - start));
+        let after = if metered { run_instructions::<C>() } else { [0; 2] };
+        let elapsed = crate::instr::raw() - start;
+        let mut compile = COMPILE_INSTRUCTIONS.get();
+        compile.total += elapsed;
+        for i in 0..2 { compile.runs[i] += after[i].saturating_sub(before[i]); }
+        COMPILE_INSTRUCTIONS.set(compile);
         r
     }
 

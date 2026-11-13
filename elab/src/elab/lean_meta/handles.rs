@@ -11,6 +11,8 @@
 //! persistent segment's) are kept for the process; the others are marked dead when their declaration ends,
 //! so that a stale use traps.
 use super::MetaHost;
+mod own;
+pub(crate) use own::Objects;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr, KV, KVal};
@@ -90,6 +92,11 @@ pub struct Handles {
 }
 
 impl Handles {
+    pub(crate) fn swap_context(&mut self, other: &mut Self) {
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
+        fields!(conv, conv_held, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
+            lmvar_name, lmvar_of, lmvar_log, renamed, retired);
+    }
     pub fn set_fvar_decl(&mut self, x: u32, d: O) {
         inc(d);
         if let Some(old) = self.fvar_decl.insert(x, d) {

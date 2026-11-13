@@ -1,4 +1,5 @@
 mod build;
+mod shared;
 mod elab;
 mod env;
 mod expr;
@@ -227,6 +228,7 @@ fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
             a if a.starts_with("-D") => {
                 let (k, v) = a[2..].split_once('=').expect("-Dname=value");
                 e.m.project_opts.set(k, v);
+                e.project_options.push((k.to_owned(), v.to_owned()));
             }
             _ => {}
         }
@@ -301,22 +303,12 @@ pub fn load(env_dir: &str) -> meta::Meta {
     let mut info = info::Info::read(dir, stamp);
     // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
     // many entries again.
-    info.big_lits.reserve(info.big_lits.len());
-    info.classes.reserve(info.classes.len());
-    info.structures.reserve(info.structures.len());
-    info.projections.reserve(info.projections.len());
-    info.matchers.reserve(info.matchers.len());
-    info.aux_recursors.reserve(info.aux_recursors.len());
-    info.no_confusion.reserve(info.no_confusion.len());
-    info.elab_as_elim.reserve(info.elab_as_elim.len());
-    info.elab_without_expected_type.reserve(info.elab_without_expected_type.len());
-    info.coe_decls.reserve(info.coe_decls.len());
-    info.protected.reserve(info.protected.len());
-    info.structural_rec.reserve(info.structural_rec.len());
-    info.no_index_keys.reserve(info.no_index_keys.len());
-    info.defeq.reserve(info.defeq.len());
-    info.wf_rec.reserve(info.wf_rec.len());
-    info.partial_fixpoint.reserve(info.partial_fixpoint.len());
+    macro_rules! reserve {
+        ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
+    }
+    reserve!(big_lits, classes, structures, projections, matchers, aux_recursors, no_confusion,
+        elab_as_elim, elab_without_expected_type, coe_decls, protected, structural_rec,
+        no_index_keys, defeq, wf_rec, partial_fixpoint);
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;

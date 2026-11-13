@@ -48,8 +48,8 @@ Lean code, from Lean core to a project's own definitions, is compiled by stock's
 
 IR has three consumers:
 
-- LLVM, lowered directly from IR, ahead of time: Lean core once per toolchain, every package and every built module once per build, cached by content. LLVM inlines only the runtime's fast paths. Importers run their dependencies' tactics and macros natively, where stock interprets them.
-- The interpreter, a permanent tier: it runs code in the file that defines it, as stock does (Cranelift is an option for compiling that code just in time), runs inside a zkVM, and is the reference the backends are tested against.
+- LLVM, lowered directly from IR, ahead of time. LLVM inlines only the runtime's fast paths.
+- The interpreter, a permanent tier: it runs inside a zkVM and is the reference the backends are tested against. Cranelift is an option for compiling code just in time.
 - A small verified backend, used only where a computation's result enters the logic.
 
 ### Runtime and externs

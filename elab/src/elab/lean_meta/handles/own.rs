@@ -1,0 +1,225 @@
+//! Lean objects that can outlive a native context. Lasting native handles remain shared; handles for local
+//! variables become ordinary Lean constructors, preserving their Lean names after the native context is gone.
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Objects {
+    stable: FxHashMap<usize, (O, O)>,
+    generation: usize,
+    images: Vec<(usize, usize)>,
+    pub(crate) versions: rustc_hash::FxHashSet<usize>,
+}
+
+impl Drop for Objects {
+    fn drop(&mut self) {
+        for (_, (input, output)) in self.stable.drain() { dec(input); dec(output); }
+    }
+}
+
+enum Shape {
+    Plain,
+    Native { function: u32, scalar: Option<u64> },
+    Ctor,
+    Array,
+    Closure,
+    Cell,
+    Extensions,
+}
+
+struct Node {
+    shape: Shape,
+    children: Vec<O>,
+    shell: O,
+}
+
+fn shell(o: O, shape: &Shape) -> O {
+    unsafe {
+        match shape {
+            Shape::Ctor => copy_ctor(o),
+            Shape::Array => {
+                let fields: Vec<_> = (0..array_size(o)).map(|i| { let c = array_get(o, i); inc(c); c }).collect();
+                lean_rt::prims::array::mk_array(&fields)
+            }
+            Shape::Closure => {
+                let copy = alloc_closure(closure_fun(o), closure_arity(o) as u16, closure_fixed(o) as u16);
+                for i in 0..closure_fixed(o) { let c = *closure_args(o).add(i); inc(c); *closure_args(copy).add(i) = c; }
+                copy
+            }
+            _ => unreachable!("a cycle through an immutable object"),
+        }
+    }
+}
+
+impl Objects {
+    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        if self.generation != rt.host.im.generation {
+            self.images.clear();
+            for module in &rt.host.im.modules {
+                for r in std::iter::once(module.ir).chain(module.olean.into_iter().flatten()) {
+                    self.images.push((r.begin, r.begin + r.size));
+                }
+            }
+            self.images.sort_unstable();
+            self.images.dedup();
+            self.generation = rt.host.im.generation;
+        }
+        let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
+        let mut pending: FxHashMap<usize, Node> = FxHashMap::default();
+        let mut stack = vec![(root, false)];
+        let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
+            if is_scalar(o) || o.is_null() { (o, true) } else { values[&(o as usize)] }
+        };
+        let result = (|| {
+            while let Some((o, ready)) = stack.pop() {
+                if is_scalar(o) || o.is_null() { continue; }
+                let key = o as usize;
+                if !ready {
+                    if values.contains_key(&key) { continue; }
+                    if let Some(node) = pending.get_mut(&key) {
+                        node.shell = shell(o, &node.shape);
+                        values.insert(key, (node.shell, false));
+                        continue;
+                    }
+                    let image = self.images.partition_point(|r| r.0 <= key);
+                    if image > 0 && key < self.images[image - 1].1 {
+                        inc(o); values.insert(key, (o, true)); continue;
+                    }
+                    if let Some(&(_, output)) = self.stable.get(&key) {
+                        inc(output);
+                        values.insert(key, (output, true));
+                        continue;
+                    }
+                    let node = unsafe {
+                        let mut children = Vec::new();
+                        let shape = match tag(o) {
+                            EXTERNAL if matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0 => {
+                                let kind = external_kind(o);
+                                let slot = rt.host.hs.local_slots[external_data(o) & !LOCAL];
+                                let st = rt.host.elab().m.st();
+                                let closed = if kind == K_EXPR {
+                                    !st.ex.has_fvar(Expr(slot.id)) && !st.ex.has_any_mvar(Expr(slot.id))
+                                } else { !st.lv.has_mvar(Level(slot.id)) };
+                                if closed {
+                                    // Closed native terms can retain their handle in the shared persistent store.
+                                    // Only terms with context-dependent names need ordinary Lean constructors.
+                                    let id = if kind == K_EXPR { st.persist(Expr(slot.id)).expect("a realization's closed term").0 }
+                                        else { st.lv.persist(Level(slot.id)).expect("a realization's closed level").0 };
+                                    let lasting = rt.host.hs.new_slot(true, id, slot.tag as usize);
+                                    *((o as *mut u8).add(16) as *mut usize) = lasting;
+                                    if kind == K_EXPR { rt.host.hs.lasting.insert(id, o); }
+                                    else { rt.host.hs.lasting_lv.insert(id, o); }
+                                    inc(o); values.insert(key, (o, true)); continue;
+                                }
+                                let t = case_tag(rt, o)?;
+                                let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
+                                    else { [0, 1, 2, 2, 1, 1][t] };
+                                for i in 0..n { children.push(proj(rt, o, i)?); }
+                                let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
+                                    .then(|| sproj(rt, o, n, 8)).transpose()?;
+                                let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
+                                Shape::Native { function, scalar }
+                            }
+                            t if t <= MAX_CTOR_TAG => {
+                                for i in 0..ctor_num_objs(o) { children.push(ctor_get(o, i)); }
+                                Shape::Ctor
+                            }
+                            ARRAY => {
+                                for i in 0..array_size(o) { children.push(array_get(o, i)); }
+                                Shape::Array
+                            }
+                            CLOSURE => {
+                                for i in 0..closure_fixed(o) { children.push(*closure_args(o).add(i)); }
+                                Shape::Closure
+                            }
+                            PROMISE | REF | THUNK | TASK => {
+                                children.extend([*cell_val(o), *cell_fun(o)]);
+                                // Mutable cells keep their identity, including cycles through environments and
+                                // promise maps. They and their ancestors are visited on every copy.
+                                inc(o);
+                                values.insert(key, (o, false));
+                                Shape::Cell
+                            }
+                            EXTERNAL if external_kind(o) == super::super::env::K_EXTS => Shape::Extensions,
+                            _ => Shape::Plain,
+                        };
+                        Node { shape, children, shell: std::ptr::null_mut() }
+                    };
+                    if matches!(node.shape, Shape::Plain) {
+                        inc(o); values.insert(key, (o, true)); continue;
+                    }
+                    stack.push((o, true));
+                    stack.extend(node.children.iter().rev().map(|&c| (c, false)));
+                    pending.insert(key, node);
+                    continue;
+                }
+                let mut node = pending.remove(&key).expect("an object's children were visited");
+                let children: Vec<_> = node.children.iter().map(|&c| value(c, &values)).collect();
+                let stable = !matches!(node.shape, Shape::Cell | Shape::Extensions) && children.iter().all(|v| v.1);
+                let unchanged = node.children.iter().zip(&children).all(|(&a, &(b, _))| a == b);
+                // Immutable nodes need a shell only when a child changes or a cycle needs its address.
+                if node.shell.is_null() && !(unchanged && stable)
+                    && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
+                    node.shell = shell(o, &node.shape);
+                    values.insert(key, (node.shell, false));
+                }
+                let output = unsafe {
+                    match node.shape {
+                        Shape::Native { function, scalar } => {
+                            let mut args: Vec<u64> = children.iter().map(|v| v.0 as u64).collect();
+                            args.extend(scalar);
+                            {
+                                for (p, &a) in rt.fns[function as usize].head.as_ref().expect("a Lean constructor").params.iter().zip(&args) {
+                                    if p.ty.is_obj() && !p.borrow { inc(a as O); }
+                                }
+                                rt.call_ir(function, &args)? as O
+                            }
+                        }
+                        Shape::Cell => {
+                            set_cell_context(o, ESCAPED_CONTEXT);
+                            for (slot, &(new, _)) in [cell_val(o), cell_fun(o)].into_iter().zip(&children) {
+                                if *slot != new { inc(new); dec(*slot); *slot = new; }
+                            }
+                            inc(o);
+                            o
+                        }
+                        Shape::Extensions => {
+                            super::super::env::own_extension_version(rt, self, o)?;
+                            inc(o); o
+                        }
+                        _ if unchanged && stable => { inc(o); o }
+                        Shape::Ctor => {
+                            let copy = node.shell; inc(copy);
+                            for (i, &(child, _)) in children.iter().enumerate() {
+                                inc(child); dec(ctor_get(copy, i)); ctor_set(copy, i, child);
+                            }
+                            copy
+                        }
+                        Shape::Array => {
+                            let copy = node.shell; inc(copy);
+                            for (i, &(child, _)) in children.iter().enumerate() {
+                                inc(child); dec(array_get(copy, i)); *array_data(copy).add(i) = child;
+                            }
+                            copy
+                        }
+                        Shape::Closure => {
+                            let copy = node.shell; inc(copy);
+                            for (i, &(child, _)) in children.iter().enumerate() { inc(child); dec(*closure_args(copy).add(i)); *closure_args(copy).add(i) = child; }
+                            copy
+                        }
+                        Shape::Plain => unreachable!("an atomic object has no changed children"),
+                    }
+                };
+                if let Some((old, _)) = values.insert(key, (output, stable)) { dec(old); }
+                if stable {
+                    inc(o); inc(output);
+                    self.stable.insert(key, (o, output));
+                }
+            }
+            let output = value(root, &values).0;
+            inc(output);
+            Ok(output)
+        })();
+        for (_, (object, _)) in values { dec(object); }
+        result
+    }
+}

@@ -28,7 +28,7 @@ pub struct XCands {
     /// Candidates not read because the declaration that found them looked up the hidden target.
     pub refused: u64,
     /// The number of universe parameters of each instance, `u32::MAX` for one missing from the environment.
-    lparams: Vec<u32>,
+    lparams: crate::shared::Shared<Vec<u32>>,
     /// Buffers for building keys, which are copied only when stored.
     scratch: (Vec<u32>, Vec<(bool, u32)>, Vec<u32>),
 }
@@ -73,7 +73,8 @@ impl Meta {
     }
 
     pub(super) fn prepare_instance_lparams(&mut self) {
-        self.xcands.lparams.extend(self.info.instances.iter().skip(self.xcands.lparams.len()).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
+        let from = self.xcands.lparams.len();
+        self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
     }
 
     pub(super) fn push_instance_lparams(&mut self, n: Name) {
@@ -123,4 +124,8 @@ impl Meta {
         }
         Some(())
     }
+}
+
+impl XCands {
+    pub(super) fn environment(&self) -> Self { Self { lparams: self.lparams.clone(), ..Self::default() } }
 }

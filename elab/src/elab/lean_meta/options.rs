@@ -12,15 +12,25 @@ thread_local! {
     static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
 }
 
-/// The caller's owned options, including source options added since the enclosing native entry.
+/// Options used when importing the module, before any source command changes them.
+pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+    let base = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let entries = rt.host.elab().project_options.clone();
+    extend(rt, base, &entries)
+}
+
+/// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     let (base, from) = match INHERITED.get() {
         Some((base, from)) => { inc(base); (base, from) }
-        None => (rt.call(rt.host.fns.options_empty, &[])? as O, 0),
+        None => (imported(rt)?, 0),
     };
-    let mut entries: Vec<(String, String)> = Vec::new();
-    entries.extend(rt.host.elab().scope.options.iter().skip(from).cloned());
-    if entries.is_empty() { return Ok(base as u64) }
+    let entries: Vec<_> = rt.host.elab().scope.options.iter().skip(from).cloned().collect();
+    extend(rt, base, &entries).map(|o| o as u64)
+}
+
+fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String)]) -> R<O> {
+    if entries.is_empty() { return Ok(base); }
     let entries: Vec<O> = entries.iter().map(|(key, value)| unsafe {
         let pair = alloc_ctor(0, 2, 0);
         ctor_set(pair, 0, mk_string(key));
@@ -29,7 +39,7 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     }).collect();
     let entries = lean_rt::prims::array::mk_array(&entries);
     let out = rt.call(rt.host.fns.scope_options, &[base as u64, entries as u64, bx(0) as u64])? as O;
-    env::est_value(rt, out, "the caller's options").map(|o| o as u64)
+    env::est_value(rt, out, "environment options")
 }
 
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.

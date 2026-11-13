@@ -2,6 +2,7 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+pub mod realize;
 pub mod defeq;
 pub mod discr;
 pub mod fvbound;
@@ -381,6 +382,8 @@ pub struct Meta {
     pub searched_hidden: std::cell::Cell<bool>,
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
+    pub(crate) environment_limit: usize,
+    realization_parent: Option<(usize, rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>)>,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
@@ -494,6 +497,8 @@ impl Meta {
             found: Default::default(),
             searching: 0,
             searched_hidden: Default::default(),
+            environment_limit: usize::MAX,
+            realization_parent: None,
             data_names: 0,
         };
         m.st.lv.checkpoint();

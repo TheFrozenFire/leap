@@ -10,14 +10,14 @@ use crate::expr::E;
 use crate::name::Name;
 use rustc_hash::FxHashMap;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LocalInsts {
     /// The number of the environment's instances: the entries after them are the scope's.
     pub(super) base: usize,
     /// The keys of each of the scope's entries.
     entries: Vec<Vec<Key>>,
     /// The instance entries of each constant among the environment's.
-    by_name: FxHashMap<Name, Vec<u32>>,
+    by_name: crate::shared::Shared<FxHashMap<Name, Vec<u32>>>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
     /// its type.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
@@ -99,3 +99,9 @@ impl Meta {
     }
 }
 
+
+impl LocalInsts {
+    pub(super) fn environment(&self) -> Self {
+        Self { base: self.base, entries: self.entries.clone(), by_name: self.by_name.clone(), ..Self::default() }
+    }
+}
