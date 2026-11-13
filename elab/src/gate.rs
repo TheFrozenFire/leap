@@ -431,13 +431,14 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, env: &Env, b: &Block, watch:
     Ok(())
 }
 
-/// A gate part's declaration, as the export writes them: a definition with regular hints, a theorem or an opaque
-/// constant, all safe.
+/// A gate part's declaration, as the export writes them: a definition with regular hints, a theorem, an opaque
+/// constant or an axiom, all safe.
 pub fn decl(name: Name, lparams: &[Name], ty: Expr, value: Expr, kind: Part) -> Const {
     let kind = match kind {
         Part::Def => Kind::Def { value, hints: Hints::Regular(1) },
         Part::Thm => Kind::Thm { value },
         Part::Opaque => Kind::Opaque { value },
+        Part::Axiom => Kind::Axiom,
     };
     Const { name, lparams: lparams.to_vec(), ty, kind, unsafe_: false }
 }
@@ -447,4 +448,5 @@ pub enum Part {
     Def,
     Thm,
     Opaque,
+    Axiom,
 }

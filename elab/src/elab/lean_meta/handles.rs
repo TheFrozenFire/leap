@@ -429,6 +429,11 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
 /// `proj[i]` on a handle.
 pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     let (k, d) = live(o)?;
+    // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
+    // ones, is not.
+    if k == super::env::K_CONSTS && i == 1 {
+        return super::env::module_constant_map(rt, d);
+    }
     if k != K_EXPR && k != K_LEVEL {
         return trap(format!("projection of an external object of kind {k}"));
     }
@@ -531,6 +536,8 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
             n => return trap(format!("scalar field of {n:?}")),
         }),
         (K_LEVEL, 0) => level_data(rt, o),
+        // `SMap.stage₁`: false, as for every environment after its imports.
+        (super::env::K_CONSTS, 0) => Ok(0),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
     }
 }
