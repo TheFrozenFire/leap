@@ -1101,6 +1101,26 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
       | 1 => Parser.parserExtension.addScopedEntry env ns entry
       | _ => Parser.parserExtension.addLocalEntry env entry
 
+/-- The `[init]` declarations the build's process has run. -/
+initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
+
+/-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
+process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
+reach it with their own phases), when the import's IR phases run it. -/
+unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
+  let initRuntime := mod.irPhases != .runtime
+  let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
+  let modEntries := modEntries ++ (regularInitAttr.ext.getModuleIREntries env modIdx).filter (!modEntries.contains ·)
+  for (decl, initDecl) in modEntries do
+    if !initRuntime && getIRPhases env decl == .runtime then continue
+    if (← ranInits.get).contains decl then continue
+    ranInits.modify (·.insert decl)
+    if initDecl.isAnonymous then
+      let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts decl
+      initFn
+    else
+      runInit env opts decl initDecl
+
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n

@@ -1970,8 +1970,8 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
-/// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`runInitAttrForMod`,
-/// each module's at most once in the process): stock's modules ran theirs when the runtime started, as their native
+/// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
+/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
 /// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env = environment(rt, module)?;
@@ -1982,7 +1982,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
         return Ok(());
     }
-    let f = rt.host.fns.run_init_attr_for_mod;
+    let f = rt.host.fns.run_module_inits;
     let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
     let modules = unsafe { ctor_get(header, 3) };
     rt.initializing += 1;
@@ -2012,11 +2012,6 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     });
     forget_states(rt);
     r
-}
-
-/// `runModInitCore (sym)`: `false`, as the build's modules have no native code.
-pub(super) fn run_mod_init_core<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
 /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value as
