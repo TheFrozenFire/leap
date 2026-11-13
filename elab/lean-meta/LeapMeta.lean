@@ -1074,6 +1074,24 @@ def compileCommand (groups : Array (Array Name × Bool)) : Command.CommandElab :
     for (names, noncomputableSection) in groups do
       compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
+/-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
+scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
+a parser is made of its declaration (`mkParserOfConstant`). -/
+def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
+  for (scope, ns, e) in entries do
+    let entry : Parser.ParserExtension.Entry ← match e with
+      | .token tk => pure (.token tk)
+      | .kind k => pure (.kind k)
+      | .category c d b => pure (.category c d b)
+      | .parser cat d prio => do
+        let categories := (Parser.parserExtension.getState (← getEnv)).categories
+        let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
+        pure (.parser cat d leading p prio)
+    modifyEnv fun env => match scope with
+      | 0 => Parser.parserExtension.addEntry env entry
+      | 1 => Parser.parserExtension.addScopedEntry env ns entry
+      | _ => Parser.parserExtension.addLocalEntry env entry
+
 /-- What `leanir` does after the module: the postponed definitions compiled in their order (`resumeCompilation`),
 as code generation run apart from elaboration (`compiler.inLeanIR`, no heartbeat limit). -/
 def compilePostponedCommand : Command.CommandElab := fun _ =>

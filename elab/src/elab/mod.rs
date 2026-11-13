@@ -290,6 +290,8 @@ pub struct Elab<C: Core> {
     /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
     /// once the command's definitions are compiled.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, String)>,
+    /// The parser entries Lean's parser extension takes up once the command's definitions are compiled.
+    pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
@@ -409,6 +411,7 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),

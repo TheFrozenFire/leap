@@ -71,6 +71,7 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
+            self.after_compile_parsers.clear();
         }
         r?;
         // The namespaces the command registered, for importers.
@@ -84,6 +85,8 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         self.lean_meta_compile()?;
+        let parsers = std::mem::take(&mut self.after_compile_parsers);
+        self.lean_meta_parser_entries(&parsers)?;
         for (decl, inst, name) in std::mem::take(&mut self.after_compile) {
             self.lean_attribute(decl, &inst, &name)?;
         }
