@@ -114,8 +114,7 @@ impl<C: Core> Elab<C> {
         // before it is elaborated).
         for p in &preds {
             if p.name != target && (p.modifiers.meta || self.scope.meta) {
-                let n = crate::run::name_json(&self.m.st_ref().names, p.name);
-                self.new_entries.push(serde_json::json!({ "meta": n }));
+                self.mark_meta(p.name);
             }
         }
         let mut out = None;

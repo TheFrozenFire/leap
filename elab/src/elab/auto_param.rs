@@ -216,6 +216,8 @@ impl<C: Core> Elab<C> {
         let kind = super::decl::AuxKind::Def(crate::env::Hints::Opaque);
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false }, None, None);
+        // `declareTacticSyntax`: the tactic's syntax is `meta`.
+        self.mark_meta(name);
         self.fork_on_add(kind, true);
         self.compile_later(&[name]);
         Ok(())

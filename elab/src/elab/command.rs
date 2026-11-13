@@ -24,8 +24,9 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
-    /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`).
-    pub commands: Vec<crate::parse::stx::Stx>,
+    /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
+    /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
+    pub commands: Vec<(crate::parse::stx::Stx, bool)>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -186,6 +187,7 @@ impl<C: Core> Elab<C> {
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
+        self.marked_meta.clear();
         self.module_matchers.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
@@ -417,7 +419,15 @@ impl<C: Core> Elab<C> {
         // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
         // Private derived definitions use the declaration context above.
         self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
-        // `elabInductiveViews` compiles the types before their constructions.
+        // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
+        // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
+        if mods.has_atom("meta") || self.scope.meta {
+            for k in &block {
+                if matches!(k.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Ctor { .. }) {
+                    self.mark_meta(k.name);
+                }
+            }
+        }
         let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
         self.compile_later(&types);
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.

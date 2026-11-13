@@ -319,7 +319,7 @@ impl<C: Core> Elab<C> {
 
     /// Queue the command `cmd` for elaboration after the current one (a handler's `elabCommand`).
     pub(super) fn ds_command(&mut self, cmd: Syntax) {
-        self.effects.commands.push(crate::parse::stx::Stx::of_syntax(&cmd));
+        self.effects.commands.push((crate::parse::stx::Stx::of_syntax(&cmd), self.scope.meta));
     }
 }
 

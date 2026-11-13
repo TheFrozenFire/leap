@@ -630,7 +630,7 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         let n = crate::run::name_json(&self.m.st_ref().names, self.decl_name);
         if modifiers.meta || self.scope.meta {
-            self.new_entries.push(serde_json::json!({ "meta": n }));
+            self.mark_meta(self.decl_name);
         } else if modifiers.noncomputable {
             self.new_entries.push(serde_json::json!({ "noncomputable": n }));
         }
@@ -1000,6 +1000,14 @@ impl<C: Core> Elab<C> {
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
     /// `addDecl` checks it in a task, and `compileDecl` (when `compiled`) compiles a definition in one, each forking
     /// the generator (`wrapAsync`'s `mkChild`).
+    /// Lean's `markMeta`: `n` is a `meta` declaration, recorded for its importers.
+    pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
+        if self.marked_meta.insert(n) {
+            let j = crate::run::name_json(&self.m.st_ref().names, n);
+            self.new_entries.push(serde_json::json!({ "meta": j }));
+        }
+    }
+
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
         self.compile_queue.push((names.to_vec(), self.scope.noncomputable));

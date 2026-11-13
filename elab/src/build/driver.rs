@@ -360,13 +360,16 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
-        while let Some((stx, text)) = todo.pop_front() {
+        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), false)]);
+        while let Some((stx, text, meta)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
+            let outer_meta = e.scope.meta;
+            e.scope.meta |= meta;
             let r = e.elab_command(&stx);
+            e.scope.meta = outer_meta;
             stages.elaborated(i0, meta0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
@@ -402,8 +405,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             consts.extend(effects.consts);
             entries.extend(effects.entries);
             let handler: std::rc::Rc<str> = "".into();
-            for (at, c) in effects.commands.into_iter().enumerate() {
-                todo.insert(at, (c, handler.clone()));
+            for (at, (c, meta)) in effects.commands.into_iter().enumerate() {
+                todo.insert(at, (c, handler.clone(), meta));
             }
         }
         e.leave_top_level_command(e.m.project_opts);

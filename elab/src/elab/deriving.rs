@@ -69,6 +69,14 @@ impl<C: Core> Elab<C> {
 
     /// A `derivingClass` (`@[expose]`? and the class) applied to `types` (`applyDerivingHandlers`).
     fn derive_class(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
+        // `applyDerivingHandlers`: in a `meta` scope when every type is `meta`.
+        let meta = self.scope.meta;
+        self.scope.meta = meta || types.iter().all(|t| self.marked_meta.contains(t));
+        let r = self.derive_class_in_scope(cls, types);
+        self.scope.meta = meta;
+        r
+    }
+    fn derive_class_in_scope(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
         if cls.arg(0).nargs() > 0 {
             return err("deriving @[expose] not supported yet");
         }
@@ -162,6 +170,11 @@ impl<C: Core> Elab<C> {
         self.register_name_prefixes(aux)?;
         let added = self.m.env().get(aux).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
+        // `addAndCompile (markMeta := isMeta)`.
+        if self.scope.meta {
+            self.mark_meta(aux);
+        }
+        self.compile_later(&[aux]);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
             let n = self.m.n("Inhabited");
