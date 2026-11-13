@@ -170,6 +170,17 @@ enum ImplicitLambda {
     Postpone,
 }
 
+/// The context an attribute is applied in: whether it is a declaration's own (its name generator, else the
+/// command's) and whether elaboration exports, which an attribute Lean applies after compilation runs in again.
+#[derive(Clone)]
+pub struct AttrCtx {
+    pub decl_attrs: bool,
+    pub aux_name_base: Name,
+    pub aux_name_idx: usize,
+    pub aux_name_parents: Vec<usize>,
+    pub exporting: bool,
+}
+
 pub struct Elab<C: Core> {
     pub m: C,
     pub k: Kinds,
@@ -291,7 +302,7 @@ pub struct Elab<C: Core> {
     pub compile_queue: Vec<(Vec<Name>, bool)>,
     /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
     /// once the command's definitions are compiled.
-    pub after_compile: Vec<(Name, crate::syntax::Syntax, String)>,
+    pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
     /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
     /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
     pub inline_marks: Vec<(Name, u8)>,

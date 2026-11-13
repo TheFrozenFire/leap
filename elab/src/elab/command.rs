@@ -99,8 +99,20 @@ impl<C: Core> Elab<C> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
-        for (decl, inst, name) in std::mem::take(&mut self.after_compile) {
-            self.lean_attribute(decl, &inst, &name)?;
+        // Each in the context it was applied in, a declaration's continuing its name generator.
+        let mut last: Option<(Name, Vec<usize>, usize)> = None;
+        for (decl, inst, name, ctx) in std::mem::take(&mut self.after_compile) {
+            let idx = match &last {
+                Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
+                _ => ctx.aux_name_idx,
+            };
+            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting);
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) =
+                (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone(), ctx.exporting);
+            let r = self.lean_attribute(decl, &inst, &name);
+            last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
+            r?;
         }
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);

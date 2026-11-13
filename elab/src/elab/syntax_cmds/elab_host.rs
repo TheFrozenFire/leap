@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.macro_attr_instance(k, kind);
-            self.after_compile.push((decl, inst, "macro".to_string()));
+            self.defer_attribute(decl, &inst, "macro");
             let names = &self.m.st_ref().names;
             let scope = match kind {
                 Kind::Global => serde_json::Value::Null,

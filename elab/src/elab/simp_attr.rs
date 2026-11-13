@@ -81,11 +81,19 @@ impl<C: Core> Elab<C> {
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
             Some(_) if self.lean_after_compilation(n) => {
-                self.after_compile.push((decl, inst.clone(), name.to_string()));
+                self.defer_attribute(decl, inst, name);
                 Ok(())
             }
             _ => self.lean_attribute(decl, inst, name),
         }
+    }
+
+    /// Apply the attribute `name` on `decl` (`inst`) once the command's definitions are compiled, in the context it is
+    /// applied in now.
+    pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax, name: &str) {
+        let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
+            aux_name_parents: self.aux_name_parents.clone(), exporting: self.exporting };
+        self.after_compile.push((decl, inst.clone(), name.to_string(), ctx));
     }
 
     /// Lean's handler of the attribute `name` on `decl` (`inst`, an `attrInstance`).
