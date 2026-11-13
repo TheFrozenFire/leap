@@ -51,6 +51,7 @@ pub enum Bi {
     NatEq,
     NatLt,
     NatLe,
+    NameEq,
     Add(u8),
     Sub(u8),
     Mul(u8),
@@ -113,7 +114,7 @@ impl Bi {
     pub(crate) fn bool_args(self) -> Option<usize> {
         match self {
             Bi::ExprHas { .. } | Bi::ExprIs(_) => Some(1),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
     }
@@ -130,6 +131,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decEq" | "Nat.beq" => Bi::NatEq,
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
+        "Lean.Name.beq" => Bi::NameEq,
         "Array.size" => Bi::ArraySize,
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
@@ -218,6 +220,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         }
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
+        Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
         Bi::Mul(b) => Some(mask(b, a[0].wrapping_mul(a[1]))),

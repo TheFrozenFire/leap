@@ -21,6 +21,7 @@ type H<C> = MetaHost<C>;
 pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
+    stuck_heads: rustc_hash::FxHashMap<lean_rt::name::NameKey, bool>,
     get_status: Option<u32>,
 }
 
@@ -28,6 +29,10 @@ impl Reducibility {
     pub fn clear(&mut self) {
         if let Some(env) = self.env.take() { dec(env); }
         for (name, _) in self.values.drain() { dec(name.0); }
+        for (name, _) in self.stuck_heads.drain() { dec(name.0); }
+    }
+    fn at(&mut self, env: O) {
+        if self.env != Some(env) { self.clear(); inc(env); self.env = Some(env); }
     }
 }
 
@@ -152,11 +157,12 @@ fn whnf_tracing(ctx: O) -> bool {
     }
 }
 
-/// The constant-head application branch of `whnfCore.go`, when no reduction or unfolding is possible.
-fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
+/// The application branch of `whnfCore.go`, when its head and application cannot reduce.
+fn whnf_stuck_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     if whnf_tracing(a[3] as O) { return Ok(false); }
     let mut head = e;
     while terms::tag_of(rt, head)? == 5 { head = terms::field(rt, head, 0)?; }
+    if terms::tag_of(rt, head)? == 1 { return irreducible_local(rt, a[1] as O, head); }
     if terms::tag_of(rt, head)? != 4 { return Ok(false); }
     unsafe {
         let cfg = ctor_get(a[1] as O, 0);
@@ -164,16 +170,24 @@ fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     }
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let name = terms::field(rt, head, 0)?;
+    let key = lean_rt::name::NameKey(name);
+    rt.host.reducibility.at(env);
+    if let Some(&stuck) = rt.host.reducibility.stuck_heads.get(&key) { return Ok(stuck); }
     let matcher = rt.call_borrowing(rt.host.fns.whnf_core_queries[0], &[env as u64, name as u64])? as O;
     let is_matcher = !is_scalar(matcher);
     dec(matcher);
-    if is_matcher { return Ok(false); }
-    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(true); };
-    match unsafe { tag(info) } {
-        0 | 4 | 7 => Ok(false),
-        1 => Ok(rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0),
-        _ => Ok(true),
-    }
+    let stuck = if is_matcher { false }
+        else if let Some(info) = super::env::lookup_constant(rt, env, name)? {
+            match unsafe { tag(info) } {
+                0 | 4 | 7 => false,
+                1 => rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0,
+                _ => true,
+            }
+        } else { true };
+    rt.host.reducibility.at(env);
+    inc(name);
+    rt.host.reducibility.stuck_heads.insert(key, stuck);
+    Ok(stuck)
 }
 
 fn local_decl(context: O, id: O) -> R<Option<O>> {
@@ -183,6 +197,12 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
         super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
             .map(|entry| entry.map(|(_, decl)| decl))
     }
+}
+
+fn irreducible_local<C: Core>(rt: &mut Rt<H<C>>, context: O, e: O) -> R<bool> {
+    let lctx = unsafe { ctor_get(context, MCTX_LCTX) };
+    let id = terms::field(rt, e, 0)?;
+    Ok(local_decl(lctx, id)?.is_some_and(|decl| unsafe { tag(decl) == 0 || *ctor_scalar(decl, 5, 0) != 0 }))
 }
 
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -201,14 +221,9 @@ fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
         match terms::tag_of(rt, e)? {
             3 | 6 | 7 | 9 => { inc(e); return ok(e); }
             4 if constant && !whnf_tracing(a[3] as O) => { inc(e); return ok(e); }
-            5 if constant && whnf_constant_app(rt, a, e)? => { inc(e); return ok(e); }
+            5 if constant && whnf_stuck_app(rt, a, e)? => { inc(e); return ok(e); }
             1 => {
-                let context = unsafe { ctor_get(a[a.len() - 5] as O, MCTX_LCTX) };
-                if let Some(decl) = local_decl(context, terms::field(rt, e, 0)?)? {
-                    if unsafe { tag(decl) } == 0 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
-                        inc(e); return ok(e);
-                    }
-                }
+                if irreducible_local(rt, a[a.len() - 5] as O, e)? { inc(e); return ok(e); }
                 break;
             }
             10 => e = terms::field(rt, e, 1)?,
@@ -1178,11 +1193,7 @@ fn reducibility_status<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let env = a[0] as O;
     let name = lean_rt::name::NameKey(a[1] as O);
-    if rt.host.reducibility.env != Some(env) {
-        rt.host.reducibility.clear();
-        inc(env);
-        rt.host.reducibility.env = Some(env);
-    }
+    rt.host.reducibility.at(env);
     if let Some(&value) = rt.host.reducibility.values.get(&name) { return Ok(value); }
     let f = rt.current();
     for (p, &x) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
@@ -1292,13 +1303,24 @@ mod expression_tests {
             let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
             for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
             let whnf = super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let core_ctx = unsafe {
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options);
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
+                ctx
+            };
             for e in locals {
                 let e = expr(&mut rt.host, e);
+                let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
                 let id = terms::field(rt, e, 0).unwrap();
                 let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>)] {
-                    let args = [input as u64, context as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64, 0];
+                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>), (whnf, app, whnf_core_easy_cases::<Native>)] {
+                    let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
                     for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
                     let expected = rt.call_ir(f, &args).unwrap() as O;
                     let actual = handler(rt, &args).unwrap() as O;
@@ -1309,9 +1331,9 @@ mod expression_tests {
                     }
                     dec(expected); dec(actual);
                 }
-                dec(e);
+                dec(app); dec(e);
             }
-            dec(context);
+            dec(core_ctx); dec(context);
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
