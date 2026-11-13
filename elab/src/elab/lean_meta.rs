@@ -7,6 +7,7 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod env;
+mod externs;
 mod fun_ind;
 mod grind;
 mod handles;
@@ -377,6 +378,7 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
+            externs::register(rt);
             simp::register(rt);
             env::register(rt);
             fun_ind::register(rt);

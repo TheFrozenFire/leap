@@ -1013,7 +1013,7 @@ fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 }
 
 /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
-fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let env = a[0] as O;
     check_env(env)?;
     let saved = rt.host.elab().m.lctx();
@@ -1837,7 +1837,7 @@ fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
 /// declaration or the closure of a function, from its IR.
-fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = a[3] as O;
     let Some(f) = rt.find(n).filter(|&f| rt.arity(f).is_some()) else {
         // A declaration of the build's modules: its code waits for the compiler.
@@ -1861,7 +1861,7 @@ fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(mk(1, &[v], 0) as u64)
 }
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
-fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
 }
 
@@ -2153,7 +2153,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Environment.getModuleIdx?", module_idx_of_name),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
-        ("Lean.Kernel.check", kernel_check),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
         ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
@@ -2169,8 +2168,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find),
         ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains),
         ("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains),
-        ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),
-        ("_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", eval_check_meta),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];
