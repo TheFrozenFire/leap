@@ -1113,6 +1113,20 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
+/// The unverified externs the run's interpreted code has reached (`Rt::externs_reached`): each row's symbol and Lean
+/// constant, in symbol order.
+pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
+    let Some(meta) = Meta::<C>::get() else { return serde_json::json!([]) };
+    let rt = &meta.rt;
+    let mut rows: Vec<(&str, &str)> = lean_rt::externs::table::<MetaHost<C>>().iter().chain(externs::table::<C>().iter())
+        .filter(|x| x.status == lean_rt::externs::Status::Unverified)
+        .filter(|x| rt.find(lean_rt::images::mk_name(x.lean)).is_some_and(|g| rt.externs_reached.contains(&g)))
+        .map(|x| (x.symbol, x.lean)).collect();
+    rows.sort();
+    rows.dedup();
+    serde_json::Value::Array(rows.into_iter().map(|(symbol, lean)| serde_json::json!({ "symbol": symbol, "lean": lean })).collect())
+}
+
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`).

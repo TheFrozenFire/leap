@@ -224,6 +224,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
     status.flush().expect("write status");
+    // A compiled program's report: the unverified externs the build's interpreted code reached.
+    let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
+    eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
+    std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_threads();
     drop(cx);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_threads() - teardown) as f64 / 1e9);

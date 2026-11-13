@@ -477,6 +477,9 @@ pub struct Rt<H: Host> {
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
+    /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
+    /// function id), as a compiled program's code references them.
+    pub externs_reached: rustc_hash::FxHashSet<u32>,
     pub trace: bool,
     /// Print every frame of a trap's context to stderr.
     pub trace_frames: bool,
@@ -501,7 +504,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -645,14 +648,23 @@ impl<H: Host> Rt<H> {
         if let Some(c) = self.fns[f as usize].code {
             return c;
         }
-        struct Res<'a, H: Host>(&'a mut Rt<H>);
+        struct Res<'a, H: Host>(&'a mut Rt<H>, Vec<u32>);
         impl<H: Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: O) -> u32 {
-                self.0.fun_id(name)
+                let g = self.0.fun_id(name);
+                self.1.push(g);
+                g
             }
         }
         let head = self.fns[f as usize].head.take().unwrap();
-        let mut tree = unsafe { decode_code(&head, &mut Res(self)) };
+        let mut res = Res(self, Vec::new());
+        let mut tree = unsafe { decode_code(&head, &mut res) };
+        for g in std::mem::take(&mut res.1) {
+            let callee = &self.fns[g as usize];
+            if matches!(callee.kind, Kind::Prim(..)) && callee.head.as_ref().is_some_and(|h| h.ext.is_some()) {
+                self.externs_reached.insert(g);
+            }
+        }
         if !self.trace {
             crate::inline::inline(&mut tree, &mut |g| self.inline_body(f, g));
         }
