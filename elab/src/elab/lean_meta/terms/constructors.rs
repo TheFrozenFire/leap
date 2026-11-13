@@ -301,7 +301,13 @@ mod tests {
                 suffixes.push(name_node(&[tail as u64, n as u64], 2));
             }
             for &prefix in &suffixes {
-                for &suffix in &suffixes { compare(rt, 10, &[prefix as u64, suffix as u64]); }
+                for &suffix in &suffixes {
+                    compare(rt, 10, &[prefix as u64, suffix as u64]);
+                    let args = [prefix as u64, suffix as u64];
+                    let lt = super::super::super::fun(rt, "Lean.Name.quickLt");
+                    let expected = rt.call_ir(lt, &args).unwrap();
+                    assert_eq!(Some(expected), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameLt, args));
+                }
             }
             for suffix in suffixes { dec(suffix); }
             for s in strings { dec(s); }

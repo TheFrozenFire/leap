@@ -399,6 +399,20 @@ pub(crate) fn max_small_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
 /// `Lean.profileit (category : @&) (opts : @&) (fn : Unit → α) (decl)`: run `fn`.
 pub(crate) fn profileit<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
-    o(rt.apply(a[3] as O, &[bx(0)])?)
+    let start = rt.categories.as_ref().map(|p| {
+        let name = unsafe { str_ref(a[1] as O) }.to_owned();
+        (name, (p.clock)(), rt.meter.as_ref().map_or([0; 2], |m| m.totals()))
+    });
+    let result = rt.apply(a[3] as O, &[bx(0)]);
+    if let Some((name, start, before)) = start {
+        let after = rt.meter.as_ref().map_or([0; 2], |m| m.totals());
+        let profile = rt.categories.as_mut().expect("category profile");
+        let elapsed = (profile.clock)() - start;
+        let total = profile.totals.entry(name).or_default();
+        total[0] += 1;
+        total[1] += elapsed;
+        for i in 0..2 { total[i + 2] += after[i] - before[i]; }
+    }
+    o(result?)
 }
 

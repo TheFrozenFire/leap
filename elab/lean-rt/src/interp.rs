@@ -268,6 +268,16 @@ impl RunMeter {
     }
 }
 
+/// Instruction counts at Lean's `profileit` boundaries: calls, inclusive total, IR/runtime, native callbacks.
+pub struct CategoryProfile {
+    pub clock: fn() -> u64,
+    pub totals: FxHashMap<String, [u64; 4]>,
+}
+
+impl CategoryProfile {
+    pub fn new(clock: fn() -> u64) -> Self { Self { clock, totals: FxHashMap::default() } }
+}
+
 /// How a primitive treats its arguments.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own {
@@ -473,6 +483,7 @@ pub struct Rt<H: Host> {
     /// A sampling profile of the IR functions running, when set.
     pub profile: Option<Profile>,
     pub meter: Option<RunMeter>,
+    pub categories: Option<CategoryProfile>,
     /// The bodies calls of a function run inline (`None` for one called normally), on first use.
     inline_bodies: FxHashMap<u32, Option<Code>>,
     /// The IR functions running, innermost last, for the context of a trap.
@@ -490,7 +501,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -596,16 +607,10 @@ impl<H: Host> Rt<H> {
         if self.fns[id as usize].head.is_some() {
             return;
         }
-        let h = text_hash(name);
-        let over = self.override_of(name);
-        let prim = if head.ext.is_some() { self.prims.get(h, name) } else { None };
         let f = &mut self.fns[id as usize];
-        f.host = over.is_some();
-        f.kind = match over.or(prim) {
-            Some((p, o)) => Kind::Prim(p, o),
-            None if head.ext.is_some() => Kind::Missing,
-            None => Kind::Ir,
-        };
+        // `fun_id` resolves the registered implementation even before a declaration is available.
+        // Runtime primitives apply to externs; host replacements apply to both externs and IR.
+        if !f.host && head.ext.is_none() { f.kind = Kind::Ir; }
         f.head = Some(head);
     }
 
@@ -725,7 +730,7 @@ impl<H: Host> Rt<H> {
         }
         let bi = builtin(&name_string(fun.name))?;
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
-        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum) {
+        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt) {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
@@ -1987,6 +1992,35 @@ mod tests {
         assert_eq!(rt.meter.as_ref().unwrap().totals(), [14, 80]);
         assert!(matches!(rt.entry[host as usize], Entry::Prim(..)));
         assert!(rt.profile.is_none());
+    }
+
+    #[test]
+    fn category_profile_counts_native_callbacks_and_errors() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CLOCK: AtomicU64 = AtomicU64::new(0);
+        fn clock() -> u64 { CLOCK.load(Ordering::Relaxed) }
+        fn work(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            CLOCK.fetch_add(200, Ordering::Relaxed);
+            if a[0] == bx(0) as u64 { Ok(bx(7) as u64) } else { trap("profiled error") }
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("category", crate::prims::sys::profileit, Own::Decl);
+        let profile = named(&mut rt, "category");
+        let work_id = named(&mut rt, "work");
+        rt.fns[work_id as usize].kind = Kind::Prim(work, Own::Decl);
+        rt.fns[work_id as usize].host = true;
+        rt.categories = Some(CategoryProfile::new(clock));
+        rt.meter = Some(RunMeter::new(clock));
+        let category = mk_string("compiler phase");
+        for fail in [false, true] {
+            let action = unsafe { alloc_closure(work_id as usize, 2, 1) };
+            unsafe { *closure_args(action) = bx(usize::from(fail)); }
+            let result = rt.call(profile, &[bx(0) as u64, category as u64, bx(0) as u64, action as u64, bx(0) as u64]);
+            if fail { assert_eq!(result.unwrap_err().0, "profiled error"); }
+            else { assert_eq!(result.unwrap(), bx(7) as u64); }
+        }
+        assert_eq!(rt.categories.as_ref().unwrap().totals["compiler phase"], [2, 400, 0, 400]);
+        dec(category);
     }
 
     #[test]

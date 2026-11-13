@@ -52,6 +52,7 @@ pub enum Bi {
     NatLt,
     NatLe,
     NameEq,
+    NameLt,
     /// Lean's name constructors, consuming their parent and string or numeral.
     NameStr,
     NameNum,
@@ -120,7 +121,7 @@ impl Bi {
         match self {
             Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
             Bi::ExprIsAppOf => Some(2),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
     }
@@ -138,6 +139,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
         "Lean.Name.beq" => Bi::NameEq,
+        "Lean.Name.quickLt" => Bi::NameLt,
         "Lean.Name.str._override" => Bi::NameStr,
         "Lean.Name.num._override" => Bi::NameNum,
         "Array.size" => Bi::ArraySize,
@@ -229,6 +231,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
         Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
+        Bi::NameLt => Some(u64::from(unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) }.is_lt())),
         Bi::NameStr | Bi::NameNum => Some(crate::name::name_node(a[0] as O, a[1] as O, if bi == Bi::NameStr { 1 } else { 2 }) as u64),
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),

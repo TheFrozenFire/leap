@@ -545,6 +545,9 @@ impl<C: Core> Meta<C> {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
         }
         if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
+        if std::env::var_os("LEAP_PROFILE_BUILD").is_some() {
+            rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
+        }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -1256,6 +1259,13 @@ pub fn report_profile<C: Core>() {
 }
 
 fn report_profile_of<C: Core>(m: &mut Meta<C>) {
+    if let Some(profile) = &mut m.rt.categories {
+        let mut categories: Vec<_> = std::mem::take(&mut profile.totals).into_iter().collect();
+        categories.sort_unstable_by(|a, b| b.1[1].cmp(&a.1[1]).then(a.0.cmp(&b.0)));
+        for (name, [calls, total, ir, native]) in categories {
+            eprintln!("Lean category {name:?}: {calls} calls, {:.3} G instructions inclusive ({:.3} G IR/runtime, {:.3} G native callbacks)", total as f64 / 1e9, ir as f64 / 1e9, native as f64 / 1e9);
+        }
+    }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
