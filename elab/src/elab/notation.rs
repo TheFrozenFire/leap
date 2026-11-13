@@ -286,9 +286,6 @@ impl<C: Core> Elab<C> {
         if k == kk.nested_action {
             return err("Nested action must be nested inside a `do` expression.");
         }
-        if k == kk.bundle_of {
-            return self.elab_bundle_of(stx, expected);
-        }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
         }
@@ -584,43 +581,6 @@ impl<C: Core> Elab<C> {
     fn quoted_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
         Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())])))
-    }
-
-    /// Mathlib's `↧X`: `FooCat.of _ … X` for the expected type `FooCat …`.
-    fn elab_bundle_of(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("`↧`: the expected type must be known") };
-        let mut t = self.m.instantiate_mvars(et);
-        let mut found = None;
-        for _ in 0..32 {
-            t = self.m.whnf_core(t);
-            if let Some(c) = self.m.st().head_const(t) {
-                let of = self.m.st().names.str(c, "of");
-                if let Some(ci) = self.m.find(of) {
-                    let mut ty = ci.ty;
-                    let mut num = 0;
-                    while let E::Pi(_, bi, _, b) = self.m.st().get(ty) {
-                        if bi.is_explicit() {
-                            num += 1;
-                        }
-                        ty = b;
-                    }
-                    if num > 0 {
-                        found = Some((of, num));
-                        break;
-                    }
-                }
-            }
-            match self.m.unfold_definition(t) {
-                Some(u) => t = u,
-                None => break,
-            }
-        }
-        let Some((of, num)) = found else { return err("`↧`: no bundling map found for the expected type") };
-        let f = self.mk_const(of, &[])?;
-        let mut args: Vec<Arg> = (0..num - 1).map(|_| Arg::Stx(Syntax::node(self.k.hole, vec![Syntax::atom("_")]))).collect();
-        args.push(Arg::Stx(stx.arg(1)));
-        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     /// `calc` chains (Lean's `Elab/Calc.lean`).

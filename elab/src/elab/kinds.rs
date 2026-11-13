@@ -212,7 +212,6 @@ kinds! {
     decl_name_stx = "Lean.Parser.Term.declName",
     group = "group",
     expr_stx = "leap.exprStx",
-    bundle_of = "CategoryTheory.term↧_",
     match_ = "Lean.Parser.Term.match",
     match_discr = "Lean.Parser.Term.matchDiscr",
     inaccessible = "Lean.Parser.Term.inaccessible",
