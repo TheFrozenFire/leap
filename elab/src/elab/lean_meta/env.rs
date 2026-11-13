@@ -864,12 +864,17 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     Ok(r)
 }
 
-/// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules.
+/// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
+/// image declares.
 pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
     let c = native_name(&mut rt.host, n);
-    let Some(m) = rt.host.elab().m.module_of(c) else { return false };
-    let m = rt.host.elab().m.st_ref().names.display(m);
-    !module_indices(rt).contains_key(&m)
+    match rt.host.elab().m.module_of(c) {
+        Some(m) => {
+            let m = rt.host.elab().m.st_ref().names.display(m);
+            !module_indices(rt).contains_key(&m)
+        }
+        None => rt.host.elab().m.find(c).is_some(),
+    }
 }
 
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
