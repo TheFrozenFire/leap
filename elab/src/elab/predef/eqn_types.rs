@@ -480,7 +480,7 @@ impl<C: Core> Elab<C> {
     /// `v := t` in the goal, as `substCore` does: `v` dropped, the later locals depending on it made again with
     /// the substitution and moved to the end, the target substituted. Returns the substitution of locals made.
     /// `substDiscrEqs`: each generalization equation `discr = x` (named `names`) still in the goal substituted where a
-    /// side is a local the other does not mention, the right side first (`substCore` without, then with `symm`),
+    /// side is a local the other does not mention, the left side first (`substCore` without, then with `symm`),
     /// and dropped; one between terms stays a hypothesis.
     fn subst_discr_eq_stmts(&mut self, g: Goal, names: &[Name]) -> R<Goal> {
         let mut g = g;
@@ -490,10 +490,10 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let Some((_, a, b)) = self.match_eq(ty) else { continue };
             let in_ctx = |g: &Goal, x: Expr| g.ctx.contains(&x);
-            let sub = if in_ctx(&g, b) && !self.has_local(a, b) {
-                Some((b, a))
-            } else if in_ctx(&g, a) && !self.has_local(b, a) {
+            let sub = if in_ctx(&g, a) && !self.has_local(b, a) {
                 Some((a, b))
+            } else if in_ctx(&g, b) && !self.has_local(a, b) {
+                Some((b, a))
             } else {
                 None
             };
