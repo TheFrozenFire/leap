@@ -27,19 +27,22 @@ inductive Ty where
   | .option t => Option t.denote
   | .step t => ForInStep t.denote
 
-/-- A variable of type `t` in the context `Γ`, innermost first. -/
-inductive Var : Ty → List Ty → Type where
-  | here : Var t (t :: Γ)
-  | there : Var t Γ → Var t (s :: Γ)
+/-- A position of `a` in a list. -/
+inductive Member {α : Type} : α → List α → Type where
+  | here : Member a (a :: as)
+  | there : Member a as → Member a (b :: as)
   deriving Repr
+
+/-- A variable of type `t` in the context `Γ`, innermost first. -/
+abbrev Var (t : Ty) (Γ : List Ty) := Member t Γ
 
 @[reducible] def Env : List Ty → Type
   | [] => Unit
   | t :: Γ => t.denote × Env Γ
 
-@[reducible] def Var.get : Var t Γ → Env Γ → t.denote
-  | .here, ρ => ρ.1
-  | .there x, ρ => x.get ρ.2
+@[reducible] def Env.get : {Γ : List Ty} → Var t Γ → Env Γ → t.denote
+  | _ :: _, .here, ρ => ρ.1
+  | _ :: _, .there x, ρ => Env.get x ρ.2
 
 inductive Tm : List Ty → Ty → Type where
   | var : Var t Γ → Tm Γ t
@@ -57,7 +60,7 @@ inductive Tm : List Ty → Ty → Type where
   | done : Tm Γ t → Tm Γ (.step t)
 
 @[reducible] def Tm.denote : Tm Γ t → Env Γ → t.denote
-  | .var x, ρ => x.get ρ
+  | .var x, ρ => Env.get x ρ
   | .int n, _ => n
   | .add a b, ρ => a.denote ρ + b.denote ρ
   | .sub a b, ρ => a.denote ρ - b.denote ρ
@@ -87,34 +90,58 @@ inductive Cond : List Ty → Type where
   | .lt a b, ρ => inferInstanceAs (Decidable (a.denote ρ < b.denote ρ))
   | .eq a b, ρ => inferInstanceAs (Decidable (a.denote ρ = b.denote ρ))
 
-inductive Cm : List Ty → Ty → Type where
-  | pure : Tm Γ t → Cm Γ t
-  | bind : Cm Γ a → Cm (a :: Γ) b → Cm Γ b
-  /-- `have x := e; k` -/
-  | lett : Tm Γ a → Cm (a :: Γ) b → Cm Γ b
-  | ite : Cond Γ → Cm Γ t → Cm Γ t → Cm Γ t
-  | chk : Tm Γ .int → Cm Γ .int
-  | read : Tm Γ (.array t) → Tm Γ .int → Cm Γ t
-  | write : Tm Γ (.array t) → Tm Γ .int → Tm Γ t → Cm Γ (.array t)
-  | push : Tm Γ (.array t) → Tm Γ t → Cm Γ (.array t)
-  /-- `forIn Loop.mk init fun _ s => body`, what `while` and `repeat` elaborate to. -/
-  | loop : Tm Γ s → Cm (s :: Γ) (.step s) → Cm Γ s
-  /-- `match o with | some x => onSome | none => onNone` -/
-  | optCase : Tm Γ (.option a) → Cm (a :: Γ) t → Cm Γ t → Cm Γ t
+/-- The signature of a function: its parameters as the context of its body, the last parameter
+first, and the type of its result. -/
+structure Sig where
+  params : List Ty
+  ret : Ty
 
-@[reducible] def Cm.denote : Cm Γ t → Env Γ → M t.denote
+/-- Computations, in a program whose functions have the signatures `Δ`. -/
+inductive Cm (Δ : List Sig) : List Ty → Ty → Type where
+  | pure : Tm Γ t → Cm Δ Γ t
+  | bind : Cm Δ Γ a → Cm Δ (a :: Γ) b → Cm Δ Γ b
+  /-- `have x := e; k` -/
+  | lett : Tm Γ a → Cm Δ (a :: Γ) b → Cm Δ Γ b
+  | ite : Cond Γ → Cm Δ Γ t → Cm Δ Γ t → Cm Δ Γ t
+  | chk : Tm Γ .int → Cm Δ Γ .int
+  | read : Tm Γ (.array t) → Tm Γ .int → Cm Δ Γ t
+  | write : Tm Γ (.array t) → Tm Γ .int → Tm Γ t → Cm Δ Γ (.array t)
+  | push : Tm Γ (.array t) → Tm Γ t → Cm Δ Γ (.array t)
+  /-- `forIn Loop.mk init fun _ s => body`, what `while` and `repeat` elaborate to. -/
+  | loop : Tm Γ s → Cm Δ (s :: Γ) (.step s) → Cm Δ Γ s
+  /-- `match o with | some x => onSome | none => onNone` -/
+  | optCase : Tm Γ (.option a) → Cm Δ (a :: Γ) t → Cm Δ Γ t → Cm Δ Γ t
+  /-- A call of a function of the program, with a value for each parameter. -/
+  | call : Member g Δ → ((t : Ty) → Var t g.params → Tm Γ t) → Cm Δ Γ g.ret
+
+/-- The meaning of a parameter list: a value for each parameter. -/
+@[reducible] def Env.ofArgs : (Γ : List Ty) → ((t : Ty) → Var t Γ → t.denote) → Env Γ
+  | [], _ => ()
+  | t :: Γ, f => (f t .here, Env.ofArgs Γ fun u x => f u (.there x))
+
+/-- The functions of a program as Lean functions. -/
+abbrev FnEnv (Δ : List Sig) := (g : Sig) → Member g Δ → Env g.params → M g.ret.denote
+
+/-- The functions of a program without functions. -/
+def FnEnv.nil : FnEnv [] := fun _ f => by cases f
+
+@[reducible] def Cm.denote (φ : FnEnv Δ) : Cm Δ Γ t → Env Γ → M t.denote
   | .pure a, ρ => Pure.pure (a.denote ρ)
-  | .bind c k, ρ => c.denote ρ >>= fun x => k.denote (x, ρ)
-  | .lett a k, ρ => k.denote (a.denote ρ, ρ)
-  | .ite c a b, ρ => if c.denote ρ then a.denote ρ else b.denote ρ
+  | .bind c k, ρ => c.denote φ ρ >>= fun x => k.denote φ (x, ρ)
+  | .lett a k, ρ => k.denote φ (a.denote ρ, ρ)
+  | .ite c a b, ρ => if c.denote ρ then a.denote φ ρ else b.denote φ ρ
   | .chk a, ρ => TS.chk (a.denote ρ)
   | .read a i, ρ => TS.read (a.denote ρ) (i.denote ρ)
   | .write a i v, ρ => TS.write (a.denote ρ) (i.denote ρ) (v.denote ρ)
   | .push a v, ρ => TS.push (a.denote ρ) (v.denote ρ)
-  | .loop init body, ρ => forIn Lean.Loop.mk (init.denote ρ) fun _ s => body.denote (s, ρ)
+  | .loop init body, ρ => forIn Lean.Loop.mk (init.denote ρ) fun _ s => body.denote φ (s, ρ)
   | .optCase o onSome onNone, ρ =>
     match o.denote ρ with
-    | Option.some x => onSome.denote (x, ρ)
-    | Option.none => onNone.denote ρ
+    | Option.some x => onSome.denote φ (x, ρ)
+    | Option.none => onNone.denote φ ρ
+  | .call (g := g) f args, ρ => φ g f (Env.ofArgs g.params fun t x => (args t x).denote ρ)
+
+/-- A program: the body of each function. -/
+abbrev Program (Δ : List Sig) := (g : Sig) → Member g Δ → Cm Δ g.params g.ret
 
 end TS

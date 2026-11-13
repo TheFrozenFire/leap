@@ -3,10 +3,10 @@ import TS.KernelRfl
 import TS.Examples.BinarySearch
 
 namespace TS.Examples
-open TS Tm Cm Var
+open TS Tm Cm Member
 
 /-- The syntax of `binarySearch`, in the context `[target, array]`. -/
-def binarySearchSyntax : Cm [.int, .array .int] .int :=
+def binarySearchSyntax : Cm Δ [.int, .array .int] .int :=
   -- have lo := 0; have hi := length array - 1
   lett (int 0) <|
   lett (sub (Tm.length (var (there (there here)))) (int 1)) <|
@@ -40,7 +40,7 @@ def binarySearchSyntax : Cm [.int, .array .int] .int :=
 
 /-- The imported function is the meaning of its syntax. -/
 theorem binarySearch_eq (array : Array Int) (target : Int) :
-    binarySearch array target = binarySearchSyntax.denote (target, array, ()) := by
+    binarySearch array target = (binarySearchSyntax (Δ := [])).denote FnEnv.nil (target, array, ()) := by
   kernel_rfl
 
 end TS.Examples
