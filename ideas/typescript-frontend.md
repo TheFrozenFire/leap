@@ -6,46 +6,115 @@
 
 ## Sketch
 
-Give a subset of TypeScript a meaning in Lean's type theory, and let leap's checker stack accept `.ts` files as modules. A program stays ordinary TypeScript, type-checked by `tsc` and run by any JavaScript engine. A Lean file next to it imports the `.ts` module and states and proves theorems about its functions by name. The proofs live next to the code; there is no generated Lean source to keep in sync, and the TypeScript is not rewritten for verification, as it is for tools that extract one language into another, such as [Aeneas](../refs/aeneas.md).
+Importing a `.ts` module gives each of its functions as a clean, ordinary Lean function: `do` notation where the code is imperative, a pure function where it is pure. Theorems are stated and proved about that function with Lean's standard tools. The program stays ordinary TypeScript, type-checked by `tsc` and run by any JavaScript engine.
 
-**Architecture.** Two layers in Lean, joined by proofs, and a frontend that only produces syntax:
+What ties the Lean function to the code is a compiler in the other direction. A compiler from a fragment of Lean to JavaScript, the lowering, is proved correct once. Importing a function checks that lowering its Lean function gives back the source, the round trip. So the translation from TypeScript to Lean, the lifter, needs no proof, and no proof is generated per program.
 
-- **Reference semantics: a deep embedding of JavaScript.** The runtime meaning of TypeScript is JavaScript's, since TypeScript's types are erased before execution. A JavaScript AST for the supported subset is a Lean inductive type, with a semantics written in Lean: values, environments, control flow, exceptions, a binary64 number model with rounding, a heap of objects and arrays, and specifications of the APIs the program calls. This is what the code means, and what the trusted base consists of, with the parser.
-- **Shallow models for proofs.** Each function also becomes an ordinary Lean function, the form proofs work well with (functional induction, `simp`, `grind`); [the prototype](../protos/typescript-frontend/README.md) generates only this layer.
-- **The link.** For each program, the frontend emits a proof that the shallow model agrees with the reference semantics, and a program whose proof fails is rejected; a general theorem for the subset can later replace the per-program proofs. Facts the shallow model relies on, such as a counter being an exact integer below 2^53 (from JavaScript's bound of 2^32 − 1 on array lengths and the loop condition), are proof obligations, not assumptions.
-- **The frontend** parses `.ts` files into the AST and generates the shallow models and link proofs. It belongs to leap's Rust stack (existing Rust TypeScript parsers include oxc and swc); the AST format is the contract between it and the Lean side, so the two are built independently, with the prototype's translator standing in until the Rust frontend exists.
+[`typescript/core`](../typescript/core) pilots this on binary search: the function, its syntax in the fragment, a lowering specification that reproduces the source's syntax tree, the statement of compiler correctness, and a correctness proof of the function.
 
-TypeScript's own type annotations become a separate typing layer: a sound type system for the subset, proved sound against the reference semantics. The shallow models map types as follows:
+### Why the compiler goes from Lean to JavaScript
 
-- Object types become structures; discriminated unions become inductive types with one constructor per literal discriminant.
-- Literal types outside discriminants become subtypes.
-- Control-flow narrowing becomes `if h : …` and `match`, which carry the narrowing fact as a hypothesis.
-- Generics become type parameters; conditional and mapped types, where needed, are functions computing types.
-- `boolean` becomes `Bool`, `bigint` becomes `Int`, `string` becomes a model of UTF-16 code-unit strings, and `number` becomes IEEE 754 binary64 (see the open questions).
+- JavaScript is the target language, not the source. Proofs are only ever about programs the compiler emits, and a compiler that knows its types never emits code that reaches implicit conversions or prototype lookups on unknown objects. The correctness proof meets the well-behaved part of the JavaScript semantics.
+- Lean's type system does the work a sound type system for TypeScript would have to do. TypeScript's own annotations are hints for the lifter.
+- Generics are Lean polymorphism and closures are Lean functions, lowered to JavaScript closures.
+- The lifter is checked by the round trip, so it can be as clever as it likes: rules, heuristics, or a language model proposing the idiomatic Lean function.
+- The same compiler is a backend for code written in Lean first (DypeScript, below).
 
-TypeScript's own type system is deliberately unsound (`any`, `as`, bivariant method parameters) and is structural, with subtyping, where Lean is nominal without subtyping. So the frontend does not reuse TypeScript's types as Lean types: it elaborates the subset with its own sound typing and rejects code outside it with a precise reason. Goals and terms can be displayed in TypeScript syntax through delaborators, so a user reasons about code that looks like the source.
+### The imported function
 
-**Difficulty grows with the subset:**
+```lean
+def binarySearch (array : Array Int) (target : Int) : M Int := do
+  let mut lo := 0
+  let mut hi := length array - 1
+  while lo ≤ hi do
+    let mid := (← chk (lo + hi)) / 2
+    let x ← read array mid
+    if x = target then return mid
+    if target < x then hi := mid - 1 else lo := mid + 1
+  return -1
+```
 
-1. Pure functions over immutable data: `const`, arrow functions, recursion, read-only records and arrays, discriminated unions, `switch`, generics. A direct translation.
-2. Local mutation and control flow: mutable locals, loops, early exits, `try`/`catch`. Assignments rebind variables, and each loop becomes a recursive helper over the variables it reads and assigns, with a termination measure derived from its condition; Lean's own `while` is opaque to proofs. Loops without such a measure need `partial_fixpoint` or invariant-based proof rules.
-3. Shared mutable objects: aliasing, classes with mutable fields, closures that capture mutable variables. These need a heap model and separation-logic reasoning. Aeneas avoids a heap for Rust because ownership rules out aliasing; JavaScript has no such discipline, so the frontend either restricts objects to value semantics (never mutated while shared, checked by the frontend) or adopts a heap monad.
-4. Out of scope: `any`, `as`, `eval`, prototype manipulation, effectful getters, `==`. Promises could later map to a task monad.
+Functions live in one monad `M` with four outcomes: a value, a thrown JavaScript error, `stuck`, and non-termination. The guarantee is one-directional: when the Lean function returns a value or throws, the JavaScript does the same; when it is stuck or does not terminate, nothing is claimed. The model is stuck wherever it does not describe the JavaScript faithfully, so it can be simpler than JavaScript:
 
-**DypeScript (`.ds`)**, the second stage: a TypeScript-like syntax for all of Lean, adding dependent types, propositions and proofs, type classes, inductive types and tactics, with runtime code and theorems interleaved in one file as in Lean. `.ds` modules import `.ts` modules of the subset. DypeScript relates to TypeScript as TypeScript relates to JavaScript: erasing propositions, proofs and type-level computation yields TypeScript of the subset, which runs on the usual JavaScript toolchain. Lean's compiler already erases propositions, so runtime code cannot depend on proofs. A first DypeScript can be a syntax category with macros in stock Lean, expanding into Lean terms.
+- A `number` used as an index, counter or length is an `Int`; `chk` makes the model stuck when a result leaves the range JavaScript represents exactly. A `number` used as data is an exact binary64 value with total operations. The lifter chooses per variable.
+- A read or write outside an array is stuck, where JavaScript gives `undefined` or grows the array.
+- A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../refs/aeneas.md).
 
-**APIs outside the program** (web APIs, Node, the JavaScript standard library) are modelled the way Lean treats `@[extern]` functions: each gets a Lean model, a reference implementation or a specification, that proofs reason about, while the real implementation runs. Code parameterized by such an interface is verified for every implementation that meets the specification.
+An array or record that the JavaScript updates in place is a value the Lean function takes and returns; the lowering emits the in-place update when the Lean term uses the value linearly, and rejects the term otherwise. Objects that are mutated while shared need a heap in the monad, with references as values (see the open questions).
+
+`while` in `M` is a least fixed point with an unfolding equation, through an instance for the type stock `while` elaborates to; Lean's own `while` is opaque to proofs. Recursive functions use structural or well-founded recursion or `partial_fixpoint`, which `M` supports.
+
+### The fragment and the link
+
+The fragment the compiler accepts is a datatype in Lean: typed syntax for values, tests and computations in `M`, with calls between the functions of a program. It mirrors the elaborated Lean term node by node, state tuples of loops and the encoding of early `return` included. Its meaning `denote` maps each node to the Lean term it stands for, so it holds no cleverness: it is the trusted reading of the syntax.
+
+An imported function equals the meaning of its syntax by reflexivity, checked by the kernel alone: 80 ms for binary search. A recursive function is first rewritten with its unfolding equation. The syntax is read off the elaborated definition by a reifier, which is untrusted because the kernel checks its output.
+
+### Lowering
+
+The lowering specification is a Lean function from the fragment to the JavaScript syntax tree, in three steps:
+
+- A direct translation into a small imperative language: numbered variables, pure expressions, `while`, `break`, `return`. Pairs, options and loop steps are split into separate variables, and each computation writes to a target (a return, an assignment, or the loop state).
+- Clean-up passes on that language, run to a fixed point: constant folding of tests, removal of self-assignments, fusing a declaration with its first assignment, copy propagation, dead code removal, forwarding into `return`, turning the after-loop test of an early-return flag into `return` inside the loop, turning `while (true)` with a leading exit test into a loop condition, and flattening `else` after `return`.
+- Emission of JavaScript, with names from hints. Hints choose among outputs that are correct for any hints: names, `const` or `let`, the form of a function declaration.
+
+For binary search this gives the syntax tree `tsc`'s parser gives for the source, compared by equality. In general the round trip compares modulo a normalizer of syntactic choices that is itself proved to preserve meaning; when the two still differ, the lowered code is offered as a change to the source.
+
+### Correctness and trust
+
+Compiler correctness is one statement in plain Lean ([`TS/Correct.lean`](../typescript/core/TS/Correct.lean)). A relation, defined by recursion on the fragment's types, says when a JavaScript value implements a Lean value in a state of the [reference semantics](../typescript/semantics/README.md): an integer is its number, an array is a dense array object whose elements implement its elements. A compiled program implements a program when a call of an exported function, on arguments that implement the Lean arguments with no two of them the same array, terminates with what the Lean function returns, delivered as a return value or as the final content of an argument updated in place. The compiler is correct when every program it accepts is implemented by its output.
+
+The proof has two parts. Each clean-up pass is an equivalence of programs of the imperative language, whose meaning is in `M`: Lean against Lean, without JavaScript. Only emission is proved against the JavaScript semantics.
+
+The compiler that runs at import is part of [leap's Rust stack](rust-stack.md) and works natively on the elaborated term. It is verified as leap-kernel is: translated to Lean with Charon and the extended Aeneas, and proved to refine the specification.
+
+Trusted: the kernel, the JavaScript semantics (validated against test262, Node and fuzzing), the statement of correctness with `denote`, and the TypeScript parser. Not trusted: the lifter, the reifier and the hints.
+
+APIs outside the program (web APIs, Node, the parts of the standard library not modelled) are externs with a Lean model, in the stack's extern table: proofs reason about the model, and code parameterized by such an interface is verified for every implementation that meets it.
+
+### Proving
+
+Proofs are about the imported function and use `Std.Do`: Hoare triples, `mvcgen`, a specification per primitive of `M`, and a rule for `while` with an invariant and a decreasing measure, which gives termination with a value. For binary search the theorem reads:
+
+```lean
+theorem binarySearch_correct (array : Array Int) (target : Int) (hsize : 2 * array.size ≤ maxSafe) :
+    ∃ r, binarySearch array target = pure r ∧
+      (0 ≤ r → array[r.toNat]? = some target) ∧ (Sorted array → r = -1 → target ∉ array)
+```
+
+Its proof is 22 lines on a 65-line library and checks in 1.5 s. What the library still has to provide, from this proof: verification conditions whose variables carry the TypeScript names instead of projections of the loop state; a loop rule that treats an early `return` as returning, so invariants do not mention the encoding; specifications whose side conditions become separate goals; and data-structure predicates (sortedness, permutations, heap order) with lemmas registered for the automation.
+
+### In the stack
+
+The frontend is Rust: a TypeScript parser (oxc and swc exist), the lifter, the lowering compiler and the round-trip check, at declaration granularity on the [content-addressed store](content-addressed-store.md), so editing a `.ts` file rechecks only the proofs about functions whose Lean function changed. The Lean function of an imported function is stored next to the TypeScript, since proofs refer to it and a lifter need not be deterministic; every build repeats the round trip.
+
+### DypeScript (`.ds`)
+
+A TypeScript-like syntax for all of Lean: dependent types, propositions and proofs, type classes, inductive types and tactics, with runtime code and theorems in one file. Its runtime code is in the fragment, and the lowering is its backend: erasing propositions, proofs and type-level computation yields TypeScript, which runs on the usual JavaScript toolchain. `.ds` modules import `.ts` modules.
+
+### Alternatives considered
+
+- Per-program link proofs: translate TypeScript into a model shaped by the translation and generate, for each program, a proof against the JavaScript semantics. Built far enough to verify heaps, Dijkstra's algorithm and quick sort end to end, it reached 27 of 1,107 functions of three real libraries. Every kind of value added clauses to one representation relation that all other features' lemmas had to respect, proofs about the models re-ran symbolic execution per obligation (two minutes for a two-function file), and the models were not functions a Lean user would write.
+- A sound type system for a TypeScript subset, proved against the JavaScript semantics: needed only when JavaScript is the source language.
+- A program logic with a heap directly over the JavaScript semantics: handles aliasing, but every proof then works on JavaScript objects instead of Lean values. It remains the model for the shared-state tier, at the level of the fragment.
+- A trusted translation, as Aeneas is for Rust: the least work, and no machine-checked link between the Lean function and the code.
 
 ## Builds on
 
-[Aeneas](../refs/aeneas.md) for proving properties of a mechanical functional model of real code. Verus, Creusot and Dafny for verification in the source language's own syntax. Refined TypeScript (Vekris, Cosman and Jhala, PLDI 2016) for refinement types on a TypeScript subset. JSCert (Bodin et al., POPL 2014) and KJS (Park, Stefănescu and Roşu, PLDI 2015) for mechanized JavaScript semantics; ESMeta (KAIST), which mechanizes the ECMA-262 specification's algorithms, as a route to generating the reference semantics from the specification, as [Sail](../refs/sail.md) does for instruction sets; test262, the ECMAScript conformance suite, to test the reference semantics. Lean's extensible syntax, which ProofWidgets already uses to embed JSX in Lean. The [content-addressed store](content-addressed-store.md), so that editing a `.ts` file rechecks only the proofs about declarations whose meaning changed.
+[Aeneas](../refs/aeneas.md) for functional models of imperative code in a result monad, and its extension here for verifying the Rust compiler as the [kernel](../kernel/README.md) is verified. CompCert and CakeML for compilers proved correct pass by pass. Proof by reflection, for an untrusted reifier with a kernel-checked equation. Lean's `Std.Do` for verification conditions of monadic programs. JSCert (Bodin et al., POPL 2014), KJS (Park, Stefănescu and Roşu, PLDI 2015) and ESMeta for mechanized JavaScript semantics, and test262 to validate ours. JaVerT and Gillian (Gardner et al.) for separation logic over JavaScript. [The Rust stack](rust-stack.md), whose elaborator, extern table and verified backend this joins.
 
 ## Open questions
 
-- **What share of real TypeScript fits tiers 1 and 2?** Cheapest experiment: a classifier over the TypeScript compiler API, run on a few popular libraries, counting functions per tier and the most common reason for falling outside.
-- **`number`.** JavaScript's only number type is binary64, so a faithful translation makes every arithmetic proof a floating-point proof. Alternatives: lemmas that make integer arithmetic below 2^53 behave exactly, or requiring integer code to use `bigint` or a branded integer type. Cheapest experiment: prove one property each of ten small real functions on numbers under both models.
-- **Strings and the standard library.** JavaScript strings are UTF-16 code units, including lone surrogates; Lean's `String` is Unicode scalar values. Which parts of `String`, `Array`, `Map`, `Set` and `JSON` must be modelled, with lemmas, before typical code can be verified?
-- **Structural typing.** TypeScript accepts an object with extra fields where fewer are expected. The frontend can generate a structure per type and insert conversions where width subtyping happens; does the translation stay readable for proofs?
-- **Fidelity of the reference semantics.** Proofs are about the Lean semantics; the code runs on a JavaScript engine. Which part of test262 does the subset cover, and does the Lean interpreter pass it? Can the semantics be generated from the specification (ESMeta) rather than written by hand?
-- **The first link proofs.** Cheapest experiment: the reference semantics for exactly the prototype's subset, and per-program proofs that the prototype's two sorts agree with it, before the semantics grows.
-- **DypeScript's syntax.** Can TypeScript's syntax take binders for dependent types, implicit arguments, universe levels and tactic blocks without ambiguity with existing TypeScript, so that the subset of DypeScript without proofs is exactly TypeScript?
+- **How much real code fits values and linearly used arrays and records?** Cheapest experiment: a classifier over the survey corpora ([`typescript/survey`](../typescript/survey/README.md)) that counts functions whose mutable objects are never aliased, and the most common reason for the rest.
+- **Shared mutable state.** A heap in `M` with typed references, the implements relation extended to heaps, and proofs in separation style over Lean values. Which discipline keeps most functions out of this tier, and how do functions of both tiers call each other? Effect-style runtimes and class-heavy code depend on it.
+- **Recursion in the statement.** Correctness gives a program meaning through call depth; a Lean function defined by `partial_fixpoint` must be linked to it through its fixed-point induction, which needs `denote` monotone in the function environment. Cheapest experiment: merge sort.
+- **Checked arithmetic.** `(← chk (lo + hi)) / 2` is the price of soundness for integers. Can the elaborator insert the checks and the display hide them, with range conditions that follow from array bounds discharged automatically? Division is only faithful for positive literal divisors.
+- **Polymorphism and closures in the fragment.** The implements relation at type variables and function types, and whether numbers as data are better lifted to an abstract ordered type where the code only compares them.
+- **Round-trip fidelity.** How much of the source's syntactic variety do hints and the normalizer need to cover before most functions of the survey round-trip without a change to the source?
+- **The early-return pass.** It is the hardest clean-up and exists only because `do` encodes `return` in the loop state. Since the stack elaborates `do` natively, can it annotate the term so that lowering reads the structure instead of recovering it?
+- **Reading elaborated terms.** The fragment mirrors what `do` elaboration produces. How stable is that across Lean versions, and which definitions does the reifier meet in idiomatic code that the fragment should not grow to cover?
+- **The Rust compiler's proof.** The specification works on the fragment as data and the Rust code on the stack's terms; the refinement needs a reading of stored terms as the kernel proof has. How much of that proof's machinery carries over?
+- **Exceptions, promises and generators.** `throw` is an outcome of `M`; `try`/`catch`, `async` functions and generators need their own models and lowering.
+- **Strings and the standard library.** Which parts of `String`, `Array`, `Map`, `Set` and `JSON` need Lean models and implements lemmas before typical code imports?
+- **The lifter.** Rules for the common shapes and a language model for the rest: what does it need to see (types from `tsc`, usage of each variable) to choose integers, immutability and ownership well?
+- **DypeScript's syntax.** Can TypeScript's syntax take binders for dependent types, implicit arguments, universe levels and tactic blocks without ambiguity, so that DypeScript without proofs is exactly TypeScript?
