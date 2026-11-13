@@ -96,7 +96,6 @@ kinds! {
     coe_notation = "coeNotation",
     coe_fun_notation = "coeFunNotation",
     coe_sort_notation = "coeSortNotation",
-    coe_impl = "Lean.Elab.Term.CoeImpl.term(↑)",
     calc = "Lean.calc",
     level_num = "Lean.Parser.Level.num",
     level_hole = "Lean.Parser.Level.hole",

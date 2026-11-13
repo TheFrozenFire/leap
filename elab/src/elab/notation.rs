@@ -298,9 +298,6 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.elab_struct_inst(stx, expected);
         }
-        if k == kk.coe_impl {
-            return self.elab_coe_fun_hole(expected);
-        }
         if k == kk.subset_stx || k == kk.ssubset_stx || k == kk.supset_stx || k == kk.ssupset_stx {
             let (le, le_cls, sub, sub_cls) = if k == kk.subset_stx {
                 ("LE.le", "LE", "HasSubset.Subset", "HasSubset")
@@ -938,49 +935,6 @@ impl<C: Core> Elab<C> {
         self.m.restore(saved);
         let inst = self.wrap_instance(inst, et, exposed)?;
         self.ensure_has_type(Some(et), inst)
-    }
-
-    /// Mathlib's `(↑)`: `fun x => ↑x` at the expected function type, postponed while the domain or
-    /// codomain has metavariables, then eta-reduced.
-    fn elab_coe_fun_hole(&mut self, expected: Option<Expr>) -> R<Expr> {
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("(↑): expected type is not known") };
-        let et = self.m.instantiate_mvars(et);
-        let E::Pi(x, _, a, b) = self.m.st().get(et) else {
-            self.try_postpone()?;
-            return err("(↑) must have a function type");
-        };
-        if self.m.st().ex.lbr(b) > 0 {
-            self.try_postpone()?;
-            return err("(↑) must have a non-dependent function type");
-        }
-        if self.m.st().has_mvar(a) {
-            self.try_postpone()?;
-        }
-        let saved = self.m.lctx();
-        let r = (|| {
-            let h = self.m.push_local(x, a, None, crate::expr::BI::Default, false);
-            if self.m.st().has_mvar(b) {
-                self.try_postpone()?;
-            }
-            let c = match self.coerce(h, b) {
-                Ok(Some(c)) => c,
-                Ok(None) | Err(Ex::Stuck) => return err("(↑): cannot coerce"),
-                Err(e) => return Err(e),
-            };
-            self.m.mk_lambda(&[h], c)
-        })();
-        self.m.set_lctx(saved);
-        let f = r?;
-        // `etaExpanded?`: `fun x => g x` with `x` not in `g` is `g`.
-        if let E::Lam(_, _, _, body) = self.m.st().get(f)
-            && let E::App(g, a) = self.m.st().get(body)
-            && self.m.st().get(a) == E::BVar(0)
-            && self.m.st().ex.lbr(g) == 0
-        {
-            return Ok(g);
-        }
-        Ok(f)
     }
 
     /// Mathlib's `KnownToBeFinsetNotSet`: `Some(true)` for `Finset _`, `None`
