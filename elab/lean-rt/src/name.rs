@@ -46,18 +46,21 @@ pub unsafe fn name_hash(n: O) -> u64 {
     }
 }
 
-pub unsafe fn name_eq(mut a: O, mut b: O) -> bool {
+#[inline(always)]
+pub unsafe fn name_eq(a: O, b: O) -> bool {
+    if a == b { return true; }
+    if is_scalar(a) || is_scalar(b) { return false; }
+    unsafe {
+        if name_hash(a) != name_hash(b) { return false; }
+        name_eq_same_hash(a, b)
+    }
+}
+
+#[inline(never)]
+unsafe fn name_eq_same_hash(mut a: O, mut b: O) -> bool {
     unsafe {
         loop {
-            if a == b {
-                return true;
-            }
-            if is_scalar(a) || is_scalar(b) {
-                return false;
-            }
-            if tag(a) != tag(b) || name_hash(a) != name_hash(b) {
-                return false;
-            }
+            if tag(a) != tag(b) { return false; }
             let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
             if tag(a) == 1 {
                 if str_bytes(x) != str_bytes(y) {
@@ -68,6 +71,8 @@ pub unsafe fn name_eq(mut a: O, mut b: O) -> bool {
             }
             a = ctor_get(a, 0);
             b = ctor_get(b, 0);
+            if a == b { return true; }
+            if is_scalar(a) || is_scalar(b) || name_hash(a) != name_hash(b) { return false; }
         }
     }
 }
@@ -226,5 +231,32 @@ pub fn mk_name_num(p: O, k: usize) -> O {
         ctor_set(o, 1, bx(k));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
         o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equality_checks_components_after_hash_collisions() {
+        unsafe {
+            let a = mk_name_str(mk_name_num(bx(0), 17), "a");
+            let same = mk_name_str(mk_name_num(bx(0), 17), "a");
+            let different_parent = mk_name_str(mk_name_num(bx(0), 18), "a");
+            let different_component = mk_name_str(mk_name_num(bx(0), 17), "b");
+            let different_tag = mk_name_num(mk_name_num(bx(0), 17), 1);
+            for n in [different_parent, different_component, different_tag] {
+                *(ctor_scalar(n, 2, 0) as *mut u64) = name_hash(a);
+            }
+            let names = [bx(0), a, same, different_parent, different_component, different_tag];
+            for (i, &left) in names.iter().enumerate() {
+                for (j, &right) in names.iter().enumerate() {
+                    let expected = i == j || (i == 1 && j == 2) || (i == 2 && j == 1);
+                    assert_eq!(name_eq(left, right), expected, "{i}, {j}");
+                }
+            }
+            for n in names { dec(n); }
+        }
     }
 }
