@@ -535,7 +535,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `MVarId.generalize`: each `(e, x?, h?)` replaced by a new variable `x` (`x✝` when not
-    /// named) in the target (`kabstract` at implicit transparency), with `h : e = x` (`HEq` across
+    /// named) in the target (`kabstract` at instances transparency), with `h : e = x` (`HEq` across
     /// types) when named. The new variables, followed by the equations, and the new goal.
     pub(super) fn generalize(&mut self, g: u32, args: &[(Expr, Option<Name>, Option<Name>)]) -> R<(Vec<u32>, u32)> {
         let target = self.goal_type(g);
@@ -551,7 +551,7 @@ impl<C: Core> Elab<C> {
             let e = self.m.instantiate_mvars(e);
             let ety = self.m.infer(e)?;
             let ety = self.m.instantiate_mvars(ety);
-            let abst = self.m.with_transparency(crate::meta::Transparency::Implicit, |m| m.kabstract(t, e))?;
+            let abst = self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.kabstract(t, e))?;
             t = self.m.st().pi(x, BI::Default, ety, abst);
         }
         if !self.m.is_type_correct(t) {
