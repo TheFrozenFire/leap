@@ -46,6 +46,8 @@ mod tags {
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
     durable: rustc_hash::FxHashSet<usize>,
+    image_generation: usize,
+    images: Vec<(usize, usize)>,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
     lasting: FxHashMap<u32, O>,
     local: FxHashMap<u32, O>,
@@ -205,11 +207,27 @@ fn persistent(o: O) -> O {
 /// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
+    if h.hs.image_generation != h.im.generation {
+        h.hs.images.clear();
+        for module in &h.im.modules {
+            for r in std::iter::once(module.ir).chain(module.olean.into_iter().flatten()) {
+                h.hs.images.push((r.begin, r.begin + r.size));
+            }
+        }
+        h.hs.images.sort_unstable();
+        h.hs.images.dedup();
+        h.hs.image_generation = h.im.generation;
+    }
     let mut todo = vec![root];
     while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() || !h.hs.durable.insert(o as usize) {
+        if is_scalar(o) || o.is_null() {
             continue;
         }
+        // Image subgraphs contain only stock Lean objects, never native context handles.
+        let address = o as usize;
+        let image = h.hs.images.partition_point(|r| r.0 <= address);
+        if image > 0 && address < h.hs.images[image - 1].1 { continue; }
+        if !h.hs.durable.insert(address) { continue; }
         unsafe {
             if tag(o) != EXTERNAL {
                 children(o, &mut todo);
