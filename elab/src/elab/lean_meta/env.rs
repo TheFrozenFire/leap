@@ -146,6 +146,8 @@ pub struct Exts {
     /// The state of `postponedCompileDeclsExt` with the compilations every finished build module left pending, which
     /// each module's state starts from (one persistent map, shared).
     pending_compilations: Option<O>,
+    /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
+    module_constant_map: Option<(u32, usize, O)>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<(usize, usize), usize>,
@@ -744,6 +746,36 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
     }))?;
     rt.host.grind_simprocs.read_constant(name, value);
     Ok(value)
+}
+
+/// `SMap.map₂` of the constants map at `epoch` (borrowed): the current module's constants that Lean code at that
+/// epoch sees, a `PersistentHashMap` from name to `ConstantInfo`.
+pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, epoch: usize) -> R<O> {
+    let module = rt.host.elab().module;
+    if let Some((m, e, o)) = rt.host.exts.module_constant_map
+        && m == module.0 && e == epoch
+    {
+        return Ok(o);
+    }
+    let names = rt.host.elab().m.module_constants(module, true);
+    let find = |rt: &Rt<H<C>>, n: &str| rt.find(lean_rt::images::mk_name(n)).unwrap_or_else(|| panic!("{n}"));
+    let (beq, hashable) = (rt.call(find(rt, "Lean.Name.instBEq"), &[])? as O, rt.call(find(rt, "Lean.instHashableName"), &[])? as O);
+    let insert = find(rt, "Lean.PersistentHashMap.insert._redArg");
+    let mut map = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, beq as u64, hashable as u64])? as O;
+    for n in names {
+        if rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > epoch) {
+            continue;
+        }
+        let Some(ci) = constant_info(&mut rt.host, n) else { continue };
+        let key = lean_name(&mut rt.host, n);
+        for o in [beq, hashable, key, ci] {
+            inc(o);
+        }
+        map = rt.call(insert, &[beq as u64, hashable as u64, map as u64, key as u64, ci as u64])? as O;
+    }
+    mark_persistent(map);
+    rt.host.exts.module_constant_map = Some((module.0, epoch, map));
+    Ok(map)
 }
 
 /// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
