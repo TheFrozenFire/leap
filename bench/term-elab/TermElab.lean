@@ -750,7 +750,7 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let i₁ ← Leap.instructions
     let result (ok : Bool) (reason : String) (kernel : Json := Json.null) (more : List (String × Json) := []) : Json :=
       Json.mkObj ([("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀),
-        ("kernelError", kernel)] ++ more)
+        ("kernelError", kernel), ("laterInstances", toJson (later.map nameToJson))] ++ more)
     if errorCount (← get).messages != errs then
       let msg := (← get).messages.toList.find? (·.severity == .error)
       return result false s!"error: {← match msg with | some m => m.toString | none => pure ""}"
@@ -803,8 +803,7 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let divergence : Json := if replayOnly.isEmpty && originalOnly.isEmpty then Json.null else
       Json.mkObj [("replayOnly", toJson (replayOnly.map nameToJson)), ("originalOnly", toJson (originalOnly.map nameToJson))]
     return result same (if same then "" else "not definitionally equal") (toJson kernel)
-      [("replayAux", toJson replayAux), ("auxDivergence", divergence),
-       ("laterInstances", toJson (later.map nameToJson))]
+      [("replayAux", toJson replayAux), ("auxDivergence", divergence)]
   match ← (act ctx |>.run (Command.mkState env {} opts)).toBaseIO with
   | .ok (j, _) => return j
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
