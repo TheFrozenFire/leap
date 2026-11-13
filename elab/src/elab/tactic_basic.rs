@@ -1066,19 +1066,23 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `left`/`right`: apply the first/second constructor of a two-constructor inductive target.
+    /// `left`/`right` (`MVarId.nthConstructor`): the first/second constructor of the two-constructor inductive type
+    /// the target reduces to (`getType'`), applied at the target's universe levels.
     pub(super) fn tac_left_right(&mut self, right: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let t = self.goal_type(g);
-        let t = self.m.whnf_r(t);
+        let t = self.m.instantiate_mvars(t);
+        let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
-        let Some(c) = self.m.st_ref().const_name(f) else { return err("left/right: inductive target expected") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: inductive target expected") };
+        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("left/right: target is not an inductive datatype") };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: target is not an inductive datatype") };
         if ctors.len() != 2 {
-            return err("left/right: the target's type must have two constructors");
+            return err("left/right: the target's type must have exactly 2 constructors");
         }
-        let ctor = ctors[right as usize];
-        self.apply_const_pub(ctor, goals)
+        let ctor = self.m.st().cnst_l(ctors[right as usize], us);
+        let new = self.apply_core(g, ctor)?;
+        goals.splice(0..1, new);
+        Ok(())
     }
 }
 
