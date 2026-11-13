@@ -30,22 +30,22 @@ struct View {
     base: FxHashMap<usize, O>,
     envs: FxHashMap<u32, O>,
     epoch: usize,
-    added_at: FxHashMap<u32, usize>,
+    added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     import_layer: usize,
     layers_ready: bool,
-    layer_records: Vec<super::super::RecordKey>,
-    order: Vec<(String, bool)>,
+    layer_records: crate::shared::Shared<Vec<super::super::RecordKey>>,
+    order: crate::shared::Shared<Vec<(String, bool)>>,
     scoped_dependency_layer: usize,
     scoped_import_layer: usize,
     scoped_entries_layer: usize,
     initial: rustc_hash::FxHashSet<usize>,
     replay_local: rustc_hash::FxHashSet<usize>,
     record_module: Option<(Name, String)>,
-    visible: Option<FxHashMap<usize, bool>>,
+    visible: Option<crate::shared::Shared<FxHashMap<usize, bool>>>,
     module_error: Option<String>,
-    project: Vec<(String, bool)>,
+    project: crate::shared::Shared<Vec<(String, bool)>>,
     carried: rustc_hash::FxHashSet<usize>,
     entries_layer: usize,
     applied: FxHashMap<usize, (O, usize)>,
@@ -68,7 +68,15 @@ impl View {
     }
     fn capture(exts: &mut Exts) -> Self {
         let mut view = Self::take(exts);
-        let out = view.clone();
+        // Derived lookups start empty in an isolated realization; the caller keeps its warmed caches.
+        let envs = std::mem::take(&mut view.envs);
+        let consts = std::mem::take(&mut view.consts);
+        let found = std::mem::take(&mut view.found);
+        let mut out = view.clone();
+        out.checked_env = 0;
+        view.envs = envs;
+        view.consts = consts;
+        view.found = found;
         view.swap(exts);
         out
     }
@@ -167,10 +175,6 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         *s = owned(rt, *s)?;
         mark_persistent(*s);
     }
-    view.consts.clear();
-    view.found.clear();
-    view.checked_env = 0;
-    view.envs.clear();
     let id = rt.host.exts.realizations.contexts.len() + 1;
     let epoch = env_epoch(env);
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
@@ -412,6 +416,36 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
+        let mut exts = Exts::default();
+        exts.epoch = 7;
+        exts.added_at.insert(10, 3);
+        exts.envs.insert(1, bx(11));
+        exts.consts.insert(2, bx(12));
+        exts.found.insert(13);
+        exts.checked_env = 14;
+        exts.order = vec![("Dependency".into(), true)].into();
+        let captured = View::capture(&mut exts);
+        assert_eq!(captured.epoch, 7);
+        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert!(captured.envs.is_empty());
+        assert!(captured.consts.is_empty());
+        assert!(captured.found.is_empty());
+        assert_eq!(captured.checked_env, 0);
+        assert_eq!(exts.envs[&1], bx(11));
+        assert_eq!(exts.consts[&2], bx(12));
+        assert!(exts.found.contains(&13));
+        assert_eq!(exts.checked_env, 14);
+        assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
+        exts.order.push(("Project".into(), false));
+        assert_eq!(captured.order.len(), 1);
+        exts.added_at.insert(10, 8);
+        exts.added_at.insert(20, 9);
+        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert!(!captured.added_at.contains_key(&20));
+    }
 
     #[test]
     fn discarded_realization_records_have_distinct_cache_identities() {

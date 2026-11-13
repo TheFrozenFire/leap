@@ -11,9 +11,7 @@ pub(crate) struct Objects {
 }
 
 impl Drop for Objects {
-    fn drop(&mut self) {
-        for (_, (input, output)) in self.stable.drain() { dec(input); dec(output); }
-    }
+    fn drop(&mut self) { self.clear_memo(); }
 }
 
 enum Shape {
@@ -51,11 +49,16 @@ fn shell(o: O, shape: &Shape) -> O {
 }
 
 impl Objects {
-    pub(crate) fn end_declaration(&mut self) {
+    fn clear_memo(&mut self) {
         for (_, (input, output)) in self.stable.drain() { dec(input); dec(output); }
     }
 
+    pub(crate) fn end_declaration(&mut self) { self.clear_memo(); }
+
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
+        // and extension states keep their own references independently of the memo.
+        if self.stable.len() >= 65536 { self.clear_memo(); }
         if self.generation != rt.host.im.generation {
             self.images.clear();
             for module in &rt.host.im.modules {
@@ -109,6 +112,7 @@ impl Objects {
                                     let id = if kind == K_EXPR { st.persist(Expr(slot.id)).expect("a realization's closed term").0 }
                                         else { st.lv.persist(Level(slot.id)).expect("a realization's closed level").0 };
                                     let lasting = rt.host.hs.new_slot(true, id, slot.tag as usize);
+                                    mark_persistent(o);
                                     *((o as *mut u8).add(16) as *mut usize) = lasting;
                                     if kind == K_EXPR { rt.host.hs.lasting.insert(id, o); }
                                     else { rt.host.hs.lasting_lv.insert(id, o); }
@@ -225,5 +229,26 @@ impl Objects {
         })();
         for (_, (object, _)) in values { dec(object); }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_conversion_memos_preserves_live_values_and_extension_traversals() {
+        let input = mk_string("input");
+        let output = mk_string("output");
+        let mut objects = Objects::default();
+        inc(input); inc(output);
+        objects.stable.insert(input as usize, (input, output));
+        objects.versions.insert(7);
+        objects.clear_memo();
+        assert_eq!(unsafe { (*input).rc }, 1);
+        assert_eq!(unsafe { (*output).rc }, 1);
+        assert_eq!(unsafe { str_ref(output) }, "output");
+        assert!(objects.versions.contains(&7));
+        dec(input); dec(output);
     }
 }

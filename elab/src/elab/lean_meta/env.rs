@@ -129,7 +129,7 @@ pub struct Exts {
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
     /// The epoch at which Lean code added each constant.
-    pub added_at: FxHashMap<u32, usize>,
+    pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -141,10 +141,10 @@ pub struct Exts {
     dependency_layer: usize,
     import_layer: usize,
     layers_ready: bool,
-    layer_records: Vec<super::RecordKey>,
+    layer_records: crate::shared::Shared<Vec<super::RecordKey>>,
     /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
     /// each one's private part is visible.
-    order: Vec<(String, bool)>,
+    order: crate::shared::Shared<Vec<(String, bool)>>,
     /// The layers of the scoped extensions, which fold every module's entries in that order (the build's modules
     /// among the dependencies): of the dependencies' entries alone, with the build's modules' records, and with their
     /// exported entries.
@@ -173,13 +173,13 @@ pub struct Exts {
     /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
     /// modules' environments.
-    pub visible: Option<FxHashMap<usize, bool>>,
+    pub visible: Option<crate::shared::Shared<FxHashMap<usize, bool>>>,
     /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
     /// file build): Lean code does not run in it.
     pub module_error: Option<String>,
     /// The modules of the current view outside the images (a file build's own), each with whether the view sees
     /// its private part, in import order, the current one last: their simp and `grind` entries come from records.
-    pub project: Vec<(String, bool)>,
+    pub project: crate::shared::Shared<Vec<(String, bool)>>,
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
     carried: rustc_hash::FxHashSet<usize>,
@@ -207,7 +207,12 @@ pub struct Exts {
 }
 
 impl Exts {
+    pub fn forget_terms(&mut self) {
+        for (_, o) in self.consts.drain() { dec(o); }
+    }
+
     pub fn end_declaration(&mut self) {
+        self.forget_terms();
         self.realizations.end_declaration();
         // Only versions reachable from retained realization objects cross a declaration reset.
         for v in self.declaration_versions..self.versions.len() {
@@ -582,8 +587,8 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         }
     };
     let o = mk(tag, &[val], 0);
-    // A native constant's index identifies its immutable version. Temporary declaration constants stay in
-    // the module's cache, since their handles may be reused after the declaration ends.
+    // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
+    // of the current declaration; their cache is released before those handles are invalidated.
     match imported {
         Some(key) => { h.exts.imported_consts.insert(key, o); }
         None => { h.exts.consts.insert(n.0, o); }
@@ -1036,7 +1041,7 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
-    for (m, _) in rt.host.exts.project.clone() {
+    for (m, _) in rt.host.exts.project.clone().iter().cloned() {
         if !rt.host.exts.build_ir_names.contains_key(&m) {
             let Some(decls) = module_ir_entries(rt, &m, "Lean.IR.declMapExt") else { continue };
             let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
@@ -1110,7 +1115,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         rt.host.exts.layers_ready = true;
     }
     let mut layer = rt.host.exts.dependency_layer;
-    for (module, private) in rt.host.exts.project.clone() {
+    for (module, private) in rt.host.exts.project.clone().iter().cloned() {
         let count = record_key(&module);
         if count.count > 0 { layer = rt.host.exts.imports.extend(layer, ImportSource::Project(module, private, count)); }
     }
@@ -1129,7 +1134,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     }
     let current = current_module(rt);
     let (mut dependency, mut import, mut entries) = (0, 0, 0);
-    for (module, private) in rt.host.exts.order.clone() {
+    for (module, private) in rt.host.exts.order.clone().iter().cloned() {
         let ls = &mut rt.host.exts.imports;
         if let Some(&i) = rt.host.exts.module_indices.get(&module) {
             let source = ImportSource::Image(i, private);
@@ -1635,7 +1640,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     if from_records {
         let current = rt.host.elab().m.st_ref().names.display(module);
         let mut held = 0;
-        for (m, private) in rt.host.exts.project.clone() {
+        for (m, private) in rt.host.exts.project.clone().iter().cloned() {
             let count = record_key(&m);
             if m == current { held = count.count; }
             let es = source_entries(rt, p, env, &m, private, count)?;
@@ -1766,13 +1771,13 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         visible.insert(i, *private);
     }
     rt.host.exts.module_error = missing;
-    if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project && rt.host.exts.order == order {
+    if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && rt.host.exts.order.as_slice() == order {
         return;
     }
     rt.host.grind_simprocs.clear();
-    rt.host.exts.order = order.to_vec();
-    rt.host.exts.visible = Some(visible);
-    rt.host.exts.project = project;
+    rt.host.exts.order = order.to_vec().into();
+    rt.host.exts.visible = Some(visible.into());
+    rt.host.exts.project = project.into();
     rt.host.exts.layers_ready = false;
     ensure_import_layers(rt);
     forget_states(rt);
@@ -1988,7 +1993,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut build = FxHashMap::default();
     // A build module's `.ir` as Lean's `mkIRData` makes it: `exportIREntries`, and every other extension's entries
     // at the private level.
-    for (m, _) in rt.host.exts.project.clone() {
+    for (m, _) in rt.host.exts.project.clone().iter().cloned() {
         let es = match module_ir_entries(rt, &m, &name) {
             Some(es) => es,
             None => module_entries(rt, &m, true, &name),
