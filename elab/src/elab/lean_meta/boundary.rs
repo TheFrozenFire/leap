@@ -125,6 +125,26 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r))
 }
 
+/// `Core.checkSystem`'s common case; Lean constructs cancellation and timeout exceptions.
+pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let cold = ctor_get(a[1] as O, 0);
+        let cancel = ctor_get(cold, 10);
+        let max = ctor_get(cold, 7);
+        let init = ctor_get(cold, 6);
+        if is_scalar(cancel) && is_scalar(max) && (unbx(max) == 0
+            || is_scalar(init) && lean_rt::obj::heartbeats().saturating_sub(unbx(init) as u64) <= unbx(max) as u64)
+        {
+            return ok(bx(0));
+        }
+    }
+    let f = rt.host.fns.check_system;
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
+}
+
 fn whnf_tracing(ctx: O) -> bool {
     unsafe {
         let options = ctor_get(ctor_get(ctx, 0), 2);
@@ -156,6 +176,25 @@ fn whnf_constant_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     }
 }
 
+fn local_decl(context: O, id: O) -> R<Option<O>> {
+    unsafe {
+        let map = ctor_get(context, 0);
+        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
+        super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
+            .map(|entry| entry.map(|(_, decl)| decl))
+    }
+}
+
+fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let context = unsafe { ctor_get(a[1] as O, MCTX_LCTX) };
+    if let Some(decl) = local_decl(context, a[0] as O)? {
+        let ty = unsafe { ctor_get(decl, 3) };
+        inc(ty);
+        return ok(ty);
+    }
+    rt.fallback(a)
+}
+
 fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
     let mut e = a[0] as O;
     loop {
@@ -163,6 +202,15 @@ fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
             3 | 6 | 7 | 9 => { inc(e); return ok(e); }
             4 if constant && !whnf_tracing(a[3] as O) => { inc(e); return ok(e); }
             5 if constant && whnf_constant_app(rt, a, e)? => { inc(e); return ok(e); }
+            1 => {
+                let context = unsafe { ctor_get(a[a.len() - 5] as O, MCTX_LCTX) };
+                if let Some(decl) = local_decl(context, terms::field(rt, e, 0)?)? {
+                    if unsafe { tag(decl) } == 0 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
+                        inc(e); return ok(e);
+                    }
+                }
+                break;
+            }
             10 => e = terms::field(rt, e, 1)?,
             _ => break,
         }
@@ -1177,6 +1225,9 @@ fn can_unfold_default<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Core.checkSystem", check_system, Own::Borrow);
+    rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
+    rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
     terms::register(rt);
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
@@ -1242,6 +1293,111 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn local_queries_match_lean_for_variables_and_opaque_lets() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let mut locals = Vec::new();
+            for i in 0..96 {
+                let name = elab.m.st.names.of(&format!("locals.x{i}"));
+                locals.push(elab.m.push_local(name, ty, if i % 2 == 0 { None } else { Some(prop) }, crate::expr::BI::Default, true));
+            }
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
+            let empty_ctx = rt.call(ctx_init, &[]).unwrap() as O;
+            let context = unsafe { copy_ctor(empty_ctx) };
+            dec(empty_ctx);
+            let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
+            unsafe { dec(ctor_get(context, MCTX_LCTX)); inc(lctx); ctor_set(context, MCTX_LCTX, lctx); }
+            let get_type = super::super::fun(rt, "Lean.FVarId.getType");
+            let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
+            for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
+            let whnf = super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            for e in locals {
+                let e = expr(&mut rt.host, e);
+                let id = terms::field(rt, e, 0).unwrap();
+                let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
+                assert_eq!(unsafe { ctor_get(decl, 1) }, id);
+                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>)] {
+                    let args = [input as u64, context as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64, 0];
+                    for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
+                    let expected = rt.call_ir(f, &args).unwrap() as O;
+                    let actual = handler(rt, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(expected), 0);
+                        assert_eq!(tag(actual), 0);
+                        assert!(terms::eq(rt, ctor_get(expected, 0), ctor_get(actual, 0), false).unwrap());
+                    }
+                    dec(expected); dec(actual);
+                }
+                dec(e);
+            }
+            dec(context);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn system_check_matches_lean_at_heartbeat_boundaries_and_cancellation() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = rt.host.fns.check_system;
+            let token_new = super::super::fun(rt, "IO.CancelToken.new");
+            let token_set = super::super::fun(rt, "IO.CancelToken.set");
+            let module = lean_rt::obj::mk_string("transform");
+            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
+            let saved_beats = lean_rt::obj::heartbeats();
+            unsafe {
+                let cold = alloc_ctor(0, 12, 0);
+                for i in 0..12 { ctor_set(cold, i, bx(0)); }
+                ctor_set(cold, 2, options);
+                let ctx = alloc_ctor(0, 3, 2);
+                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
+                let args = [module as u64, ctx as u64, bx(0) as u64, 0];
+                for cancel in 0..3 {
+                    let tk = rt.call(token_new, &[0]).unwrap() as O;
+                    let token = tk;
+                    if cancel == 2 {
+                        let out = rt.call_borrowing(token_set, &[token as u64, 0]).unwrap() as O;
+                        dec(out);
+                    }
+                    let value = if cancel == 0 { bx(0) } else {
+                        let some = alloc_ctor(1, 1, 0);
+                        inc(token); ctor_set(some, 0, token); some
+                    };
+                    ctor_set(cold, 10, value);
+                    for (init, max, now) in [(0, 0, 1000), (0, 100, 99), (0, 100, 100), (0, 100, 101), (100, 100, 200), (100, 100, 201), (1000, 1, 1)] {
+                        ctor_set(cold, 6, bx(init)); ctor_set(cold, 7, bx(max));
+                        lean_rt::obj::set_heartbeats(now);
+                        inc(module);
+                        let expected = rt.call_ir(f, &args).unwrap() as O;
+                        lean_rt::obj::set_heartbeats(now);
+                        let actual = check_system(rt, &args).unwrap() as O;
+                        assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
+                        if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
+                        else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
+                        dec(expected); dec(actual);
+                    }
+                    ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
+                }
+                dec(ctx); dec(module);
+            }
+            lean_rt::obj::set_heartbeats(saved_beats);
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

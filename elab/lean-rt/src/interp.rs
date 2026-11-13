@@ -1265,14 +1265,10 @@ impl<H: Host> Rt<H> {
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
-                Op::Jmp { to, params, a, n } => {
-                    unsafe {
-                        with_vals(fp, sl!(a, n), |vs| {
-                            for (&x, &v) in sl!(params, n).iter().zip(vs) {
-                                wr!(x, v);
-                            }
-                        })
-                    };
+                Op::Jmp { to, a, n } => {
+                    for pair in sl!(a, 2 * n).chunks_exact(2) {
+                        wr!(pair[0], unsafe { val(fp, pair[1]) });
+                    }
                     pc = unsafe { ops.add(to as usize) };
                 }
                 Op::Bi { x, bi, a, n, f: g } => {
@@ -1315,14 +1311,32 @@ impl<H: Host> Rt<H> {
                     let v = self.invoke(g, fp, &ys[..n as usize])?;
                     wr!(x, v);
                 }
-                Op::TailSelf { a, n } => {
-                    unsafe {
-                        with_vals(fp, sl!(a, n), |vs| {
-                            for (i, &v) in vs.iter().enumerate() {
-                                wr!(i, v);
-                            }
-                        })
+                Op::BiCase { x, bi, y, z, f: g, t } => {
+                    let mut value = None;
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline {
+                        value = match bi {
+                            Bi::ExprHas { shift, width } => Some(u64::from((self.expr_data(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
+                            Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
+                            _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
+                        };
+                    }
+                    let value = match value {
+                        Some(value) => { self.calls += 1; value }
+                        None => {
+                            let ys = [y, z];
+                            self.invoke(g, fp, &ys[..bi.bool_args().expect("Boolean operation")])?
+                        }
                     };
+                    wr!(x, value);
+                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { NONE };
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(f))); }
+                    pc = unsafe { ops.add(next as usize) };
+                }
+                Op::TailSelf { a, n } => {
+                    for pair in sl!(a, 2 * n).chunks_exact(2) {
+                        wr!(pair[0], unsafe { val(fp, pair[1]) });
+                    }
                     pc = ops;
                 }
                 Op::Reset { x, n, y } => unsafe {
@@ -1633,6 +1647,51 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn boolean_branch_fusion_preserves_live_results_defaults_and_large_numbers() {
+        let mut rt = Rt::new(TestHost);
+        rt.prim("test_nat_lt", crate::prims::num::nat_lt, Own::Borrow);
+        let cmp = named(&mut rt, "test_nat_lt");
+        rt.fns[cmp as usize].head = Some(DeclHead {
+            name: rt.fns[cmp as usize].name,
+            params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
+            ret: Ty::U8, ext: None, body: bx(0),
+        });
+        let big = crate::prims::num::mk_nat_u64(u64::MAX);
+        for explicit in 0..=1 {
+            let f = named(&mut rt, &format!("branch{explicit}"));
+            rt.fns[f as usize].kind = Kind::Ir;
+            rt.fns[f as usize].head = Some(DeclHead {
+                name: rt.fns[f as usize].name,
+                params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
+                ret: Ty::U64, ext: None, body: bx(0),
+            });
+            let code = Code {
+                params: vec![0, 1], nvars: 3,
+                body: Block {
+                    instrs: vec![Instr::VDecl(2, Ty::U8, Expr::Fap(cmp, vec![Arg::Var(0), Arg::Var(1)]))],
+                    term: Box::new(Term::Case(bx(0), 2, Ty::U8, vec![
+                        (Some(explicit), Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
+                        (None, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
+                    ])),
+                },
+                jps: vec![],
+            };
+            let p = Box::leak(Box::new(flatten(f, code, &|g| (g == cmp).then_some(Bi::NatLt))));
+            assert!(matches!(p.ops[0], Op::BiCase { .. }));
+            rt.fns[f as usize].code = Some(p);
+            rt.entry[f as usize] = Entry::Ir(p);
+            for a in [bx(0), bx(1), bx(2), big] {
+                for b in [bx(0), bx(1), bx(2), big] {
+                    let less = crate::prims::num::big(a) < crate::prims::num::big(b);
+                    let expected = if u32::from(less) == explicit { u64::from(less) } else { a as u64 };
+                    assert_eq!(rt.call(f, &[a as u64, b as u64]).unwrap(), expected);
+                }
+            }
+        }
+        dec(big);
     }
 
     #[test]
