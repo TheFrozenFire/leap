@@ -1340,6 +1340,22 @@ impl<H: Host> Rt<H> {
                     }
                     pc = unsafe { ops.add(to as usize) };
                 }
+                Op::ArrayGet { x, erased, array, index, owned, usize, f: g } => {
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline {
+                        let index = unsafe { val(fp, index) };
+                        let index = if usize { index as usize } else { unbx(index as O) };
+                        let value = unsafe { array_get(rd!(array), index) };
+                        if owned { inc(value); }
+                        self.calls += 1;
+                        wr!(x, value as u64);
+                        continue;
+                    }
+                    #[cfg(feature = "rc-check")]
+                    let _ = (owned, usize);
+                    let value = self.invoke(g, fp, &[erased, array, index])?;
+                    wr!(x, value);
+                }
                 Op::Bi { x, bi, a, n, f: g } => {
                     #[cfg(feature = "rc-check")]
                     let _ = (bi, inline);
@@ -2349,6 +2365,63 @@ mod tests {
             assert_eq!((*metadata).rc, 1);
             assert_eq!((*head).rc, 1);
             dec(outer); dec(view); dec(app);
+        }
+    }
+
+    #[test]
+    fn direct_array_reads_preserve_ownership_and_traced_calls() {
+        for trace in [false, true] {
+            for owned in [false, true] {
+                for usize in [false, true] {
+                    let mut rt = Rt::new(TestHost);
+                    rt.trace = trace;
+                    let prim = match (owned, usize) {
+                        (true, false) => crate::prims::array::a_fget::<TestHost>,
+                        (false, false) => crate::prims::array::a_fget_borrowed::<TestHost>,
+                        (true, true) => crate::prims::array::a_uget::<TestHost>,
+                        (false, true) => crate::prims::array::a_uget_borrowed::<TestHost>,
+                    };
+                    rt.prim("read", prim, Own::Borrow);
+                    let get = named(&mut rt, "read");
+                    rt.fns[get as usize].head = Some(DeclHead {
+                        name: rt.fns[get as usize].name,
+                        params: vec![
+                            Param { x: 0, borrow: true, ty: Ty::Erased },
+                            Param { x: 1, borrow: true, ty: Ty::Object },
+                            Param { x: 2, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } },
+                        ], ret: Ty::Object, ext: None, body: bx(0),
+                    });
+                    let f = named(&mut rt, "reader");
+                    let code = Code {
+                        params: vec![0, 1], nvars: 3, jps: vec![],
+                        body: Block {
+                            instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(get, vec![Arg::Erased, Arg::Var(0), Arg::Var(1)]))],
+                            term: Box::new(Term::Ret(Arg::Var(2))),
+                        },
+                    };
+                    let p = Box::leak(Box::new(flatten(f, code, &|_| Some(Bi::Get { owned, usize }))));
+                    assert!(matches!(p.ops[0], Op::ArrayGet { .. }));
+                    rt.fns[f as usize].head = Some(DeclHead {
+                        name: rt.fns[f as usize].name,
+                        params: vec![Param { x: 0, borrow: true, ty: Ty::Object },
+                            Param { x: 1, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } }],
+                        ret: Ty::Object, ext: None, body: bx(0),
+                    });
+                    rt.fns[f as usize].kind = Kind::Ir;
+                    rt.fns[f as usize].code = Some(p);
+                    let first = mk_string("first");
+                    let second = mk_string("second");
+                    let array = crate::prims::array::mk_array(&[first, second]);
+                    for i in 0..2 {
+                        let index = if usize { i as u64 } else { bx(i) as u64 };
+                        let value = rt.call_borrowing(f, &[array as u64, index]).unwrap() as O;
+                        assert_eq!(value, [first, second][i]);
+                        unsafe { assert_eq!((*value).rc, if owned { 2 } else { 1 }); }
+                        if owned { dec(value); }
+                    }
+                    dec(array);
+                }
+            }
         }
     }
 

@@ -382,6 +382,8 @@ pub enum Op {
     CaseU { y: u32, t: u32, len: u32 },
     /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
     Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
+    /// An array read with its three argument variables kept directly in the operation.
+    ArrayGet { x: u32, erased: u32, array: u32, index: u32, owned: bool, usize: bool, f: u32 },
     /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
     Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
     /// A Boolean operation followed by its case dispatch; the Boolean stays in `x` for the branches.
@@ -657,6 +659,10 @@ impl Fl<'_> {
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
                 match (self.bi)(*g) {
+                    Some(Bi::Get { owned, usize }) if ys.len() == 3 => Op::ArrayGet {
+                        x, erased: self.p.args[a as usize], array: self.p.args[a as usize + 1],
+                        index: self.p.args[a as usize + 2], owned, usize, f: *g,
+                    },
                     Some(bi) if bi.two_args() && (1..=2).contains(&ys.len()) => {
                         let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
                         Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
