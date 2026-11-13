@@ -409,12 +409,6 @@ impl<C: Core> Elab<C> {
         if k == kk.nofun {
             return self.elab_no_fun(stx, expected);
         }
-        if k == kk.fbinop {
-            return self.elab_fbinop(stx, expected);
-        }
-        if k == kk.delta_stx {
-            return self.elab_delta(stx, expected);
-        }
         if k == kk.with_decl_name {
             return self.elab_with_decl_name(stx, expected);
         }
@@ -593,86 +587,6 @@ impl<C: Core> Elab<C> {
     fn quoted_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
         Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())])))
-    }
-
-    /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
-    /// between different functors are not supported.
-    fn elab_fbinop(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.fbinop_tree(stx)?;
-        self.synthesize(Postpone::Yes)?;
-        let mut max = match expected {
-            Some(et) => {
-                let et = self.m.instantiate_mvars(et);
-                self.extract_s(et).map(|(s, _)| s)
-            }
-            None => None,
-        };
-        let mut leaves = Vec::new();
-        fn collect(t: &Tree, out: &mut Vec<Expr>) {
-            match t {
-                Tree::Term(e) => out.push(*e),
-                Tree::BinOp(_, _, l, r) => {
-                    collect(l, out);
-                    collect(r, out);
-                }
-                Tree::UnOp(_, a) => collect(a, out),
-            }
-        }
-        collect(&t, &mut leaves);
-        for e in leaves {
-            let ty = self.m.infer(e)?;
-            let ty = self.m.instantiate_mvars(ty);
-            match (self.extract_s(ty), &max) {
-                (None, _) => {}
-                (Some((s, _)), None) => max = Some(s),
-                (Some((s, _)), Some(m)) if s == *m => {}
-                _ => return err("fbinop%: coercions between functors are not supported"),
-            }
-        }
-        let r = self.to_expr_core(t)?;
-        self.ensure_has_type(expected, r)
-    }
-    fn fbinop_tree(&mut self, s: &Syntax) -> R<Tree> {
-        let k = s.kind();
-        if k == self.k.fbinop {
-            let f = self.resolve_op(&s.arg(1))?;
-            let lhs = self.fbinop_tree(&s.arg(2))?;
-            let rhs = self.fbinop_tree(&s.arg(3))?;
-            return Ok(Tree::BinOp(OpKind::Regular, f, Box::new(lhs), Box::new(rhs)));
-        }
-        if k == self.k.paren {
-            return self.fbinop_tree(&s.arg(1));
-        }
-        self.leaf(s)
-    }
-    /// `FBinopElab.extractS`: `c a₁ … aₙ x` (trailing instance arguments dropped) as the functor `c a₁ … aₙ` and `x`.
-    fn extract_s(&mut self, e: Expr) -> Option<((Name, Vec<Expr>), Expr)> {
-        let (f, mut args) = self.m.st().app_args(e);
-        let c = self.m.st().const_name(f)?;
-        if args.is_empty() {
-            return None;
-        }
-        let info = self.m.fun_info(f, args.len());
-        while args.len() > 1 && info.get(args.len() - 1).is_some_and(|p| p.is_inst) {
-            args.pop();
-        }
-        let x = args.pop()?;
-        if !self.m.is_type(x) {
-            return None;
-        }
-        Some(((c, args.to_vec()), x))
-    }
-
-    /// Mathlib's `delta% t`: `t` with its head constant unfolded once (`Meta.delta?`).
-    fn elab_delta(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.elab_term(&stx.arg(1), expected, true, true)?;
-        self.synthesize(Postpone::Partial)?;
-        self.synthesize(Postpone::Yes)?;
-        let t = self.m.instantiate_mvars(t);
-        let (f, args) = self.m.st().app_args(t);
-        let E::Const(c, us) = self.m.st().get(f) else { return err("cannot delta reduce") };
-        let Some(v) = self.m.instantiate_value(c, us) else { return err("cannot delta reduce") };
-        Ok(self.m.st().beta(v, &args))
     }
 
     /// Mathlib's `↧X`: `FooCat.of _ … X` for the expected type `FooCat …`.
