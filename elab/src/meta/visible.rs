@@ -53,12 +53,14 @@ impl Meta {
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
         c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
     }
-    /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body.
+    /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body. A
+    /// constant the current declaration added (not indexed until it ends) is public unless private, as `addDecl`
+    /// exports it.
     pub fn contains_public(&self, n: Name) -> bool {
         if self.find(n).is_none() {
             return false;
         }
-        let Some((i, _)) = self.env.get_indexed(n) else { return false };
+        let Some((i, _)) = self.env.get_indexed(n) else { return !self.st.names.is_private(n) };
         self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
@@ -101,6 +103,7 @@ impl Meta {
             self.kernel_pending.push(c.name);
         }
         let i = self.env.push(c.clone());
+        if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
         if let Some(modules) = &mut self.modules {
             let m = modules.current.expect("add_const outside a module");
             modules.push_const(m, i, &c, export);

@@ -21,6 +21,11 @@ pub trait Core: 'static {
     /// The changes since a saved state, to re-establish them later.
     type Snap: Clone;
 
+    /// Declaration-time native environment and a fresh, discarded realization context.
+    fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
+    fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
+    fn restore_realization(&mut self, inner: Self);
+
     // Shared data.
     fn st(&mut self) -> &mut Store;
     fn st_ref(&self) -> &Store;
@@ -243,6 +248,10 @@ pub trait Core: 'static {
 impl Core for Meta {
     type Saved = Saved;
     type Snap = Snap;
+
+    fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
+    fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
+    fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -661,7 +670,7 @@ impl Core for Meta {
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        (0..self.env.len())
+        (0..self.env.len().min(self.environment_limit))
             .filter(|&i| modules.of_const(i) == m)
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
             .map(|i| self.env.since(i)[0].name)

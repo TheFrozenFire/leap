@@ -52,6 +52,11 @@ pub enum Bi {
     NatLt,
     NatLe,
     NameEq,
+    NameLt,
+    NameCmp,
+    /// Lean's name constructors, consuming their parent and string or numeral.
+    NameStr,
+    NameNum,
     Add(u8),
     Sub(u8),
     Mul(u8),
@@ -106,7 +111,7 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
@@ -117,7 +122,7 @@ impl Bi {
         match self {
             Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
             Bi::ExprIsAppOf => Some(2),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
     }
@@ -135,6 +140,10 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
         "Lean.Name.beq" => Bi::NameEq,
+        "Lean.Name.quickLt" => Bi::NameLt,
+        "Lean.Name.quickCmp" | "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl" => Bi::NameCmp,
+        "Lean.Name.str._override" => Bi::NameStr,
+        "Lean.Name.num._override" => Bi::NameNum,
         "Array.size" => Bi::ArraySize,
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
@@ -224,6 +233,13 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
         Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
+        Bi::NameLt => Some(u64::from(unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) }.is_lt())),
+        Bi::NameCmp => Some(match unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) } {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        }),
+        Bi::NameStr | Bi::NameNum => Some(crate::name::name_node(a[0] as O, a[1] as O, if bi == Bi::NameStr { 1 } else { 2 }) as u64),
         Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
         Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
         Bi::Mul(b) => Some(mask(b, a[0].wrapping_mul(a[1]))),
@@ -336,6 +352,8 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
 pub enum Op {
     /// A constructor with fields: `cidx`, object fields `size`, scalar area `scalar` bytes.
     Ctor { x: u32, cidx: u32, size: u32, scalar: u32, a: u32 },
+    /// Allocate a constructor and return it immediately.
+    CtorRet { cidx: u32, size: u32, scalar: u32, a: u32 },
     Reset { x: u32, n: u32, y: u32 },
     Reuse { x: u32, y: u32, cidx: u32, size: u32, scalar: u32, upd: bool, a: u32 },
     Proj { x: u32, i: u32, y: u32 },
@@ -368,11 +386,13 @@ pub enum Op {
     /// Assign the jump's `n` destination/source pairs from `args[a..]`, then continue at `to`.
     Jmp { to: u32, a: u32, n: u32 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
-    Case { y: u32, obj: bool, t: u32, len: u32 },
+    Case { y: u32, t: u32, len: u32 },
     /// `case` on a scalar.
     CaseU { y: u32, t: u32, len: u32 },
     /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
     Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
+    /// An array read with its three argument variables kept directly in the operation.
+    ArrayGet { x: u32, erased: u32, array: u32, index: u32, owned: bool, usize: bool, f: u32 },
     /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
     Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
     /// A Boolean operation followed by its case dispatch; the Boolean stays in `x` for the branches.
@@ -494,7 +514,9 @@ impl Fl<'_> {
                 Arg::Var(v) => *v,
                 Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
             };
-            self.op(Op::Ret { y });
+            if let Some(Op::Ctor { x, cidx, size, scalar, a }) = self.last(start) && x == y {
+                self.replace_last(Op::CtorRet { cidx, size, scalar, a });
+            } else { self.op(Op::Ret { y }); }
             return start;
         }
         match &*b.term {
@@ -532,7 +554,7 @@ impl Fl<'_> {
                     }
                     _ => false,
                 };
-                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, obj: true, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
+                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
                 let mut starts = Vec::with_capacity(alts.len());
                 for (_, blk) in alts {
                     starts.push(self.block(blk));
@@ -648,6 +670,10 @@ impl Fl<'_> {
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
                 match (self.bi)(*g) {
+                    Some(Bi::Get { owned, usize }) if ys.len() == 3 => Op::ArrayGet {
+                        x, erased: self.p.args[a as usize], array: self.p.args[a as usize + 1],
+                        index: self.p.args[a as usize + 2], owned, usize, f: *g,
+                    },
                     Some(bi) if bi.two_args() && (1..=2).contains(&ys.len()) => {
                         let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
                         Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }

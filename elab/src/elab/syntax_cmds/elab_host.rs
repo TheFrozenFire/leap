@@ -71,6 +71,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn fresh_name(&mut self, base: &str) -> Name {
         self.e.macro_scoped(base)
     }
+    fn hygiene(&self) -> bool {
+        self.e.m.opts().hygiene
+    }
     fn quot_vars(&mut self) -> [Name; 3] {
         let k = self.e.fresh_macro_scope();
         ["info", "scp", "quotCtx"].map(|b| {

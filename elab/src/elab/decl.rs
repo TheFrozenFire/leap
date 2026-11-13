@@ -1002,11 +1002,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `markMeta`: `n` is a `meta` declaration, recorded for its importers.
+    /// Lean's `markMeta`: `n` is a `meta` declaration from now on (the compiler sees it), recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
         if self.marked_meta.insert(n) {
-            let j = crate::run::name_json(&self.m.st_ref().names, n);
-            self.new_entries.push(serde_json::json!({ "meta": j }));
+            let rec = serde_json::json!({ "meta": crate::run::name_json(&self.m.st_ref().names, n) });
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
     }
 

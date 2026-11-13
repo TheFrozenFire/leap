@@ -991,9 +991,13 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.sync.depth = 0;
     let command = std::mem::replace(&mut rt.host.command, false);
     let state = unsafe { *cell_val(s_ref) };
+    // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
+    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state, 2), 0), 2)) };
     inc(state);
     let opts = rt.call(rt.host.fns.command_options, &[state as u64])? as O;
+    let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    rt.host.elab().scope.ns = outer_ns;
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
     // from the engine's state now, so that Lean code using a context from before traps.

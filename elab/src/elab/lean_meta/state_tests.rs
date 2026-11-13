@@ -261,3 +261,42 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         rt.host.elab = std::ptr::null_mut();
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let empty = initial(rt, &[]).unwrap();
+        let u = rt.host.elab().m.new_lmvar();
+        let sort = rt.host.elab().m.st.sort(u);
+        assert!(rt.host.hs.lmvar_log.is_empty());
+        let ctx = hand_over(rt, empty, &[sort]).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
+        let returned = expr(&mut rt.host, sort);
+        let level = super::super::handles::proj(rt, returned, 0).unwrap();
+        let name = super::super::handles::proj(rt, level, 0).unwrap();
+        let f = rt.find(lean_rt::images::mk_name("Lean.MetavarContext.getLevelDecl")).unwrap();
+        let decl = rt.call_borrowing(f, &[ctx as u64, name as u64]).unwrap() as O;
+        assert!(!is_scalar(decl));
+        dec(decl);
+        // A metavariable's type and its assignment can expose universes without projecting their handles.
+        let v = rt.host.elab().m.new_lmvar();
+        let ty = rt.host.elab().m.st.sort(v);
+        let term = rt.host.elab().m.new_mvar(ty, MKind::Natural);
+        let ctx = hand_over(rt, ctx, &[term]).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 2);
+        let w = rt.host.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.host.elab().m.st.lv.get(u) else { unreachable!() };
+        rt.host.elab().m.lassign_set(i, w);
+        let ctx = hand_over(rt, ctx, &[]).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 3);
+        dec(ctx);
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}

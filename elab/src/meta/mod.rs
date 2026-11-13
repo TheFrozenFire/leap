@@ -2,6 +2,7 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+pub mod realize;
 pub mod defeq;
 pub mod discr;
 pub mod fvbound;
@@ -129,6 +130,8 @@ pub struct Opts {
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
+    /// `hygiene`
+    pub hygiene: bool,
 }
 
 impl Default for Opts {
@@ -143,6 +146,7 @@ impl Default for Opts {
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
+            hygiene: true,
         }
     }
 }
@@ -159,6 +163,7 @@ impl Opts {
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "Elab.async" => self.elab_async = on,
+            "hygiene" => self.hygiene = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             _ => {}
@@ -377,6 +382,8 @@ pub struct Meta {
     pub searched_hidden: std::cell::Cell<bool>,
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
+    pub(crate) environment_limit: usize,
+    realization_parent: Option<(usize, rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>)>,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
@@ -490,6 +497,8 @@ impl Meta {
             found: Default::default(),
             searching: 0,
             searched_hidden: Default::default(),
+            environment_limit: usize::MAX,
+            realization_parent: None,
             data_names: 0,
         };
         m.st.lv.checkpoint();

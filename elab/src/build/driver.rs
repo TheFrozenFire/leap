@@ -41,6 +41,7 @@ struct Stages {
     stand_in: u64,
     stand_in_check: u64,
     meta: [u64; 2],
+    compile_meta: [u64; 2],
     /// The kernel check's, its worker threads' included.
     check: u64,
 }
@@ -52,10 +53,13 @@ fn meta_instructions() -> [u64; 2] {
 impl Stages {
     fn elaborated(&mut self, start: u64, meta: [u64; 2]) {
         let compile = crate::elab::lean_meta::take_compile_instructions();
-        self.elaborate += (crate::instr::raw() - start).saturating_sub(compile);
-        self.compile += compile;
+        self.elaborate += (crate::instr::raw() - start).saturating_sub(compile.total);
+        self.compile += compile.total;
         let end = meta_instructions();
-        for i in 0..2 { self.meta[i] += end[i].saturating_sub(meta[i]); }
+        for i in 0..2 {
+            self.meta[i] += end[i].saturating_sub(meta[i]).saturating_sub(compile.runs[i]);
+            self.compile_meta[i] += compile.runs[i];
+        }
     }
 }
 
@@ -213,6 +217,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let meta_end = meta_instructions();
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
+        line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.

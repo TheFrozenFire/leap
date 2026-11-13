@@ -237,6 +237,10 @@ impl<C: Core> Elab<C> {
             out = Some(e);
         }
         if !single {
+            // `addPreDefsFromUnary`: the unary function has the first function's attributes but `implemented_by`,
+            // applied after type checking.
+            let attrs: Vec<Syntax> = clique[0].modifiers.attrs.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
+            self.apply_decl_attrs_at(unary_name, &attrs, false)?;
             for p in nr.preds {
                 if let Some(e) = self.add_decl_non_rec(p, target, false)? {
                     out = Some(e);

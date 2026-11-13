@@ -90,6 +90,9 @@ impl Host for Checker<'_> {
         self.fresh += 1;
         hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
     }
+    fn hygiene(&self) -> bool {
+        self.e.m.opts.hygiene
+    }
     fn quot_vars(&mut self) -> [Name; 3] {
         self.fresh += 1;
         ["info", "scp", "quotCtx"].map(|b| hygienic(&mut self.e.m.st.names, b, self.e.module, self.fresh))

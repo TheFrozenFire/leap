@@ -3,7 +3,7 @@
 use crate::{env::Const, name::Name};
 use rustc_hash::FxHashMap;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AuxDecls {
     declarations: Vec<Const>,
     by_name: FxHashMap<Name, usize>,

@@ -387,14 +387,33 @@ pub unsafe fn closure_args(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(24) as *mut O }
 }
 
+const CELL_CONTEXT: u8 = 0xc7;
+/// A cell whose contents may be read outside the native context that created it.
+pub const ESCAPED_CONTEXT: usize = usize::MAX;
+
 /// A one-field cell: `ST.Ref`, or a thunk or task (value, and for a thunk the closure computing it).
+/// The runtime's allocation appends a native context identity to Lean's cell layout.
 pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
     unsafe {
-        let o = raw_alloc(24);
-        init(o, tag, 0, 24);
+        let o = raw_alloc(32);
+        init(o, tag, CELL_CONTEXT, 32);
         *((o as *mut u8).add(8) as *mut O) = v;
         *((o as *mut u8).add(16) as *mut O) = f;
+        *((o as *mut u8).add(24) as *mut usize) = 0;
         o
+    }
+}
+#[inline(always)]
+pub unsafe fn cell_context(o: O) -> usize {
+    unsafe {
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *const usize) }
+        else { ESCAPED_CONTEXT }
+    }
+}
+#[inline(always)]
+pub unsafe fn set_cell_context(o: O, context: usize) {
+    unsafe {
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *mut usize) = context; }
     }
 }
 #[inline(always)]
@@ -544,7 +563,7 @@ pub unsafe fn children(o: O, out: &mut Vec<O>) {
                         out.push(*closure_args(o).add(i));
                     }
                 }
-                REF | THUNK | TASK => {
+                PROMISE | REF | THUNK | TASK => {
                     out.push(*cell_val(o));
                     out.push(*cell_fun(o));
                 }
@@ -566,7 +585,8 @@ unsafe fn byte_size(o: O) -> usize {
             SCALAR_ARRAY => 24 + (*o).other as usize * array_cap(o),
             STRING => 32 + str_cap(o),
             CLOSURE => 24 + 8 * closure_fixed(o),
-            REF | THUNK | TASK | EXTERNAL => 24,
+            PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT { 32 } else { 24 },
+            EXTERNAL => 24,
             MPZ => 8 + std::mem::size_of::<BigInt>(),
             _ => unreachable!("byte size of an object with tag {t}"),
         }
@@ -626,7 +646,11 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                         rel(*closure_args(o).add(i), todo);
                     }
                 }
-                REF | THUNK | TASK => {
+                PROMISE | REF | THUNK | TASK => {
+                    if t == PROMISE {
+                        let task = *cell_val(o);
+                        if (*cell_val(task)).is_null() { *cell_val(task) = bx(0); }
+                    }
                     rel(*cell_val(o), todo);
                     rel(*cell_fun(o), todo);
                 }

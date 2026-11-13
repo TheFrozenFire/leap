@@ -58,8 +58,12 @@ failed run's too). -/
 @[extern "leap_set_aux_decl_ngen"] opaque setAuxDeclNGen : DeclNameGenerator → BaseIO Unit
 
 /-- The error messages `s` logged. -/
-def loggedErrors (s : Core.State) (opts : Options) : IO (List String) :=
-  s.messages.toList.filterMapM fun m =>
+def loggedErrors (s : Core.State) (opts : Options) : IO (List String) := do
+  let mut messages := s.messages.toList
+  for task in s.snapshotTasks do
+    for snapshot in task.task.get.getAll do
+      messages := messages ++ snapshot.diagnostics.msgLog.toList
+  messages.filterMapM fun m =>
     if m.severity == .error then some <$> msgString s.env opts m.data else pure none
 
 /-- What a run that threw `ex` reports: an abort comes after its error is logged, which Lean's command elaborator
@@ -849,7 +853,7 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
       (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
       (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnExtName, "ctorElim"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
-      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike")]
+      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike"), (classExtension.name, "class")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -956,6 +960,11 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
         if ← exported ["matcher"] then
           let e : Meta.Match.Extension.Entry := { name := n, info := ← IO.ofExcept (matcherInfoOfJson j) }
           out := out.push (unsafeCast e)
+    else if let (some n, .ok outParams) := (attr "class", j.getObjValAs? (Array Nat) "outParams") then
+      -- `classExtension` exports every entry, a private class's too.
+      if ext == classExtension.name then
+        let e : ClassEntry := { name := n, outParams, outLevelParams := ← IO.ofExcept (j.getObjValAs? (Array Nat) "outLevelParams") }
+        out := out.push (unsafeCast e)
     else if let some n := attr "projection" then
       if ext == projectionFnInfoExt.name then
         let p ← IO.ofExcept do
@@ -1142,5 +1151,25 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n
+
+def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
+
+def realizationContext? (m : NameMap α) (n : Name) : Option α := m.find? n
+
+def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α := m.insert n ctx
+
+/-- The option values used by native primitives in a realization's fresh meta state. -/
+def realizationNativeOptions (opts : Options) : Array String := #[
+  toString (backward.isDefEq.respectTransparency.get opts),
+  toString (backward.isDefEq.respectTransparency.types.get opts),
+  toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
+  toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
+  toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
+  toString (synthInstance.maxHeartbeats.get opts)]
+
+/-- Run a realization callback with the native state belonging to its saved environment. -/
+@[extern "leap_realize_value_isolated"]
+opaque realizeValueIsolated (realize : Environment → Options → BaseIO Dynamic)
+    (env : Environment) (opts : Options) : BaseIO Dynamic
 
 end Leap
