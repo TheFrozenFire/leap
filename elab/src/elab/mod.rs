@@ -266,8 +266,6 @@ pub struct Elab<C: Core> {
     pub local_names: rustc_hash::FxHashMap<u32, Name>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
-    /// `Term.Context.ignoreTCFailures` (`convert`'s): a failed instance problem stays pending.
-    collecting_tc_goals: bool,
     /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
     /// than in a declaration's own elaboration.
     pub(crate) realizing_async: bool,
@@ -411,7 +409,6 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             heed_elab_as_elim: true,
             run_tactics: false,
-            collecting_tc_goals: false,
             realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
@@ -591,7 +588,6 @@ impl<C: Core> Elab<C> {
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
-            Ok(None) if self.collecting_tc_goals => Ok(false),
             Ok(None) => {
                 if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help

@@ -313,7 +313,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
         let Some((ft, f, g, _)) = self.eq_parts(ht) else { return err("congrFun: equality expected") };
-        let ft = self.m.whnf(ft);
+        let ft = self.whnf_d(ft);
         let E::Pi(x, _, d, b) = self.m.st_ref().get(ft) else { return err("congrFun: function expected") };
         let beta = self.m.st().lam(x, BI::Default, d, b);
         let u = self.m.get_level(d)?;
@@ -2902,8 +2902,9 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let (ite, dite) = (self.m.k().ite, self.m.k().dite);
         if !post {
-            // `reduceIte`, `reduceDIte`: a condition that simplifies to `True` or `False`.
-            if (c == ite && args.len() == 5 && self.simproc_on(ctx, "reduceIte")) || (c == dite && args.len() == 5 && self.simproc_on(ctx, "reduceDIte")) {
+            // `reduceIte`, `reduceDIte`: a condition that simplifies to `True` or `False`; on an application with
+            // further arguments, the `ite` prefix, the result taking them again (`Step.addExtraArgs`).
+            if (c == ite && args.len() >= 5 && self.simproc_on(ctx, "reduceIte")) || (c == dite && args.len() >= 5 && self.simproc_on(ctx, "reduceDIte")) {
                 let cond = args[1];
                 let rc = self.simp(ctx, cond)?;
                 let is_true = self.is_true(rc.expr);
@@ -2928,7 +2929,8 @@ impl<C: Core> Elab<C> {
                     (r, if is_true { "dite_cond_eq_true" } else { "dite_cond_eq_false" })
                 };
                 let proof = self.mk_const_app(lemma, &us, &[alpha, cond, inst, t, el, h]);
-                return Ok(Some(Step::Visit(SRes { expr: res, proof: Some(proof) })));
+                let r = args[5..].iter().try_fold(SRes { expr: res, proof: Some(proof) }, |r, &a| self.congr_fun_res(r, a))?;
+                return Ok(Some(Step::Visit(r)));
             }
             return Ok(None);
         }

@@ -540,7 +540,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The identifier a quotation makes for the global constant `n`: resolved to it whatever is in scope.
-    fn quoted_global(&mut self, n: &str) -> Syntax {
+    pub(super) fn quoted_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
         Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
     }
