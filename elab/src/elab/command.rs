@@ -73,6 +73,12 @@ impl<C: Core> Elab<C> {
             self.inline_marks.clear();
         }
         r?;
+        self.finish_command()
+    }
+
+    /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
+    /// registered, its definitions compiled, and what Lean does after compiling them.
+    fn finish_command(&mut self) -> R<()> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
@@ -82,6 +88,11 @@ impl<C: Core> Elab<C> {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
+        }
+        // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
+        // for are of the earlier declarations they are for.
+        if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() {
+            self.reset();
         }
         self.lean_meta_compile()
     }
@@ -138,6 +149,8 @@ impl<C: Core> Elab<C> {
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
                 let before = self.scope.local_attrs_len();
                 self.elab_command_core(&stx.args()[2])?;
+                // Lean compiles the command's definitions with the scope's options (`set_option … in`).
+                self.finish_command()?;
                 Ok(self.scope.local_attrs_since(before))
             });
             self.end_scopes(None)?;
