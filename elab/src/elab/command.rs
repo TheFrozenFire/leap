@@ -72,6 +72,7 @@ impl<C: Core> Elab<C> {
             self.compile_queue.clear();
             self.after_compile.clear();
             self.after_compile_parsers.clear();
+            self.inline_marks.clear();
         }
         r?;
         // The namespaces the command registered, for importers.
@@ -516,6 +517,10 @@ impl<C: Core> Elab<C> {
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
+            // A single constructor's `@[macro_inline]`.
+            if matches!(self.m.env().get(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. }) if ctors.len() == 1) {
+                self.set_inline(n, 2);
+            }
             self.compile_later(&[n]);
         }
         let elims = self.mk_ctor_elims(ind)?;
@@ -848,9 +853,15 @@ impl<C: Core> Elab<C> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
-            // Code generation hints, which no record carries.
-            "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
-            | "never_extract" | "csimp" | "extern" => return Ok(()),
+            // Code generation hints, which no record carries: the compiler's, in a file build.
+            "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
+                let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
+                self.set_inline(decl, kind as u8);
+                return Ok(());
+            }
+            "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
+                return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
+            }
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its

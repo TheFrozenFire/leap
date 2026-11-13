@@ -290,6 +290,9 @@ pub struct Elab<C: Core> {
     /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
     /// once the command's definitions are compiled.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, String)>,
+    /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
+    /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
+    pub inline_marks: Vec<(Name, u8)>,
     /// The parser entries Lean's parser extension takes up once the command's definitions are compiled.
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
@@ -411,6 +414,7 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            inline_marks: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             aux_restore: Vec::new(),

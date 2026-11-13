@@ -1071,10 +1071,15 @@ def sourceText : String := include_str "LeapMeta.lean"
 
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
 
-/-- Lean's `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
+/-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
+`compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
 `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
-def compileCommand (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
+    for (n, k) in inlines do
+      let kind : Compiler.InlineAttributeKind := match k with
+        | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
+      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
     for (names, noncomputableSection) in groups do
       compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 

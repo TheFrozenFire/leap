@@ -1969,6 +1969,8 @@ impl<C: Core> Elab<C> {
         let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
+        // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
+        self.set_inline(name, 0);
         if !splitter {
             self.module_matchers.push(name);
         }

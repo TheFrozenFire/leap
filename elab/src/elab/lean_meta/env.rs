@@ -1659,6 +1659,67 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
 }
 
+/// Where build module `module`'s entries of the compiler's extensions (`Lean.IR.*`, `Lean.Compiler.*`), as written
+/// (`root`, the pair of levels and the IR part `module_export` makes), differ from stock's `.olean` parts and `.ir`:
+/// per extension and level, the declarations only stock's or only ours have; `null` without stock's module. Those
+/// importers take from records are compared as records.
+pub fn compiler_entry_diff<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> Result<serde_json::Value, String> {
+    let Some(parts) = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))? else { return Ok(serde_json::Value::Null) };
+    let ir = rt.host.im.find_ir(module).map_err(|e| format!("{e}"))?;
+    let stock_ir = ir.as_ref().map_or(parts[2].root, |r| r.root);
+    let entries = |r: O| unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
+    let levels = unsafe { [("exported", ctor_get(root, 0), entries(parts[0].root)), ("private", ctor_get(root, 1), entries(parts[2].root)), ("ir", ctor_get(root, 2), entries(stock_ir))] };
+    let compiler = |n: &str| ["Lean.IR.", "Lean.Compiler.", "_private.Lean.IR.", "_private.Lean.Compiler."].iter().any(|p| n.starts_with(p));
+    let keys = |es: O| -> std::collections::BTreeSet<String> {
+        (0..unsafe { array_size(es) }).filter_map(|k| entry_key(unsafe { array_get(es, k) })).collect()
+    };
+    let mut out = serde_json::Map::new();
+    for (level, ours, stock) in levels {
+        let (ours, stock) = (index_entries(ours), index_entries(stock));
+        let mut exts: Vec<String> = ours.keys().chain(stock.keys()).filter(|n| compiler(n)).cloned().collect();
+        exts.sort();
+        exts.dedup();
+        for ext in &exts {
+            let records = decoded(rt, ext).map_err(|lean_rt::interp::Trap(t)| t)? || super::record_extension(rt, ext).map_err(|lean_rt::interp::Trap(t)| t)?;
+            if records {
+                continue;
+            }
+            let (a, b) = (ours.get(ext).map(|&es| keys(es)).unwrap_or_default(), stock.get(ext).map(|&es| keys(es)).unwrap_or_default());
+            let (only_stock, only_ours): (Vec<_>, Vec<_>) = (b.difference(&a).cloned().collect(), a.difference(&b).cloned().collect());
+            if !only_stock.is_empty() || !only_ours.is_empty() {
+                out.insert(format!("{level} {ext}"), serde_json::json!({ "stock": only_stock, "ours": only_ours }));
+            }
+        }
+    }
+    Ok(serde_json::Value::Object(out))
+}
+
+/// The declaration an extension entry is about: the entry when it is a name, else its first field when that is one.
+fn entry_key(e: O) -> Option<String> {
+    fn is_name(o: O) -> bool {
+        unsafe {
+            if is_scalar(o) {
+                return unbx(o) == 0;
+            }
+            match tag(o) {
+                1 => ctor_num_objs(o) == 2 && !is_scalar(ctor_get(o, 1)) && tag(ctor_get(o, 1)) == STRING && is_name(ctor_get(o, 0)),
+                2 => ctor_num_objs(o) == 2 && is_scalar(ctor_get(o, 1)) && is_name(ctor_get(o, 0)),
+                _ => false,
+            }
+        }
+    }
+    if !is_scalar(e) && is_name(e) {
+        return Some(lean_rt::name::name_string(e));
+    }
+    unsafe {
+        if is_scalar(e) || tag(e) > 244 || ctor_num_objs(e) == 0 {
+            return None;
+        }
+        let f = ctor_get(e, 0);
+        (!is_scalar(f) && is_name(f)).then(|| lean_rt::name::name_string(f))
+    }
+}
+
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
 fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<O> {
     rt.host.exts.module_ir_entries.get(module).and_then(|m| m.get(name)).copied()

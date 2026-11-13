@@ -1084,6 +1084,9 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
         written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
         let region = lean_rt::region::read(path, &[]).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
         env::add_module_entries(rt, &module, region.root);
+        // Where the compiler's entries differ from stock's build of the module.
+        let diff = env::compiler_entry_diff(rt, &module, region.root)?;
+        std::fs::write(path.with_extension("compiler.json"), diff.to_string()).map_err(|e| format!("writing the compiler entries' differences: {e}"))?;
         Ok(())
     })();
     meta.rt.host.elab = saved;
@@ -1104,6 +1107,10 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// imports: entering a module whose view has them leaves their entries to the engine.
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+}
+/// Whether a file build runs (Lean code then takes up the compiler's attributes).
+pub fn in_file_build() -> bool {
+    file_build()
 }
 fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
@@ -1242,7 +1249,9 @@ impl<C: Core> Elab<C> {
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
-        if groups.is_empty() || !file_build() {
+        let mut inlines = std::mem::take(&mut self.inline_marks);
+        inlines.retain(|&(n, _)| self.m.env().get(n).is_some());
+        if (groups.is_empty() && inlines.is_empty()) || !file_build() {
             return Ok(());
         }
         let Some(meta) = Meta::<C>::get() else { return err("compileDecls without the meta layer") };
@@ -1259,11 +1268,19 @@ impl<C: Core> Elab<C> {
             }
         }).collect();
         let arr = lean_rt::prims::array::mk_array(&arr);
+        let inlines: Vec<O> = inlines.iter().map(|&(n, k)| unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, syntax::lean_name(&mut meta.rt.host, n));
+            ctor_set(pair, 1, bx(k as usize));
+            pair
+        }).collect();
+        let inlines = lean_rt::prims::array::mk_array(&inlines);
         let f = meta.rt.host.fns.compile_command;
         let arity = meta.rt.arity(f).expect("Leap.compileCommand's arity");
         let cmd = unsafe {
-            let c = alloc_closure(f as usize, arity as u16, 1);
-            *closure_args(c) = arr;
+            let c = alloc_closure(f as usize, arity as u16, 2);
+            *closure_args(c) = inlines;
+            *closure_args(c).add(1) = arr;
             c
         };
         let run = meta.rt.host.fns.run_command;
