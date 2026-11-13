@@ -918,6 +918,11 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
   if ext == projectionFnInfoExt.name then
     return ((out.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
       (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
+  -- Tag and map declaration extensions export their entries sorted (`binSearch` finds them by `Name.quickLt`).
+  if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name].contains ext then
+    return ((out.map fun e => (unsafeCast e : Name)).qsort Name.quickLt).map unsafeCast
+  if [noConfusionExt.name, sparseCasesOnInfoExtName].contains ext then
+    return ((out.map fun e => (unsafeCast e : Name × Unit)).qsort (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
   return out
 
 
@@ -1035,10 +1040,9 @@ def sourceText : String := include_str "LeapMeta.lean"
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
 
 /-- Lean's `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
-`noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). A
-`module` file's build postpones what is not `meta` to the module's end, as Lake's build does for `leanir`. -/
+`noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
 def compileCommand (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
-  Command.liftCoreM <| withOptions (Lean.Compiler.compiler.postponeCompile.set · true) do
+  Command.liftCoreM do
     for (names, noncomputableSection) in groups do
       compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 

@@ -18,7 +18,12 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
         Some((base, from)) => { inc(base); (base, from) }
         None => (rt.call(rt.host.fns.options_empty, &[])? as O, 0),
     };
-    let entries: Vec<_> = rt.host.elab().scope.options.iter().skip(from).cloned().collect();
+    let mut entries: Vec<(String, String)> = Vec::new();
+    // Lake builds a `module` file with its code generation postponed to `leanir` (`-Dcompiler.postponeCompile=true`).
+    if INHERITED.get().is_none() && super::file_build() && rt.host.elab().module_file {
+        entries.push(("compiler.postponeCompile".into(), "true".into()));
+    }
+    entries.extend(rt.host.elab().scope.options.iter().skip(from).cloned());
     if entries.is_empty() { return Ok(base as u64) }
     let entries: Vec<O> = entries.iter().map(|(key, value)| unsafe {
         let pair = alloc_ctor(0, 2, 0);
