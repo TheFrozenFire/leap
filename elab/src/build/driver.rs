@@ -120,13 +120,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         .map(String::from)
         .collect();
     startup_phase("parser import plan", &mut phase);
-    // The project's modules whose code another one runs at compile time: their imports with compile-time IR phases.
+    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
+    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
+    // uses of it when it is compiled.
     let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
         let modules = m.modules.as_ref().expect("the build's modules");
         (layout.deps..layout.names.len())
             .filter_map(|k| modules.index(m.st.names.of(&layout.names[k])))
             .flat_map(|i| modules.effective_imports(i))
-            .filter(|x| x.ir_phases != crate::modules::IrPhases::Runtime && x.module as usize >= layout.deps)
+            .filter(|x| x.needs_ir_trans && x.module as usize >= layout.deps)
             .map(|x| modules.name(x.module))
             .collect()
     };

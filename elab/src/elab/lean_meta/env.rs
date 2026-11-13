@@ -148,6 +148,9 @@ pub struct Exts {
     /// The state of `postponedCompileDeclsExt` with the compilations every finished build module left pending, which
     /// each module's state starts from (one persistent map, shared).
     pending_compilations: Option<O>,
+    /// The IR declarations the build's finished modules export (their `.ir`), by name: a module that resumed an
+    /// imported module's postponed compilation exports its IR.
+    build_ir: FxHashMap<String, O>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
     module_constant_map: Option<(u32, usize, O)>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
@@ -1894,6 +1897,11 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     Ok(mk(0, &[exported, private, ir], 0))
 }
 
+/// The IR declaration named `n` (borrowed) that a finished build module exports, wherever its compilation ran.
+pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
+    rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).copied()
+}
+
 /// The extension of Lean's postponed compilations.
 const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
 
@@ -1903,6 +1911,12 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> 
     let parts = [0, 1].map(|k| index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
+    if let Some(&decls) = rt.host.exts.module_ir_entries[module].get("Lean.IR.declMapExt") {
+        for k in 0..unsafe { array_size(decls) } {
+            let d = unsafe { array_get(decls, k) };
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
+        }
+    }
     let es = module_entries(rt, module, true, POSTPONED);
     let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
     if unsafe { array_size(es) } > 0 {

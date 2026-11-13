@@ -195,10 +195,15 @@ impl<C: Core> Host for MetaHost<C> {
         inc(env);
         inc(n);
         let d = rt.call(rt.host.fns.find_ir_decl, &[env as u64, n as u64])? as O;
-        if is_scalar(d) {
-            return Ok(false);
-        }
-        let decl = unsafe { ctor_get(d, 0) };
+        // A declaration whose compilation an importer of its module resumed is in that importer's `.ir`.
+        let decl = if is_scalar(d) {
+            match env::build_ir_decl(rt, rt.fns[f as usize].name) {
+                Some(decl) => decl,
+                None => return Ok(false),
+            }
+        } else {
+            unsafe { ctor_get(d, 0) }
+        };
         mark_persistent(decl);
         rt.add_decl(decl);
         Ok(true)
