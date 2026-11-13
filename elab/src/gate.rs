@@ -14,7 +14,7 @@
 //! elaborator's environment holds it; the kernel's copy has its levels simplified) under the contract: its type exactly, and unless it is a theorem or an opaque constant its value
 //! exactly, both up to a renaming of auxiliary declarations. Exactly is Lean's `==` on terms: binder names and kinds
 //! and metadata do not count. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a component
-//! starting with `_`) or has macro scopes; a constant of ours of such a name corresponds to the stock constant at the
+//! starting with `_`), names a matcher or a declaration under one (a component `match_N`) or has macro scopes; a constant of ours of such a name corresponds to the stock constant at the
 //! same place, one stock constant to each of ours, and each such pair is compared in turn (its type, and its value
 //! when stock's is a definition). The other constants the command added are compared with stock's of their name, when the
 //! environment has one. A theorem's proof is checked by the kernel only.
@@ -128,7 +128,7 @@ fn constants(st: &Store, renames: &HashMap<Name, Name>, e: Expr, out: &mut Vec<N
     }
 }
 
-/// Whether `n` names an auxiliary declaration, matched by renaming: internal or macro-scoped.
+/// Whether `n` names an auxiliary declaration, matched by renaming: internal, a matcher's or macro-scoped.
 fn renamable(st: &Store, n: Name) -> bool {
     crate::build::equiv::auxiliary(&st.names, n)
 }

@@ -15,7 +15,8 @@ pub(super) enum Pat {
     One(Name),
     Clear,
     Explicit(Box<Pat>),
-    Typed(Box<Pat>, Syntax),
+    /// A pattern with its type, the type's syntax and, once `rcases` elaborated it for its target, the type.
+    Typed(Box<Pat>, Syntax, Option<Expr>),
     Tuple(Vec<Pat>),
     Alts(Vec<Pat>),
     Paren(Box<Pat>),
@@ -29,7 +30,7 @@ impl Pat {
     fn name(&self, underscore: Name, rfl: Name) -> Option<Name> {
         match self {
             Pat::One(n) if *n != underscore && *n != rfl => Some(*n),
-            Pat::Paren(p) | Pat::Typed(p, _) => p.name(underscore, rfl),
+            Pat::Paren(p) | Pat::Typed(p, _, _) => p.name(underscore, rfl),
             Pat::Alts(ps) if ps.len() == 1 => ps[0].name(underscore, rfl),
             _ => None,
         }
@@ -62,7 +63,7 @@ impl<C: Core> Elab<C> {
         match self.last_kind(s).as_str() {
             "rcasesPatLo" => {
                 let p = self.parse_pat(&s.arg(0))?;
-                Ok(if s.arg(1).nargs() > 0 { Pat::Typed(Box::new(p), s.arg(1).arg(1)) } else { p })
+                Ok(if s.arg(1).nargs() > 0 { Pat::Typed(Box::new(p), s.arg(1).arg(1), None) } else { p })
             }
             "rcasesPatMed" => {
                 let ps: Vec<Pat> = s.arg(0).args().iter().filter(|a| a.atom_val().is_none()).map(|a| self.parse_pat(a)).collect::<R<_>>()?;
@@ -225,8 +226,11 @@ impl<C: Core> Elab<C> {
                 }
                 self.rc_continue(g, fs, clears, rest)
             }
-            Pat::Typed(p, ty) => {
-                let expected = self.elab_type(&ty)?;
+            Pat::Typed(p, ty, elaborated) => {
+                let expected = match elaborated {
+                    Some(t) => t,
+                    None => self.elab_type(&ty)?,
+                };
                 let et = self.m.infer(e)?;
                 if !self.m.is_def_eq(et, expected)? {
                     return err("rcases: type mismatch of the scrutinee");
@@ -311,17 +315,22 @@ impl<C: Core> Elab<C> {
             self.goal_type(g);
             // The type and the target are synthesized together (Lean's `rcases` runs in one
             // `withSynthesize`), so the type's tactic blocks run.
+            // A typed pattern keeps the type elaborated here (`exprToSyntax`).
             let (p, ty_stx) = match p {
-                Pat::Typed(p2, ty_stx) => (Pat::Typed(p2, ty_stx.clone()), Some(ty_stx)),
+                Pat::Typed(p2, ty_stx, _) => (*p2, Some(ty_stx)),
                 p => (p, None),
             };
-            let e = self.with_synthesize(|el| {
+            let (e, ty) = self.with_synthesize(|el| {
                 let ty = match &ty_stx {
                     Some(s) => Some(el.elab_type(s)?),
                     None => None,
                 };
-                el.elab_ensuring(t, ty)
+                Ok((el.elab_ensuring(t, ty)?, ty))
             })?;
+            let p = match (ty_stx, ty) {
+                (Some(s), Some(ty)) => Pat::Typed(Box::new(p), s, Some(self.m.instantiate_mvars(ty))),
+                _ => p,
+            };
             let e = self.m.instantiate_mvars(e);
             let x = match (self.m.st_ref().get(e), h) {
                 (E::FVar(x), None) => x,
@@ -373,7 +382,7 @@ impl<C: Core> Elab<C> {
         if stx.arg(3).nargs() > 0 {
             let mut p = pat.unwrap_or_else(|| Pat::blank(&mut |s| self.m.n(s)));
             if let Some(t) = ty {
-                p = Pat::Typed(Box::new(p), t);
+                p = Pat::Typed(Box::new(p), t, None);
             }
             let vals: Vec<(Option<Name>, Syntax)> = stx.arg(3).arg(1).args().iter().filter(|a| a.atom_val().is_none()).map(|a| (None, a.clone())).collect();
             let gs = self.rcases_targets(g, &vals, p)?;
@@ -425,7 +434,7 @@ impl<C: Core> Elab<C> {
                 "one" => {
                     let pat = self.parse_pat(&p.arg(0))?;
                     out.push(match ty {
-                        Some(ty) => Pat::Typed(Box::new(pat), ty.clone()),
+                        Some(ty) => Pat::Typed(Box::new(pat), ty.clone(), None),
                         None => pat,
                     });
                 }
@@ -482,7 +491,7 @@ impl<C: Core> Elab<C> {
         let this = self.m.n("this");
         let mut p = if stx.arg(1).nargs() > 0 { self.parse_pat(&stx.arg(1).arg(0))? } else { Pat::One(this) };
         if stx.arg(2).nargs() > 0 {
-            p = Pat::Typed(Box::new(p), stx.arg(2).arg(1));
+            p = Pat::Typed(Box::new(p), stx.arg(2).arg(1), None);
         }
         let us = self.m.n("_");
         let rfl = self.m.n("rfl");

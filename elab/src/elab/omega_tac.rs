@@ -307,6 +307,22 @@ impl<C: Core> Elab<C> {
         self.omega_heads.insert(c, h.clone());
         (Head(h), args)
     }
+    /// `head_args` of `e` with its annotations cleaned up (`Expr.cleanupAnnotations`), as `match_expr` takes its
+    /// discriminant.
+    fn match_head_args(&mut self, e: Expr) -> (Head, Vec<Expr>) {
+        let mut e = e;
+        loop {
+            let e2 = match self.m.st_ref().get(e) {
+                E::MData(_, x) => x,
+                _ => self.m.consume_type_annotations(e),
+            };
+            if e2 == e {
+                break;
+            }
+            e = e2;
+        }
+        self.head_args(e)
+    }
     /// Lean's `Expr.nat?`: a raw literal or `OfNat.ofNat Nat n _`.
     fn nat_lit_val(&mut self, e: Expr) -> Option<Int> {
         match self.m.st_ref().get(e) {
@@ -908,8 +924,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(None);
         }
-        let (hd, a) = self.head_args(p);
-        let ty_name = |me: &mut Self, t: Expr| me.head_args(t).0;
+        let (hd, a) = self.match_head_args(p);
+        let ty_name = |me: &mut Self, t: Expr| me.match_head_args(t).0;
         Ok(match (hd.as_str(), a.len()) {
             ("LT.lt", 4) => match ty_name(self, a[0]).as_str() {
                 "Nat" => Some(self.oapp_l("Nat.le_of_not_lt", &[], &[a[2], a[3], h])),
@@ -953,7 +969,7 @@ impl<C: Core> Elab<C> {
 
     /// `n` of the type `Fin n`.
     fn fin_n(&mut self, t: Expr) -> Option<Expr> {
-        let (h, a) = self.head_args(t);
+        let (h, a) = self.match_head_args(t);
         (h == "Fin" && a.len() == 1).then(|| a[0])
     }
 
@@ -976,8 +992,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(0);
         }
-        let (hd, a) = self.head_args(t);
-        let ty = |me: &mut Self, e: Expr| me.head_args(e).0;
+        let (hd, a) = self.match_head_args(t);
+        let ty = |me: &mut Self, e: Expr| me.match_head_args(e).0;
         let next = match (hd.as_str(), a.len()) {
             ("Eq", 3) => match ty(self, a[0]).as_str() {
                 "Int" => {

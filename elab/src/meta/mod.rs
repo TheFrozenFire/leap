@@ -299,6 +299,9 @@ pub struct Meta {
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
+    /// Instances instance search does not find: in a declaration replayed against its module, the instances the
+    /// module declares from the declaration's position on (the corpus line's `laterInstances`).
+    pub hidden_instances: rustc_hash::FxHashSet<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: aux::AuxDecls,
@@ -446,6 +449,7 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
+            hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: inst::Caches::default(),
             hb: Heartbeats::default(),

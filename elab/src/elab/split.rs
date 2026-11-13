@@ -10,7 +10,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 /// The first splittable application in `e`.
-enum Split {
+pub(super) enum Split {
     If(Expr),
     /// A matcher application.
     Match(Expr),
@@ -258,7 +258,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findSplit?` for `if`s and matches: the first candidate in pre-order whose
     /// condition (discriminants) has no loose bound variables, an `if` in an `if`'s condition first.
-    fn find_split(&mut self, e: Expr) -> Option<Split> {
+    pub(super) fn find_split(&mut self, e: Expr) -> Option<Split> {
         let mut found = None;
         self.find_split_go(e, &mut found, &mut rustc_hash::FxHashSet::default());
         match found {
