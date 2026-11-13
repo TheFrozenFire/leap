@@ -5,28 +5,12 @@
 //!   `@[init initFn, attrs…] opaque id : T`, the modifiers as given (`builtin_init` for `builtin_initialize`);
 //! - `initialize seq`: `@[no_expose, attrs…, init] private def initFn : IO Unit := do seq`.
 //!
-//! The initializer runs when an importer loads the module, never in the module itself. A project's initializers need
-//! the project's own IR to run in its importers, which leap does not have yet: the names an initializer's code
-//! quotes (the attribute or extension it registers) are kept, and an importer that uses one fails as "project
-//! initializer not run".
+//! The initializer runs when an importer loads the module (`lean_meta::begin_module`), never in the module itself.
 use super::Elab;
 use crate::core::Core;
 use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::{Node, Pre, Syntax};
-use std::cell::RefCell;
-
-/// A project's initializer: the declaration that runs it (the `opaque` or the `initFn`), and the names its code
-/// quotes.
-struct Initializer {
-    decl: Name,
-    quoted: Vec<Name>,
-}
-
-thread_local! {
-    /// The initializers the build's modules declared, in order.
-    static INITIALIZERS: RefCell<Vec<Initializer>> = const { RefCell::new(Vec::new()) };
-}
 
 impl<C: Core> Elab<C> {
     pub(super) fn elab_initialize(&mut self, c: &Syntax) -> R<()> {
@@ -42,8 +26,7 @@ impl<C: Core> Elab<C> {
         let init_fn = self.hygienic("initFn")?;
         let fn_id = Syntax::ident(init_fn);
         let user_attrs: Vec<Syntax> = attr_instances(&mods.arg(1));
-        let quoted = self.quoted_names(&seq);
-        let decl = if head.nargs() > 0 {
+        if head.nargs() > 0 {
             // `id : T ←`: ident, typeSpec, `←`.
             let id = head.arg(0);
             let ty = head.arg(1).arg(1);
@@ -67,8 +50,7 @@ impl<C: Core> Elab<C> {
             let opaque = self.syn("Lean.Parser.Command.opaque", vec![Syntax::atom("opaque"), did, sig, Syntax::node(Name::ANON, vec![])]);
             let opaque_decl = self.declaration(opaque_mods, opaque);
             self.file_declaration(&init_def)?;
-            self.file_declaration(&opaque_decl)?;
-            full
+            self.file_declaration(&opaque_decl)
         } else {
             let mut attrs = vec![self.attr_simple("no_expose", None)];
             attrs.extend(user_attrs);
@@ -79,30 +61,15 @@ impl<C: Core> Elab<C> {
             let block = self.do_block(&seq);
             let def = self.definition(&fn_id, io, block);
             let init_def = self.declaration(def_mods, def);
-            self.file_declaration(&init_def)?;
-            let n = self.m.st().names.append(self.scope.ns, init_fn);
-            self.mk_private_name(n)
-        };
-        INITIALIZERS.with(|is| is.borrow_mut().push(Initializer { decl, quoted }));
-        Ok(())
+            self.file_declaration(&init_def)
+        }
     }
 
     /// The `@[init f]` and `@[builtin_init f]` attributes (Lean's `registerInitAttr`): `decl` runs `f`, or itself
     /// when no `f` is given, when the module is imported. Lean's handler adds the entry to the attribute's extension,
     /// which the module exports (`[init]` in its `.ir`); the module's own build does not run its initializers.
     pub(super) fn apply_init_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
-        self.lean_meta_handler(decl, inst, name).unwrap_or_else(|| Err(self.unsupported_attribute(name)))
-    }
-
-    /// The error for an attribute the elaborator has no case for: a project initializer's that has not run when one
-    /// quotes its name.
-    pub(super) fn unsupported_attribute(&mut self, name: &str) -> crate::meta::Ex {
-        let n = self.m.n(name);
-        let by = INITIALIZERS.with(|is| is.borrow().iter().find(|i| i.quoted.contains(&n)).map(|i| i.decl));
-        crate::meta::Ex::Error(match by {
-            Some(d) => format!("project initializer not run: {} (registers {name})", self.m.st_ref().names.display(d)),
-            None => format!("attribute not supported: {name}"),
-        })
+        self.lean_attribute(decl, inst, name)
     }
 
     /// `with_decl_name% id e` (Lean's `elabWithDeclName`): `e` elaborated as part of the declaration `id`, its
@@ -204,22 +171,6 @@ impl<C: Core> Elab<C> {
     fn hygienic(&mut self, base: &str) -> R<Name> {
         let b = self.m.n(base);
         Ok(self.add_scope(b, self.command_scope))
-    }
-
-    /// The names `seq` quotes (`` `x ``): what its code registers.
-    fn quoted_names(&mut self, seq: &Syntax) -> Vec<Name> {
-        let mut out = Vec::new();
-        let mut stack = vec![seq.clone()];
-        while let Some(s) = stack.pop() {
-            if let Some(a) = s.atom_val()
-                && let Some(t) = a.strip_prefix('`')
-                && !t.starts_with('`')
-            {
-                out.push(self.m.n(t));
-            }
-            stack.extend(s.args().iter().cloned());
-        }
-        out
     }
 
     fn syn(&mut self, kind: &str, args: Vec<Syntax>) -> Syntax {

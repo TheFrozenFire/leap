@@ -11,6 +11,35 @@ use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
+/// The kinds of a `macro_rules` or `elab_rules` command `cmd`'s alternatives `alts`, each with its alternatives:
+/// `(kind := k)` resolved, else `expandNoKindMacroRulesAux`'s grouping, the first alternative's kind first.
+fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) -> R<Vec<(Name, Vec<Stx>)>> {
+    if !is_none(h, opt_kind) {
+        let id = ident(&arg(opt_kind, 3)).ok_or("unsupported syntax")?;
+        return Ok(vec![(resolve_syntax_kind(h, id)?, alts)]);
+    }
+    let mut groups = Vec::new();
+    let mut rest = alts;
+    while !rest.is_empty() {
+        let mut k = alt_kind(h, &rest[0])?;
+        if h.st_ref().names.last_str(k) == Some("antiquot") {
+            k = h.st_ref().names.prefix(k);
+        }
+        if h.st_ref().names.display(k) == "choice" {
+            return Err(format!("invalid {cmd} alternative, multiple interpretations for pattern"));
+        }
+        let (mut of_k, mut others) = (Vec::new(), Vec::new());
+        for a in rest {
+            let ak = alt_kind(h, &a)?;
+            if check_rule_kind(h, ak, k) { of_k.push(a) } else { others.push(a) }
+        }
+        // `(kind := k)` resolves `k` again.
+        groups.push((resolve_syntax_kind(h, k)?, of_k));
+        rest = others;
+    }
+    Ok(groups)
+}
+
 /// `elabAuxDef`'s name: `_aux_<module>___<suggestions>_<i>` in the current namespace, the first index
 /// without a conflict; private when `private`.
 pub fn aux_def_name<H: Host>(h: &mut H, suggestions: &[Name], private: bool) -> Name {
@@ -91,33 +120,10 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let kind = attr_kind(h, &arg(stx, 2));
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
     let opt_kind = arg(stx, 4);
-    let mut groups: Vec<(Name, Vec<Stx>)> = Vec::new();
-    if is_none(h, &opt_kind) {
-        let mut rest = alts;
-        while !rest.is_empty() {
-            let mut k = alt_kind(h, &rest[0])?;
-            if h.st_ref().names.last_str(k) == Some("antiquot") {
-                k = h.st_ref().names.prefix(k);
-            }
-            if h.st_ref().names.display(k) == "choice" {
-                return Err("invalid macro_rules alternative, multiple interpretations for pattern".into());
-            }
-            let (mut of_k, mut others) = (Vec::new(), Vec::new());
-            for a in rest {
-                let ak = alt_kind(h, &a)?;
-                if check_rule_kind(h, ak, k) { of_k.push(a) } else { others.push(a) }
-            }
-            // `macro_rules (kind := k)` resolves `k` again.
-            groups.push((resolve_syntax_kind(h, k)?, of_k));
-            rest = others;
-        }
-    } else {
-        let id = ident(&arg(&opt_kind, 3)).ok_or("unsupported syntax")?;
-        if alts.len() == 1 && matches!(super::quot::alt_pats(&alts[0])?.as_slice(), [Stx::Ident(..)]) {
-            return Err("macro_rules (kind := k) | x => rhs".into());
-        }
-        groups.push((resolve_syntax_kind(h, id)?, alts));
+    if !is_none(h, &opt_kind) && alts.len() == 1 && matches!(super::quot::alt_pats(&alts[0])?.as_slice(), [Stx::Ident(..)]) {
+        return Err("macro_rules (kind := k) | x => rhs".into());
     }
+    let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
     // Several kinds make a command each, whose error is logged.
     let several = groups.len() > 1;
     for (k, alts) in groups {
@@ -202,4 +208,115 @@ pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, alts: &[(Pat, Stx)], out:
     if let Ok(alts) = built {
         out.native_macros.push((kind, super::native_macro::NativeMacro { kind: k, alts }));
     }
+}
+
+/// An `elab_rules` command (Lean's `elabElabRules`): the alternatives grouped by kind as `macro_rules`' are, each
+/// group `elabElabRulesAux`'s.
+pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
+    let kind = attr_kind(h, &arg(stx, 2));
+    let alts: Vec<Stx> = arg(&arg(stx, 7), 0).args().to_vec();
+    let opt_ident = |h: &mut H, s: Stx| if is_none(h, &s) { None } else { ident(&arg(&s, 1)) };
+    let cat = opt_ident(h, arg(stx, 5));
+    let expty = opt_ident(h, arg(stx, 6));
+    let groups = kind_groups(h, &arg(stx, 4), alts, "elab_rules")?;
+    // Several kinds make a command each, whose error is logged.
+    let several = groups.len() > 1;
+    for (k, alts) in groups {
+        let r = (|| {
+            for a in &alts {
+                let ak = alt_kind(h, a)?;
+                if !check_rule_kind(h, ak, k) {
+                    return Err(format!("invalid elab_rules alternative, unexpected syntax node kind `{}`", h.st_ref().names.display(ak)));
+                }
+            }
+            let mut q = Q::new(&mut *h);
+            let mut compiled = Vec::new();
+            for alt in &alts {
+                let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+                compiled.push((pats, q.conv(&arg(alt, 3))?));
+            }
+            elab_aux(h, kind, &arg(stx, 2), k, cat, expty, compiled, &arg(stx, 0), &arg(stx, 1), out)
+        })();
+        if several { out.log(r) } else { r? }
+    }
+    Ok(())
+}
+
+/// `elabElabRulesAux` on the compiled alternatives `alts` of kind `k`: `aux_def elabRules k : ty := value` with the
+/// elaborator type and attribute of category `cat` (`term` when only `expty` is given), after the attributes
+/// `attrs` given, of the attribute kind `attr_kind`.
+#[allow(clippy::too_many_arguments)]
+pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: Option<Name>, expty: Option<Name>,
+    mut alts: Vec<(Vec<Pat>, Syntax)>, doc: &Stx, attrs: &Stx, out: &mut Out) -> R<()> {
+    let cat = match (cat, expty) {
+        (Some(c), _) => h.st_ref().names.display(h.st_ref().names.erase_macro_scopes(c)),
+        (None, Some(_)) => "term".to_string(),
+        (None, None) => return Err("invalid elab_rules command, specify category using `elab_rules : <cat> ...`".into()),
+    };
+    let (attr, ty) = match cat.as_str() {
+        "term" => ("term_elab", "Lean.Elab.Term.TermElab"),
+        "command" => ("command_elab", "Lean.Elab.Command.CommandElab"),
+        "tactic" | "conv" => ("tactic", "Lean.Elab.Tactic.Tactic"),
+        "doElem" => return Err("elab_rules : doElem: not ported yet".into()),
+        c => return Err(format!("unsupported syntax category `{c}`")),
+    };
+    if expty.is_some() && cat != "term" {
+        return Err(format!("syntax category `{cat}` does not support expected type specification"));
+    }
+    let mut q = Q::new(&mut *h);
+    let stx = q.fresh_pub("stx");
+    let throw = q.capp("Lean.Elab.throwUnsupportedSyntax", vec![]);
+    alts.push((vec![Pat::Hole], throw));
+    let body = q.compile(vec![Syntax::ident(stx)], alts)?;
+    let value = if cat == "term" {
+        // `fun stx expectedType? => Lean.Elab.Term.withExpectedType expectedType? fun e => match stx with …`, or
+        // `fun stx _ => match stx with …`.
+        let e = q.fresh_pub("expectedType?");
+        let body = match expty {
+            Some(id) => {
+                let f = q.fun_pub(id, body);
+                q.capp("Lean.Elab.Term.withExpectedType", vec![Syntax::ident(e), f])
+            }
+            None => body,
+        };
+        let f = q.fun_pub(e, body);
+        q.fun_pub(stx, f)
+    } else {
+        q.fun_pub(stx, body)
+    };
+    let er = h.st().names.of("elabRules");
+    let name = aux_def_name(h, &[er, k], matches!(kind, Kind::Local));
+    for (c, exported) in elab_def(h, name, ty, &value, attrs)? {
+        if c.name == name { out.add_meta_def(h, c, exported) } else { out.add_const(h, c, exported) }
+    }
+    let attrs = with_attribute(h, attrs, attr_kind, attr, k);
+    out.decorate(h, name, doc, &attrs);
+    Ok(())
+}
+
+/// The optional attributes `attrs` with the instance `attr_kind attr k` last.
+fn with_attribute<H: Host>(h: &mut H, attrs: &Stx, attr_kind: &Stx, attr: &str, k: Name) -> Stx {
+    let node = |h: &mut H, kind: &str, args: Vec<Stx>| {
+        let n = h.st().names.of(kind);
+        Stx::node(n, args)
+    };
+    let id = |n: Name| Stx::Ident(crate::parse::stx::Info::None, (0, 0), n, Vec::new());
+    let a = h.st().names.of(attr);
+    let k_arg = node(h, "null", vec![id(k)]);
+    let simple = node(h, "Lean.Parser.Attr.simple", vec![id(a), k_arg]);
+    let inst = node(h, "Lean.Parser.Term.attrInstance", vec![attr_kind.clone(), simple]);
+    let atom = |s: &str| Stx::Atom(crate::parse::stx::Info::None, s.into());
+    let (open, mut insts, close) = if is_none(h, attrs) {
+        (atom("@["), Vec::new(), atom("]"))
+    } else {
+        let a = arg(attrs, 0);
+        (arg(&a, 0), arg(&a, 1).args().to_vec(), arg(&a, 2))
+    };
+    if !insts.is_empty() {
+        insts.push(atom(","));
+    }
+    insts.push(inst);
+    let insts = node(h, "null", insts);
+    let a = node(h, "Lean.Parser.Term.attributes", vec![open, insts, close]);
+    node(h, "null", vec![a])
 }

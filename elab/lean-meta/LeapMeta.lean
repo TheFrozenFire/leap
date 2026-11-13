@@ -347,6 +347,20 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
+/-- Whether attribute `n` is applied after the declaration is compiled (`AttributeApplicationTime.afterCompilation`). -/
+def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
+  return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
+
+/-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
+syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
+def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
+  let decls {γ} (attr : KeyedDeclsAttribute γ) := (attr.getEntries env kind).toArray.map (·.declName)
+  return match table with
+    | 0 => decls macroAttribute
+    | 1 => decls Command.commandElabAttribute
+    | 2 => decls Term.termElabAttribute
+    | _ => decls Tactic.tacticElabAttribute
+
 /-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
 command (the handler under `withExporting` when `decl` is public, as Lean runs it). Unless `auxPrefix` is anonymous, the
 handler names auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents` (a

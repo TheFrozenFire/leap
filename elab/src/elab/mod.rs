@@ -287,6 +287,9 @@ pub struct Elab<C: Core> {
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
     /// section`, in order, until the command's constants are added.
     pub compile_queue: Vec<(Vec<Name>, bool)>,
+    /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
+    /// once the command's definitions are compiled.
+    pub after_compile: Vec<(Name, crate::syntax::Syntax, String)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
@@ -405,6 +408,7 @@ impl<C: Core> Elab<C> {
             unknown_dotted: None,
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
+            after_compile: Vec::new(),
             marked_meta: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),

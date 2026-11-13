@@ -73,15 +73,24 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// An attribute `apply_attr` has no case for, named `name`: a simp set a dependency registers (Lean's
-    /// `register_simp_attr`) is applied as `simp` is; any other is `unsupported_attribute`'s error.
+    /// An attribute `apply_attr` has no case for, named `name`: a simp set the imports register (Lean's
+    /// `register_simp_attr`) is applied as `simp` is; any other by Lean's handler, once the command's definitions
+    /// are compiled when Lean applies it after the declaration's compilation.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
         let n = self.m.st().names.str(Name::ANON, name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            // Another a dependency registers: its handler through the meta layer.
-            _ => self.lean_meta_attribute(decl, inst, name).unwrap_or_else(|| Err(self.unsupported_attribute(name))),
+            Some(_) if self.lean_after_compilation(n) => {
+                self.after_compile.push((decl, inst.clone(), name.to_string()));
+                Ok(())
+            }
+            _ => self.lean_attribute(decl, inst, name),
         }
+    }
+
+    /// Lean's handler of the attribute `name` on `decl` (`inst`, an `attrInstance`).
+    pub(super) fn lean_attribute(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
+        self.lean_meta_handler(decl, inst, name).unwrap_or_else(|| err(format!("attribute not supported: {name}")))
     }
 
     /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`).

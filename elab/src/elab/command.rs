@@ -70,6 +70,7 @@ impl<C: Core> Elab<C> {
         let r = self.elab_command_core(stx);
         if r.is_err() {
             self.compile_queue.clear();
+            self.after_compile.clear();
         }
         r?;
         // The namespaces the command registered, for importers.
@@ -82,7 +83,15 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        self.lean_meta_compile()
+        self.lean_meta_compile()?;
+        for (decl, inst, name) in std::mem::take(&mut self.after_compile) {
+            self.lean_attribute(decl, &inst, &name)?;
+        }
+        for rec in std::mem::take(&mut self.new_entries) {
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
+        Ok(())
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {

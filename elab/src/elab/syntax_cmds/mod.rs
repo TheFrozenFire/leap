@@ -137,7 +137,7 @@ pub fn command<H: Host>(h: &mut H, stx: &Stx) -> Option<R<Out>> {
         "Lean.Parser.Command.macro" => notation::macro_cmd(h, stx, &mut out),
         "Lean.Parser.Command.macro_rules" => rules::macro_rules(h, stx, &mut out),
         "Lean.Parser.Command.elab" => notation::elab_cmd(h, stx, &mut out),
-        "Lean.Parser.Command.elab_rules" => Err("elab_rules: not ported yet".into()),
+        "Lean.Parser.Command.elab_rules" => rules::elab_rules(h, stx, &mut out),
         _ => return None,
     };
     Some(r.map(|()| out))
