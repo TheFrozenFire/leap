@@ -11,7 +11,7 @@ export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-me
 export LEAP_LEAN_IMPORTS="$corpus/comppoly/imports.txt"
 run() {
   mkdir -p "$2"
-  timeout 180 systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
+  timeout 180 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
     "$bin" build "$1" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
     "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$2" CompPoly > "$2/run.log" 2>&1
 }

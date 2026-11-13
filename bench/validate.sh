@@ -36,7 +36,7 @@ image=$wt/elab/lean-meta/.lake/build/lib/lean
 # The term-elab corpus as the verification board runs: each declaration against what a build of its module sees, with
 # the meta layer on Mathlib.
 LEAP_LEAN_PATH="$(cat "$s/pgo/mathlib-lean-path.txt"):$image" LEAP_LEAN_IMPORTS="$s/term-elab/mathlib-modules/modules.txt" KERNEL_THREADS=8 \
-  "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
+  "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
   "$bin" run "$s/snap/mathlib" "$s/term-elab/run2/corpus.jsonl" "$s/term-elab/mathlib-binders.ndjson" "$out/term" \
   -DmaxSynthPendingDepth=3 -DautoImplicit=false --module-env > "$out/term.log" 2>&1 || true
 python3 "$wt/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out/term-board.txt" 2>&1 || true
@@ -46,7 +46,7 @@ python3 "$wt/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 mkdir -p "$out/files"
 for p in comppoly compstark aeneas; do
-  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
+  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$out/files/$p" > "$out/files/$p.log" 2>&1 || echo "build failed: $p" >> "$out/files/$p.log"
 done
