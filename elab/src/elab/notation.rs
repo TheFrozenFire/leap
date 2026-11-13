@@ -313,26 +313,6 @@ impl<C: Core> Elab<C> {
         if k == kk.finset_stx {
             return self.elab_finset(stx, expected);
         }
-        if k == kk.category_star {
-            // `Category.{v} C` with a fresh `v_i` placed just before the
-            // universes of `C` and its type.
-            let u = self.m.new_lmvar();
-            let su = self.m.st().lv.succ(u);
-            let sort = self.m.st().sort(su);
-            let x = self.elab_ensuring(&stx.arg(2), Some(sort))?;
-            let x = self.m.instantiate_mvars(x);
-            let xt = self.m.infer(x)?;
-            let xt = self.m.instantiate_mvars(xt);
-            let mut us = Vec::new();
-            self.collect_lparams_pub(x, &mut us);
-            self.collect_lparams_pub(xt, &mut us);
-            let at = us.iter().filter_map(|n| self.level_names.iter().position(|m| m == n)).min();
-            let v = self.fresh_level_param_named("v", Some(at.unwrap_or(self.level_names.len())));
-            let c = self.n("CategoryTheory.Category");
-            let cat = self.m.st().cnst(c, &[v, u]);
-            let _ = expected;
-            return Ok(self.m.st().app(cat, x));
-        }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
             let v = self.elab(&stx.arg(4), None)?;

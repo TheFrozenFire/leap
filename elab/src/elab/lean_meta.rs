@@ -836,7 +836,19 @@ impl<C: Core> Meta<C> {
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let traces = trace_classes();
         let opens = open_decls(&mut rt.host);
-        let args = [elab_fn as u64, stx as u64, expected as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        // The elaborator's universe names, as `Term.State.levelNames` keeps them: the latest first.
+        let names: Vec<crate::name::Name> = rt.host.elab().level_names.clone();
+        let mut levels = bx(0);
+        for &n in &names {
+            let ln = syntax::lean_name(&mut rt.host, n);
+            levels = unsafe {
+                let c = alloc_ctor(1, 2, 0);
+                ctor_set(c, 0, ln);
+                ctor_set(c, 1, levels);
+                c
+            };
+        }
+        let args = [elab_fn as u64, stx as u64, expected as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, bx(0) as u64];
         let r = match rt.call(rt.host.fns.run_term, &args) {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
@@ -860,6 +872,15 @@ impl<C: Core> Meta<C> {
             if !str_ref(msgs).is_empty() {
                 eprintln!("[meta] traces:\n{}", str_ref(msgs));
             }
+            // The universe names after it (`mkFreshLevelParam` may have added one where it chose), the oldest first.
+            let mut names = Vec::new();
+            let mut l = ctor_get(o, 4);
+            while !is_scalar(l) {
+                names.push(syntax::native_name(&mut rt.host, ctor_get(l, 0)));
+                l = ctor_get(l, 1);
+            }
+            names.reverse();
+            rt.host.elab().level_names = names;
             crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
             state::sync(rt, m).map_err(tr)?;
             let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;

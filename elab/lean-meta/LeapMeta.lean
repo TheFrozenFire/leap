@@ -119,18 +119,20 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
-/-- What `runTerm` gives: the term with the metavariable context, the next macro scope and the trace messages, or
-that the elaborator postpones or rejects the syntax. -/
+/-- What `runTerm` gives: the term with the metavariable context, the next macro scope, the trace messages and the
+universe names, or that the elaborator postpones or rejects the syntax. -/
 inductive TermResult where
-  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String)
+  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String) (levelNames : List Name)
   | postponed
   | unsupported
 
 /-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
-pending synthetic metavariables synthesized: what `TermResult` says, or the error message. As `runTactic` otherwise. -/
+pending synthetic metavariables synthesized, its universe names `levelNames` (`Term.State.levelNames`, the latest
+first): what `TermResult` says, or the error message. As `runTactic` otherwise. -/
 def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
     (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
+    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name)
+    (levelNames : List Name) :
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let coreCtx : Core.Context := {
@@ -149,9 +151,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
         if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
         unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
-  let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  let r ← ((x.run {} { levelNames }).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
-  | .ok ((e?, ms), s) =>
+  | .ok (((e?, ts), ms), s) =>
     setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
@@ -165,7 +167,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
         if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
     return .ok <| match e? with
-      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs)
+      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames
       | none => .postponed
   | .error e => return .error (toString e)
 
