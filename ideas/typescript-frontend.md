@@ -42,7 +42,7 @@ Functions live in one monad `M` with four outcomes: a value, a thrown JavaScript
 - Several primitives may lower to the same JavaScript and differ in where they are stuck. The lifter picks the simplest one the code needs; a wrong choice costs provability, not soundness.
 - A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../refs/aeneas.md).
 
-An array or record that the JavaScript updates in place is a value the Lean function takes and returns; the lowering emits the in-place update when the Lean term uses the value linearly, and rejects the term otherwise. Objects that are mutated while shared need a heap in the monad, with references as values (see the open questions).
+An array or record that the JavaScript updates in place is a value the Lean function takes and returns; the lowering emits the in-place update when the Lean term uses the value linearly, and rejects the term otherwise. Objects that are mutated while shared are state of the monad: a store that maps references to objects, where a reference is an opaque identity as JavaScript's own, created with its object and compared with `===` (see the open questions).
 
 `while` in `M` is a least fixed point with an unfolding equation, through an instance for the type stock `while` elaborates to; Lean's own `while` is opaque to proofs. Recursive functions use structural or well-founded recursion or `partial_fixpoint`, which `M` supports.
 
@@ -108,7 +108,7 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 ## Open questions
 
 - **How much real code fits values and linearly used arrays and records?** Cheapest experiment: a classifier over the survey corpora ([`typescript/survey`](../typescript/survey/README.md)) that counts functions whose mutable objects are never aliased, and the most common reason for the rest.
-- **Shared mutable state.** A heap in `M` with typed references, the implements relation extended to heaps, and proofs in separation style over Lean values. Which discipline keeps most functions out of this tier, and how do functions of both tiers call each other? Effect-style runtimes and class-heavy code depend on it.
+- **Shared mutable state.** A store in `M` with typed references, the implements relation extended to stores, and proofs in separation style over Lean values. Shared state whose cells are known statically (a module-level variable, a variable captured by closures) can be a named component of the state without references. Which discipline keeps most functions out of this tier, and how do functions of both tiers call each other? Effect-style runtimes and class-heavy code depend on it.
 - **Recursion in the statement.** Correctness gives a program meaning through call depth; a Lean function defined by `partial_fixpoint` must be linked to it through its fixed-point induction, which needs `denote` monotone in the function environment. Cheapest experiment: merge sort.
 - **Checked arithmetic.** `(← chk (lo + hi)) / 2` is the price of soundness for integers. Can the elaborator insert the checks and the display hide them, with range conditions that follow from array bounds discharged automatically? Division is only faithful for positive literal divisors.
 - **Polymorphism and closures in the fragment.** The implements relation at type variables and function types, and whether numbers as data are better lifted to an abstract ordered type where the code only compares them.
