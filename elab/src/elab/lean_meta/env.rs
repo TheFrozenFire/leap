@@ -2204,9 +2204,16 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
     }
     let v = match rt.arity(f).expect("a function with IR") {
         0 => {
-            let v = rt.call(f, &[])? as O;
-            inc(v);
-            v
+            // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
+            let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
+            let v = rt.call(f, &[])?;
+            match ret {
+                Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => lean_rt::interp::box_scalar(&t, v),
+                _ => {
+                    inc(v as O);
+                    v as O
+                }
+            }
         }
         k => unsafe { alloc_closure(f as usize, k as u16, 0) },
     };
