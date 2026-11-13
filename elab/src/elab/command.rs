@@ -497,7 +497,12 @@ impl<C: Core> Elab<C> {
         let c = self.mk_rec_on(ind)?;
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
         if let Some(c) = self.mk_ctor_idx(ind)? {
+            let n = c.name;
             self.add_derived(c, exported, &["protected"])?;
+            if self.marked_meta.contains(&ind) {
+                self.mark_meta(n);
+            }
+            self.compile_later(&[n]);
         }
         let elims = self.mk_ctor_elims(ind)?;
         for c in elims {

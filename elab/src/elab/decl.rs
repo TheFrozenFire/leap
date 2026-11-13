@@ -997,9 +997,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
-    /// `addDecl` checks it in a task, and `compileDecl` (when `compiled`) compiles a definition in one, each forking
-    /// the generator (`wrapAsync`'s `mkChild`).
     /// Lean's `markMeta`: `n` is a `meta` declaration, recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
         if self.marked_meta.insert(n) {
@@ -1013,6 +1010,9 @@ impl<C: Core> Elab<C> {
         self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
     }
 
+    /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
+    /// `addDecl` checks it in a task, and `compileDecl` (when `compiled`) compiles a definition in one, each forking
+    /// the generator (`wrapAsync`'s `mkChild`).
     pub(in crate::elab) fn fork_on_add(&mut self, kind: AuxKind, compiled: bool) {
         if self.m.opts().elab_async {
             self.aux_name_idx += match kind {
