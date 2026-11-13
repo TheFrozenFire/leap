@@ -33,6 +33,7 @@ kinds! {
     double_quoted_name = "Lean.Parser.Term.doubleQuotedName",
     borrowed = "Lean.Parser.Term.borrowed",
     term_open = "Lean.Parser.Term.open",
+    tactic_open = "Lean.Parser.Tactic.open",
     term_clear = "Lean.Parser.Term.clear",
     hygienic_paren = "Lean.Parser.Term.hygienicLParen",
     hygiene_info = "hygieneInfo",

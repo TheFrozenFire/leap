@@ -171,6 +171,18 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
         }
+        if k == kk.tactic_open {
+            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations.
+            let saved = self.scope.clone();
+            let r = (|| {
+                self.process_open(&stx.arg(1))?;
+                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.eval_tactic(&stx.arg(3), goals)
+            })();
+            self.scope = saved;
+            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            return r;
+        }
         if k == kk.tactic_congr {
             return self.tac_congr(stx, goals);
         }
