@@ -508,14 +508,22 @@ impl<C: Core> Elab<C> {
             self.compile_later(&[n]);
         }
         let elims = self.mk_ctor_elims(ind)?;
+        let compiled = !elims.is_empty();
         for c in elims {
-            let last = self.m.st_ref().names.last_str(c.name).unwrap_or_default().to_string();
+            let n = c.name;
+            let last = self.m.st_ref().names.last_str(n).unwrap_or_default().to_string();
             let tags: &[&str] = match last.as_str() {
                 "ctorElimType" => &["reducible", "protected"],
                 "ctorElim" => &["reducible", "protected", "auxRecursor"],
                 _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "ctorElim"],
             };
             self.add_derived(c, exported, tags)?;
+            self.compile_later(&[n]);
+        }
+        // `addAndCompile`: each is compiled before its tags (`markAuxRecursor`, `markSparseCasesOn`) make it a
+        // `casesOn`-like declaration the compiler leaves alone, so at once.
+        if compiled {
+            self.lean_meta_compile()?;
         }
         self.add_recursive_constructions(ind, exported)?;
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
