@@ -343,7 +343,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, ng);
                 goals[0] = self.mvar_id(ng);
             }
-            [h] => goals[0] = self.replace_local_defeq(g, *h, t)?.1,
+            [h] => goals[0] = self.change_local_decl(g, *h, t)?,
             _ => unreachable!(),
         }
         Ok(())
@@ -472,6 +472,23 @@ impl<C: Core> Elab<C> {
         let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
+    }
+
+    /// Lean's `changeLocalDecl`: hypothesis `h` reverted with the locals depending on it and introduced again with the
+    /// definitionally equal type `t`, after the others.
+    pub(super) fn change_local_decl(&mut self, g: u32, h: u32, t: Expr) -> R<u32> {
+        let (reverted, g2) = self.revert(g, &[h], true)?;
+        let gt = self.goal_type(g2);
+        let nt = match self.m.st_ref().get(gt) {
+            E::Pi(n, bi, _, b) => self.m.st().pi(n, bi, t, b),
+            E::Let(n, _, v, b, nondep) => self.m.st().mk(E::Let(n, t, v, b, nondep)),
+            _ => return err("changeLocalDecl: unexpected auxiliary target"),
+        };
+        let ng = self.new_goal_of(g, nt);
+        self.m.assign(g2, ng);
+        let ng = self.mvar_id(ng);
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
     }
 
     /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t` in its place, the locals
