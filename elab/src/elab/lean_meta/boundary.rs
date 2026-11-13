@@ -551,7 +551,7 @@ pub(super) fn level_mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     Ok((a[0] as u32 as u64) + ((a[2] & 1) << 32) + ((a[3] & 1) << 33) + ((unbx(depth) as u64) << 40))
 }
-fn objs(arr: O) -> Vec<O> {
+pub(super) fn objs(arr: O) -> Vec<O> {
     (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
 }
 fn nat(o: O) -> R<usize> {

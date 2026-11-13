@@ -253,11 +253,41 @@ impl<C: Core> Elab<C> {
             gen_goal.target = self.m.st().replace(gen_goal.target, &mut |_, y, _| (y == d).then_some(h));
             e = self.m.st().replace(e, &mut |_, y, _| (y == d).then_some(h));
         }
+        let Some(ma) = self.match_matcher_app(e, false) else { return err("match application expected") };
+        // `generalizeMatchDiscrs`: unless every discriminant is a local, each becomes a new local `x` with an
+        // equation `discr = x`, and the match is on the new locals.
+        let mut discr_eqs: Vec<Name> = Vec::new();
+        if !ma.discrs.iter().all(|&d| matches!(self.m.st_ref().get(d), E::FVar(_))) {
+            let mut mt = self.m.infer(ma.motive)?;
+            let mut vars = Vec::new();
+            for &d in &ma.discrs {
+                mt = self.whnf_forall_pub(mt);
+                let E::Pi(x, _, dom, b) = self.m.st_ref().get(mt) else { return err("splitting a match: motive type") };
+                let v = self.m.push_local(x, dom, None, crate::expr::BI::Default, false);
+                mt = self.m.st().instantiate1(b, v);
+                let _ = d;
+                vars.push(v);
+            }
+            let mut eqs = Vec::new();
+            for (&d, &v) in ma.discrs.iter().zip(&vars) {
+                let t = self.mk_eq_heq(d, v)?;
+                let n = self.m.n("h");
+                let n = self.inaccessible(n);
+                eqs.push(self.m.push_local(n, t, None, crate::expr::BI::Default, false));
+                discr_eqs.push(n);
+            }
+            let (f, args) = self.m.st_ref().app_args(e);
+            let mut args = args.to_vec();
+            let first = ma.params.len() + 1;
+            args[first..first + vars.len()].copy_from_slice(&vars);
+            let e2 = self.m.st().apps(f, &args);
+            gen_goal.target = self.m.st().replace(gen_goal.target, &mut |_, y, _| (y == e).then_some(e2));
+            gen_goal.ctx.extend(vars.iter().copied());
+            gen_goal.ctx.extend(eqs.iter().copied());
+            e = e2;
+        }
         let g = &gen_goal;
         let Some(ma) = self.match_matcher_app(e, false) else { return err("match application expected") };
-        if !ma.discrs.iter().all(|&d| matches!(self.m.st_ref().get(d), E::FVar(_))) {
-            return err("splitting a match on a discriminant that is not a local is not supported yet");
-        }
         let mi = self.m.info().matchers.get(&ma.matcher_name).cloned().ok_or_else(|| crate::meta::Ex::Error("not a matcher".into()))?;
         if mi.discr_hnames.iter().any(|h| h.is_some()) {
             return err("splitting a match with discriminant equations is not supported yet");
@@ -308,6 +338,7 @@ impl<C: Core> Elab<C> {
                 g2.ctx.extend(ys.iter().copied());
             }
             if let Some(g3) = self.unify_discr_eqs(g2, ma.discrs.to_vec(), pats.to_vec())? {
+                let g3 = self.subst_discr_eq_stmts(g3, &discr_eqs)?;
                 let target = self.simp_matcher_target(g3.target, ma.matcher_name, eqns.eqn_names[i], &g3.ctx)?;
                 out.push(Goal { ctx: g3.ctx, target });
             }
@@ -448,6 +479,31 @@ impl<C: Core> Elab<C> {
 
     /// `v := t` in the goal, as `substCore` does: `v` dropped, the later locals depending on it made again with
     /// the substitution and moved to the end, the target substituted. Returns the substitution of locals made.
+    /// `substDiscrEqs`: each generalization equation `discr = x` (named `names`) still in the goal substituted where a
+    /// side is a local the other does not mention, the left side first (`substCore` without, then with `symm`),
+    /// and dropped; one between terms stays a hypothesis.
+    fn subst_discr_eq_stmts(&mut self, g: Goal, names: &[Name]) -> R<Goal> {
+        let mut g = g;
+        for &n in names {
+            let Some(h) = g.ctx.iter().copied().find(|&x| self.m.fdecl(self.m.fvar_id(x)).name == n) else { continue };
+            let ty = self.m.fdecl(self.m.fvar_id(h)).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            let Some((_, a, b)) = self.match_eq(ty) else { continue };
+            let in_ctx = |g: &Goal, x: Expr| g.ctx.contains(&x);
+            let sub = if in_ctx(&g, a) && !self.has_local(b, a) {
+                Some((a, b))
+            } else if in_ctx(&g, b) && !self.has_local(a, b) {
+                Some((b, a))
+            } else {
+                None
+            };
+            let Some((v, t)) = sub else { continue };
+            self.subst_goal(&mut g, v, t)?;
+            g.ctx.retain(|&x| self.m.fdecl(self.m.fvar_id(x)).name != n);
+        }
+        Ok(g)
+    }
+
     fn subst_goal(&mut self, g: &mut Goal, v: Expr, t: Expr) -> R<Vec<(Expr, Expr)>> {
         let Some(pos) = g.ctx.iter().position(|&z| z == v) else { return err("subst: not a local of the goal") };
         let mut subst: Vec<(Expr, Expr)> = vec![(v, t)];

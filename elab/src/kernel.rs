@@ -549,10 +549,11 @@ struct Minor {
 }
 
 impl Minor {
-    fn of(st: &mut Store, ctor: &Const, induct: Name, nparams: usize, block: &[Name]) -> Minor {
-        let Kind::Ctor { nfields, .. } = ctor.kind else { unreachable!() };
-        let n = nparams + nfields as usize;
-        let (names, doms) = (binders(st, ctor.ty, n), domains(st, ctor.ty, n));
+    /// The minor premise of the constructor `name` of type `ty` (its parameters instantiated past `nparams`), of
+    /// `induct`, whose `nfields` fields are recursive as `recursive` says of their types' conclusions.
+    fn of(st: &mut Store, name: Name, ty: Expr, nparams: usize, nfields: usize, induct: Name, recursive: &dyn Fn(&Store, Expr) -> bool) -> Minor {
+        let n = nparams + nfields;
+        let (names, doms) = (binders(st, ty, n), domains(st, ty, n));
         let fields: Vec<_> = names.into_iter().zip(doms).skip(nparams).collect();
         let recursive = (0..fields.len())
             .filter(|&j| {
@@ -560,10 +561,10 @@ impl Minor {
                 while let E::Pi(_, _, _, b) = st.get(t) {
                     t = b;
                 }
-                st.head_const(t).is_some_and(|h| block.contains(&h))
+                recursive(st, t)
             })
             .collect();
-        let short = st.names.parts(ctor.name).split_off(st.names.parts(induct).len());
+        let short = st.names.parts(name).split_off(st.names.parts(induct).len());
         let name = short.into_iter().fold(Name::ANON, |pre, p| st.names.mk(pre, p));
         Minor { name, fields, recursive }
     }
@@ -697,8 +698,9 @@ impl Kernel {
 
     /// Lean's `addDecl` of an inductive block: its types and constructors (`block`) declared and checked, and the
     /// block as the kernel made it: the types with the kernel's flags (recursive, reflexive, nested), the constructors,
-    /// and the recursors, their binders named as Lean's kernel names them.
-    pub fn inductive(&mut self, st: &mut Store, block: &[Const]) -> Result<Vec<Const>, String> {
+    /// and the recursors, their binders named as Lean's kernel names them (a nested occurrence's auxiliary type's by its
+    /// container's type and constructors, which `env` gives).
+    pub fn inductive(&mut self, st: &mut Store, block: &[Const], env: &dyn Fn(Name) -> Option<Const>) -> Result<Vec<Const>, String> {
         let refs: Vec<&Const> = block.iter().collect();
         self.check(st, &refs)?;
         let types: Vec<&Const> = block.iter().filter(|c| matches!(c.kind, Kind::Induct { .. })).collect();
@@ -719,21 +721,55 @@ impl Kernel {
         out.extend(block.iter().filter(|c| matches!(c.kind, Kind::Ctor { .. })).cloned());
         let Kind::Induct { nparams, .. } = types[0].kind else { unreachable!() };
         let nparams = nparams as usize;
-        // The minor premises in the block's order: each type's constructors (those of nested occurrences' auxiliary
-        // types, which the block does not have, stay anonymous).
-        let minors: Vec<Minor> = (types.iter())
-            .flat_map(|t| {
-                let Kind::Induct { ctors, .. } = &t.kind else { unreachable!() };
-                ctors.iter().map(|c| (by_name[c], t.name)).collect::<Vec<_>>()
+        // The nested occurrences (`List T`), in the order of their auxiliary types' motives after the block's types: the
+        // container and its parameters.
+        let rec0 = st.names.str(types[0].name, "rec");
+        let h = self.to.name(st, &mut self.input, rec0);
+        let d0 = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
+        let leap_kernel::env::Kind::Recursor { params: np0, motives: nm0, .. } = d0.kind else { unreachable!() };
+        let ty0 = fk.expr(st, &self.input, d0.ty);
+        let occurrences = nested_occurrences(st, ty0, np0, nm0, types.len(), env);
+        let containers: FxHashMap<Name, (Expr, usize)> = (occurrences.iter())
+            .filter_map(|(c, _)| match env(*c) {
+                Some(Const { ty, kind: Kind::Induct { nparams, .. }, .. }) => Some((*c, (ty, nparams as usize))),
+                _ => None,
             })
-            .map(|(c, t)| Minor::of(st, c, t, nparams, &type_names))
             .collect();
-        let minor_names: Vec<Name> = (types.iter())
-            .flat_map(|t| {
-                let Kind::Induct { ctors, .. } = &t.kind else { unreachable!() };
-                ctors.clone()
-            })
-            .collect();
+        // A field is recursive when its type concludes in one of the block's types or in a nested occurrence.
+        let recursive = |st: &Store, t: Expr| {
+            let (f, args) = st.app_args(t);
+            let Some(h) = st.head_const(f) else { return false };
+            type_names.contains(&h) || occurrences.iter().any(|(c, ps)| *c == h && args.len() >= ps.len() && args[..ps.len()] == ps[..])
+        };
+        // The minor premises in the motives' order: each type's constructors, then each auxiliary type's, which are its
+        // container's with the occurrence's parameters.
+        let mut minors: Vec<Minor> = Vec::new();
+        let mut minor_ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        for t in &types {
+            let Kind::Induct { ctors, .. } = &t.kind else { unreachable!() };
+            let start = minors.len();
+            for c in ctors {
+                let ctor = by_name[c];
+                let Kind::Ctor { nfields, .. } = ctor.kind else { unreachable!() };
+                minors.push(Minor::of(st, ctor.name, ctor.ty, nparams, nfields as usize, t.name, &recursive));
+            }
+            minor_ranges.push(start..minors.len());
+        }
+        for (c, ps) in &occurrences {
+            let start = minors.len();
+            if let Some(Const { kind: Kind::Induct { ctors, .. }, .. }) = env(*c) {
+                for k in ctors {
+                    let Some(Const { ty, kind: Kind::Ctor { nfields, .. }, .. }) = env(k) else { continue };
+                    let mut ty = ty;
+                    for &p in ps {
+                        let E::Pi(_, _, _, b) = st.get(ty) else { break };
+                        ty = st.instantiate1(b, p);
+                    }
+                    minors.push(Minor::of(st, k, ty, 0, nfields as usize, *c, &recursive));
+                }
+            }
+            minor_ranges.push(start..minors.len());
+        }
         let mut recs: Vec<Name> = types.iter().map(|t| st.names.str(t.name, "rec")).collect();
         for i in 1..=nested {
             recs.push(st.names.str(types[0].name, &format!("rec_{i}")));
@@ -742,15 +778,19 @@ impl Kernel {
             let h = self.to.name(st, &mut self.input, rec);
             let d = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
             let leap_kernel::env::Kind::Recursor { params, indices, motives, minors: nminors, rules, k, .. } = &d.kind else { unreachable!() };
-            let own = types.get(r).copied();
+            // The type the recursor is of, with its number of parameters: the block's, or a nested occurrence's container.
+            let own = match types.get(r) {
+                Some(t) => Some((t.ty, nparams)),
+                None => occurrences.get(r - types.len()).and_then(|(c, _)| containers.get(c).copied()),
+            };
             let ty = fk.expr(st, &self.input, d.ty);
-            let ty = self.name_recursor(st, ty, &types, own, &minors, (*params, *motives, *nminors, *indices));
-            let rules = (rules.iter())
-                .map(|rule| {
+            let ty = self.name_recursor(st, ty, &types, own, &minors, &containers, (*params, *motives, *nminors, *indices));
+            let rules = (rules.iter().enumerate())
+                .map(|(j, rule)| {
                     let ctor = fk.name(st, &self.input, rule.ctor);
                     let rhs = fk.expr(st, &self.input, rule.rhs);
-                    let minor = minor_names.iter().position(|&c| c == ctor).and_then(|i| minors.get(i));
-                    let rhs = self.name_rule(st, rhs, &types, minors.as_slice(), minor, (*params, *motives, *nminors));
+                    let minor = minor_ranges.get(r).and_then(|rg| rg.clone().nth(j)).and_then(|i| minors.get(i));
+                    let rhs = self.name_rule(st, rhs, &types, minors.as_slice(), minor, &containers, (*params, *motives, *nminors));
                     crate::env::RecRule { ctor, nfields: rule.nfields as u32, rhs }
                 })
                 .collect();
@@ -777,8 +817,9 @@ impl Kernel {
         st: &mut Store,
         ty: Expr,
         types: &[&Const],
-        own: Option<&Const>,
+        own: Option<(Expr, usize)>,
         minors: &[Minor],
+        containers: &FxHashMap<Name, (Expr, usize)>,
         (np, nm, nmin, ni): (usize, usize, usize, usize),
     ) -> Expr {
         use crate::expr::BI;
@@ -793,7 +834,7 @@ impl Kernel {
             names.push((minors.get(i).map_or(Name::ANON, |m| m.name), BI::Default));
         }
         let (idx_names, idx_doms) = match own {
-            Some(t) => (binders(st, t.ty, np + ni).split_off(np), domains(st, t.ty, np + ni).split_off(np)),
+            Some((t, tnp)) => (binders(st, t, tnp + ni).split_off(tnp), domains(st, t, tnp + ni).split_off(tnp)),
             None => (vec![(Name::ANON, BI::Default); ni], Vec::new()),
         };
         names.extend(idx_names);
@@ -803,7 +844,10 @@ impl Kernel {
             if i < np {
                 copy_names(st, d, param_doms[i])
             } else if i < np + nm {
-                name_motive(st, d, types.get(i - np).copied(), np, major)
+                match types.get(i - np) {
+                    Some(t) => name_motive(st, d, t.ty, np, major),
+                    None => name_nested_motive(st, d, containers, major),
+                }
             } else if i < np + nm + nmin {
                 match minors.get(i - np - nm) {
                     Some(m) => m.name(st, d),
@@ -828,6 +872,7 @@ impl Kernel {
         types: &[&Const],
         minors: &[Minor],
         minor: Option<&Minor>,
+        containers: &FxHashMap<Name, (Expr, usize)>,
         (np, nm, nmin): (usize, usize, usize),
     ) -> Expr {
         use crate::expr::BI;
@@ -871,7 +916,10 @@ impl Kernel {
             let t = if i < np {
                 copy_names(st, d, param_doms[i])
             } else if i < np + nm {
-                name_motive(st, d, types.get(i - np).copied(), np, major)
+                match types.get(i - np) {
+                    Some(t) => name_motive(st, d, t.ty, np, major),
+                    None => name_nested_motive(st, d, containers, major),
+                }
             } else if i < np + nm + nmin {
                 minors.get(i - np - nm).map_or(d, |m| m.name(st, d))
             } else {
@@ -886,14 +934,53 @@ impl Kernel {
 
 /// A motive's type `d`, `(indices) → (t : I params indices) → Sort u`, its indices named as its type's (`ty`'s) and
 /// the major premise `major`.
-fn name_motive(st: &mut Store, d: Expr, ty: Option<&Const>, np: usize, major: Name) -> Expr {
+fn name_motive(st: &mut Store, d: Expr, ty: Expr, np: usize, major: Name) -> Expr {
     use crate::expr::BI;
-    let Some(t) = ty else { return d };
-    let n = binders(st, t.ty, usize::MAX).len() - np;
-    let mut inner = binders(st, t.ty, np + n).split_off(np);
-    let doms = domains(st, t.ty, np + n).split_off(np);
+    let n = binders(st, ty, usize::MAX).len() - np;
+    let mut inner = binders(st, ty, np + n).split_off(np);
+    let doms = domains(st, ty, np + n).split_off(np);
     inner.push((major, BI::Default));
     name_binders(st, d, false, &inner, &mut |st, j, d| if j < doms.len() { copy_names(st, d, doms[j]) } else { d })
+}
+
+/// The nested occurrences that the motives of the recursor type `ty` after the block's `ntypes` own are about: each
+/// container (`List` for `List T`), as `env` has it, with the occurrence's parameters.
+fn nested_occurrences(st: &Store, mut ty: Expr, np: usize, nm: usize, ntypes: usize, env: &dyn Fn(Name) -> Option<Const>) -> Vec<(Name, Vec<Expr>)> {
+    let mut out = Vec::new();
+    for i in 0..np + nm {
+        let E::Pi(_, _, d, b) = st.get(ty) else { break };
+        ty = b;
+        if i < np + ntypes {
+            continue;
+        }
+        let mut m = d;
+        let mut major = d;
+        while let E::Pi(_, _, a, b) = st.get(m) {
+            major = a;
+            m = b;
+        }
+        let (f, args) = st.app_args(major);
+        let Some(c) = st.head_const(f) else { continue };
+        let Some(Const { kind: Kind::Induct { nparams, .. }, .. }) = env(c) else { continue };
+        out.push((c, args[..(nparams as usize).min(args.len())].to_vec()));
+    }
+    out
+}
+
+/// The motive `d` of a nested occurrence's auxiliary type, whose type is its container's with the parameters
+/// instantiated (`instantiate_pi_params`): the indices named as the container's type names them, the major premise
+/// `major`.
+fn name_nested_motive(st: &mut Store, d: Expr, containers: &FxHashMap<Name, (Expr, usize)>, major: Name) -> Expr {
+    let mut m = d;
+    let mut last = None;
+    while let E::Pi(_, _, a, b) = st.get(m) {
+        last = Some(a);
+        m = b;
+    }
+    let Some(last) = last else { return d };
+    let E::Const(c, _) = st.get(st.app_fn(last)) else { return d };
+    let Some(&(ty, np)) = containers.get(&c) else { return d };
+    name_motive(st, d, ty, np, major)
 }
 
 impl crate::meta::Meta {

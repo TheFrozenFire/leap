@@ -203,12 +203,17 @@ impl Meta {
             if !self.st.ex.has_any_mvar(ty2) {
                 return Ok((ty2, ty2, false));
             }
+            // `ToLevel`-like classes without parameters: no output parameters.
+            if matches!(self.st.get(body), E::Const(..)) {
+                return Ok((ty2, ty2, false));
+            }
             let (f, args) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok((ty2, ty2, false)) };
-            let outs = match self.info.classes.get(&c) {
-                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
-                _ => return Ok((ty2, ty2, false)),
-            };
+            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok((ty2, ty2, false)) };
+            let out_levels = self.out_level_params(c);
+            if outs.is_empty() && out_levels.is_empty() {
+                return Ok((ty2, ty2, false));
+            }
             let wild = self.st.fvar(TC_FVAR_BASE - 1);
             let mut nargs = args.to_vec();
             for &i in &outs {
@@ -216,6 +221,17 @@ impl Meta {
                     nargs[i as usize] = wild;
                 }
             }
+            let us = if out_levels.is_empty() {
+                us
+            } else {
+                let wild_name = self.st.names.of("__wild__");
+                let wild_level = self.st.lv.param(wild_name);
+                let mut ls = self.st.lv.list_get(us).to_vec();
+                for &k in &out_levels {
+                    ls[k] = wild_level;
+                }
+                self.st.lv.list(&ls)
+            };
             let f2 = self.st.cnst_l(c, us);
             let body2 = self.st.apps(f2, &nargs);
             let key = self.mk_forall(&xs, body2)?;
@@ -229,11 +245,25 @@ impl Meta {
         let saved = self.lctx;
         let r = (|| {
             let (xs, body) = self.forall_telescope(ty);
+            if matches!(self.st.get(body), E::Const(..)) {
+                return Ok(ty);
+            }
             let (f, args) = self.st.app_args(body);
-            let E::Const(c, _) = self.st.get(f) else { return Ok(ty) };
-            let outs = match self.info.classes.get(&c) {
-                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
-                _ => return Ok(ty),
+            let E::Const(c, us) = self.st.get(f) else { return Ok(ty) };
+            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok(ty) };
+            let out_levels = self.out_level_params(c);
+            if outs.is_empty() && out_levels.is_empty() {
+                return Ok(ty);
+            }
+            // The universe parameters only output parameters mention, as fresh universe metavariables.
+            let f = if out_levels.is_empty() {
+                f
+            } else {
+                let mut ls = self.st.lv.list_get(us).to_vec();
+                for &k in &out_levels {
+                    ls[k] = self.new_lmvar();
+                }
+                self.st.cnst(c, &ls)
             };
             let mut ct = self.infer(f)?;
             let mut nargs = args.to_vec();
@@ -250,6 +280,11 @@ impl Meta {
         })();
         self.lctx = saved;
         r
+    }
+
+    /// Lean's `getOutLevelParamPositions?`: the positions of the class `c`'s universe output parameters.
+    fn out_level_params(&self, c: Name) -> Vec<usize> {
+        self.info.classes.get(&c).map(|ci| ci.out_level_params.iter().map(|&k| k as usize).collect()).unwrap_or_default()
     }
 
     fn assign_out_params(&mut self, ty: Expr, result: Expr) -> R<bool> {
@@ -653,7 +688,7 @@ impl Meta {
         for &i in found.iter() {
             let e = &self.info.instances[i as usize];
             let (name, scope) = (e.name, e.scope);
-            if maybe_hidden && self.is_hidden(name) {
+            if (maybe_hidden && self.is_hidden(name)) || self.hidden_instances.contains(&name) {
                 hid = true;
                 continue;
             }
