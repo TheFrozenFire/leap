@@ -653,8 +653,9 @@ fn some(o: O) -> O {
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
     check_env(env)?;
     let n = native_name(&mut rt.host, name);
-    if hidden(rt, env, n) { return Ok(None); }
-    Ok(constant_info(&mut rt.host, n))
+    let value = if hidden(rt, env, n) { None } else { constant_info(&mut rt.host, n) };
+    rt.host.grind_simprocs.read_constant(name, value);
+    Ok(value)
 }
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
@@ -1622,6 +1623,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project && rt.host.exts.order == order {
         return;
     }
+    rt.host.grind_simprocs.clear();
     rt.host.exts.order = order.to_vec();
     rt.host.exts.owners_ready = false;
     rt.host.exts.visible = Some(visible);

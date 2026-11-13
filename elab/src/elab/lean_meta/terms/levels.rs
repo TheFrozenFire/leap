@@ -56,7 +56,7 @@ impl Subst {
     }
 
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: O) -> R<O> {
-        if (expr_data(rt, e)? >> 43) & 1 == 0 { inc(e); return Ok(e); }
+        if (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 { inc(e); return Ok(e); }
         if let Some(&r) = self.exprs.get(&(e as usize)) { inc(r); return Ok(r); }
         let t = tag_of(rt, e)?;
         let result = match t {
