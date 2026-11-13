@@ -71,6 +71,12 @@ pub enum Bi {
     ExprData,
     /// The low 32 bits of `Expr.data`, including native expression views.
     ExprHash,
+    /// Whether a bit range in `Expr.data` is nonzero.
+    ExprHas { shift: u8, width: u8 },
+    ExprIs(u8),
+    /// The head of an application spine, optionally stripping metadata.
+    ExprAppFn { mdata: bool },
+    ExprAppNumArgs { mdata: bool },
     ExprMkAppData,
     /// Lean's application constructor, with its computed data field.
     ExprApp,
@@ -102,6 +108,14 @@ impl Bi {
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
         !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::ArrayInsert)
+    }
+
+    pub(crate) fn bool_args(self) -> Option<usize> {
+        match self {
+            Bi::ExprHas { .. } | Bi::ExprIs(_) => Some(1),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            _ => None,
+        }
     }
 }
 
@@ -343,8 +357,8 @@ pub enum Op {
     Decs { a: u32, n: u32 },
     Del { x: u32 },
     Ret { y: u32 },
-    /// Assign the arguments to the join point's parameters (`params` in `args`, `n` of each), continue at `to`.
-    Jmp { to: u32, params: u32, a: u32, n: u32 },
+    /// Assign the jump's `n` destination/source pairs from `args[a..]`, then continue at `to`.
+    Jmp { to: u32, a: u32, n: u32 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
     Case { y: u32, obj: bool, t: u32, len: u32 },
     /// `case` on a scalar.
@@ -353,7 +367,9 @@ pub enum Op {
     Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
     /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
     Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
-    /// A call of the function itself in tail position: rebind the parameters and start over.
+    /// A Boolean operation followed by its case dispatch; the Boolean stays in `x` for the branches.
+    BiCase { x: u32, bi: Bi, y: u32, z: u32, f: u32, t: u32 },
+    /// A call of the function itself in tail position: apply the destination/source pairs and start over.
     TailSelf { a: u32, n: u32 },
     /// A call followed immediately by returning its result.
     Tail { x: u32, f: u32, a: u32, n: u32 },
@@ -389,7 +405,7 @@ impl Fl<'_> {
             Arg::Var(v) => *v,
             Arg::Erased => {
                     self.p.erased = true;
-                    self.code.nvars
+                    self.code.nvars + 1
                 }
         });
     }
@@ -432,8 +448,8 @@ impl Fl<'_> {
                         && k + 1 == n
                         && matches!(returned, Some(Arg::Var(r)) if r == x)
                     {
-                        let a = self.args(ys);
-                        self.op(Op::TailSelf { a, n: ys.len() as u32 });
+                        let (a, n) = self.moves(ys.iter().enumerate().map(|(i, y)| (i as u32, y)));
+                        self.op(Op::TailSelf { a, n });
                         return start;
                     }
                     let tail = k + 1 == n && matches!(returned, Some(Arg::Var(r)) if r == x);
@@ -444,7 +460,7 @@ impl Fl<'_> {
                         Arg::Var(v) => *v,
                         Arg::Erased => {
                     self.p.erased = true;
-                    self.code.nvars
+                    self.code.nvars + 1
                 }
                     };
                     self.op(Op::Set { x: *x, i: *i, y });
@@ -468,7 +484,7 @@ impl Fl<'_> {
         if let Some(a) = returned {
             let y = match a {
                 Arg::Var(v) => *v,
-                Arg::Erased => { self.p.erased = true; self.code.nvars }
+                Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
             };
             self.op(Op::Ret { y });
             return start;
@@ -479,7 +495,7 @@ impl Fl<'_> {
                     Arg::Var(v) => *v,
                     Arg::Erased => {
                     self.p.erased = true;
-                    self.code.nvars
+                    self.code.nvars + 1
                 }
                 };
                 self.op(Op::Ret { y });
@@ -489,12 +505,8 @@ impl Fl<'_> {
             }
             Term::Jmp(j, ys) => {
                 let jp = &self.code.jps[*j as usize];
-                let params = self.p.args.len() as u32;
-                for p in &jp.params {
-                    self.p.args.push(p.x);
-                }
-                let a = self.args(ys);
-                let at = self.op(Op::Jmp { to: 0, params, a, n: ys.len() as u32 });
+                let (a, n) = self.moves(jp.params.iter().zip(ys).map(|(p, y)| (p.x, y)));
+                let at = self.op(Op::Jmp { to: 0, a, n });
                 let to = self.join_point(*j);
                 if let Op::Jmp { to: t, .. } = &mut self.p.ops[at as usize] {
                     *t = to;
@@ -505,8 +517,14 @@ impl Fl<'_> {
                 let max = alts.iter().filter_map(|(c, _)| *c).max().map_or(0, |m| m as usize + 1);
                 let t = self.p.tables.len() as u32;
                 self.p.tables.resize(self.p.tables.len() + max + 1, NONE);
-                let at = self.op(if ty.is_obj() { Op::Case { y: *x, obj: true, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } });
-                let _ = at;
+                let fused = match self.last(start) {
+                    Some(Op::Bi2 { x: value, bi, y, z, n, f }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) && bi.bool_args() == Some(n as usize) => {
+                        self.replace_last(Op::BiCase { x: value, bi, y, z, f, t });
+                        true
+                    }
+                    _ => false,
+                };
+                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, obj: true, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
                 let mut starts = Vec::with_capacity(alts.len());
                 for (_, blk) in alts {
                     starts.push(self.block(blk));
@@ -533,6 +551,18 @@ impl Fl<'_> {
     /// The last operation emitted, if it belongs to the block starting at `start`.
     fn last(&self, start: u32) -> Option<Op> {
         if self.p.ops.len() as u32 > start { self.p.ops.last().copied() } else { None }
+    }
+
+    fn moves<'b>(&mut self, assignments: impl Iterator<Item = (u32, &'b Arg)>) -> (u32, u32) {
+        let moves = assignments.map(|(x, y)| (x, match y {
+            Arg::Var(y) => *y,
+            Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
+        })).collect();
+        let a = self.p.args.len() as u32;
+        let moves = sequential_moves(moves, self.code.nvars);
+        let n = moves.len() as u32;
+        for (x, y) in moves { self.p.args.extend([x, y]); }
+        (a, n)
     }
 
     fn replace_last(&mut self, o: Op) {
@@ -645,11 +675,27 @@ impl Fl<'_> {
     }
 }
 
+/// Remove identities and break assignment cycles using one otherwise unused frame word.
+fn sequential_moves(mut pending: Vec<(u32, u32)>, temporary: u32) -> Vec<(u32, u32)> {
+    pending.retain(|(x, y)| x != y);
+    let mut moves = Vec::with_capacity(pending.len());
+    while !pending.is_empty() {
+        if let Some(i) = pending.iter().position(|(x, _)| !pending.iter().any(|(_, y)| x == y)) {
+            moves.push(pending.swap_remove(i));
+        } else {
+            let save = pending[0].0;
+            moves.push((temporary, save));
+            for (_, y) in &mut pending { if *y == save { *y = temporary; } }
+        }
+    }
+    moves
+}
+
 /// The flattened form of function `f`'s body.
 pub fn flatten(f: u32, mut code: Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
     renumber(&mut code);
     let code = &code;
-    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, np: code.params.len() as u32, erased: false }, jp_at: vec![NONE; code.jps.len()] };
+    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false }, jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
     fl.p
 }
@@ -731,6 +777,47 @@ fn renumber(code: &mut Code) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequential_assignments_preserve_cycles_duplicates_and_unchanged_variables() {
+        for n in 1usize..=6 {
+            let radix = n + 1;
+            for mut pattern in 0..radix.pow(n as u32) {
+                let mut parallel = Vec::new();
+                for x in 0..n {
+                    parallel.push((x as u32, (pattern % radix) as u32));
+                    pattern /= radix;
+                }
+                let before: Vec<_> = (0..n + 2).map(|i| 100 + i).collect();
+                let mut after = before.clone();
+                for (x, y) in sequential_moves(parallel.clone(), (n + 1) as u32) { after[x as usize] = after[y as usize]; }
+                for (x, y) in parallel { assert_eq!(after[x as usize], before[y as usize]); }
+                assert_eq!(after[n], before[n]);
+            }
+        }
+    }
+
+    #[test]
+    fn self_tail_assignment_cycles_keep_the_erased_argument() {
+        let code = Code {
+            params: vec![0, 1, 2], nvars: 4,
+            body: Block {
+                instrs: vec![Instr::VDecl(3, Ty::Object, Expr::Fap(7, vec![Arg::Var(1), Arg::Var(0), Arg::Erased]))],
+                term: Box::new(Term::Ret(Arg::Var(3))),
+            },
+            jps: vec![],
+        };
+        let p = flatten(7, code, &|_| None);
+        assert!(p.erased);
+        let mut frame = vec![11, 22, 33, 0, 0, bx(0) as u64];
+        let Op::TailSelf { a, n } = p.ops[0] else { panic!("self tail loop"); };
+        for _ in 0..3 {
+            for pair in p.args[a as usize..(a + 2 * n) as usize].chunks_exact(2) { frame[pair[0] as usize] = frame[pair[1] as usize]; }
+            assert_eq!(frame[2], bx(0) as u64);
+            assert_eq!(frame[p.nvars as usize - 1], bx(0) as u64);
+        }
+        assert_eq!(&frame[..2], &[22, 11]);
+    }
 
     #[test]
     fn return_only_join_points_preserve_tail_calls() {

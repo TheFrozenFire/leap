@@ -5,7 +5,7 @@
 //! projected. The interpreter's `case`, `proj` and `sproj` read it through [`case_tag`], [`proj`] and [`sproj`],
 //! so that Lean code sees the inductive type; store terms do not change, so what a slot caches stays right. Terms Lean code builds are Lean's own objects (its constructors run from IR) and become
 //! store ids when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
-//! runs Lean's constructor (`Lean.Expr.app._override`, ...) on the handle's fields and reads the result's.
+//! uses the same computed-field functions as the constructors, on the handle's fields.
 //!
 //! Handle objects are persistent. Those of terms that outlive the declaration (the environment's, the
 //! persistent segment's) are kept for the process; the others are marked dead when their declaration ends,
@@ -425,14 +425,21 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     }
     let t = case_tag(rt, o)?;
     let nobj = [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t];
-    let mut args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x as u64)).collect::<R<_>>()?;
-    if t == tags::LAM || t == tags::FORALL || t == tags::LET {
-        args.push(sproj(rt, o, nobj, 8)?);
-    }
-    let f = rt.host.hs.expr_ctor[t];
-    let r = rt.call(f, &args)? as O;
-    let v = unsafe { *(ctor_scalar(r, ctor_num_objs(r), 0) as *const u64) };
-    dec(r);
+    let v = match t {
+        tags::FVAR | tags::MVAR | tags::SORT | tags::CONST | tags::APP | tags::LAM | tags::FORALL | tags::LET => {
+            let mut args = [0; 4];
+            let first = usize::from(matches!(t, tags::LAM | tags::FORALL | tags::LET));
+            for (i, arg) in args.iter_mut().enumerate().take(nobj).skip(first) { *arg = proj(rt, o, i)? as u64; }
+            super::terms::constructors::expression_data(rt, t, &args[..nobj])?
+        }
+        _ => {
+            let args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x as u64)).collect::<R<_>>()?;
+            let r = rt.call(rt.host.hs.expr_ctor[t], &args)? as O;
+            let data = unsafe { *(ctor_scalar(r, ctor_num_objs(r), 0) as *const u64) };
+            dec(r);
+            data
+        }
+    };
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)
 }
@@ -463,17 +470,11 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
         return Ok(v);
     }
     let t = case_tag(rt, o)?;
-    let v = if t == 0 {
-        // `Level.zero` is the scalar 0, whose data `Level.data` knows.
-        rt.call(rt.host.hs.level_data_fn, &[bx(0) as u64])?
-    } else {
+    let v = if t == 0 { 2221 } else {
         let nobj = [0, 1, 2, 2, 1, 1][t];
-        let args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x as u64)).collect::<R<_>>()?;
-        let f = rt.host.hs.level_ctor[t];
-        let r = rt.call(f, &args)? as O;
-        let v = unsafe { *(ctor_scalar(r, ctor_num_objs(r), 0) as *const u64) };
-        dec(r);
-        v
+        let mut args = [0; 2];
+        for (i, arg) in args.iter_mut().enumerate().take(nobj) { *arg = proj(rt, o, i)? as u64; }
+        super::terms::constructors::level_node_data(rt, &args[..nobj], t)?
     };
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)
@@ -710,4 +711,101 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
         },
         t => return trap(format!("an object with tag {t} as a level")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn materialize<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, memo: &mut FxHashMap<usize, O>) -> R<O> {
+        unsafe {
+            if is_scalar(o) { return Ok(o); }
+            if let Some(&value) = memo.get(&(o as usize)) { inc(value); return Ok(value); }
+            let value = if tag(o) == EXTERNAL {
+                let k = external_kind(o);
+                let t = case_tag(rt, o)?;
+                if k == K_LEVEL && t == 0 { return Ok(bx(0)); }
+                let n = if k == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] } else { [0, 1, 2, 2, 1, 1][t] };
+                let f = if k == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
+                let mut args = Vec::new();
+                for i in 0..n {
+                    let field = proj(rt, o, i)?;
+                    args.push(materialize(rt, field, memo)? as u64);
+                }
+                let scalar = k == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET);
+                if scalar { args.push(sproj(rt, o, n, 8)?); }
+                let out = rt.call_borrowing(f, &args)? as O;
+                for &field in &args[..n] { dec(field as O); }
+                out
+            } else if tag(o) <= MAX_CTOR_TAG {
+                let copy = copy_ctor(o);
+                for i in 0..ctor_num_objs(o) {
+                    let field = materialize(rt, ctor_get(o, i), memo)?;
+                    dec(ctor_get(copy, i));
+                    ctor_set(copy, i, field);
+                }
+                copy
+            } else { inc(o); o };
+            inc(value);
+            memo.insert(o as usize, value);
+            Ok(value)
+        }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn handle_data_equals_lean_on_materialized_terms_and_levels() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let (levels, terms) = {
+                let st = elab.m.st();
+                let name = st.names.of("DataTest.x");
+                let u = st.lv.param(name);
+                let v = st.lv.mvar(3);
+                let mut levels = vec![crate::level::LevelStore::ZERO, u, v];
+                levels.push(st.lv.succ(u));
+                levels.push(st.lv.max_raw(u, v));
+                levels.push(st.lv.imax_raw(u, v));
+                let mut terms = vec![st.bvar(0), st.bvar(1048574), st.fvar(5), st.mvar(7), st.nat_lit(u64::MAX)];
+                for &l in &levels { terms.push(st.sort(l)); }
+                terms.push(st.cnst(name, &levels));
+                let ty = st.prop();
+                let kv = st.kv(&[]);
+                let mut body = terms[0];
+                for i in 0..265 {
+                    body = match i % 6 {
+                        0 => st.app(body, terms[i % terms.len()]),
+                        1 => st.lam(name, crate::expr::BI::Implicit, ty, body),
+                        2 => st.pi(name, crate::expr::BI::Inst, ty, body),
+                        3 => st.mk(E::Let(name, ty, terms[i % terms.len()], body, i % 2 == 0)),
+                        4 => st.mk(E::Proj(name, i as u32, body)),
+                        _ => st.mdata(kv, body),
+                    };
+                    terms.push(body);
+                }
+                (levels, terms)
+            };
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+            }
+            let mut memo = FxHashMap::default();
+            for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
+                for id in ids {
+                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    let actual = if kind == K_EXPR { expr_data(rt, handle).unwrap() } else { level_data(rt, handle).unwrap() };
+                    let reference = materialize(rt, handle, &mut memo).unwrap();
+                    let expected = if is_scalar(reference) { 2221 } else { unsafe { *(ctor_scalar(reference, ctor_num_objs(reference), 0) as *const u64) } };
+                    assert_eq!(actual, expected, "kind {kind}, id {id}");
+                    dec(reference);
+                }
+            }
+            for (_, o) in memo { dec(o); }
+        }).unwrap().join().unwrap();
+    }
 }

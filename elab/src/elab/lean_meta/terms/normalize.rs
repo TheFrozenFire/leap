@@ -29,7 +29,7 @@ impl Normalize {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let checked = rt.call_borrowing(rt.host.fns.check_system, &[self.component as u64, self.ctx as u64, self.state as u64, self.world])? as O;
+        let checked = super::super::boundary::check_system(rt, &[self.component as u64, self.ctx as u64, self.state as u64, self.world])? as O;
         if unsafe { tag(checked) } != 0 { return Ok(Step::Error(checked)); }
         dec(checked);
         let t = tag_of(rt, e)?;
