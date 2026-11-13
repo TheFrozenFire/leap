@@ -71,6 +71,12 @@ pub enum Bi {
     ExprData,
     /// The low 32 bits of `Expr.data`, including native expression views.
     ExprHash,
+    /// Whether a bit range in `Expr.data` is nonzero.
+    ExprHas { shift: u8, width: u8 },
+    ExprIs(u8),
+    /// The head of an application spine, optionally stripping metadata.
+    ExprAppFn { mdata: bool },
+    ExprAppNumArgs { mdata: bool },
     ExprMkAppData,
     /// Lean's application constructor, with its computed data field.
     ExprApp,

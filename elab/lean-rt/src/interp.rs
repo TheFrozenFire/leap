@@ -413,6 +413,28 @@ fn core_builtin(mut n: O) -> Option<Bi> {
         let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
             b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
             b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
+            b"hasFVar" => (Bi::ExprHas { shift: 40, width: 1 }, &["Expr", "Lean"]),
+            b"hasExprMVar" => (Bi::ExprHas { shift: 41, width: 1 }, &["Expr", "Lean"]),
+            b"hasLevelMVar" => (Bi::ExprHas { shift: 42, width: 1 }, &["Expr", "Lean"]),
+            b"hasMVar" => (Bi::ExprHas { shift: 41, width: 2 }, &["Expr", "Lean"]),
+            b"hasLevelParam" => (Bi::ExprHas { shift: 43, width: 1 }, &["Expr", "Lean"]),
+            b"hasLooseBVars" => (Bi::ExprHas { shift: 44, width: 20 }, &["Expr", "Lean"]),
+            b"isBVar" => (Bi::ExprIs(0), &["Expr", "Lean"]),
+            b"isFVar" => (Bi::ExprIs(1), &["Expr", "Lean"]),
+            b"isMVar" => (Bi::ExprIs(2), &["Expr", "Lean"]),
+            b"isSort" => (Bi::ExprIs(3), &["Expr", "Lean"]),
+            b"isConst" => (Bi::ExprIs(4), &["Expr", "Lean"]),
+            b"isApp" => (Bi::ExprIs(5), &["Expr", "Lean"]),
+            b"isLambda" => (Bi::ExprIs(6), &["Expr", "Lean"]),
+            b"isForall" => (Bi::ExprIs(7), &["Expr", "Lean"]),
+            b"isLet" => (Bi::ExprIs(8), &["Expr", "Lean"]),
+            b"isLit" => (Bi::ExprIs(9), &["Expr", "Lean"]),
+            b"isMData" => (Bi::ExprIs(10), &["Expr", "Lean"]),
+            b"isProj" => (Bi::ExprIs(11), &["Expr", "Lean"]),
+            b"getAppFn" => (Bi::ExprAppFn { mdata: false }, &["Expr", "Lean"]),
+            b"getAppFn'" => (Bi::ExprAppFn { mdata: true }, &["Expr", "Lean"]),
+            b"getAppNumArgs" => (Bi::ExprAppNumArgs { mdata: false }, &["Expr", "Lean"]),
+            b"getAppNumArgs'" => (Bi::ExprAppNumArgs { mdata: true }, &["Expr", "Lean"]),
             b"hash" => {
                 let parent = ctor_get(n, 0);
                 if is_scalar(parent) || tag(parent) != 1 { return None; }
@@ -668,7 +690,7 @@ impl<H: Host> Rt<H> {
         if matches!(fun.kind, Kind::Ir) {
             let bi = core_builtin(fun.name)?;
             let abi = match bi {
-                Bi::ExprHash => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
+                Bi::ExprHash | Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprAppFn { .. } | Bi::ExprAppNumArgs { .. } => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
                 Bi::ArrayInsert => h.params.len() == 3 && h.params.iter().all(|p| p.ty.is_obj())
                     && h.params[0].borrow && !h.params[1].borrow && !h.params[2].borrow,
                 _ => h.params.len() == if bi == Bi::ExprApp { 2 } else { 1 }
@@ -1018,6 +1040,27 @@ impl<H: Host> Rt<H> {
         if unsafe { tag(e) } == EXTERNAL { H::ext_proj(self, e, i) } else { Ok(unsafe { ctor_get(e, i) }) }
     }
 
+    fn expr_app_fn(&mut self, mut e: O, mdata: bool) -> R<O> {
+        loop {
+            match self.expr_tag(e)? {
+                5 => e = self.expr_field(e, 0)?,
+                10 if mdata => e = self.expr_field(e, 1)?,
+                _ => { inc(e); return Ok(e); }
+            }
+        }
+    }
+
+    fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
+        let mut n = 0;
+        loop {
+            match self.expr_tag(e)? {
+                5 => { e = self.expr_field(e, 0)?; n += 1; }
+                10 if mdata => e = self.expr_field(e, 1)?,
+                _ => return Ok(bx(n)),
+            }
+        }
+    }
+
     fn expr_data(&mut self, e: O) -> R<u64> {
         if unsafe { tag(e) } == EXTERNAL { H::ext_sproj(self, e, 0, 0) } else { Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) }) }
     }
@@ -1266,6 +1309,10 @@ impl<H: Host> Rt<H> {
                         Bi::ExprApp => Some(self.expr_app(rd!(y), rd!(z))? as u64),
                         Bi::ExprCleanup => Some(self.cleanup_annotations(rd!(y))? as u64),
                         Bi::ExprHash => Some(self.expr_data(rd!(y))? as u32 as u64),
+                        Bi::ExprHas { shift, width } => Some(u64::from((self.expr_data(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
+                        Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
+                        Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(rd!(y), mdata)? as u64),
+                        Bi::ExprAppNumArgs { mdata } => Some(self.expr_app_num_args(rd!(y), mdata)? as u64),
                         _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                     } {
                         self.calls += 1;
@@ -1883,6 +1930,67 @@ mod tests {
             *(ctor_scalar(e, 1, 0) as *mut u64) = 0x12345678abcdef01;
             assert_eq!(eval_bi(Bi::ExprHash, [e as u64, 0]), Some(0xabcdef01));
             dec(e);
+        }
+    }
+
+    #[test]
+    fn expression_query_intrinsics_preserve_borrowed_views_and_metadata_boundaries() {
+        struct ViewHost;
+        impl Host for ViewHost {
+            fn ext_tag(_: &mut Rt<Self>, e: O) -> R<usize> { Ok(unsafe { tag(external_data(e) as O) } as usize) }
+            fn ext_proj(_: &mut Rt<Self>, e: O, i: usize) -> R<O> { Ok(unsafe { ctor_get(external_data(e) as O, i) }) }
+            fn ext_sproj(_: &mut Rt<Self>, e: O, _: usize, _: usize) -> R<u64> {
+                let e = unsafe { external_data(e) } as O;
+                Ok(unsafe { *(ctor_scalar(e, ctor_num_objs(e), 0) as *const u64) })
+            }
+        }
+        let mut rt = Rt::new(ViewHost);
+        for (name, bi) in [
+            ("hasFVar", Bi::ExprHas { shift: 40, width: 1 }),
+            ("hasExprMVar", Bi::ExprHas { shift: 41, width: 1 }),
+            ("hasLevelMVar", Bi::ExprHas { shift: 42, width: 1 }),
+            ("hasMVar", Bi::ExprHas { shift: 41, width: 2 }),
+            ("hasLevelParam", Bi::ExprHas { shift: 43, width: 1 }),
+            ("hasLooseBVars", Bi::ExprHas { shift: 44, width: 20 }),
+            ("getAppFn", Bi::ExprAppFn { mdata: false }),
+            ("getAppFn'", Bi::ExprAppFn { mdata: true }),
+            ("getAppNumArgs", Bi::ExprAppNumArgs { mdata: false }),
+            ("getAppNumArgs'", Bi::ExprAppNumArgs { mdata: true }),
+        ] {
+            let name = crate::images::mk_name(&format!("Lean.Expr.{name}"));
+            assert_eq!(core_builtin(name), Some(bi));
+            let f = rt.fun_id(name);
+            rt.fns[f as usize].kind = Kind::Ir;
+            rt.fns[f as usize].head = Some(DeclHead {
+                name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }], ret: Ty::Object, ext: None, body: bx(0),
+            });
+            assert_eq!(rt.builtin(f), Some(bi));
+            rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
+            assert_eq!(rt.builtin(f), None);
+        }
+        unsafe {
+            let head = constant("f");
+            let metadata = node(10, &[bx(0), head]);
+            let app = node(5, &[metadata, constant("a")]);
+            let view = alloc_external(0, app as usize);
+            let app_view = alloc_external(0, head as usize);
+            let nested = node(5, &[app_view, constant("b")]);
+            inc(app); let across_metadata = node(10, &[bx(0), app]);
+            let outer = node(5, &[across_metadata, nested]);
+            assert_eq!(rt.expr_app_num_args(outer, false).unwrap(), bx(1));
+            assert_eq!(rt.expr_app_num_args(outer, true).unwrap(), bx(2));
+            assert_eq!(rt.expr_app_num_args(app_view, true).unwrap(), bx(0));
+            for input in [app, view] {
+                let result = rt.expr_app_fn(input, false).unwrap();
+                assert_eq!(result, metadata);
+                dec(result);
+                let result = rt.expr_app_fn(input, true).unwrap();
+                assert_eq!(result, head);
+                dec(result);
+            }
+            assert_eq!((*metadata).rc, 1);
+            assert_eq!((*head).rc, 1);
+            dec(outer); dec(view); dec(app);
         }
     }
 
