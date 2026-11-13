@@ -183,8 +183,12 @@ impl Exts {
     pub fn end_declaration(&mut self) {
         self.versions.clear();
         // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
-        // stock Lean elaborates in, so each declaration gets its initial state again.
+        // stock Lean elaborates in, so each declaration gets its initial state again, unless a command of the
+        // module made it (the module's environment keeps it).
         for i in self.initial.drain() {
+            if self.carried.contains(&i) {
+                continue;
+            }
             if let Some(s) = self.base.remove(&i) {
                 dec(s);
             }
@@ -1159,6 +1163,23 @@ pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<
         if idxs.contains(&i) {
             let n = unsafe { ctor_get(p, 1) };
             out.push((lean_rt::name::name_string(n), n, i));
+        }
+    }
+    Ok(out)
+}
+
+/// The extensions without a persistent part whose states differ between environments `env0` and `env` (borrowed).
+pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<usize>> {
+    let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
+    if v == v0 || v == 0 {
+        return Ok(Vec::new());
+    }
+    let at = |rt: &Rt<H<C>>, v: usize, i: usize| if v == 0 { None } else { rt.host.exts.versions[v - 1].get(&i).copied() };
+    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    let mut out = Vec::new();
+    for i in idxs {
+        if persistent_ext(rt, i)?.is_none() {
+            out.push(i);
         }
     }
     Ok(out)

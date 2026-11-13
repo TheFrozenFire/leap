@@ -772,7 +772,9 @@ impl<C: Core> Meta<C> {
             }
             if file_build() {
                 // An extension without records keeps the state the command made; the module exports its entries.
-                let idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+                // So does one without a persistent part, which the module's environment keeps.
+                let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+                idxs.extend(env::changed_plain_extensions(rt, env0, env1).map_err(tr)?);
                 env::carry(rt, env1, &idxs).map_err(tr)?;
             } else {
                 let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
@@ -1222,7 +1224,10 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
+        // No heartbeat limit, for the engine's queries as for Lean's.
+        let limit = std::mem::replace(&mut self.m.opts_mut().max_heartbeats, 0);
         let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        self.m.opts_mut().max_heartbeats = limit;
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1236,6 +1241,8 @@ impl<C: Core> Elab<C> {
         if !file_build() || !self.module_file {
             return Ok(());
         }
+        // `leanir` compiles in a fresh import of the module: the last declaration's state goes first.
+        self.reset();
         let Some(meta) = Meta::<C>::get() else { return err("compileDecls without the meta layer") };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
