@@ -112,6 +112,8 @@ pub struct Exts {
     pub consts: FxHashMap<u32, O>,
     /// Constant versions in the native environment, separately for original and axiom export forms.
     imported_consts: FxHashMap<(usize, bool), O>,
+    /// The axiom forms the public environment has of constants without an exposed value, by constant name.
+    public_axioms: FxHashMap<u32, O>,
     module_indices: FxHashMap<String, usize>,
     imports: ImportLayers,
     dependency_layer: usize,
@@ -658,9 +660,42 @@ fn some(o: O) -> O {
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
     check_env(env)?;
     let n = native_name(&mut rt.host, name);
-    let value = if hidden(rt, env, n) { None } else { constant_info(&mut rt.host, n) };
+    let value = match () {
+        _ if hidden(rt, env, n) => None,
+        _ if exporting(env) => public_constant(&mut rt.host, n),
+        _ => constant_info(&mut rt.host, n),
+    };
     rt.host.grind_simprocs.read_constant(name, value);
     Ok(value)
+}
+
+/// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
+fn exporting(env: O) -> bool {
+    unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
+}
+
+/// Constant `n` in the public environment (Lean's `addDecl` exports): absent when private, an axiom when its value is
+/// not exposed (a theorem, or a definition elaborated outside the public scope).
+fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+    let m = &h.elab().m;
+    if !m.contains_public(n) {
+        return None;
+    }
+    if m.find(n)?.value().is_none() || m.has_exposed_body(n) {
+        return constant_info(h, n);
+    }
+    if let Some(&o) = h.exts.public_axioms.get(&n.0) {
+        return Some(o);
+    }
+    let c = h.elab().m.find(n)?.clone();
+    // A definition's `isUnsafe` is its `safety != .safe`; a theorem's is false.
+    let unsafe_ = c.unsafe_ && !matches!(c.kind, Kind::Thm { .. });
+    let (name, lps, ty) = (lean_name(h, c.name), names(h, &c.lparams), expr(h, c.ty));
+    let v = mk(0, &[mk(0, &[name, lps, ty], 0)], 1);
+    unsafe { *ctor_scalar(v, 1, 0) = unsafe_ as u8 };
+    let o = mk(0, &[v], 0);
+    h.exts.public_axioms.insert(n.0, o);
+    Some(o)
 }
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
@@ -1623,7 +1658,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
         dec(p);
     }
     // A constant's form (a hidden body is an axiom's) depends on the module.
-    for (_, o) in rt.host.exts.consts.drain() {
+    for (_, o) in rt.host.exts.consts.drain().chain(rt.host.exts.public_axioms.drain()) {
         dec(o);
     }
 }

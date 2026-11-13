@@ -849,7 +849,7 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
       (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
       (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnExtName, "ctorElim"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
-      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike")]
+      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike"), (classExtension.name, "class")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -956,6 +956,11 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
         if ← exported ["matcher"] then
           let e : Meta.Match.Extension.Entry := { name := n, info := ← IO.ofExcept (matcherInfoOfJson j) }
           out := out.push (unsafeCast e)
+    else if let (some n, .ok outParams) := (attr "class", j.getObjValAs? (Array Nat) "outParams") then
+      -- `classExtension` exports every entry, a private class's too.
+      if ext == classExtension.name then
+        let e : ClassEntry := { name := n, outParams, outLevelParams := ← IO.ofExcept (j.getObjValAs? (Array Nat) "outLevelParams") }
+        out := out.push (unsafeCast e)
     else if let some n := attr "projection" then
       if ext == projectionFnInfoExt.name then
         let p ← IO.ofExcept do

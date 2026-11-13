@@ -848,7 +848,7 @@ impl<C: Core> Elab<C> {
     /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
     /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
     /// which names the attribute it registers (`rust_type`'s `rustType`).
-    fn attr_inst_name(&mut self, inst: &Syntax) -> String {
+    pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
         let attr = inst.arg(1);
         if attr.kind() == self.m.n("Lean.Parser.Attr.simple") {
             let n = attr.arg(0).ident_name().unwrap_or(Name::ANON);
