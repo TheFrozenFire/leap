@@ -855,6 +855,10 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
             rt.host.exts.checked_env = env as usize;
         }
     }
+    if exporting(env) {
+        let n = native_name(&mut rt.host, name);
+        return Ok((!hidden(rt, env, n) && rt.host.elab().m.contains_public(n)) as u64);
+    }
     let persistent = !is_scalar(name) && unsafe { (*name).rc } == 0;
     if persistent && rt.host.exts.found.contains(&(name as usize)) {
         return Ok(1);
