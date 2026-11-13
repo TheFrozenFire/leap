@@ -296,7 +296,8 @@ impl<C: Core> Elab<C> {
             let mut fs = Vec::new();
             for (i, p) in clique.iter().enumerate() {
                 let body = self.fixed_instantiate_lambda(&perms.perms[i], p.value, &fixed)?;
-                let fname = self.m.fresh_name("f");
+                // `mkFreshUserName `f`.
+                let fname = self.macro_scoped("f");
                 self.fork_on_add_axioms(n);
                 let lctx = self.m.lctx();
                 let f = self.m.push_local(fname, packed_type, None, BI::Default, false);

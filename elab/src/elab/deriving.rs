@@ -139,7 +139,6 @@ impl<C: Core> Elab<C> {
 
     fn inhabited_using(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<bool> {
         let inst = self.derived_inst_name("Inhabited", ind)?;
-        let inst_str = self.m.st_ref().names.display(inst);
         let aux = {
             let d = self.m.n("default");
             let full = self.m.st().names.append(inst, d);
@@ -147,7 +146,7 @@ impl<C: Core> Elab<C> {
         };
         let lctx = self.m.lctx();
         let s = self.m.save();
-        let r = self.inhabited_value(ind, ctor, hyps, &inst_str);
+        let r = self.inhabited_value(ind, ctor, hyps);
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
             Err(_) => {
@@ -205,7 +204,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkDefaultValue`: the constructor applied to the parameters and to default values of its fields, abstracted
     /// over the type's arguments and the `Inhabited` hypotheses it uses; and their parameter positions.
-    fn inhabited_value(&mut self, ind: &Induct, ctor: Name, hyps: bool, inst: &str) -> R<(Expr, Expr, Vec<usize>)> {
+    fn inhabited_value(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<(Expr, Expr, Vec<usize>)> {
         let (xs, _) = self.m.forall_telescope_reducing(ind.ty);
         let inhabited = self.m.n("Inhabited");
         let mut insts = Vec::new();
@@ -215,7 +214,8 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_type_correct(ty) {
                     continue;
                 }
-                let n = self.m.st().names.str(Name::ANON, &format!("inst✝{inst}.{}", i + 1));
+                // `mkFreshUserName `inst`.
+                let n = self.macro_scoped("inst");
                 insts.push((i, self.m.push_local(n, ty, None, BI::Inst, false)));
             }
         }
