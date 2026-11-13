@@ -275,9 +275,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_use {
             return self.tac_use(stx, goals);
         }
-        if k == kk.tactic_split_ifs {
-            return self.tac_split_ifs(stx, goals);
-        }
         if k == kk.tactic_nth_rw {
             // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`; its `ppSpace` is the
             // empty node before the numbers.

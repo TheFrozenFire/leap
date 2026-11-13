@@ -247,7 +247,6 @@ kinds! {
     tactic_erw = "Lean.Parser.Tactic.tacticErw___",
     tactic_exacts = "Batteries.Tactic.exacts",
     tactic_nth_rw = "Mathlib.Tactic.tacticNth_rw_____",
-    tactic_split_ifs = "Mathlib.Tactic.splitIfs",
     tactic_use = "Mathlib.Tactic.useSyntax",
     tactic_suffices = "Lean.Parser.Tactic.tacticSuffices_",
     simp_lemma = "Lean.Parser.Tactic.simpLemma",

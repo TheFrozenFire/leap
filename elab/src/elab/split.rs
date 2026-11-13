@@ -17,95 +17,6 @@ pub(super) enum Split {
 }
 
 impl<C: Core> Elab<C> {
-    /// Mathlib's `split_ifs (at loc)? (with xs)?` (`splitIfsCore`): `by_cases` on the condition of
-    /// the first `if` at the locations (inner `if`s in conditions first), the `if`s reduced in each
-    /// case, again on each case until no condition is new; a condition a hypothesis already
-    /// decides is only reduced.
-    pub(super) fn tac_split_ifs(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let loc = stx.arg(1);
-        let mut names: std::collections::VecDeque<Name> = if stx.arg(2).nargs() > 0 {
-            stx.arg(2).arg(1).args().iter().map(|a| a.ident_name().or_else(|| a.arg(0).ident_name()).unwrap_or_else(|| self.m.n("_"))).collect()
-        } else {
-            Default::default()
-        };
-        let g = self.main_goal_pub(goals)?;
-        let mut gs = vec![g];
-        self.split_ifs_core(&loc, &mut names, &[], &mut gs)?;
-        goals.splice(0..1, gs);
-        Ok(())
-    }
-
-    fn split_ifs_core(&mut self, loc: &Syntax, names: &mut std::collections::VecDeque<Name>, done: &[Expr], goals: &mut Goals) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
-        let Some(cond) = self.split_ifs_cond(g, loc)? else { return err("split_ifs: no if-then-else conditions to split") };
-        let (f, a) = self.m.st_ref().app_args(cond);
-        let cond = if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && a.len() == 1 { a[0] } else { cond };
-        if done.contains(&cond) {
-            return Ok(());
-        }
-        let mut done2 = done.to_vec();
-        done2.push(cond);
-        let cases = if self.split_ifs_known(g, cond) {
-            vec![g]
-        } else {
-            let name = names.pop_front().unwrap_or_else(|| {
-                let h = self.m.n("h");
-                self.inaccessible(h)
-            });
-            let tags = self.by_cases_dec_tags(g);
-            let (gp, gn) = self.by_cases_core(g, cond, name, tags)?;
-            vec![gp, gn]
-        };
-        let mut out = Vec::new();
-        for c in cases {
-            // `reduceIfsAt`, then the rest on each goal left (`andThenOnSubgoals … <|> pure ()`).
-            let mut gs = vec![c];
-            self.split_ifs_reduce(loc, &mut gs)?;
-            for h in gs {
-                let mut one = vec![h];
-                let s = self.save_elab();
-                if self.split_ifs_core(loc, names, &done2, &mut one).is_err() {
-                    self.restore_elab(&s);
-                    one = vec![h];
-                }
-                out.extend(one);
-            }
-        }
-        goals.splice(0..1, out);
-        Ok(())
-    }
-
-    /// `findIfCondAt`: the condition to split at the first location (the target first) that has one.
-    fn split_ifs_cond(&mut self, g: u32, loc: &Syntax) -> R<Option<Expr>> {
-        let target = self.goal_type(g);
-        let (hyps, tgt) = match self.expand_location(loc) {
-            Some((hs, t)) => {
-                let mut xs = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("split_ifs at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("split_ifs at: unknown hypothesis") };
-                    xs.push(self.m.fvar_id(x));
-                }
-                (xs, t)
-            }
-            None => (self.m.ctx_fvars(self.m.lctx()), true),
-        };
-        let mut cands = Vec::new();
-        if tgt {
-            cands.push(target);
-        }
-        for x in hyps {
-            let t = self.m.fdecl(x).ty;
-            cands.push(self.m.instantiate_mvars(t));
-        }
-        for e in cands {
-            if let Some(c) = self.find_ite_cond(e) {
-                return Ok(Some(c));
-            }
-        }
-        Ok(None)
-    }
-
     /// `byCasesDec`'s goal tags: the goal's tag with `isTrue` and with `isFalse`.
     pub(super) fn by_cases_dec_tags(&mut self, g: u32) -> (Name, Name) {
         let tag = self.m.mdecl(g).user_name;
@@ -143,33 +54,6 @@ impl<C: Core> Elab<C> {
             }
         }
         None
-    }
-
-    /// `valueKnown`: a hypothesis is the condition or its negation.
-    fn split_ifs_known(&mut self, g: u32, cond: Expr) -> bool {
-        self.goal_type(g);
-        let not = self.mk_const_app("Not", &[], &[cond]);
-        self.m.ctx_fvars(self.m.lctx()).into_iter().any(|x| {
-            let t = self.m.fdecl(x).ty;
-            let t = self.m.instantiate_mvars(t);
-            t == cond || t == not
-        })
-    }
-
-    /// `reduceIfsAt`: simp with `ite_eq_left`, `ite_eq_right`, `dite_eq_left`, `dite_eq_right` and
-    /// `reduceCtorEq` at the locations, without dsimp or failing when nothing changes.
-    fn split_ifs_reduce(&mut self, loc: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        let cfg = super::simp::SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..Default::default() };
-        let mut ctx = super::simp::SimpCtx::new(Vec::new(), cfg);
-        ctx.simproc_only = Some("reduceCtorEq");
-        for c in ["ite_eq_left", "ite_eq_right", "dite_eq_left", "dite_eq_right"] {
-            let c = self.m.n(c);
-            self.add_local_thm_pub(&mut ctx, c)?;
-        }
-        ctx.split_disch = Some((self.m.ctx_fvars(self.m.lctx()), true));
-        self.simp_location_pub(&mut ctx, loc, goals)
     }
 
     /// `split (at h)?`.
