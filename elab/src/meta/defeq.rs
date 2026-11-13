@@ -34,11 +34,14 @@ pub struct Cfg {
     pub proj_i: bool,
     /// Whether whnfCore leaves projections alone (`proj := .no`), as simp indexes theorems and terms.
     pub proj_none: bool,
+    /// Whether whnfCore leaves matchers, recursors and quotients alone (`iota := false`), as simp indexes global
+    /// theorems (`simpGlobalConfig`).
+    pub no_iota: bool,
 }
 
 impl Cfg {
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none]
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota]
             .iter()
             .enumerate()
             .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -56,6 +59,7 @@ impl Cfg {
             in_tc: b(7),
             proj_i: b(8),
             proj_none: b(9),
+            no_iota: b(10),
         }
     }
 }
@@ -73,6 +77,7 @@ impl Default for Cfg {
             in_tc: false,
             proj_i: false,
             proj_none: false,
+            no_iota: false,
         }
     }
 }

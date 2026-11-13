@@ -3500,7 +3500,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false, FxHashSet::default()));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false, FxHashSet::default(), false));
         self.m.exit_depth();
         self.m.restore(s);
         r
@@ -3629,7 +3629,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of the term `h` over the universe parameters `ps`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
-            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone())? else { continue };
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
             // its left side's head are wildcards.
             use crate::meta::discr::Key;
@@ -3645,9 +3645,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// The discrimination tree path of the left side of a theorem's equation, under the index configuration's
-    /// `zetaDelta` and the let-variables it unfolds (Lean's `simpGlobalConfig`, or a simp call's `indexConfig` and
-    /// `toZetaDeltaSet` for its arguments).
-    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    /// `zetaDelta`, the let-variables it unfolds and `iota` (Lean's `simpGlobalConfig` for a global theorem, without
+    /// either; a simp call's `indexConfig` and `toZetaDeltaSet` for its term arguments).
+    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool, zeta_set: FxHashSet<u32>, iota: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
@@ -3659,7 +3659,11 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, zeta_set, |m| m.dt_path(lhs)))?;
+            let old = self.m.cfg_mut().no_iota;
+            self.m.cfg_mut().no_iota = !iota;
+            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, zeta_set, |m| m.dt_path(lhs)));
+            self.m.cfg_mut().no_iota = old;
+            let keys = keys?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }
