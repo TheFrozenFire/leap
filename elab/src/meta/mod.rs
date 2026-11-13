@@ -796,6 +796,9 @@ impl Meta {
     pub fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign[m as usize]
     }
+    pub(crate) fn assignment_revision(&self) -> u64 {
+        self.assign_epoch
+    }
     pub fn is_assigned(&self, m: u32) -> bool {
         self.massign[m as usize].is_some()
     }

@@ -112,6 +112,8 @@ pub trait Core: 'static {
     fn lmvar_depth(&self, m: u32) -> u32;
     /// The number of metavariables created so far in this declaration (Lean's `mvarCounter`).
     fn num_mvars(&self) -> usize;
+    /// Revision of assignment presence, including delayed assignments and saved-state restores.
+    fn assignment_revision(&self) -> u64;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -402,6 +404,9 @@ impl Core for Meta {
     }
     fn num_mvars(&self) -> usize {
         self.mvars.len()
+    }
+    fn assignment_revision(&self) -> u64 {
+        Meta::assignment_revision(self)
     }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()

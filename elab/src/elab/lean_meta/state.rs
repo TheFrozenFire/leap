@@ -89,6 +89,8 @@ pub struct Version<S> {
 
 pub struct Sync<C: Core> {
     pub versions: Vec<Version<C::Saved>>,
+    /// No declared, unassigned metavariable gained an assignment at this native revision.
+    scanned_revision: Option<u64>,
     /// The engine's metavariable context depth relative to the first version's (the engine's `restore` keeps
     /// the depth, so the synchronization sets it).
     pub depth: usize,
@@ -128,6 +130,7 @@ impl<C: Core> Sync<C> {
     pub fn new(f: Fns) -> Self {
         Sync {
             versions: Vec::new(),
+            scanned_revision: None,
             depth: 0,
             lctx_of: FxHashMap::default(),
             ctx_of: FxHashMap::default(),
@@ -140,6 +143,7 @@ impl<C: Core> Sync<C> {
     }
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
+        self.scanned_revision = None;
         for v in self.versions.drain(..) {
             dec(v.obj);
         }
@@ -486,6 +490,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     skipped.insert_range(0, n as u32);
     inc(m);
     rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false });
+    rt.host.sync.scanned_revision = None;
     write_back(rt, m, roots)
 }
 
@@ -922,6 +927,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         inc(m);
         let renamed = rt.host.hs.renamed.len();
         rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+        rt.host.sync.scanned_revision = None;
         return Ok(());
     }
     trap("a metavariable context that extends none synchronized before")
@@ -930,6 +936,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
 /// Drop the versions after the first `n`: the engine continues from the `n`-th (a native step that called Lean
 /// code may have undone what later ones hold).
 pub fn truncate<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
+    rt.host.sync.scanned_revision = None;
     for v in rt.host.sync.versions.drain(n..) {
         dec(v.obj);
     }
@@ -956,6 +963,7 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     inc(c);
     let renamed = rt.host.hs.renamed.len();
     rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    rt.host.sync.scanned_revision = None;
     Ok(c)
 }
 
@@ -971,18 +979,22 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
 
 fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let top = rt.host.sync.versions.len() - 1;
+    let revision = rt.host.elab().m.assignment_revision();
+    let scanned = rt.host.sync.scanned_revision == Some(revision);
     let known = rt.host.sync.versions[top].mvars;
     let n = rt.host.elab().m.num_mvars();
     let assigned_now = |rt: &Rt<MetaHost<C>>, i: u32| {
         let el = unsafe { &*rt.host.elab };
         el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
     };
-    let mut fresh: Vec<u32> = rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect();
+    let mut fresh: Vec<u32> = if scanned { Vec::new() }
+        else { rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect() };
     fresh.sort_unstable();
     let levels_new = {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
-        rt.host.hs.lmvar_log.len() > v.llog || v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
+        rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
     };
+    if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
     if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().has_mvar(e)) {
         return Ok(m);
     }
@@ -1030,6 +1042,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     inc(m);
     let renamed = rt.host.hs.renamed.len();
     rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    rt.host.sync.scanned_revision = None;
     Ok(m)
 }
 

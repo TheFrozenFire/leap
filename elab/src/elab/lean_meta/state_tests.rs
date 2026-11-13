@@ -197,3 +197,67 @@ fn skipped_ranges_share_words_and_restore_membership() {
     }
     assert!(!bitmap.contains(&65537));
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let roots: Vec<_> = (0..3).map(|_| elab.m.new_mvar(ty, MKind::Natural)).collect();
+        let ids: Vec<_> = roots.iter().map(|&e| match elab.m.st.get(e) { E::MVar(i) => i, _ => unreachable!() }).collect();
+        let universe = elab.m.new_lmvar();
+        let universe_id = match elab.m.st.lv.get(universe) { crate::level::LNode::MVar(i) => i, _ => unreachable!() };
+        let sort = elab.m.st.sort(universe);
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id);
+        let mut all = roots.clone(); all.push(sort);
+        let base = initial(rt, &all).unwrap();
+        let version = rt.host.sync.versions.len() - 1;
+        let get_expr = super::super::fun(rt, "Lean.MetavarContext.getExprAssignmentCore?");
+        let get_delayed = super::super::fun(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?");
+        let get_level = super::super::fun(rt, "Lean.getLevelMVarAssignmentExp");
+        for kind in [0, 1, 2, 2, 0, 1] {
+            restore_version(rt, version);
+            for _ in 0..3 {
+                inc(base);
+                let quiet = write_back(rt, base, &[]).unwrap();
+                assert_eq!(quiet, base);
+                dec(quiet);
+            }
+            match kind {
+                0 => elab.m.assign(ids[0], prop),
+                1 => elab.m.assign_delayed(ids[1], Vec::new(), ids[2]),
+                _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
+            }
+            inc(base);
+            let out = write_back(rt, base, &[]).unwrap();
+            let (query, name) = match kind {
+                0 => (get_expr, mvar_name(&mut rt.host, ids[0])),
+                1 => (get_delayed, mvar_name(&mut rt.host, ids[1])),
+                _ => (get_level, universe_name),
+            };
+            let value = rt.call_borrowing(query, &[out as u64, name as u64]).unwrap() as O;
+            assert!(!is_scalar(value));
+            unsafe {
+                let value = ctor_get(value, 0);
+                match kind {
+                    0 => assert_eq!(to_expr(&mut rt.host, value).unwrap(), prop),
+                    1 => assert!(lean_rt::name::name_eq(ctor_get(value, 1), mvar_name(&mut rt.host, ids[2]))),
+                    _ => assert_eq!(super::super::handles::to_level(&mut rt.host, value).unwrap(), crate::level::Level(0)),
+                }
+            }
+            dec(value); dec(out);
+        }
+        dec(base);
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}
