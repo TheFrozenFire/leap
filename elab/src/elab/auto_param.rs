@@ -197,7 +197,11 @@ impl<C: Core> Elab<C> {
         let value = self.quote_auto_tactic(tactic)?;
         let ty = self.cnst_named("Lean.Syntax", &[]);
         let c = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Opaque }, unsafe_: false };
-        self.add_derived(c, exported, &[])
+        self.add_derived(c, exported, &[])?;
+        // `declareTacticSyntax`: the tactic's syntax is `meta`.
+        self.mark_meta(name);
+        self.compile_later(&[name]);
+        Ok(())
     }
 
     /// `declareTacticSyntax` of a binder's tactic (under a fresh macro scope, named by `mkAuxDeclName `_auto`), an
@@ -216,7 +220,10 @@ impl<C: Core> Elab<C> {
         let kind = super::decl::AuxKind::Def(crate::env::Hints::Opaque);
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false }, None, None);
+        // `declareTacticSyntax`: the tactic's syntax is `meta`.
+        self.mark_meta(name);
         self.fork_on_add(kind, true);
+        self.compile_later(&[name]);
         Ok(())
     }
 

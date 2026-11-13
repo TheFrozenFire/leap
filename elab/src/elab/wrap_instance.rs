@@ -139,7 +139,9 @@ impl<C: Core> Elab<C> {
                 let name = self.mk_aux_decl_name("_aux");
                 let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(arg_ty, at))?;
                 let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
-                self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?
+                let v = self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?;
+                self.set_inline(name, 0);
+                v
             };
             self.m.assign(m, v);
         }
@@ -159,6 +161,7 @@ impl<C: Core> Elab<C> {
         self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false }, None, Some(red));
         // `wrapInstance` compiles it after (`compileDecls`).
         self.fork_on_add(kind, true);
+        self.compile_later(&[name]);
         self.exporting = exporting;
         let f = self.m.st().cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))

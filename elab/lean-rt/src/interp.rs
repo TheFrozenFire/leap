@@ -307,6 +307,10 @@ pub trait Host: Sized {
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
     /// The scalar at `sproj[n, off]` of an external object.
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
+    /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
+    fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
+        Ok(false)
+    }
     /// Bits 40..64 of `Expr.data`, including variable flags and the loose bound variable range.
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> R<u64> {
         Self::ext_sproj(rt, o, 0, 0).map(|data| data & (u64::MAX << 40))
@@ -885,6 +889,10 @@ impl<H: Host> Rt<H> {
                 Ok(r)
             }
             Kind::Missing => {
+                if fun.head.is_none() && H::resolve(self, f)? {
+                    return self.call_checked(f, args);
+                }
+                let fun = &self.fns[f as usize];
                 let what = if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) { "primitive" } else { "function" };
                 trap(format!("missing {what} {}", name_string(fun.name)))
             }

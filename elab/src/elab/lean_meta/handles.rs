@@ -42,6 +42,8 @@ mod tags {
 
 #[derive(Default)]
 pub struct Handles {
+    /// The objects `make_lasting` went through, whose handles are lasting.
+    durable: rustc_hash::FxHashSet<usize>,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
     lasting: FxHashMap<u32, O>,
     local: FxHashMap<u32, O>,
@@ -97,8 +99,9 @@ impl Handles {
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         for &o in &self.made {
-            // Handles become dead; the lists and literals made for them stay as they are.
-            if unsafe { tag(o) } == EXTERNAL {
+            // Handles become dead, but those made lasting since (`make_lasting`); the lists and literals made for them
+            // stay as they are.
+            if unsafe { tag(o) == EXTERNAL && external_data(o) & LOCAL != 0 } {
                 unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
             }
         }
@@ -192,6 +195,42 @@ fn persistent(o: O) -> O {
 }
 
 /// The handle of store term `e`.
+/// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
+/// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
+pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
+    let mut todo = vec![root];
+    while let Some(o) = todo.pop() {
+        if is_scalar(o) || o.is_null() || !h.hs.durable.insert(o as usize) {
+            continue;
+        }
+        unsafe {
+            if tag(o) != EXTERNAL {
+                children(o, &mut todo);
+                continue;
+            }
+            let (k, d) = (external_kind(o), external_data(o));
+            if d & LOCAL == 0 || (k != K_EXPR && k != K_LEVEL) {
+                continue;
+            }
+            let Slot { id, tag: t, .. } = h.hs.local_slots[d & !LOCAL];
+            let st = h.elab().m.st();
+            let id = if k == K_EXPR {
+                let e = Expr(id);
+                if st.ex.has_fvar(e) || st.ex.has_any_mvar(e) {
+                    return trap("a carried extension state holds a term of the declaration's local context");
+                }
+                st.persist(e).expect("the persistent segment is full").0
+            } else {
+                st.lv.persist(Level(id)).expect("the persistent segment is full").0
+            };
+            let slot = h.hs.new_slot(true, id, t as usize);
+            *((o as *mut u8).add(16) as *mut usize) = slot;
+            if k == K_EXPR { h.hs.lasting.insert(id, o) } else { h.hs.lasting_lv.insert(id, o) };
+        }
+    }
+    Ok(())
+}
+
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
     let lasting = h.elab().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };

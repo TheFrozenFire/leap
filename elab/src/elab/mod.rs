@@ -101,6 +101,8 @@ pub struct Scope {
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
     pub meta: bool,
+    /// An enclosing `noncomputable section` (Lean's `Scope.isNoncomputable`).
+    pub noncomputable: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
     /// The `variable`s in scope.
@@ -282,6 +284,14 @@ pub struct Elab<C: Core> {
     pub unknown_dotted: Option<String>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
+    /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
+    /// section`, in order, until the command's constants are added.
+    pub compile_queue: Vec<(Vec<Name>, bool)>,
+    /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
+    /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
+    pub inline_marks: Vec<(Name, u8)>,
+    /// The module's declarations marked `meta` (Lean's `markMeta`).
+    pub marked_meta: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -397,6 +407,9 @@ impl<C: Core> Elab<C> {
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
             aux_decls: Vec::new(),
+            compile_queue: Vec::new(),
+            inline_marks: Vec::new(),
+            marked_meta: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             module_macros: Vec::new(),

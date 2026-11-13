@@ -919,12 +919,16 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if let some s := Meta.getSparseCasesOnInfoCore env n then
     o.emit [("sparseCasesOn", j), ("indName", nameToJson s.indName), ("majorPos", s.majorPos),
       ("arity", s.arity), ("ctors", Json.arr (s.insterestingCtors.map nameToJson))]
+  else if isSparseCasesOn env n then o.emit [("ctorElim", j)]
   if Elab.Term.elabAsElim.hasTag env n then o.emit [("elabAsElim", j)]
   if Elab.Term.elabWithoutExpectedTypeAttr.hasTag env n then o.emit [("elabWithoutExpectedType", j)]
   if Meta.coeDeclAttr.hasTag env n then o.emit [("coeDecl", j)]
   if isProtected env n then o.emit [("protected", j)]
   if defeqAttr.hasTag env n then o.emit [("defeq", j)]
   if isAuxRecursor env n then o.emit [("auxRecursor", j)]
+  if Meta.isMatcherLikeCore env n then o.emit [("matcherLike", j)]
+  if isMarkedMeta env n then o.emit [("meta", j)]
+  if isNoncomputable env n then o.emit [("noncomputable", j)]
   if hasMatchPatternAttribute env n then o.emit [("matchPattern", j)]
   if let some info := noConfusionExt.find? env n then
     o.emit <| ("noConfusion", j) :: match info with
