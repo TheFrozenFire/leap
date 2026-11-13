@@ -209,20 +209,21 @@ pub struct Profile {
     last: u64,
     pub incl: FxHashMap<u32, u64>,
     pub own: FxHashMap<u32, u64>,
+    seen: rustc_hash::FxHashSet<u32>,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default() }
+        Profile { every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default(), seen: Default::default() }
     }
     fn sample(&mut self, frames: &[u32]) {
         let now = (self.clock)();
         // The clock steps back when instructions are excluded after the fact: nothing is charged then.
         let d = now.saturating_sub(self.last);
         self.last = now;
-        let mut seen = rustc_hash::FxHashSet::default();
+        self.seen.clear();
         for &f in frames {
-            if seen.insert(f) {
+            if self.seen.insert(f) {
                 *self.incl.entry(f).or_default() += d;
             }
         }
@@ -431,6 +432,8 @@ fn core_builtin(mut n: O) -> Option<Bi> {
             b"isLit" => (Bi::ExprIs(9), &["Expr", "Lean"]),
             b"isMData" => (Bi::ExprIs(10), &["Expr", "Lean"]),
             b"isProj" => (Bi::ExprIs(11), &["Expr", "Lean"]),
+            b"isAtomic" => (Bi::ExprIsAtomic, &["Expr", "Lean"]),
+            b"isAppOf" => (Bi::ExprIsAppOf, &["Expr", "Lean"]),
             b"getAppFn" => (Bi::ExprAppFn { mdata: false }, &["Expr", "Lean"]),
             b"getAppFn'" => (Bi::ExprAppFn { mdata: true }, &["Expr", "Lean"]),
             b"getAppNumArgs" => (Bi::ExprAppNumArgs { mdata: false }, &["Expr", "Lean"]),
@@ -690,7 +693,8 @@ impl<H: Host> Rt<H> {
         if matches!(fun.kind, Kind::Ir) {
             let bi = core_builtin(fun.name)?;
             let abi = match bi {
-                Bi::ExprHash | Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprAppFn { .. } | Bi::ExprAppNumArgs { .. } => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
+                Bi::ExprHash | Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic | Bi::ExprAppFn { .. } | Bi::ExprAppNumArgs { .. } => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
+                Bi::ExprIsAppOf => h.params.len() == 2 && h.params.iter().all(|p| p.ty.is_obj() && p.borrow),
                 Bi::ArrayInsert => h.params.len() == 3 && h.params.iter().all(|p| p.ty.is_obj())
                     && h.params[0].borrow && !h.params[1].borrow && !h.params[2].borrow,
                 _ => h.params.len() == if bi == Bi::ExprApp { 2 } else { 1 }
@@ -717,6 +721,20 @@ impl<H: Host> Rt<H> {
 
     /// Call function `f` with arguments the caller keeps: those `f` takes owned are retained for it.
     pub fn call_borrowing(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        #[cfg(not(feature = "rc-check"))]
+        if !self.trace && self.profile.is_none()
+            && let Kind::Prim(p, Own::Borrow) = self.fns[f as usize].kind
+        {
+            // The primitive borrows every argument. No owned IR argument crosses this boundary.
+            self.calls += 1;
+            let base = self.frames.len();
+            self.frames.push(f);
+            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+            let result = p(self, args);
+            self.meter_switch(metered);
+            self.unwind_frames(base, result.is_err());
+            return result;
+        }
         if let Some(h) = self.fns[f as usize].head.as_ref() {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
@@ -1047,6 +1065,11 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    fn expr_is_app_of(&mut self, mut e: O, name: O) -> R<bool> {
+        while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
+        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq(self.expr_field(e, 0)?, name) })
+    }
+
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
         let mut n = 0;
         loop {
@@ -1319,6 +1342,8 @@ impl<H: Host> Rt<H> {
                         Bi::ExprHash => Some(self.expr_data(rd!(y))? as u32 as u64),
                         Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
                         Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
+                        Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(rd!(y))?, 0..=4 | 9))),
+                        Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(rd!(y), rd!(z))?)),
                         Bi::ExprAppFn { mdata } => Some(self.expr_app_fn(rd!(y), mdata)? as u64),
                         Bi::ExprAppNumArgs { mdata } => Some(self.expr_app_num_args(rd!(y), mdata)? as u64),
                         _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
@@ -1338,6 +1363,8 @@ impl<H: Host> Rt<H> {
                         value = match bi {
                             Bi::ExprHas { shift, width } => Some(u64::from((self.expr_flags(rd!(y))? >> shift) & ((1u64 << width) - 1) != 0)),
                             Bi::ExprIs(tag) => Some(u64::from(self.expr_tag(rd!(y))? == tag as usize)),
+                            Bi::ExprIsAtomic => Some(u64::from(matches!(self.expr_tag(rd!(y))?, 0..=4 | 9))),
+                            Bi::ExprIsAppOf => Some(u64::from(self.expr_is_app_of(rd!(y), rd!(z))?)),
                             _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                         };
                     }
@@ -1674,6 +1701,42 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn borrowed_native_calls_keep_arguments_results_and_error_frames_alive() {
+        fn project(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            assert_eq!(rt.name_of(rt.current()), "borrowed_project");
+            let value = unsafe { ctor_get(a[0] as O, 0) };
+            inc(value);
+            Ok(value as u64)
+        }
+        fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("borrowed failure") }
+        fn clock() -> u64 { 0 }
+        for profiled in [false, true] {
+            let mut rt = Rt::new(TestHost);
+            if profiled { rt.profile = Some(Profile::new(1, clock)); }
+            let f = ir(&mut rt, "borrowed_project", 1, vec![], vec![]);
+            let param = &mut rt.fns[f as usize].head.as_mut().unwrap().params[0];
+            param.ty = Ty::Object; param.borrow = false;
+            rt.fns[f as usize].kind = Kind::Prim(project, Own::Borrow);
+            rt.fns[f as usize].host = true;
+            let child = mk_string("child");
+            let parent = unsafe { alloc_ctor(0, 1, 0) };
+            unsafe { ctor_set(parent, 0, child); }
+            for _ in 0..3 {
+                let out = rt.call_borrowing(f, &[parent as u64]).unwrap() as O;
+                assert_eq!(out, child);
+                unsafe { assert_eq!((*parent).rc, 1); assert_eq!((*child).rc, 2); }
+                dec(out);
+                assert!(rt.frames.is_empty());
+            }
+            dec(parent);
+            rt.fns[f as usize].kind = Kind::Prim(fail, Own::Borrow);
+            assert_eq!(rt.call_borrowing(f, &[bx(0) as u64]).unwrap_err().0, "borrowed failure");
+            assert!(rt.frames.is_empty());
+            assert_eq!(rt.trapped_frames, [f]);
+        }
     }
 
     #[test]
@@ -2126,6 +2189,7 @@ mod tests {
             ("hasMVar", Bi::ExprHas { shift: 41, width: 2 }),
             ("hasLevelParam", Bi::ExprHas { shift: 43, width: 1 }),
             ("hasLooseBVars", Bi::ExprHas { shift: 44, width: 20 }),
+            ("isAtomic", Bi::ExprIsAtomic),
             ("getAppFn", Bi::ExprAppFn { mdata: false }),
             ("getAppFn'", Bi::ExprAppFn { mdata: true }),
             ("getAppNumArgs", Bi::ExprAppNumArgs { mdata: false }),
@@ -2142,6 +2206,16 @@ mod tests {
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
         }
+        let name = crate::images::mk_name("Lean.Expr.isAppOf");
+        assert_eq!(core_builtin(name), Some(Bi::ExprIsAppOf));
+        let f = rt.fun_id(name);
+        rt.fns[f as usize].kind = Kind::Ir;
+        rt.fns[f as usize].head = Some(DeclHead {
+            name, params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), ret: Ty::U8, ext: None, body: bx(0),
+        });
+        assert_eq!(rt.builtin(f), Some(Bi::ExprIsAppOf));
+        rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
+        assert_eq!(rt.builtin(f), None);
         unsafe {
             let head = constant("f");
             let metadata = node(10, &[bx(0), head]);
@@ -2162,6 +2236,12 @@ mod tests {
                 assert_eq!(result, head);
                 dec(result);
             }
+            let name = crate::images::mk_name("f");
+            assert!(rt.expr_is_app_of(head, name).unwrap());
+            assert!(rt.expr_is_app_of(nested, name).unwrap());
+            assert!(!rt.expr_is_app_of(app, name).unwrap());
+            assert!(!rt.expr_is_app_of(view, name).unwrap());
+            dec(name);
             assert_eq!((*metadata).rc, 1);
             assert_eq!((*head).rc, 1);
             dec(outer); dec(view); dec(app);

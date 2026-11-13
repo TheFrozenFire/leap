@@ -22,6 +22,7 @@ pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
     stuck_heads: rustc_hash::FxHashMap<lean_rt::name::NameKey, bool>,
+    projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, O>,
     get_status: Option<u32>,
 }
 
@@ -30,6 +31,7 @@ impl Reducibility {
         if let Some(env) = self.env.take() { dec(env); }
         for (name, _) in self.values.drain() { dec(name.0); }
         for (name, _) in self.stuck_heads.drain() { dec(name.0); }
+        for (name, value) in self.projections.drain() { dec(name.0); dec(value); }
     }
     fn at(&mut self, env: O) {
         if self.env != Some(env) { self.clear(); inc(env); self.env = Some(env); }
@@ -1234,7 +1236,21 @@ fn can_unfold_default<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(bx(result as usize))
 }
 
+/// Projection metadata is immutable for a supplied environment, including negative queries.
+fn projection_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (env, name) = (a[0] as O, a[1] as O);
+    let key = lean_rt::name::NameKey(name);
+    rt.host.reducibility.at(env);
+    if let Some(&value) = rt.host.reducibility.projections.get(&key) { inc(value); return Ok(value as u64); }
+    let value = rt.fallback(a)? as O;
+    rt.host.reducibility.at(env);
+    inc(name); inc(value);
+    rt.host.reducibility.projections.insert(key, value);
+    Ok(value as u64)
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    if super::file_build() { rt.over("Lean.Environment.getProjectionFnInfo?", projection_info, Own::Borrow); }
     rt.over("Lean.Core.checkSystem", check_system, Own::Borrow);
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
     rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
@@ -1492,6 +1508,41 @@ mod expression_tests {
                 }
             }
             dec(info); dec(cfg); dec(state);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn projection_queries_follow_immutable_environment_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let projection = lean_rt::images::mk_name("ProjectionQuery.field");
+            let ctor = lean_rt::images::mk_name("ProjectionQuery.mk");
+            let add = super::super::fun(rt, "Lean.addProjectionFnInfo");
+            let f = super::super::fun(rt, "Lean.Environment.getProjectionFnInfo?");
+            let extended = rt.call_borrowing(add, &[env as u64, projection as u64, ctor as u64, bx(2) as u64, bx(1) as u64, 1]).unwrap() as O;
+            for source in [env, env, extended, extended, env, extended] {
+                let a = [source as u64, projection as u64];
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+                let expected = rt.call_borrowing(f, &a).unwrap() as O;
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info, Own::Borrow);
+                rt.fns[f as usize].host = true;
+                let actual = rt.call_borrowing(f, &a).unwrap() as O;
+                assert_eq!(is_scalar(expected), is_scalar(actual));
+                assert_eq!(is_scalar(actual), source == env);
+                if !is_scalar(expected) { unsafe { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); } }
+                dec(expected); dec(actual);
+            }
+            rt.host.reducibility.clear();
+            dec(extended); dec(env); dec(projection); dec(ctor);
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
