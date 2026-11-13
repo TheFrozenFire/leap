@@ -228,6 +228,9 @@ impl<C: Core> Elab<C> {
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
         }
+        if k == kk.mod_cast {
+            return self.elab_mod_cast_term(stx, expected);
+        }
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
         }

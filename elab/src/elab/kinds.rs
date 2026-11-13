@@ -34,6 +34,7 @@ kinds! {
     borrowed = "Lean.Parser.Term.borrowed",
     term_open = "Lean.Parser.Term.open",
     tactic_open = "Lean.Parser.Tactic.open",
+    mod_cast = "Lean.modCast",
     term_clear = "Lean.Parser.Term.clear",
     hygienic_paren = "Lean.Parser.Term.hygienicLParen",
     hygiene_info = "hygieneInfo",
