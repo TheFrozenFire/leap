@@ -2117,6 +2117,17 @@ fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     r
 }
 
+/// `TagAttribute.hasTag`: imported tags are sorted names; local tags use the extension's state.
+fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    realize::with_environment(rt, a[1] as O, |rt| {
+        let ext = unsafe { ctor_get(a[0] as O, 1) };
+        match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, false)? {
+            Some(found) => Ok(found.is_some() as u64),
+            None => original_declaration_query(rt, a),
+        }
+    })
+}
+
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
@@ -2524,6 +2535,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find),
         ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains),
         ("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains),
+        ("Lean.TagAttribute.hasTag", attribute_has_tag),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];
