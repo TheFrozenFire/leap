@@ -352,6 +352,8 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
 pub enum Op {
     /// A constructor with fields: `cidx`, object fields `size`, scalar area `scalar` bytes.
     Ctor { x: u32, cidx: u32, size: u32, scalar: u32, a: u32 },
+    /// Allocate a constructor and return it immediately.
+    CtorRet { cidx: u32, size: u32, scalar: u32, a: u32 },
     Reset { x: u32, n: u32, y: u32 },
     Reuse { x: u32, y: u32, cidx: u32, size: u32, scalar: u32, upd: bool, a: u32 },
     Proj { x: u32, i: u32, y: u32 },
@@ -512,7 +514,9 @@ impl Fl<'_> {
                 Arg::Var(v) => *v,
                 Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
             };
-            self.op(Op::Ret { y });
+            if let Some(Op::Ctor { x, cidx, size, scalar, a }) = self.last(start) && x == y {
+                self.replace_last(Op::CtorRet { cidx, size, scalar, a });
+            } else { self.op(Op::Ret { y }); }
             return start;
         }
         match &*b.term {
