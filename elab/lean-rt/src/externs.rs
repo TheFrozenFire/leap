@@ -124,6 +124,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         e("lean_io_process_child_try_wait", "IO.Process.Child.tryWait", Opaque, io::child_try_wait, B),
         e("lean_io_process_child_wait", "IO.Process.Child.wait", Opaque, io::child_wait, B),
         e("lean_io_process_spawn", "IO.Process.spawn", Opaque, io::spawn, B),
+        e("lean_option_get_or_block", "_private.Init.System.Promise.0.IO.Option.getOrBlock!", Opaque, sys::option_get_or_block, B),
         e("lean_io_promise_new", "IO.Promise.new", Opaque, sys::promise_new, D),
         e("lean_io_promise_resolve", "IO.Promise.resolve", Opaque, sys::promise_resolve, D),
         e("lean_io_promise_result_opt", "IO.Promise.result?", Opaque, sys::promise_result_opt, B),

@@ -328,6 +328,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
+    if let Err(reason) = crate::elab::lean_meta::begin_module(e) {
+        return Status::Failed { stage: "load", command: None, line: None, kind: None, reason };
+    }
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();

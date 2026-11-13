@@ -29,13 +29,13 @@ pub struct XCache {
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
-    inst_prefixes: rustc_hash::FxHashSet<Name>,
+    inst_prefixes: crate::shared::Shared<rustc_hash::FxHashSet<Name>>,
     /// The serialized local instances of the contexts met in this declaration (see `xkey`).
     inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
     /// The declaration `inst_blocks` belong to, by its set of looked-up constants.
     blocks_of: super::Found,
     /// The namespaces that have scoped instances.
-    scoped: rustc_hash::FxHashSet<Name>,
+    scoped: crate::shared::Shared<rustc_hash::FxHashSet<Name>>,
     pub hits: u64,
     pub stores: u64,
     /// Answers not read because the declaration that found them looked up the hidden target.
@@ -447,4 +447,10 @@ impl Meta {
 
 fn bi_code(bi: BI) -> u32 {
     bi.code() as u32
+}
+
+impl XCache {
+    pub(super) fn environment(&self) -> Self {
+        Self { inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
+    }
 }

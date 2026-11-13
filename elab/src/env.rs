@@ -173,6 +173,8 @@ pub struct Env {
     index: crate::name::MapVec<u32>,
     /// The functions defined by well-founded recursion, outside the constant index.
     pub wf: rustc_hash::FxHashMap<Name, WfEqnInfo>,
+    revisions: Vec<(usize, usize, Name, u32, u32)>,
+    revision: usize,
 }
 
 impl Env {
@@ -185,7 +187,7 @@ impl Env {
         for (i, c) in consts.iter().enumerate() {
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { consts, index, wf: Default::default() }
+        Env { consts, index, wf: Default::default(), revisions: Vec::new(), revision: 0 }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -195,7 +197,7 @@ impl Env {
             self.index.push(u32::MAX);
         }
         assert!(self.index[n] == u32::MAX, "a second constant of one name");
-        self.index.set(n, i as u32);
+        self.revise(c.name, i as u32);
         self.consts.push(c);
         i
     }
@@ -208,7 +210,36 @@ impl Env {
     }
     /// Drop the constant named `n` from the index: `get` no longer finds it, and a constant of its name may be added.
     pub fn forget(&mut self, n: Name) {
-        self.index.set(n.0 as usize, u32::MAX);
+        self.revise(n, u32::MAX);
+    }
+    fn revise(&mut self, n: Name, value: u32) {
+        let old = self.index[n.0 as usize];
+        let depth = if self.revision == 0 { 1 } else { self.revisions[self.revision - 1].1 + 1 };
+        self.revisions.push((self.revision, depth, n, old, value));
+        self.revision = self.revisions.len();
+        self.index.set(n.0 as usize, value);
+    }
+    /// The constant index's persistent branch. Constants themselves remain immutable in the store.
+    pub(crate) fn revision(&self) -> usize { self.revision }
+    /// Select an earlier branch, retaining both branches for declaration-time realization environments.
+    pub(crate) fn select(&mut self, mut target: usize) {
+        let mut forward = Vec::new();
+        let depth = |revs: &[(usize, usize, Name, u32, u32)], v: usize| if v == 0 { 0 } else { revs[v - 1].1 };
+        while self.revision != target {
+            if depth(&self.revisions, self.revision) >= depth(&self.revisions, target) {
+                let (parent, _, n, old, _) = self.revisions[self.revision - 1];
+                self.index.set(n.0 as usize, old);
+                self.revision = parent;
+            } else {
+                forward.push(target);
+                target = self.revisions[target - 1].0;
+            }
+        }
+        for v in forward.into_iter().rev() {
+            let (_, _, n, _, value) = self.revisions[v - 1];
+            self.index.set(n.0 as usize, value);
+            self.revision = v;
+        }
     }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
@@ -620,7 +651,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     while !r.done() {
         consts.push(read_const(&mut r));
     }
-    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin") };
+    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin"), revisions: Vec::new(), revision: 0 };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 

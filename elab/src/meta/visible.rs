@@ -101,6 +101,7 @@ impl Meta {
             self.kernel_pending.push(c.name);
         }
         let i = self.env.push(c.clone());
+        if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
         if let Some(modules) = &mut self.modules {
             let m = modules.current.expect("add_const outside a module");
             modules.push_const(m, i, &c, export);

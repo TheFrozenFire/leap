@@ -150,6 +150,8 @@ impl<C: Core> MetaHost<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
+    fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
+    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
@@ -221,6 +223,12 @@ pub struct Meta<C: Core> {
     methods: [u32; 5],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct RecordKey { count: usize, revision: usize }
+#[derive(Clone, Default)]
+struct RecordLog { key: RecordKey, entries: im::Vector<String> }
+type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
+
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -228,7 +236,8 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The records of a file build's own modules that `LeapMeta.recordEntriesUnsafe` decodes (simp sets, `grind`, `ext`), by
     /// module, in the order the modules added them.
-    static RECORDS: std::cell::RefCell<FxHashMap<String, Vec<String>>> = std::cell::RefCell::new(FxHashMap::default());
+    static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RECORDS: std::cell::RefCell<Records> = std::cell::RefCell::new(Records::default());
 }
 
 /// Take up a record that module `module` of a file build adds (its own or, for a module that failed, stock's):
@@ -237,7 +246,14 @@ thread_local! {
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
         "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike"].iter().any(|k| v.get(*k).is_some()) {
-        RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
+        RECORDS.with(|r| {
+            let mut records = r.borrow_mut();
+            let log = records.entry(module()).or_default();
+            log.entries.push_back(v.to_string());
+            let revision = RECORD_REVISION.get() + 1;
+            RECORD_REVISION.set(revision);
+            log.key = RecordKey { count: log.entries.len(), revision };
+        });
     }
 }
 
@@ -255,7 +271,7 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
 
 /// The records `take_record` kept of `module`, from the `from`-th on.
 fn records_of(module: &str, from: usize) -> Vec<String> {
-    RECORDS.with(|r| r.borrow().get(module).map(|v| v[from.min(v.len())..].to_vec()).unwrap_or_default())
+    RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).cloned().collect()).unwrap_or_default())
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -770,6 +786,8 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
+            let env1 = completed.0;
             crate::elab::hygiene::set_next_scope(unbx(next) as u64);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
             let mut taken = Vec::new();
@@ -1048,6 +1066,15 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
         let names = |v: &[(crate::name::Name, bool)]| -> Vec<(String, bool)> { v.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect() };
         env::enter_module(&mut m.rt, &names(view), &names(order));
     }
+}
+
+/// Capture the module's import environment before the first source command.
+pub fn begin_module<C: Core>(e: &mut Elab<C>) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+    let outer = std::mem::replace(&mut meta.rt.host.elab, e);
+    let result = env::environment(&mut meta.rt, e.module).map(|_| ()).map_err(|Trap(s)| s);
+    meta.rt.host.elab = outer;
+    result
 }
 
 /// Write what the current module of a file build exports to the persistent extensions without records (the entries

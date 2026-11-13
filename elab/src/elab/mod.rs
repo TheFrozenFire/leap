@@ -174,6 +174,8 @@ pub struct Elab<C: Core> {
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
+    /// Command-line options used to import the environment.
+    pub project_options: Vec<(String, String)>,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
@@ -363,6 +365,7 @@ impl<C: Core> Elab<C> {
             m,
             k,
             scope: Scope::default(),
+            project_options: Vec::new(),
             scopes: Vec::new(),
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),

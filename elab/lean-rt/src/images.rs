@@ -16,6 +16,8 @@ pub struct Module {
 pub struct Images {
     pub search: Vec<PathBuf>,
     pub modules: Vec<Module>,
+    /// Changes when another immutable object region is mapped.
+    pub generation: usize,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -31,7 +33,7 @@ fn rel_path(n: O) -> PathBuf {
 
 impl Images {
     pub fn new(search: Vec<PathBuf>) -> Self {
-        Images { search, modules: Vec::new() }
+        Images { search, modules: Vec::new(), generation: 1 }
     }
 
     /// The path of module `n` without extension: where its `.olean` is.
@@ -81,6 +83,7 @@ impl Images {
             }
             if !pushed {
                 self.modules.push(Module { name: n, ir, olean: None, path });
+                self.generation += 1;
             }
         }
         Ok(())
@@ -112,6 +115,7 @@ impl Images {
             [r, r, r]
         };
         self.modules[i].olean = Some(parts);
+        self.generation += 1;
         Ok(parts)
     }
 

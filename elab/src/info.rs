@@ -572,47 +572,47 @@ pub enum Added {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Info {
     /// The literals beyond `u64` in discrimination tree keys, numbered.
-    pub big_lits: FxHashMap<num_bigint::BigUint, u32>,
+    pub big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
     /// The simp sets, mapped from `simp.bin`.
     #[serde(skip)]
-    pub simp_sets: SimpSets,
+    pub simp_sets: crate::shared::Shared<SimpSets>,
     /// The simp sets while the data is read, which `save` writes to `simp.bin`; during a run, what the run adds to
     /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
     #[serde(skip)]
-    simp_data: FxHashMap<Name, SimpSet>,
-    pub simprocs: Vec<SimprocEntry>,
+    simp_data: crate::shared::Shared<FxHashMap<Name, SimpSet>>,
+    pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
-    pub instances: Vec<InstEntry>,
+    pub instances: crate::shared::Shared<Vec<InstEntry>>,
     /// Discrimination tree keys of `instances`, as exported.
-    inst_keys: Vec<Vec<crate::meta::discr::Key>>,
+    inst_keys: crate::shared::Shared<Vec<Vec<crate::meta::discr::Key>>>,
     /// The priority of each of `instances` as its module declared it (`view` gives a re-registered instance
     /// its last visible priority).
-    inst_prio: Vec<u32>,
+    inst_prio: crate::shared::Shared<Vec<u32>>,
     /// The entries modules added, with the module of each, in load order.
-    added: Vec<(u32, Added)>,
+    added: crate::shared::Shared<Vec<(u32, Added)>>,
     /// Sources in record load order, including replacement modules.
-    source_order: Vec<u32>,
+    source_order: crate::shared::Shared<Vec<u32>>,
     /// The instance index: the discrimination tree of `instances` by their keys.
     pub inst_trie: crate::meta::discr::Trie,
     pub inst_index: SharedMap<Name, u32>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
-    pub classes: FxHashMap<Name, ClassInfo>,
-    pub structures: FxHashMap<Name, StructInfo>,
-    pub projections: FxHashMap<Name, ProjInfo>,
-    pub matchers: FxHashMap<Name, MatcherInfo>,
-    pub sparse_cases_on: FxHashMap<Name, SparseCasesOnInfo>,
-    pub aux_recursors: FxHashSet<Name>,
+    pub classes: crate::shared::Shared<FxHashMap<Name, ClassInfo>>,
+    pub structures: crate::shared::Shared<FxHashMap<Name, StructInfo>>,
+    pub projections: crate::shared::Shared<FxHashMap<Name, ProjInfo>>,
+    pub matchers: crate::shared::Shared<FxHashMap<Name, MatcherInfo>>,
+    pub sparse_cases_on: crate::shared::Shared<FxHashMap<Name, SparseCasesOnInfo>>,
+    pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: SharedSet<Name>,
-    pub no_confusion: FxHashSet<Name>,
-    pub elab_as_elim: FxHashSet<Name>,
-    pub elab_without_expected_type: FxHashSet<Name>,
+    pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
+    pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
+    pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: FxHashSet<Name>,
+    pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
     pub aliases: SharedMap<Name, Vec<Name>>,
-    pub protected: FxHashSet<Name>,
+    pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: SharedSet<Name>,
-    pub structural_rec: FxHashMap<Name, u32>,
+    pub structural_rec: crate::shared::Shared<FxHashMap<Name, u32>>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
@@ -631,23 +631,23 @@ pub struct Info {
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
-    pub no_index_keys: FxHashMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
+    pub no_index_keys: crate::shared::Shared<FxHashMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: FxHashSet<Name>,
+    pub defeq: crate::shared::Shared<FxHashSet<Name>>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
-    pub wf_rec: FxHashSet<Name>,
-    pub partial_fixpoint: FxHashSet<Name>,
+    pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
+    pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
     /// Priorities of re-registered instances in the active import view.
     view_prio: SharedMap<u32, u32>,
     /// Instance priorities in the active view, extended with the environment's instance index.
     #[serde(skip)]
-    priorities: Vec<u32>,
+    priorities: crate::shared::Shared<Vec<u32>>,
     #[serde(skip)]
-    views: Views,
+    views: crate::shared::Shared<Views>,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -697,7 +697,7 @@ impl Info {
         let schema = u64::from_le_bytes(data[8..16].try_into().expect("elaboration data schema"));
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
-        info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp);
+        info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
         info
     }
     pub fn red(&self, n: Name) -> Red {
@@ -728,7 +728,7 @@ struct View {
     first: SharedMap<Name, u32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Views {
     added: usize,
     instances: usize,
@@ -803,7 +803,7 @@ impl Info {
     pub fn prepare_instance_priorities(&mut self) {
         let first = self.priorities.len();
         if first == self.instances.len() { return; }
-        self.priorities.extend(self.instances[first..].iter().map(|e| e.prio));
+        self.priorities.extend(self.instances.iter().skip(first).map(|e| e.prio));
         for (&i, &prio) in &self.view_prio {
             if i as usize >= first { self.priorities[i as usize] = prio; }
         }

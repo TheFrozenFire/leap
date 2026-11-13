@@ -302,6 +302,10 @@ pub struct Fun<H: Host> {
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
 pub trait Host: Sized {
+    /// Native context in which newly allocated mutable cells may retain external handles.
+    fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
+    /// An owned value that can outlive the current native context, from a borrowed value.
+    fn retain_value(_: &mut Rt<Self>, value: O) -> R<O> { inc(value); Ok(value) }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
@@ -384,21 +388,6 @@ fn text_hash(n: O) -> u64 {
     h
 }
 
-/// The function `n` specializes: the prefix before its `_at_` component (`f._at_.g.spec_i`), when it has one.
-fn specialized_base(n: O) -> Option<O> {
-    let mut m = n;
-    let mut base = None;
-    unsafe {
-        while !is_scalar(m) {
-            if tag(m) == 1 && str_bytes(ctor_get(m, 1)) == b"_at_" {
-                base = Some(ctor_get(m, 0));
-            }
-            m = ctor_get(m, 0);
-        }
-    }
-    base
-}
-
 fn core_builtin(mut n: O) -> Option<Bi> {
     unsafe {
         if is_scalar(n) || tag(n) != 1 { return None; }
@@ -468,6 +457,8 @@ pub struct Rt<H: Host> {
     overrides: ByText<H>,
     /// Overrides of a function together with its specializations (`f._at_.g.spec_i`, their `_redArg` variants).
     specialized: ByText<H>,
+    /// Original reduced bodies behind full-arity overrides, without the adapter back to the override.
+    reduced_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
@@ -499,7 +490,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -534,13 +525,34 @@ impl<H: Host> Rt<H> {
         if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
             return Some(o);
         }
-        let base = specialized_base(name)?;
-        self.specialized.get(text_hash(base), base)
+        // A specialization can name several enclosing specializations. Prefer the narrowest
+        // registered seam, including the owner just before its `spec_i` suffix.
+        let mut n = name;
+        unsafe {
+            while !is_scalar(n) {
+                if tag(n) == 1 {
+                    let component = str_bytes(ctor_get(n, 1));
+                    if component == b"_at_" || component.starts_with(b"spec_") {
+                        let parent = ctor_get(n, 0);
+                        if let Some(o) = self.specialized.get(text_hash(parent), parent) { return Some(o); }
+                    }
+                }
+                n = ctor_get(n, 0);
+            }
+        }
+        None
     }
 
     /// Run the IR of the function a primitive of [`Rt::over_specialized`] replaces, on the arguments it received.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
-        let f = self.current();
+        let mut f = self.current();
+        let reduced;
+        let args = if let Some(&r) = self.reduced_original.get(&f) {
+            reduced = self.fns[f as usize].head.as_ref().expect("full-arity signature").params.iter().zip(args)
+                .filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect::<Vec<_>>();
+            f = r;
+            reduced.as_slice()
+        } else { args };
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
@@ -564,6 +576,7 @@ impl<H: Host> Rt<H> {
             {
                 self.fns[r as usize].kind = Kind::Expand(f as u32);
                 self.entry[r as usize] = Entry::Slow;
+                self.reduced_original.insert(f as u32, r);
             }
         }
     }
@@ -1709,6 +1722,51 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn specialization_overrides_can_target_one_owner() {
+        fn native(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(0) }
+        let mut rt = Rt::new(TestHost);
+        rt.over("Map.contains", native, Own::Borrow);
+        rt.over_specialized("Map.contains._at_.Env.realizeValue", native);
+        for name in ["Map.contains", "Map.contains._at_.Env.realizeValue.spec_0",
+            "Map.contains._at_.Env.realizeValue.spec_0._redArg",
+            "Map.contains._at_.Env.realizeValue._at_.Meta.funInfo.spec_1.spec_2"] {
+            assert!(rt.override_of(crate::images::mk_name(name)).is_some(), "{name}");
+        }
+        assert!(rt.override_of(crate::images::mk_name("Map.contains._at_.Meta.dependsOn.spec_0")).is_none());
+    }
+
+    #[test]
+    fn native_fallback_runs_the_original_reduced_body_with_its_ownership() {
+        fn fallback(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> { rt.fallback(args) }
+        let mut rt = Rt::new(TestHost);
+        let red = ir(&mut rt, "fallback._redArg", 1, vec![Op::Inc { x: 0, n: 1 }, Op::Ret { y: 0 }], vec![]);
+        let full = ir(&mut rt, "fallback", 2, vec![Op::Fap { x: 0, f: red, a: 0, n: 1 }, Op::Ret { y: 0 }], vec![1]);
+        let name = rt.fns[full as usize].name;
+        rt.fns[red as usize].name = crate::name::mk_name_str(name, "_redArg");
+        rt.by_name.insert(NameKey(rt.fns[red as usize].name), red);
+        for f in [red, full] {
+            let name = rt.fns[f as usize].name;
+            let h = rt.fns[f as usize].head.as_mut().unwrap();
+            h.name = name;
+            h.ret = Ty::Object;
+            for p in &mut h.params { p.ty = Ty::Object; p.borrow = true; }
+        }
+        rt.fns[full as usize].head.as_mut().unwrap().params[0].ty = Ty::Erased;
+        rt.fns[full as usize].kind = Kind::Prim(fallback, Own::Borrow);
+        rt.entry[full as usize] = Entry::Slow;
+        rt.link_reduced();
+        let value = mk_string("retained");
+        for f in [full, red] {
+            let args = if f == full { vec![bx(0) as u64, value as u64] } else { vec![value as u64] };
+            let out = rt.call_borrowing(f, &args).unwrap() as O;
+            assert_eq!(out, value);
+            unsafe { assert_eq!((*value).rc, 2); }
+            dec(out);
+        }
+        dec(value);
     }
 
     #[test]

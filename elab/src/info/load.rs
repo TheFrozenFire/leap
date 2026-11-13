@@ -555,3 +555,116 @@ mod tests {
         assert_eq!(set.replaced[&12], 0);
     }
 }
+
+impl Clone for Info {
+    fn clone(&self) -> Self {
+        Self {
+            big_lits: self.big_lits.clone(),
+            simp_sets: self.simp_sets.clone(),
+            simp_data: self.simp_data.clone(),
+            simprocs: self.simprocs.clone(),
+            red: self.red.clone(),
+            instances: self.instances.clone(),
+            inst_keys: self.inst_keys.clone(),
+            inst_prio: self.inst_prio.clone(),
+            added: self.added.clone(),
+            source_order: self.source_order.clone(),
+            inst_trie: self.inst_trie.clone(),
+            inst_index: self.inst_index.clone(),
+            default_instances: self.default_instances.clone(),
+            classes: self.classes.clone(),
+            structures: self.structures.clone(),
+            projections: self.projections.clone(),
+            matchers: self.matchers.clone(),
+            sparse_cases_on: self.sparse_cases_on.clone(),
+            aux_recursors: self.aux_recursors.clone(),
+            match_patterns: self.match_patterns.clone(),
+            no_confusion: self.no_confusion.clone(),
+            elab_as_elim: self.elab_as_elim.clone(),
+            elab_without_expected_type: self.elab_without_expected_type.clone(),
+            coes: self.coes.clone(),
+            coe_decls: self.coe_decls.clone(),
+            aliases: self.aliases.clone(),
+            protected: self.protected.clone(),
+            namespaces: self.namespaces.clone(),
+            structural_rec: self.structural_rec.clone(),
+            custom_eliminators: self.custom_eliminators.clone(),
+            ext_theorems: self.ext_theorems.clone(),
+            refl_lemmas: self.refl_lemmas.clone(),
+            monotone_lemmas: self.monotone_lemmas.clone(),
+            congr_thms: self.congr_thms.clone(),
+            no_index_keys: self.no_index_keys.clone(),
+            defeq: self.defeq.clone(),
+            eqns: self.eqns.clone(),
+            wf_rec: self.wf_rec.clone(),
+            partial_fixpoint: self.partial_fixpoint.clone(),
+            view_prio: self.view_prio.clone(),
+            priorities: self.priorities.clone(),
+            views: Default::default(),
+        }
+    }
+}
+
+impl Clone for SimpThm {
+    fn clone(&self) -> Self {
+        Self {
+            origin: self.origin.clone(),
+            inv: self.inv.clone(),
+            proof: self.proof.clone(),
+            prio: self.prio.clone(),
+            post: self.post.clone(),
+            perm: self.perm.clone(),
+            rfl: self.rfl.clone(),
+            scope: self.scope.clone(),
+            keys: self.keys.clone(),
+            module: self.module.clone(),
+        }
+    }
+}
+
+impl Clone for SimpSet {
+    fn clone(&self) -> Self {
+        Self {
+            thms: self.thms.clone(),
+            pre: self.pre.clone(),
+            post: self.post.clone(),
+            unfold: self.unfold.clone(),
+            unfold_thms: self.unfold_thms.clone(),
+            erased: self.erased.clone(),
+            lemma_names: self.lemma_names.clone(),
+            unfold_erased: self.unfold_erased.clone(),
+            replaced: self.replaced.clone(),
+        }
+    }
+}
+
+impl Clone for SimprocEntry {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            set: self.set.clone(),
+            post: self.post.clone(),
+            keys: self.keys.clone(),
+            scope: self.scope.clone(),
+            module: self.module.clone(),
+        }
+    }
+}
+
+impl Clone for SimpSets {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+
+impl Info {
+    /// A declaration-time import view shares immutable metadata and borrows the module-view memo while it is
+    /// constructed. The memo belongs to the run, rather than to any saved environment.
+    pub(crate) fn clone_module_view(&mut self, names: &Names, modules: &crate::modules::Modules,
+        visible: &crate::modules::ModuleSet, instances: usize) -> Self {
+        let mut info = self.clone();
+        if info.instances.len() > instances { info.instances.truncate(instances); }
+        info.views = std::mem::take(&mut self.views);
+        info.module_view(names, modules, visible);
+        self.views = std::mem::take(&mut info.views);
+        info
+    }
+}
