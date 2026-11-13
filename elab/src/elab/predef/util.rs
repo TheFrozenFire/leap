@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `whnfD`: `whnf` at default transparency.
-    pub(super) fn whnf_d(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn whnf_d(&mut self, e: Expr) -> Expr {
         self.m.with_transparency(Transparency::Default, |m| m.whnf(e))
     }
 

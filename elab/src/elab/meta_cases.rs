@@ -567,7 +567,9 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `hasIndepIndices`: no indices, or distinct variables no other variable depends on.
+    /// Lean's `hasIndepIndices`: no indices, or distinct variables such that every other declaration depends on
+    /// some variable that is not an index (Lean's `findLocalDeclDependsOn` with the predicate "not an index"; a
+    /// declaration with a closed type fails it, so with indices `cases` nearly always generalizes them).
     fn indep_indices(&mut self, x: u32, indices: &[Expr]) -> bool {
         if indices.is_empty() {
             return true;
@@ -585,11 +587,45 @@ impl<C: Core> Elab<C> {
             if y == x || ids.contains(&y) {
                 continue;
             }
-            if ids.iter().any(|&i| self.decl_depends_on(y, i)) {
+            let d = self.m.fdecl(y);
+            let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+            if !(self.depends_on_non(t, &ids) || v.is_some_and(|v| self.depends_on_non(v, &ids))) {
                 return false;
             }
         }
         true
+    }
+
+    /// Lean's `DependsOn.main` with the predicate "not in `ids`": a variable outside `ids` occurs in `e`, or an
+    /// unassigned metavariable of `e` has one in its context.
+    fn depends_on_non(&mut self, e: Expr, ids: &[u32]) -> bool {
+        let e = self.m.instantiate_mvars(e);
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !(self.m.st_ref().has_fvar(e) || self.m.st_ref().has_mvar(e)) || !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::FVar(y) => {
+                    if !ids.contains(&y) {
+                        return true;
+                    }
+                }
+                E::MVar(m) => {
+                    let lctx = self.m.mdecl(m).lctx.clone();
+                    if self.m.ctx_fvars(lctx).iter().any(|y| !ids.contains(y)) {
+                        return true;
+                    }
+                }
+                E::App(f, a) => todo.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Lean's `elimAuxIndices`: the generalized indices cleared where they became variables.

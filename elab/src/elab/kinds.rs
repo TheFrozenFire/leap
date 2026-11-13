@@ -241,7 +241,6 @@ kinds! {
     tactic_exists = "Lean.Parser.Tactic.tacticExists_,,",
     tactic_replace = "Lean.Parser.Tactic.replace",
     tactic_simp_rw = "Mathlib.Tactic.tacticSimp_rw___",
-    tactic_convert = "Mathlib.Tactic.convert",
     tactic_dep_rw = "Mathlib.Tactic.DepRewrite.depRwSeq",
     tactic_injection = "Lean.Parser.Tactic.injection",
     tactic_erw = "Lean.Parser.Tactic.tacticErw___",
