@@ -228,6 +228,9 @@ impl<C: Core> Elab<C> {
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
         }
+        if k == kk.mod_cast {
+            return self.elab_mod_cast_term(stx, expected);
+        }
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
         }
@@ -283,9 +286,6 @@ impl<C: Core> Elab<C> {
         if k == kk.nested_action {
             return err("Nested action must be nested inside a `do` expression.");
         }
-        if k == kk.bundle_of {
-            return self.elab_bundle_of(stx, expected);
-        }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
         }
@@ -294,47 +294,6 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.struct_inst {
             return self.elab_struct_inst(stx, expected);
-        }
-        if k == kk.coe_impl {
-            return self.elab_coe_fun_hole(expected);
-        }
-        if k == kk.subset_stx || k == kk.ssubset_stx || k == kk.supset_stx || k == kk.ssupset_stx {
-            let (le, le_cls, sub, sub_cls) = if k == kk.subset_stx {
-                ("LE.le", "LE", "HasSubset.Subset", "HasSubset")
-            } else if k == kk.ssubset_stx {
-                ("LT.lt", "LT", "HasSSubset.SSubset", "HasSSubset")
-            } else if k == kk.supset_stx {
-                ("GE.ge", "LE", "Superset", "HasSubset")
-            } else {
-                ("GT.gt", "LT", "SSuperset", "HasSSubset")
-            };
-            return self.elab_subset_like(&stx.arg(0), &stx.arg(2), [le, le_cls, sub, sub_cls], expected);
-        }
-        if k == kk.set_builder {
-            return self.elab_set_builder(stx, expected);
-        }
-        if k == kk.finset_stx {
-            return self.elab_finset(stx, expected);
-        }
-        if k == kk.category_star {
-            // `Category.{v} C` with a fresh `v_i` placed just before the
-            // universes of `C` and its type.
-            let u = self.m.new_lmvar();
-            let su = self.m.st().lv.succ(u);
-            let sort = self.m.st().sort(su);
-            let x = self.elab_ensuring(&stx.arg(2), Some(sort))?;
-            let x = self.m.instantiate_mvars(x);
-            let xt = self.m.infer(x)?;
-            let xt = self.m.instantiate_mvars(xt);
-            let mut us = Vec::new();
-            self.collect_lparams_pub(x, &mut us);
-            self.collect_lparams_pub(xt, &mut us);
-            let at = us.iter().filter_map(|n| self.level_names.iter().position(|m| m == n)).min();
-            let v = self.fresh_level_param_named("v", Some(at.unwrap_or(self.level_names.len())));
-            let c = self.n("CategoryTheory.Category");
-            let cat = self.m.st().cnst(c, &[v, u]);
-            let _ = expected;
-            return Ok(self.m.st().app(cat, x));
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -405,12 +364,6 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.nofun {
             return self.elab_no_fun(stx, expected);
-        }
-        if k == kk.fbinop {
-            return self.elab_fbinop(stx, expected);
-        }
-        if k == kk.delta_stx {
-            return self.elab_delta(stx, expected);
         }
         if k == kk.with_decl_name {
             return self.elab_with_decl_name(stx, expected);
@@ -590,123 +543,6 @@ impl<C: Core> Elab<C> {
     fn quoted_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
         Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
-    }
-
-    /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
-    /// between different functors are not supported.
-    fn elab_fbinop(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.fbinop_tree(stx)?;
-        self.synthesize(Postpone::Yes)?;
-        let mut max = match expected {
-            Some(et) => {
-                let et = self.m.instantiate_mvars(et);
-                self.extract_s(et).map(|(s, _)| s)
-            }
-            None => None,
-        };
-        let mut leaves = Vec::new();
-        fn collect(t: &Tree, out: &mut Vec<Expr>) {
-            match t {
-                Tree::Term(e) => out.push(*e),
-                Tree::BinOp(_, _, l, r) => {
-                    collect(l, out);
-                    collect(r, out);
-                }
-                Tree::UnOp(_, a) => collect(a, out),
-            }
-        }
-        collect(&t, &mut leaves);
-        for e in leaves {
-            let ty = self.m.infer(e)?;
-            let ty = self.m.instantiate_mvars(ty);
-            match (self.extract_s(ty), &max) {
-                (None, _) => {}
-                (Some((s, _)), None) => max = Some(s),
-                (Some((s, _)), Some(m)) if s == *m => {}
-                _ => return err("fbinop%: coercions between functors are not supported"),
-            }
-        }
-        let r = self.to_expr_core(t)?;
-        self.ensure_has_type(expected, r)
-    }
-    fn fbinop_tree(&mut self, s: &Syntax) -> R<Tree> {
-        let k = s.kind();
-        if k == self.k.fbinop {
-            let f = self.resolve_op(&s.arg(1))?;
-            let lhs = self.fbinop_tree(&s.arg(2))?;
-            let rhs = self.fbinop_tree(&s.arg(3))?;
-            return Ok(Tree::BinOp(OpKind::Regular, f, Box::new(lhs), Box::new(rhs)));
-        }
-        if k == self.k.paren {
-            return self.fbinop_tree(&s.arg(1));
-        }
-        self.leaf(s)
-    }
-    /// `FBinopElab.extractS`: `c a₁ … aₙ x` (trailing instance arguments dropped) as the functor `c a₁ … aₙ` and `x`.
-    fn extract_s(&mut self, e: Expr) -> Option<((Name, Vec<Expr>), Expr)> {
-        let (f, mut args) = self.m.st().app_args(e);
-        let c = self.m.st().const_name(f)?;
-        if args.is_empty() {
-            return None;
-        }
-        let info = self.m.fun_info(f, args.len());
-        while args.len() > 1 && info.get(args.len() - 1).is_some_and(|p| p.is_inst) {
-            args.pop();
-        }
-        let x = args.pop()?;
-        if !self.m.is_type(x) {
-            return None;
-        }
-        Some(((c, args.to_vec()), x))
-    }
-
-    /// Mathlib's `delta% t`: `t` with its head constant unfolded once (`Meta.delta?`).
-    fn elab_delta(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let t = self.elab_term(&stx.arg(1), expected, true, true)?;
-        self.synthesize(Postpone::Partial)?;
-        self.synthesize(Postpone::Yes)?;
-        let t = self.m.instantiate_mvars(t);
-        let (f, args) = self.m.st().app_args(t);
-        let E::Const(c, us) = self.m.st().get(f) else { return err("cannot delta reduce") };
-        let Some(v) = self.m.instantiate_value(c, us) else { return err("cannot delta reduce") };
-        Ok(self.m.st().beta(v, &args))
-    }
-
-    /// Mathlib's `↧X`: `FooCat.of _ … X` for the expected type `FooCat …`.
-    fn elab_bundle_of(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("`↧`: the expected type must be known") };
-        let mut t = self.m.instantiate_mvars(et);
-        let mut found = None;
-        for _ in 0..32 {
-            t = self.m.whnf_core(t);
-            if let Some(c) = self.m.st().head_const(t) {
-                let of = self.m.st().names.str(c, "of");
-                if let Some(ci) = self.m.find(of) {
-                    let mut ty = ci.ty;
-                    let mut num = 0;
-                    while let E::Pi(_, bi, _, b) = self.m.st().get(ty) {
-                        if bi.is_explicit() {
-                            num += 1;
-                        }
-                        ty = b;
-                    }
-                    if num > 0 {
-                        found = Some((of, num));
-                        break;
-                    }
-                }
-            }
-            match self.m.unfold_definition(t) {
-                Some(u) => t = u,
-                None => break,
-            }
-        }
-        let Some((of, num)) = found else { return err("`↧`: no bundling map found for the expected type") };
-        let f = self.mk_const(of, &[])?;
-        let mut args: Vec<Arg> = (0..num - 1).map(|_| Arg::Stx(Syntax::node(self.k.hole, vec![Syntax::atom("_")]))).collect();
-        args.push(Arg::Stx(stx.arg(1)));
-        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     /// `calc` chains (Lean's `Elab/Calc.lean`).
@@ -942,41 +778,6 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().apps(c, &[alpha, lhs, motive, h, rhs, heq]))
     }
 
-    /// Mathlib's `⊆`-like notations: the order relation when the type uses set
-    /// notation for its order, the subset relation otherwise.
-    fn elab_subset_like(&mut self, x: &Syntax, y: &Syntax, rels: [&str; 4], expected: Option<Expr>) -> R<Expr> {
-        let aux = self.n("Mathlib.Meta.SetNotationForOrder.SubsetElabAux");
-        let f = self.mk_const(aux, &[])?;
-        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false, true)?;
-        let e = self.m.instantiate_mvars(e);
-        let (h, args) = self.m.st().app_args(e);
-        let E::Const(_, us) = self.m.st().get(h) else { return err("unexpected result of ⊆") };
-        if args.len() != 3 {
-            return err("unexpected result of ⊆");
-        }
-        let alpha = args[0];
-        let is_mvar = |me: &mut Self| {
-            let a = me.m.instantiate_mvars(alpha);
-            matches!(me.m.st_ref().get(me.m.st_ref().app_fn(a)), E::MVar(_))
-        };
-        if is_mvar(self) {
-            self.try_postpone()?;
-            self.synthesize_with_defaults()?;
-        }
-        let uses = self.n("UsesSetNotationForOrder");
-        let uses_c = self.mk_const(uses, &[])?;
-        let uses_ty = self.m.st().app(uses_c, alpha);
-        let set_notation = matches!(self.m.synth_instance(uses_ty), Ok(Some(_)));
-        let (rel, cls) = if set_notation { (rels[0], rels[1]) } else { (rels[2], rels[3]) };
-        let (rel, cls) = (self.n(rel), self.n(cls));
-        let cls_c = self.m.st().cnst_l(cls, us);
-        let ity = self.m.st().app(cls_c, alpha);
-        let inst = self.mk_inst_mvar(ity)?;
-        let rel_c = self.m.st().cnst_l(rel, us);
-        Ok(self.m.st().apps(rel_c, &[alpha, inst, args[1], args[2]]))
-    }
-
-    /// `(↑)`: `fun x => ↑x` at the expected function type.
     /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its
     /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
     /// (`wrapInstance`).
@@ -1021,190 +822,6 @@ impl<C: Core> Elab<C> {
         self.m.restore(saved);
         let inst = self.wrap_instance(inst, et, exposed)?;
         self.ensure_has_type(Some(et), inst)
-    }
-
-    /// Mathlib's `(↑)`: `fun x => ↑x` at the expected function type, postponed while the domain or
-    /// codomain has metavariables, then eta-reduced.
-    fn elab_coe_fun_hole(&mut self, expected: Option<Expr>) -> R<Expr> {
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("(↑): expected type is not known") };
-        let et = self.m.instantiate_mvars(et);
-        let E::Pi(x, _, a, b) = self.m.st().get(et) else {
-            self.try_postpone()?;
-            return err("(↑) must have a function type");
-        };
-        if self.m.st().ex.lbr(b) > 0 {
-            self.try_postpone()?;
-            return err("(↑) must have a non-dependent function type");
-        }
-        if self.m.st().has_mvar(a) {
-            self.try_postpone()?;
-        }
-        let saved = self.m.lctx();
-        let r = (|| {
-            let h = self.m.push_local(x, a, None, crate::expr::BI::Default, false);
-            if self.m.st().has_mvar(b) {
-                self.try_postpone()?;
-            }
-            let c = match self.coerce(h, b) {
-                Ok(Some(c)) => c,
-                Ok(None) | Err(Ex::Stuck) => return err("(↑): cannot coerce"),
-                Err(e) => return Err(e),
-            };
-            self.m.mk_lambda(&[h], c)
-        })();
-        self.m.set_lctx(saved);
-        let f = r?;
-        // `etaExpanded?`: `fun x => g x` with `x` not in `g` is `g`.
-        if let E::Lam(_, _, _, body) = self.m.st().get(f)
-            && let E::App(g, a) = self.m.st().get(body)
-            && self.m.st().get(a) == E::BVar(0)
-            && self.m.st().ex.lbr(g) == 0
-        {
-            return Ok(g);
-        }
-        Ok(f)
-    }
-
-    /// Mathlib's `KnownToBeFinsetNotSet`: `Some(true)` for `Finset _`, `None`
-    /// (give up) for `Set _`, `Some(false)` otherwise.
-    fn known_finset(&mut self, expected: Option<Expr>) -> Option<bool> {
-        let Some(et) = expected else { return Some(false) };
-        let et = self.m.instantiate_mvars(et);
-        let h = self.m.st().head_const(et);
-        let nargs = self.m.st().app_nargs(et);
-        let (fs, set) = (self.n("Finset"), self.n("Set"));
-        if h == Some(fs) && nargs == 1 {
-            Some(true)
-        } else if h == Some(set) && nargs == 1 {
-            None
-        } else {
-            Some(false)
-        }
-    }
-
-    fn mk_fun_syntax(&mut self, id: Syntax, ty: Option<Syntax>, body: Syntax) -> Syntax {
-        let binder = match ty {
-            Some(t) => Syntax::node(
-                self.k.explicit_binder,
-                vec![
-                    Syntax::atom("("),
-                    Syntax::node(self.k.null, vec![id]),
-                    Syntax::node(self.k.null, vec![Syntax::atom(":"), t]),
-                    Syntax::node(self.k.null, vec![]),
-                    Syntax::atom(")"),
-                ],
-            ),
-            None => id,
-        };
-        Syntax::node(
-            self.k.fun_,
-            vec![
-                Syntax::atom("fun"),
-                Syntax::node(self.k.basic_fun, vec![Syntax::node(self.k.null, vec![binder]), Syntax::node(self.k.null, vec![]), Syntax::atom("=>"), body]),
-            ],
-        )
-    }
-    fn app_syntax(&mut self, f: &str, args: Vec<Syntax>) -> Syntax {
-        let f = self.n(f);
-        Syntax::node(self.k.app, vec![Syntax::ident(f), Syntax::node(self.k.null, args)])
-    }
-
-    /// Set-builder notation, by Mathlib's elaborators for it in their order:
-    /// `Finset` filters when the expected type (or the bounding set) is a
-    /// `Finset`, otherwise `Set.ofPred`.
-    fn elab_set_builder(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let b = stx.arg(1);
-        if b.kind() != self.k.ext_binder {
-            return err("unsupported set-builder binder");
-        }
-        let id = b.arg(0).arg(0);
-        let rest = b.arg(1);
-        let p = stx.arg(3);
-        let mut ty: Option<Syntax> = None;
-        let mut mem: Option<Syntax> = None;
-        if rest.nargs() > 0 {
-            let r = rest.arg(0);
-            if r.kind() == self.k.group && r.arg(0).atom_val() == Some(":") {
-                ty = Some(r.arg(1));
-            } else if r.kind() == self.k.binder_pred_mem {
-                mem = Some(r.arg(1));
-            } else {
-                return err("unsupported set-builder binder");
-            }
-        }
-        let known = self.known_finset(expected);
-        // `{x ∈ s | p}` as a `Finset` filter.
-        if let Some(s) = &mem {
-            let finset = match known {
-                Some(true) => true,
-                None => false,
-                Some(false) => {
-                    // Mathlib's elaborator gives up (restoring the state) unless `s` elaborates
-                    // to a `Finset`.
-                    let saved = self.save_elab();
-                    let fs = self.n("Finset");
-                    let r = self.elab(s, None).and_then(|sv| {
-                        let st = self.m.infer(sv)?;
-                        let st = self.m.instantiate_mvars(st);
-                        let st = self.m.whnf_r(st);
-                        Ok(self.m.st().is_app_of(st, fs, 1))
-                    });
-                    if r.as_ref().is_ok_and(|&b| b) {
-                        true
-                    } else {
-                        self.restore_elab(&saved);
-                        false
-                    }
-                }
-            };
-            if finset {
-                let f = self.mk_fun_syntax(id.clone(), None, p.clone());
-                let e = self.app_syntax("Finset.filter", vec![f, s.clone()]);
-                return self.elab_term(&e, expected, true, true);
-            }
-        }
-        // `{x | p}` and `{x : α | p}` as `Finset.univ` filters.
-        if mem.is_none() && known == Some(true) {
-            let f = self.mk_fun_syntax(id.clone(), ty.clone(), p.clone());
-            let univ = self.n("Finset.univ");
-            let e = self.app_syntax("Finset.filter", vec![f, Syntax::ident(univ)]);
-            return self.elab_term(&e, expected, true, true);
-        }
-        let body = match &mem {
-            Some(s) => {
-                // `x ∈ s` is notation for `Membership.mem s x`.
-                let lhs = self.app_syntax("Membership.mem", vec![s.clone(), id.clone()]);
-                self.app_syntax("And", vec![lhs, p.clone()])
-            }
-            None => p.clone(),
-        };
-        let fun = self.mk_fun_syntax(id, ty, body);
-        let e = self.app_syntax("Set.ofPred", vec![fun]);
-        self.elab_term(&e, expected, true, true)
-    }
-
-    /// `finset% s`: `s` as a `Finset`, converting a `Set` with `Set.toFinset`.
-    fn elab_finset(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let u = self.m.new_lmvar();
-        let su = self.m.st().lv.succ(u);
-        let s = self.m.st().sort(su);
-        let ty = self.m.new_mvar(s, MKind::Natural);
-        let fs = self.n("Finset");
-        let fs = self.m.st().cnst(fs, &[u]);
-        let fty = self.m.st().app(fs, ty);
-        let x = self.elab(&stx.arg(1), Some(fty))?;
-        let xt = self.m.infer(x)?;
-        let xt = self.m.instantiate_mvars(xt);
-        let xt = self.m.whnf_r(xt);
-        let set = self.n("Set");
-        if self.m.st().is_app_of(xt, set, 1) {
-            let tf = self.n("Set.toFinset");
-            let f = self.mk_const(tf, &[])?;
-            return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false, true);
-        }
-        let _ = expected;
-        Ok(x)
     }
 
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {

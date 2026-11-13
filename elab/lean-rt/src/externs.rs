@@ -351,6 +351,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         e("lean_string_utf8_prev", "String.Pos.Raw.prev", Definition, string::s_prev, B),
         e("lean_string_utf8_set", "String.Pos.Raw.set", Definition, string::s_set, D),
         e("lean_string_utf8_next_fast", "String.Pos.next", Definition, string::s_next, B),
+        e("lean_string_utf8_set", "String.Pos.set", Definition, string::s_set, D),
         e("lean_string_memcmp", "String.Slice.Pattern.Internal.memcmpStr", Definition, string::s_memcmp, B),
         e("lean_string_append", "String.append", Definition, string::s_append, D),
         e("lean_string_compare", "String.compare", Definition, string::s_compare, B),

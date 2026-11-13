@@ -72,7 +72,10 @@ impl<C: Core> Elab<C> {
         let mut mode = CastMode::Proofs;
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
+            let key = it.arg(1).ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n).to_string()
+            });
             if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("castMode") {
                 return err("rw!: unsupported configuration");
             }

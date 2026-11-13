@@ -129,6 +129,8 @@ pub struct Exts {
     scoped_imports: FxHashMap<usize, ScopedImports>,
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
+    /// Arbitrary import folds can depend on module indices and the importing environment.
+    imported_states: FxHashMap<(u32, usize), O>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<(usize, usize), usize>,
@@ -138,6 +140,8 @@ pub struct Exts {
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
+    /// Declaration-extension states with the replay target and its auxiliary declarations omitted.
+    replay_local: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
     record_module: Option<(Name, String)>,
@@ -180,6 +184,9 @@ pub struct Exts {
 impl Exts {
     pub fn end_declaration(&mut self) {
         self.versions.clear();
+        for i in self.replay_local.drain() {
+            if let Some(s) = self.base.remove(&i) { dec(s); }
+        }
         // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
         // stock Lean elaborates in, so each declaration gets its initial state again, unless a command of the
         // module made it (the module's environment keeps it).
@@ -1488,7 +1495,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         for &es in &source_arrays { inc(es); per_module.push(es); }
         lean_rt::prims::array::mk_array(&per_module)
     };
-    let st = if let Some(descr) = scoped_descr(rt, i)? {
+    let mut st = if let Some(descr) = scoped_descr(rt, i)? {
         let target = if from_records {
             rt.host.exts.scoped_import_layer
         } else if exported && !module_arrays_empty {
@@ -1497,17 +1504,19 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             rt.host.exts.scoped_dependency_layer
         };
         scoped_state(rt, p, descr, env, ctx, imported, target)?
-    } else if exported && !module_arrays_empty {
-        // Lean's import: `addImportedFn` on every imported module's entries.
-        let key = (rt.host.exts.entries_layer, i);
-        if !rt.host.exts.dependency_states.contains_key(&key) {
+    } else if !source_map && !from_records {
+        // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
+        // uses the same module sequence as its importedEntries and the environment header.
+        let key = (module.0, i);
+        if !rt.host.exts.imported_states.contains_key(&key) {
             let add = unsafe { ctor_get(p, 2) };
-            for o in [add, entries, ctx] { inc(o); }
-            let out = rt.apply(add, &[entries, ctx, bx(0)])?;
+            let ordered = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
+            for o in [add, ctx] { inc(o); }
+            let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
             let st = est_value(rt, out, &format!("the state of {name}"))?;
-            rt.host.exts.dependency_states.insert(key, st);
+            rt.host.exts.imported_states.insert(key, st);
         }
-        let st = rt.host.exts.dependency_states[&key];
+        let st = rt.host.exts.imported_states[&key];
         inc(st);
         st
     } else {
@@ -1542,6 +1551,27 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         }
         st
     };
+    // A declaration replay loads the current module's image, but its declarations are local to the
+    // environment. Declaration extensions keep those entries in their state, rather than importedEntries.
+    if !super::file_build() && source_map {
+        let current = rt.host.elab().m.st_ref().names.display(module);
+        if let Some(&m) = rt.host.exts.module_indices.get(&current) {
+            rt.host.exts.replay_local.insert(i);
+            let entries = unsafe { array_get(imported, m) };
+            let add = unsafe { ctor_get(p, 3) };
+            for k in 0..unsafe { array_size(entries) } {
+                let entry = unsafe { array_get(entries, k) };
+                let tag = matches!(name.as_str(), "Lean.auxRecExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
+                    | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt");
+                let decl = if tag { entry } else { unsafe { ctor_get(entry, 0) } };
+                let decl = native_name(&mut rt.host, decl);
+                if rt.host.elab().m.is_hidden(decl) { continue; }
+                inc(add);
+                inc(entry);
+                st = rt.apply(add, &[st, entry])?;
+            }
+        }
+    }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
     dec(entries);

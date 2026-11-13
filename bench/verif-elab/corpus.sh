@@ -89,7 +89,7 @@ for r in replay:
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:
-        c.write(json.dumps({'project': name, **s, 'replayAux': r['replayAux']}, separators=(',', ':')) + '\n')
+        c.write(json.dumps({'project': name, **s, 'replayAux': r['replayAux'], 'laterInstances': r['laterInstances']}, separators=(',', ':')) + '\n')
         b.write(json.dumps({'name': r['name'], 'instructions': r['instructions']}) + '\n')
 # Where the replay's auxiliary constants are named otherwise than the original build's: kept, listed.
 with open(f'{out}/aux-divergence.jsonl', 'w') as d:

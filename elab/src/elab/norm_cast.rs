@@ -1,7 +1,7 @@
 //! The `norm_cast` family (Lean's `Lean.Elab.Tactic.NormCast`): `derive` moves casts toward the
 //! root and eliminates them in three simp passes over `norm_cast`'s simp sets; `exact_mod_cast`
 //! and `norm_cast` are built on it, `push_cast` is simp with the `push_cast` set.
-use super::Elab;
+use super::{Elab, Postpone};
 use super::simp::{NormCastStep, SRes, SimpCfg, SimpCtx, Step};
 use super::tactic::Goals;
 use crate::core::Core;
@@ -271,6 +271,41 @@ impl<C: Core> Elab<C> {
         let e = self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?;
         let et = self.m.infer(e)?;
         let et = self.m.instantiate_mvars(et);
+        let rt = self.norm_cast_derive(et)?;
+        if !self.m.is_def_eq(rt.expr, re.expr)? {
+            return err(format!("mod_cast: type mismatch: {} expected {}", self.show(rt.expr), self.show(re.expr)));
+        }
+        let re_symm = match re.proof {
+            None => SRes::same(expected),
+            Some(p) => SRes { expr: expected, proof: Some(self.mk_eq_symm(p)?) },
+        };
+        let r = self.trans(rt, re_symm)?;
+        match r.proof {
+            None => Ok(e),
+            Some(p) => {
+                let u = self.m.get_level(et)?;
+                Ok(self.mk_const_app("cast", &[u], &[et, expected, p, e]))
+            }
+        }
+    }
+
+    /// Lean's `elabModCast`: `mod_cast e` against the expected type, both normalized by `derive`; `e` elaborated
+    /// against the normalized type and cast along the two proofs. Postponed while either type has metavariables.
+    pub(super) fn elab_mod_cast_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(expected) = expected else { return err("expected type must be known") };
+        let expected = self.m.instantiate_mvars(expected);
+        if self.m.st_ref().ex.has_mvar(expected) {
+            self.try_postpone()?;
+        }
+        let re = self.norm_cast_derive(expected)?;
+        let e = self.elab_term(&stx.arg(1), Some(re.expr), true, true)?;
+        self.synthesize(Postpone::No)?;
+        let et = self.m.infer(e)?;
+        let et = self.m.instantiate_mvars(et);
+        if self.m.st_ref().ex.has_mvar(et) {
+            self.try_postpone()?;
+        }
         let rt = self.norm_cast_derive(et)?;
         if !self.m.is_def_eq(rt.expr, re.expr)? {
             return err(format!("mod_cast: type mismatch: {} expected {}", self.show(rt.expr), self.show(re.expr)));

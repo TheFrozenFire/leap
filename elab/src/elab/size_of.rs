@@ -9,6 +9,23 @@ use crate::level::Level;
 use crate::meta::{R, err};
 use crate::modules::Exported;
 use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+/// A block's `_sizeOf_<i>` functions (`mkSizeOfFns`), with the recursor each is of, and whether the block is nested.
+struct SizeOfFns {
+    fns: Vec<Name>,
+    rec_map: FxHashMap<Name, Name>,
+    nested: bool,
+}
+
+/// `SizeOfSpecNested.Context`: the constructor whose spec theorem is proved, and the theorem's parameters and local
+/// `SizeOf` instances.
+struct NestedCx<'a> {
+    ctor: Name,
+    fns: &'a SizeOfFns,
+    params: Vec<Expr>,
+    insts: Vec<Expr>,
+}
 
 impl<C: Core> Elab<C> {
     /// `mkSizeOfInstances` for the block of `ty`, its constants exported as `exported`.
@@ -28,27 +45,28 @@ impl<C: Core> Elab<C> {
         // `mkSizeOfFns`.
         let base = self.m.st().names.str(all[0], "_sizeOf");
         let mut fns = Vec::new();
-        let mut i = 1;
+        let mut rec_map = FxHashMap::default();
         let mut recs: Vec<Name> = all.iter().map(|&t| self.m.st().names.str(t, "rec")).collect();
         for j in 1..=nnested {
             recs.push(self.m.st().names.str(all[0], &format!("rec_{j}")));
         }
-        for rec in recs {
-            let name = self.append_index_after(base, i);
+        for (i, rec) in recs.into_iter().enumerate() {
+            let name = self.append_index_after(base, i + 1);
             self.mk_size_of_fn(rec, name, exported)?;
             fns.push(name);
-            i += 1;
+            rec_map.insert(rec, name);
         }
         for (&t, &f) in all.iter().zip(&fns) {
             self.mk_size_of_inst(t, f, exported)?;
         }
+        let fns = SizeOfFns { fns, rec_map, nested: nnested > 0 };
         for &t in &all {
             let ctors = match self.m.find(t).map(|c| c.kind.clone()) {
                 Some(Kind::Induct { ctors, .. }) => ctors,
                 _ => Vec::new(),
             };
             for c in ctors {
-                self.mk_size_of_spec(t, c, nnested > 0, &block)?;
+                self.mk_size_of_spec(t, c, &fns, &block)?;
             }
         }
         Ok(())
@@ -345,12 +363,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkSizeOfSpecTheorem`: `C.sizeOf_spec : ∀ params insts fields, sizeOf (C params fields) = 1 + sizeOf f₁ + …`,
-    /// by reflexivity, with its simp entry and `grind =`, which Lean adds before it enables realizations for the
-    /// `block`'s constants.
-    fn mk_size_of_spec(&mut self, t: Name, c: Name, nested: bool, block: &std::rc::Rc<Vec<Name>>) -> R<()> {
-        if nested {
-            return err("sizeOf specification theorems of nested inductive types not supported yet");
-        }
+    /// by reflexivity (by `SizeOfSpecNested.main` for a nested type), with its simp entry and `grind =`, which Lean adds
+    /// before it enables realizations for the `block`'s constants.
+    fn mk_size_of_spec(&mut self, t: Name, c: Name, fns: &SizeOfFns, block: &std::rc::Rc<Vec<Name>>) -> R<()> {
         let Some(ci) = self.m.find(c).cloned() else { return err("unknown constructor") };
         let Kind::Ctor { nparams, .. } = ci.kind else { return err("not a constructor") };
         let Some(Kind::Induct { nparams: inp, .. }) = self.m.find(t).map(|k| k.kind.clone()) else { return err("not an inductive type") };
@@ -389,10 +404,15 @@ impl<C: Core> Elab<C> {
             bs.extend(&insts);
             bs.extend(&fields);
             let ty = self.m.mk_forall(&bs, target)?;
-            let nat = self.mk_const_app("Nat", &[], &[]);
-            let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
-            let refl = self.mk_const_app("Eq.refl", &[one], &[nat, rhs]);
-            let value = self.m.mk_lambda(&bs, refl)?;
+            let proof = if fns.nested {
+                let cx = NestedCx { ctor: c, fns, params: params.clone(), insts: insts.clone() };
+                self.size_of_nested_main(&cx, lhs, rhs)?
+            } else {
+                let nat = self.mk_const_app("Nat", &[], &[]);
+                let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+                self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
+            };
+            let value = self.m.mk_lambda(&bs, proof)?;
             Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
@@ -410,5 +430,262 @@ impl<C: Core> Elab<C> {
             self.realizations_off.insert(name, block.clone());
         }
         Ok(())
+    }
+
+    /// `SizeOfSpecNested.main`: the proof of `lhs = rhs`, `sizeOf (C …) = 1 + sizeOf f₁ + …`, for a nested type, whose
+    /// `_sizeOf_<i>` of a nested occurrence is not definitionally its `sizeOf`.
+    fn size_of_nested_main(&mut self, cx: &NestedCx, lhs: Expr, rhs: Expr) -> R<Expr> {
+        if self.m.is_def_eq(lhs, rhs)? {
+            return self.mk_eq_refl(rhs);
+        }
+        let lhs = self.whnf_inst(lhs);
+        let Some(lhs) = self.m.unfold_definition(lhs) else { return self.size_of_failed(cx) };
+        self.size_of_add_proof(cx, &[], lhs, rhs)
+    }
+
+    /// `main.loop` and `mkMinorProof`: `lhs = rhs` for sums `a₁ + b₁` and `a₂ + b₂`, summand by summand, the hypotheses
+    /// `ys` (a minor premise's fields and induction hypotheses) at hand.
+    fn size_of_add_proof(&mut self, cx: &NestedCx, ys: &[Expr], lhs: Expr, rhs: Expr) -> R<Expr> {
+        if self.m.is_def_eq(lhs, rhs)? {
+            return self.mk_eq_refl(rhs);
+        }
+        let l = self.whnf_inst(lhs);
+        let r = self.whnf_inst(rhs);
+        let (Some((a1, b1)), Some((a2, b2))) = (self.nat_add_parts(l), self.nat_add_parts(r)) else {
+            return err(format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), expected 'Nat.add' application", self.m.st_ref().names.display(cx.ctor)));
+        };
+        let p1 = self.size_of_add_proof(cx, ys, a1, a2)?;
+        let p2 = self.size_of_step(cx, ys, b1, b2)?;
+        let add = self.mk_const_app("Nat.add", &[], &[]);
+        let h = self.mk_congr_arg(add, p1)?;
+        self.mk_congr(h, p2)
+    }
+
+    fn whnf_inst(&mut self, e: Expr) -> Expr {
+        self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.whnf(e))
+    }
+
+    /// `forallBoundedTelescope`'s locals: up to `n` binders of `t`, whnf-ing as needed.
+    fn forall_bounded_locals(&mut self, mut t: Expr, n: usize) -> Vec<Expr> {
+        let mut xs = Vec::new();
+        while xs.len() < n {
+            let tw = self.m.whnf(t);
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(tw) else { break };
+            let h = self.m.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        xs
+    }
+
+    /// `Expr.natAdd?`.
+    fn nat_add_parts(&mut self, e: Expr) -> Option<(Expr, Expr)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let add = self.m.n("Nat.add");
+        (args.len() == 2 && matches!(self.m.st_ref().get(f), E::Const(n, _) if n == add)).then(|| (args[0], args[1]))
+    }
+
+    /// `mkMinorProofStep` (and `main.step`, without hypotheses): a summand `lhs = rhs` by reflexivity, a hypothesis
+    /// among `ys`, or the auxiliary lemma of the `_sizeOf_<i>` its recursor application is.
+    fn size_of_step(&mut self, cx: &NestedCx, ys: &[Expr], lhs: Expr, rhs: Expr) -> R<Expr> {
+        if self.m.is_def_eq(lhs, rhs)? {
+            return self.mk_eq_refl(rhs);
+        }
+        let lhs = self.rec_to_size_of(cx, lhs)?;
+        let target = self.mk_eq(lhs, rhs)?;
+        for &y in ys {
+            let yt = self.m.infer(y)?;
+            if self.m.is_def_eq(yt, target)? {
+                return Ok(y);
+            }
+        }
+        self.size_of_aux_lemma(cx, lhs)
+    }
+
+    fn size_of_failed<T>(&self, cx: &NestedCx) -> R<T> {
+        err(format!("failed to generate sizeOf theorem for {}, (use `set_option genSizeOfSpec false` to disable theorem generation)", self.m.st_ref().names.display(cx.ctor)))
+    }
+
+    /// `recToSizeOf`: a recursor application as the application of its `_sizeOf_<i>`.
+    fn rec_to_size_of(&mut self, cx: &NestedCx, e: Expr) -> R<Expr> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let E::Const(rec, us) = self.m.st_ref().get(f) else { return self.size_of_failed(cx) };
+        let Some(Kind::Rec { nparams, nmotives, nminors, nindices, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
+        let Some(&size_of) = cx.fns.rec_map.get(&rec) else {
+            return err(format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), expected recursor application", self.m.st_ref().names.display(cx.ctor)));
+        };
+        let first = (nparams + nmotives + nminors) as usize;
+        let ni = nindices as usize;
+        if args.len() <= first + ni {
+            return self.size_of_failed(cx);
+        }
+        let us = self.m.st_ref().lv.list_get(us)[1..].to_vec();
+        let mut r = self.m.st().cnst(size_of, &us);
+        r = self.m.st().apps(r, &cx.params);
+        r = self.m.st().apps(r, &cx.insts);
+        r = self.m.st().apps(r, &args[first..first + ni]);
+        Ok(self.m.st().app(r, args[first + ni]))
+    }
+
+    /// `mkSizeOfAuxLemma`: the theorem `F_eq : ∀ …, F … x = sizeOf x` for the `_sizeOf_<i>` application `lhs`, by
+    /// induction on `x`, declared on first use, applied to `lhs`'s arguments.
+    fn size_of_aux_lemma(&mut self, cx: &NestedCx, lhs: Expr) -> R<Expr> {
+        let (f, lhs_args) = self.m.st_ref().app_args(lhs);
+        let E::Const(fname, us) = self.m.st_ref().get(f) else { return self.size_of_failed(cx) };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let mut lparams = Vec::new();
+        for &u in &us {
+            match self.m.st_ref().lv.get(u) {
+                crate::level::LNode::Param(n) => lparams.push(n),
+                _ => return self.size_of_failed(cx),
+            }
+        }
+        let thm = self.m.st().names.append_after(fname, "_eq");
+        if self.m.find(thm).is_none() {
+            let saved = self.m.lctx();
+            let r = self.size_of_aux_lemma_decl(cx, thm, lparams, lhs);
+            self.m.set_lctx(saved);
+            r?;
+        }
+        let c = self.m.st().cnst(thm, &us);
+        Ok(self.m.st().apps(c, &lhs_args))
+    }
+
+    fn size_of_aux_lemma_decl(&mut self, cx: &NestedCx, thm: Name, lparams: Vec<Name>, lhs: Expr) -> R<()> {
+        let (f, lhs_args) = self.m.st_ref().app_args(lhs);
+        let x = *lhs_args.last().expect("a _sizeOf application");
+        let xt = self.m.infer(x)?;
+        let xt = self.m.whnf(xt);
+        let (h, targs) = self.m.st_ref().app_args(xt);
+        let E::Const(ind, _) = self.m.st_ref().get(h) else { return self.size_of_failed(cx) };
+        let Some(Kind::Induct { nparams, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
+        let np = nparams as usize;
+        let head = self.m.st().apps(h, &targs[..np]);
+        let ht = self.m.infer(head)?;
+        let (indices, _) = self.m.forall_telescope_reducing(ht);
+        let major_ty = self.m.st().apps(head, &indices);
+        let xn = self.m.n("x");
+        let major = self.m.push_local(xn, major_ty, None, BI::Default, false);
+        let mut params: Vec<Expr> = lhs_args[..lhs_args.len() - 1 - indices.len()].to_vec();
+        params.extend(&indices);
+        params.push(major);
+        let lhs_new = self.m.st().apps(f, &params);
+        let rhs_new = self.mk_app_m("SizeOf.sizeOf", &[major])?;
+        let eq = self.mk_eq(lhs_new, rhs_new)?;
+        let ty = self.m.mk_forall(&params, eq)?;
+        let proof = self.size_of_aux_lemma_proof(cx, ind, lhs_new)?;
+        let value = self.m.mk_lambda(&params, proof)?;
+        // Added `withoutExporting`.
+        let exported = if self.module_file { Exported::Absent } else { Exported::AsIs };
+        self.add_derived(Const { name: thm, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, exported, &[])
+    }
+
+    /// `mkSizeOfAuxLemmaProof`: `lhs = sizeOf x` for the `_sizeOf_<i>` application `lhs` of `x : ind …`, by `ind`'s
+    /// recursor, each minor premise by the constructor's spec theorem.
+    fn size_of_aux_lemma_proof(&mut self, cx: &NestedCx, ind: Name, lhs: Expr) -> R<Expr> {
+        let Some(Kind::Induct { nparams, nindices, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
+        let (f, lhs_args) = self.m.st_ref().app_args(lhs);
+        let ni = nindices as usize;
+        let base: Vec<Expr> = lhs_args[..lhs_args.len() - ni - 1].to_vec();
+        let indices_major: Vec<Expr> = lhs_args[lhs_args.len() - ni - 1..].to_vec();
+        let E::Const(_, size_of_us) = self.m.st_ref().get(f) else { return self.size_of_failed(cx) };
+        let size_of_us = self.m.st_ref().lv.list_get(size_of_us).to_vec();
+        let major = *lhs_args.last().expect("a _sizeOf application");
+        let mt = self.m.infer(major)?;
+        let mt = self.m.whnf(mt);
+        let (mh, margs) = self.m.st_ref().app_args(mt);
+        let E::Const(_, us) = self.m.st_ref().get(mh) else { return self.size_of_failed(cx) };
+        let rec = self.m.st().names.str(ind, "rec");
+        let Some(Kind::Rec { nmotives, nminors, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
+        let mut rus = vec![crate::level::LevelStore::ZERO];
+        rus.extend(self.m.st_ref().lv.list_get(us).iter().copied());
+        let rc = self.m.st().cnst(rec, &rus);
+        let mut r = self.m.st().apps(rc, &margs[..nparams as usize]);
+        let saved = self.m.lctx();
+        let rt = self.m.infer(r)?;
+        let motive_fvars = self.forall_bounded_locals(rt, nmotives as usize);
+        for &mv in &motive_fvars {
+            let mvt = self.m.infer(mv)?;
+            let s = self.m.lctx();
+            let (ys, _) = self.m.forall_telescope_reducing(mvt);
+            let motive = (|| {
+                let l = self.size_of_candidate(cx, &size_of_us, &base, &ys)?;
+                let rr = self.mk_app_m("SizeOf.sizeOf", &[*ys.last().expect("a major premise")])?;
+                let eq = self.mk_eq(l, rr)?;
+                self.m.mk_lambda(&ys, eq)
+            })();
+            self.m.set_lctx(s);
+            r = self.m.st().app(r, motive?);
+        }
+        let rt = self.m.infer(r)?;
+        let minor_fvars = self.forall_bounded_locals(rt, nminors as usize);
+        for &mv in &minor_fvars {
+            let mvt = self.m.infer(mv)?;
+            let s = self.m.lctx();
+            let minor = (|| {
+                let (ys, target) = self.m.forall_telescope_reducing(mvt);
+                let target = self.m.whnf(target);
+                let Some((l, rr)) = self.eq_type_sides(target) else { return self.size_of_failed(cx) };
+                if self.m.is_def_eq(l, rr)? {
+                    let p = self.mk_eq_refl(rr)?;
+                    return self.m.mk_lambda(&ys, p);
+                }
+                let Some(l) = self.m.unfold_definition(l) else { return self.size_of_failed(cx) };
+                let ctor_app = match self.m.st_ref().get(rr) {
+                    E::App(_, a) => a,
+                    _ => return self.size_of_failed(cx),
+                };
+                let spec = self.size_of_spec_instance(ctor_app)?;
+                let st = self.m.infer(spec)?;
+                let st = self.m.whnf(st);
+                let Some((_, expanded)) = self.eq_type_sides(st) else { return self.size_of_failed(cx) };
+                let p = self.size_of_add_proof(cx, &ys, l, expanded)?;
+                let q = self.mk_eq_symm(spec)?;
+                let pq = self.mk_eq_trans(p, q)?;
+                self.m.mk_lambda(&ys, pq)
+            })();
+            self.m.set_lctx(s);
+            r = self.m.st().app(r, minor?);
+        }
+        self.m.set_lctx(saved);
+        Ok(self.m.st().apps(r, &indices_major))
+    }
+
+    /// `mkSizeOfAuxLemmaProof.mkSizeOf`: the first of the block's `_sizeOf_<i>` that type-checks applied to `base` and
+    /// `ys` (indices and major premise).
+    fn size_of_candidate(&mut self, cx: &NestedCx, us: &[Level], base: &[Expr], ys: &[Expr]) -> R<Expr> {
+        for &f in &cx.fns.fns {
+            let c = self.m.st().cnst(f, us);
+            let c = self.m.st().apps(c, base);
+            let c = self.m.st().apps(c, ys);
+            if self.m.is_type_correct(c) {
+                return Ok(c);
+            }
+        }
+        self.size_of_failed(cx)
+    }
+
+    /// The sides of an `Eq` application.
+    fn eq_type_sides(&mut self, t: Expr) -> Option<(Expr, Expr)> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        let eq = self.m.k().eq;
+        (args.len() == 3 && self.m.st_ref().const_name(f) == Some(eq)).then(|| (args[1], args[2]))
+    }
+
+    /// `mkSizeOfSpecLemmaInstance`: the constructor application `ctor_app`'s spec theorem, its instances synthesized.
+    fn size_of_spec_instance(&mut self, ctor_app: Expr) -> R<Expr> {
+        let (f, args) = self.m.st_ref().app_args(ctor_app);
+        let E::Const(c, _) = self.m.st_ref().get(f) else { return err("failed to apply 'sizeOf' spec, constructor expected") };
+        let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.find(c).map(|k| k.kind.clone()) else { return err("failed to apply 'sizeOf' spec, constructor expected") };
+        let lemma = self.m.st().names.str(c, "sizeOf_spec");
+        let Some(lt) = self.m.find(lemma).map(|k| k.ty) else { return err("unknown sizeOf spec theorem") };
+        let s = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(lt);
+        self.m.set_lctx(s);
+        let (np, nf) = (nparams as usize, nfields as usize);
+        let mut mask: Vec<Option<Expr>> = args[..np].iter().map(|&a| Some(a)).collect();
+        mask.extend(std::iter::repeat_n(None, xs.len() - np - nf));
+        mask.extend(args[np..].iter().map(|&a| Some(a)));
+        self.app_opt_m_of(lemma, &mask)
     }
 }

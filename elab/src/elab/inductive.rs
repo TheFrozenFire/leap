@@ -338,6 +338,7 @@ impl<C: Core> Elab<C> {
         let mut ancestors: Vec<Ancestor> = Vec::new();
         let mut subobject_lets: Vec<u32> = Vec::new();
         self.struct_auto_params.clear();
+        self.struct_protected.clear();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().to_vec() {
                 if p.atom_val().is_some() {
@@ -355,10 +356,12 @@ impl<C: Core> Elab<C> {
                 "Lean.Parser.Command.structSimpleBinder" => (BI::Default, vec![f.arg(1)], f.arg(2), f.arg(3)),
                 _ => return err(format!("structure field not supported: {k}")),
             };
-            // Modifiers other than a doc comment (`declModifiers` slot 0).
-            if f.arg(0).args().iter().skip(1).any(|m| m.nargs() > 0) {
+            // Modifiers other than a doc comment (`declModifiers` slot 0) and `protected` (slot 3).
+            let mods = f.arg(0);
+            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 3 && m.nargs() > 0) {
                 return err("structure field modifiers not supported yet");
             }
+            let protected = mods.arg(3).has_atom("protected");
             // `binderDefault` (` := v`) or `binderTactic` (` := by tac`).
             let (default, tactic) = if default.nargs() == 0 {
                 (None, None)
@@ -402,6 +405,9 @@ impl<C: Core> Elab<C> {
                     return err(format!("field '{}' from a parent structure not supported yet", self.m.st_ref().names.display(n)));
                 }
                 taken.push(n);
+                if protected {
+                    self.struct_protected.push(n);
+                }
                 let t = self.zeta_lets(t, &lets);
                 let x = self.m.push_local(n, t, None, bi, false);
                 if let Some(v) = &default {
@@ -1412,8 +1418,14 @@ impl<C: Core> Elab<C> {
             let value = self.with_lambda_binder_infos(value, &bis);
             let kind = if is_prop { Kind::Thm { value } } else { Kind::Def { value, hints: crate::env::Hints::Abbrev } };
             let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
-            // Later fields can refer to this projection in their types.
-            self.add_derived(c, exported, if !is_prop && !class { &["reducible"] } else { &[] })?;
+            // Later fields can refer to this projection in their types. A `protected` field's projection is protected.
+            let tags: &[&str] = match (!is_prop && !class, self.struct_protected.contains(&f)) {
+                (true, true) => &["reducible", "protected"],
+                (true, false) => &["reducible"],
+                (false, true) => &["protected"],
+                (false, false) => &[],
+            };
+            self.add_derived(c, exported, tags)?;
             out.push(name);
             let pf = self.m.st().cnst(name, &lvls);
             let proj = self.m.st().apps(pf, &args);

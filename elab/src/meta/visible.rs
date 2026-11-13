@@ -74,7 +74,9 @@ impl Meta {
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
         kernel.check(&self.st, &before.iter().collect::<Vec<_>>())?;
-        for c in kernel.inductive(&mut self.st, block)? {
+        let env = &self.env;
+        let container = |n: Name| env.get(n).cloned();
+        for c in kernel.inductive(&mut self.st, block, &container)? {
             self.add_const(c, export);
         }
         self.kernel_pending.clear();

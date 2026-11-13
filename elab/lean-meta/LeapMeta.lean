@@ -127,18 +127,31 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
-/-- What `runTerm` gives: the term with the metavariable context, the next macro scope and the trace messages, or
-that the elaborator postpones or rejects the syntax. -/
+/-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
+up as its own: the metavariable as an expression, and what its kind needs. -/
+inductive PendingOut where
+  | typeClass (mvar : Expr)
+  | coe (mvar : Expr) (expectedType e : Expr)
+  | tactic (mvar : Expr) (code : Syntax)
+  | postponed (mvar : Expr) (stx : Syntax)
+
+/-- What `runTerm` gives: the term with the metavariable context, the next macro scope, the trace messages, the
+universe names and the pending synthetic metavariables (in registration order), or that the elaborator postpones
+or rejects the syntax. -/
 inductive TermResult where
-  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String)
+  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String) (levelNames : List Name)
+      (pending : Array PendingOut)
   | postponed
   | unsupported
 
 /-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
-pending synthetic metavariables synthesized: what `TermResult` says, or the error message. As `runTactic` otherwise. -/
+universe names `levelNames` (`Term.State.levelNames`, the latest first), the synthetic metavariables it leaves
+pending given back rather than synthesized, as the caller's elaboration continues: what `TermResult` says, or the
+error message. As `runTactic` otherwise. -/
 def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
     (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
+    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name)
+    (levelNames : List Name) :
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let (fileName, fileMap) ← fileRef.get
@@ -150,7 +163,6 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
     tryCatchRuntimeEx (do
       let e ← elabFn stx expectedType?
-      Term.synthesizeSyntheticMVarsNoPostponing
       return .ok (.inl (some (← instantiateMVars e))))
     fun ex => do
       if let .internal id _ := ex then
@@ -158,9 +170,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
         if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
         unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
-  let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  let r ← ((x.run {} { levelNames }).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
-  | .ok ((e?, ms), s) =>
+  | .ok (((e?, ts), ms), s) =>
     setAuxDeclNGen s.auxDeclNGen
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
@@ -174,7 +186,13 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
         if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
     return .ok <| match e? with
-      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs)
+      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames
+          (ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
+            match d.kind with
+            | .typeClass .. => .typeClass (.mvar m)
+            | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+            | .tactic code .. => .tactic (.mvar m) code
+            | .postponed .. => .postponed (.mvar m) d.stx)
       | none => .postponed
   | .error e => return .error (toString e)
 

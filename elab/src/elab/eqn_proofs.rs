@@ -575,6 +575,8 @@ impl<C: Core> Elab<C> {
         let new_lhs = self.rewrap(&wrap, rw_rhs);
         let new_goal = self.mk_eq(new_lhs, rhs)?;
         let new_ty = self.m.mk_forall(&xs, new_goal)?;
+        // `go`'s `simpMatch?` is a simp pass over the goal: the congruence theorems its visit realizes.
+        self.realize_simp_congrs(new_goal)?;
         let Some(p2) = self.prove_by_cases(new_ty, 0)? else { return Ok(None) };
         let p2 = self.m.st().apps(p2, &xs);
         let x = self.m.n("x");

@@ -357,15 +357,20 @@ impl<C: Core> Elab<C> {
         self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
+        // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
         self.decl_attrs = true;
-        let applied = self.apply_decl_attrs(name, &attrs);
+        let applied = (|| {
+            self.apply_decl_attrs_at(name, &attrs, false)?;
+            if el.kind == super::decl::DeclKind::Abbrev {
+                let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
+                self.m.add_entry(&rec);
+                self.effects.entries.push(rec);
+            }
+            self.apply_decl_attrs_at(name, &attrs, true)
+        })();
         self.decl_attrs = false;
         applied?;
-        if el.kind == super::decl::DeclKind::Abbrev {
-            // `abbrev` is `@[reducible]`.
-            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
-            self.new_entries.push(rec);
-        }
         Ok(())
     }
 
@@ -458,8 +463,19 @@ impl<C: Core> Elab<C> {
         self.compile_later(&types);
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
         self.m.set_hidden(&[]);
+        // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
-        names.push(self.m.st().names.str(name, "rec"));
+        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
+            Some(crate::env::Kind::Induct { nnested, .. }) => *nnested,
+            _ => 0,
+        };
+        for &t in &types {
+            names.push(self.m.st().names.str(t, "rec"));
+        }
+        for i in 1..=nested {
+            names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
+        }
         for n in names {
             self.register_name_prefixes(n)?;
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");

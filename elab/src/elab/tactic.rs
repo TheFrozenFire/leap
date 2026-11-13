@@ -168,8 +168,30 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_seq_bracketed {
             return self.eval_seq_items(&stx.arg(1), goals);
         }
+        // `expandEval`: the module's own tactic macros are the latest of their kinds, tried before the elaborators
+        // and Lean's own macros (natively ported ones among them), which run when the expansion fails.
+        let mut macro_err = None;
+        if let Some(x) = self.module_macro_expand(stx) {
+            match self.backtracking(goals, |me, gs| me.eval_tactic(&x, gs)) {
+                Ok(()) => return Ok(()),
+                Err(e) => macro_err = Some(e),
+            }
+        }
+        let kk = &self.k;
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_open {
+            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations.
+            let saved = self.scope.clone();
+            let r = (|| {
+                self.process_open(&stx.arg(1))?;
+                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.eval_tactic(&stx.arg(3), goals)
+            })();
+            self.scope = saved;
+            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            return r;
         }
         if k == kk.tactic_congr {
             return self.tac_congr(stx, goals);
@@ -695,12 +717,11 @@ impl<C: Core> Elab<C> {
         if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
-        // `expandEval`: the module's own tactic macros are the latest of their kinds.
-        if let Some(x) = self.module_macro_expand(stx) {
-            return self.eval_tactic(&x, goals);
-        }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
+        }
+        if let Some(e) = macro_err {
+            return Err(e);
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
     }
@@ -1325,7 +1346,11 @@ impl<C: Core> Elab<C> {
     fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+            // The field as written, a macro's hygienic identifier included.
+            let key = it.arg(1).ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n).to_string()
+            }).unwrap_or_default();
             if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
                 let on = it.kind() == self.k.pos_config_item;
                 match key.as_str() {
@@ -1438,18 +1463,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `kabstract` with `occs`: the instances of `p` in `e`, counted from 1 in its traversal order,
     /// abstracted where `occs` contains their position.
     fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &Occs, off: u32, i: &mut u32) -> R<Expr> {
-        let head = |me: &Self, e: Expr| {
-            let (f, args) = me.m.st_ref().app_args(e);
-            let k = match me.m.st_ref().get(f) {
-                E::Const(c, _) => Some((0, c.0)),
-                E::FVar(x) => Some((1, x)),
-                E::MVar(m) => Some((2, m)),
-                E::Proj(_, j, _) => Some((3, j)),
-                _ => None,
-            };
-            (k, args.len())
-        };
-        if self.m.st_ref().ex.lbr(e) == 0 && head(self, e) == head(self, p) && head(self, p).0.is_some() {
+        if self.m.st_ref().ex.lbr(e) == 0 && self.m.head_index_args(e) == self.m.head_index_args(p) {
             let s = self.m.save();
             if self.m.is_def_eq(e, p)? {
                 let n = *i;
@@ -1616,11 +1630,13 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `constructor`: apply the first constructor of the target's inductive type that applies.
+    /// `constructor` (`MVarId.constructor`): apply the first constructor of the target's inductive type (the target
+    /// in whnf, `getType'`) that applies.
     fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
-        let t = self.m.whnf_r(t);
+        let t = self.m.instantiate_mvars(t);
+        let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
         let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {

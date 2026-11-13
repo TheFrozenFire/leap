@@ -1,0 +1,9 @@
+name = "ts-core"
+defaultTargets = ["TS"]
+
+[[require]]
+name = "js-semantics"
+path = "../semantics"
+
+[[lean_lib]]
+name = "TS"
