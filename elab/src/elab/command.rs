@@ -195,6 +195,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
         }
+        if c.kind() == self.k.mutual_cmd {
+            return self.file_mutual(&c);
+        }
         if c.kind() == self.k.deriving_cmd {
             return self.derive_command(&c);
         }
@@ -302,6 +305,45 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// Lean's `elabMutual` for a block of definitions and theorems (`elabMutualDef`): named as `mkDeclName` names
+    /// each, elaborated together in the quotation context of their names' hash, added, then each one's attributes.
+    fn file_mutual(&mut self, c: &Syntax) -> R<()> {
+        let cmds: Vec<Syntax> = c.arg(1).args().to_vec();
+        let defs = [self.k.definition, self.k.theorem, self.k.abbrev];
+        if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
+            return err("mutual: only blocks of definitions and theorems are supported");
+        }
+        let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
+        let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
+        self.with_decl_quot_context(hint, |me| {
+            let mut names = Vec::new();
+            let mut privates = Vec::new();
+            for d in &cmds {
+                privates.push(me.decl_private(&d.arg(0)));
+                names.push(me.file_decl_name(d)?);
+            }
+            me.reset();
+            me.m.set_hidden(&names);
+            let mut views = Vec::new();
+            for (i, d) in cmds.iter().enumerate() {
+                views.push(me.mutual_view(d, names[i], privates[i])?);
+            }
+            me.exporting = !privates[0];
+            let vars = me.scope.vars.clone();
+            let scope = me.scope.clone();
+            me.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+            me.with_command_aux_names(|me| {
+                let r = me.elab_mutual_defs(&views, &vars);
+                me.scope = scope;
+                me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
+                for (i, d) in cmds.iter().enumerate().skip(1) {
+                    me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
+                }
+                Ok(())
+            })
+        })
+    }
+
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
@@ -357,9 +399,14 @@ impl<C: Core> Elab<C> {
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
         if k == self.k.instance {
-            self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
         }
+        self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
+    }
+
+    /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
+    fn decl_finish(&mut self, c: &Syntax, name: Name, abbrev: bool) -> R<()> {
+        let mods = c.arg(0);
         // Lean's `addProtected` for a `protected` declaration: its short name does not resolve to it.
         if mods.arg(3).has_atom("protected") {
             let rec = serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, name) });
@@ -374,7 +421,7 @@ impl<C: Core> Elab<C> {
         self.decl_attrs = true;
         let applied = (|| {
             self.apply_decl_attrs_at(name, &attrs, false)?;
-            if el.kind == super::decl::DeclKind::Abbrev {
+            if abbrev {
                 let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);

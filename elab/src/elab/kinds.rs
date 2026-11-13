@@ -180,6 +180,7 @@ kinds! {
     module_doc = "Lean.Parser.Command.moduleDoc",
     in_cmd = "Lean.Parser.Command.in",
     declaration = "Lean.Parser.Command.declaration",
+    mutual_cmd = "Lean.Parser.Command.mutual",
     termination_by = "Lean.Parser.Termination.terminationBy",
     termination_by_q = "Lean.Parser.Termination.terminationBy?",
     open = "Lean.Parser.Command.open",
