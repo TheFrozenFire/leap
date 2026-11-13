@@ -1319,7 +1319,7 @@ mod expression_tests {
             let term = elab.m.st.prop();
             let input = expr(&mut rt.host, term);
             for (name, query) in [("search_yes", find::<Native> as Prim<H<Native>>), ("search_found", find_ext::<Native>)] {
-                let function = super::super::fun(rt, name);
+                let function = rt.fun_id(lean_rt::images::mk_name(name));
                 let predicate = unsafe { alloc_closure(function as usize, 1, 0) };
                 let before = unsafe { (*input).rc };
                 let result = query(rt, &[predicate as u64, input as u64]).unwrap() as O;

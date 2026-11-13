@@ -254,6 +254,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.exts.realizations.active = active;
     rt.host.exts.realizations.invocation = invocation;
     super::super::RECORDS.with(|r| r.replace(records));
+    rt.host.exts.forget_terms();
     view.swap(&mut rt.host.exts);
     rt.host.elab = outer;
     rt.host.elab().m.restore_realization(elab.m);
@@ -501,6 +502,15 @@ mod tests {
                 dec(copy); dec(graph);
             }
             let env = environment(rt, Name::ANON).unwrap();
+            let frozen = freeze(rt, env, false).unwrap();
+            let temporary = mk_string("isolated constant cache");
+            inc(temporary);
+            with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.consts.insert(u32::MAX, temporary).is_none());
+                Ok(())
+            }).unwrap();
+            assert_eq!(unsafe { (*temporary).rc }, 1);
+            dec(temporary);
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.asyncExtensions")).unwrap();
             let branch = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap() as O;
             let completed = completed_environment(rt, env, branch).unwrap();
