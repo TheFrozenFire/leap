@@ -17,6 +17,7 @@ type H<C> = MetaHost<C>;
 
 #[path = "env/realize.rs"]
 mod realize;
+mod compiler;
 pub(super) use realize::{cell_context, owned as retain_value};
 
 /// External objects standing for the parts of an environment the engine keeps.
@@ -93,6 +94,7 @@ impl RecordDecoder {
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
 pub struct Exts {
+    compiler_entries: compiler::Entries,
     pub base: FxHashMap<usize, O>,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
@@ -2548,6 +2550,7 @@ fn grind_extensions<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    compiler::register(rt);
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
         ("Leap.simpSets", simp_sets),

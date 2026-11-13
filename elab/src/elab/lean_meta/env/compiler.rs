@@ -1,0 +1,182 @@
+//! LCNF declaration/signature lookup, in `findExtEntry?`'s IR, exported, local order.
+use super::*;
+
+struct Index {
+    array: O,
+    names: FxHashMap<NameKey, O>,
+}
+
+impl Drop for Index {
+    fn drop(&mut self) { dec(self.array); }
+}
+
+/// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
+#[derive(Default)]
+pub(super) struct Entries(FxHashMap<(usize, bool), Index>);
+
+impl Entries {
+    fn find(&mut self, array: O, name: O, signature: bool) -> Option<O> {
+        if unsafe { array_size(array) } == 0 { return None; }
+        let index = self.0.entry((array as usize, signature)).or_insert_with(|| {
+            let mut names = FxHashMap::default();
+            unsafe {
+                for i in 0..array_size(array) {
+                    let entry = array_get(array, i);
+                    let sig = if signature { entry } else { ctor_get(entry, 0) };
+                    names.insert(NameKey(ctor_get(sig, 0)), entry);
+                }
+            }
+            inc(array);
+            Index { array, names }
+        });
+        index.names.get(&NameKey(name)).copied()
+    }
+}
+
+fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: O, module: usize, name: O, sig: bool) -> Option<O> {
+    let modules = unsafe { ctor_get(state, 0) };
+    if module >= unsafe { array_size(modules) } { return None; }
+    rt.host.exts.compiler_entries.find(unsafe { array_get(modules, module) }, name, sig)
+}
+
+fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
+    let original = a;
+    let a = &a[a.len() - 3..];
+    let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
+    realize::with_environment(rt, env, |rt| {
+        check_env(env)?;
+        let ext = unsafe { ctor_get(ext, 0) };
+        let exported = exts_version(env_exts(env)?)?;
+        if let Some(module) = lean_module_idx(rt, name)? {
+            let ir = ir_state(rt, ext)?;
+            if let Some(entry) = module_entry(rt, ir, module, name, sig) {
+                inc(entry); return Ok(some(entry) as u64);
+            }
+            let imported = state(rt, ext, exported)?;
+            if let Some(entry) = module_entry(rt, imported, module, name, sig) {
+                inc(entry); return Ok(some(entry) as u64);
+            }
+        }
+        // `getState` uses the extension's async mode, unlike `getModuleEntries`.
+        let mode = unsafe { ctor_get(ext, 2) };
+        if !is_scalar(mode) { return original_declaration_query(rt, original); }
+        let version = if unbx(mode) == 0 {
+            let checked = checked_exts(rt, env)?;
+            let version = exts_version(checked)?;
+            dec(checked);
+            version
+        } else { exported };
+        let local = unsafe { ctor_get(state(rt, ext, version)?, 1) };
+        let entry = unsafe { super::super::phm::phm_find(local, lean_rt::name::name_hash(name), |other| {
+            Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
+        })? };
+        Ok(match entry {
+            Some((_, value)) => { inc(value); some(value) },
+            None => bx(0),
+        } as u64)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn compiled_lookups_match_lean_imported_local_and_environment_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let env = environment(rt, Name::ANON).unwrap();
+            let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
+            for (ext_name, sig) in [("baseExt", false), ("monoExt", false), ("impureSigExt", true)] {
+                let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
+                let ext = rt.call(init, &[]).unwrap() as O;
+                let envext = unsafe { ctor_get(ext, 0) };
+                let ir = ir_state(rt, envext).unwrap();
+                let exported = state(rt, envext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
+                let mut names = Vec::new();
+                for s in [ir, exported] {
+                    let modules = unsafe { ctor_get(s, 0) };
+                    for (i, (src, _)) in sources.iter().enumerate() {
+                        let Src::Image(image) = src else { continue };
+                        let entries = unsafe { array_get(modules, i) };
+                        if unsafe { array_size(entries) } == 0 { continue; }
+                        let entry = unsafe { array_get(entries, 0) };
+                        let signature = if sig { entry } else { unsafe { ctor_get(entry, 0) } };
+                        let name = unsafe { ctor_get(signature, 0) };
+                        rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                        names.push((name, Some(entry)));
+                        if names.len() >= 40 { break; }
+                    }
+                }
+                assert!(!names.is_empty(), "{ext_name}");
+                let local = lean_rt::images::mk_name("CompilerLookup.local");
+                let absent = lean_rt::images::mk_name("CompilerLookup.absent");
+                names.extend([(local, None), (absent, None)]);
+                let f = super::super::super::fun(rt, if sig { "Lean.Compiler.LCNF.getSigCore?._redArg" }
+                    else { "Lean.Compiler.LCNF.getDeclCore?._redArg" });
+                let check = |rt: &mut Rt<H<Native>>, env: O, name: O| {
+                    let args = [env as u64, ext as u64, name as u64];
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                    rt.fns[f as usize].host = false;
+                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                    let actual = lookup(rt, &args, sig).unwrap() as O;
+                    assert_eq!(is_scalar(actual), is_scalar(expected), "{ext_name}: {}", lean_rt::name::name_string(name));
+                    if !is_scalar(actual) { assert_eq!(unsafe { ctor_get(actual, 0) }, unsafe { ctor_get(expected, 0) }); }
+                    dec(actual); dec(expected);
+                };
+                for &(name, _) in &names { check(rt, env, name); }
+                // Add a local entry into a new environment branch; the original stays absent.
+                let entry = names[0].1.unwrap();
+                // The payload is a PHashMap. Build the local binding directly using Lean's insertion.
+                let local_state = unsafe { ctor_get(exported, 1) };
+                struct Names;
+                impl super::super::super::phm::Keys for Names {
+                    type Error = lean_rt::interp::Trap;
+                    fn hash(&mut self, n: O) -> R<u64> { Ok(unsafe { lean_rt::name::name_hash(n) }) }
+                    fn equal(&mut self, a: O, b: O) -> R<bool> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+                }
+                inc(local_state); inc(local); inc(entry);
+                let map = unsafe { super::super::super::phm::phm_insert(&mut Names, local_state,
+                    lean_rt::name::name_hash(local), 1, local, entry) }.unwrap();
+                let modules = unsafe { ctor_get(exported, 0) }; inc(modules);
+                let next = mk(0, &[modules, map], 0);
+                let version = set_version(rt, env_exts(env).unwrap(), envext, next).unwrap();
+                let branch = unsafe {
+                    let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
+                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                    inc(kernel);
+                    let checked = alloc_cell(TASK, kernel, bx(0));
+                    let base = copy_ctor(ctor_get(env, 0));
+                    dec(ctor_get(base, 0)); ctor_set(base, 0, kernel);
+                    let branch = copy_ctor(env);
+                    dec(ctor_get(branch, 0)); ctor_set(branch, 0, base);
+                    dec(ctor_get(branch, 2)); ctor_set(branch, 2, checked);
+                    branch
+                };
+                check(rt, branch, local); check(rt, env, local);
+                let present = lookup(rt, &[branch as u64, ext as u64, local as u64], sig).unwrap() as O;
+                assert!(!is_scalar(present)); dec(present);
+                dec(branch); dec(local); dec(absent); dec(ext);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+}
+
+fn declaration<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, false) }
+fn signature<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, true) }
+
+pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    for (name, f) in [("Lean.Compiler.LCNF.getDeclCore?", declaration as Prim<H<C>>),
+        ("Lean.Compiler.LCNF.getSigCore?", signature)] {
+        rt.over(name, f, Own::Borrow);
+        rt.over(&format!("{name}._redArg"), f, Own::Borrow);
+    }
+}
