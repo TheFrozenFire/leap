@@ -107,14 +107,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// `byCasesDec`'s goal tags: the goal's tag with `isTrue` and with `isFalse`.
-    fn by_cases_dec_tags(&mut self, g: u32) -> (Name, Name) {
+    pub(super) fn by_cases_dec_tags(&mut self, g: u32) -> (Name, Name) {
         let tag = self.m.mdecl(g).user_name;
         (self.m.st().names.str(tag, "isTrue"), self.m.st().names.str(tag, "isFalse"))
     }
 
     /// `findIfToSplit?`: the condition of the first `ite`/`dite` in pre-order with a closed
     /// condition, an `if` in that condition first.
-    fn find_ite_cond(&mut self, e: Expr) -> Option<Expr> {
+    pub(super) fn find_ite_cond(&mut self, e: Expr) -> Option<Expr> {
         let mut stack = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(e) = stack.pop() {
@@ -313,7 +313,7 @@ impl<C: Core> Elab<C> {
     /// `simpIfTarget`/`simpIfLocalDecl` (`backward.split`): simp with `ite_eq_left`, `ite_eq_right`, `dite_eq_left` and
     /// `dite_eq_right`, their conditions discharged by the goal's hypotheses (`SplitIf.discharge?`), without dsimp
     /// or simprocs, the goal left open. Whether the goal changed.
-    fn simp_if(&mut self, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<bool> {
+    pub(super) fn simp_if(&mut self, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<bool> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
         let cfg = super::simp::SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..Default::default() };

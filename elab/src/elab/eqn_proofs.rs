@@ -675,17 +675,22 @@ impl<C: Core> Elab<C> {
             w = self.m.whnf(b);
         }
         let (rf, rargs) = self.m.st_ref().app_args(w);
-        let Some(rec) = self.m.st_ref().const_name(rf) else { return Ok(None) };
-        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return Ok(None) };
+        let rec_kind = self.m.st_ref().const_name(rf).and_then(|rec| self.m.find(rec).map(|k| k.kind.clone()));
+        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = rec_kind else {
+            // Not stuck on a recursor: `splitIfTarget?` on the left side's `if`.
+            self.m.set_lctx(base);
+            return self.prove_by_split_if(ty, depth);
+        };
         let major_pos = (nparams + nmotives + nminors + nindices) as usize;
         let Some(&major) = rargs.get(major_pos) else { return Ok(None) };
         let Some(i) = xs.iter().position(|&x| x == major) else {
             // A variable of the context (a field of an earlier case): `cases` on it, as `casesOnStuckLHS` does.
+            self.m.set_lctx(base);
             if let E::FVar(m) = self.m.st_ref().get(major) {
-                self.m.set_lctx(base);
                 return self.prove_by_context_cases(ty, m, depth);
             }
-            return Ok(None);
+            // Stuck on a term (a decision procedure's result): `splitIfTarget?`.
+            return self.prove_by_split_if(ty, depth);
         };
         let x = xs[i];
         let xt = self.m.infer(x)?;
@@ -740,6 +745,84 @@ impl<C: Core> Elab<C> {
         }
         proof = self.m.st().apps(proof, &later);
         Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+
+    /// `ty` by `splitIfTarget?` (Lean's `proveCondEqThm` step): its binders introduced, `by_cases` on the condition of
+    /// the first `if` of the equation's left side and the `if`s simplified by it (`simpIf`), the new hypothesis
+    /// substituted where it is an equation with a variable side (`trySubst`), each case proved by `prove_by_cases`.
+    fn prove_by_split_if(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let base = self.m.lctx();
+        let base_len = self.m.ctx_fvars(base).len();
+        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let saved = self.m.save();
+        let r = (|| {
+            let mut n = 0;
+            let mut t = ty;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            let (_, g) = self.intro_n(g, n, &[], false, true)?;
+            let target = self.goal_type(g);
+            let target = self.m.instantiate_mvars(target);
+            let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
+            // `deltaTarget` of the matchers and `modifyTargetEqLHS whnfCore`: the goal over the unfolded left side.
+            let mut lhs = self.m.whnf_core(lhs);
+            loop {
+                let (f, args) = self.m.st_ref().app_args(lhs);
+                let E::Const(c, us) = self.m.st_ref().get(f) else { break };
+                if !self.m.info().matchers.contains_key(&c) {
+                    break;
+                }
+                let Some(v) = self.m.instantiate_value(c, us) else { break };
+                let b = self.m.st().beta(v, &args);
+                lhs = self.m.whnf_core(b);
+            }
+            let unfolded = self.mk_eq(lhs, rhs)?;
+            let ng = self.new_goal_of(g, unfolded);
+            self.m.assign(g, ng);
+            let g = self.mvar_id(ng);
+            let Some(c) = self.find_ite_cond(lhs) else { return Ok(false) };
+            let h = self.m.n("h");
+            let h = self.inaccessible(h);
+            let tags = self.by_cases_dec_tags(g);
+            let (gp, gn) = self.by_cases_core(g, c, h, tags)?;
+            for (k, sg) in [gp, gn].into_iter().enumerate() {
+                let mut gs = vec![sg];
+                self.simp_if(None, &mut gs)?;
+                let mut sg = gs[0];
+                if k == 0 {
+                    self.goal_type(sg);
+                    if let Some(&hx) = self.m.ctx_fvars(self.m.lctx()).last() {
+                        let s = self.save_elab();
+                        match self.subst(sg, hx) {
+                            Ok(g2) => sg = g2,
+                            Err(_) => self.restore_elab(&s),
+                        }
+                    }
+                }
+                // The case's goal with its hypotheses as binders again, proved in the context of `ty`.
+                let t = self.goal_type(sg);
+                let t = self.m.instantiate_mvars(t);
+                let locals: Vec<Expr> = self.m.ctx_fvars(self.m.lctx())[base_len..].iter().map(|&x| self.m.st().fvar(x)).collect();
+                let closed = self.m.mk_forall(&locals, t)?;
+                let inner = self.m.lctx();
+                self.m.set_lctx(base);
+                let p = self.prove_by_cases(closed, depth + 1)?;
+                self.m.set_lctx(inner);
+                let Some(p) = p else { return Ok(false) };
+                let v = self.m.st().apps(p, &locals);
+                self.m.assign(sg, v);
+            }
+            Ok(true)
+        })();
+        self.m.set_lctx(base);
+        if !matches!(r, Ok(true)) {
+            self.m.restore(saved);
+            return r.map(|_| None);
+        }
+        Ok(Some(self.m.instantiate_mvars(mv)))
     }
 
     /// `ty` by `cases` on the context variable `x` (a goal of `ty` in the current context), each case proved by
