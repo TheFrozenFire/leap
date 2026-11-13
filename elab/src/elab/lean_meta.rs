@@ -9,6 +9,7 @@ mod boundary;
 mod env;
 mod externs;
 mod fun_ind;
+mod fresh;
 mod grind;
 mod handles;
 mod options;
@@ -447,6 +448,7 @@ impl<C: Core> Meta<C> {
             simp::register(rt);
             env::register(rt);
             fun_ind::register(rt);
+            fresh::register(rt);
             grind::register(rt);
             parser::register(rt);
         })
