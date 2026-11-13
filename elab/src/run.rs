@@ -123,6 +123,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                         AuxKind::Thm | AuxKind::ExposedThm => Part::Thm,
                         AuxKind::Def(_) => Part::Def,
                         AuxKind::Opaque => Part::Opaque,
+                        AuxKind::Axiom => Part::Axiom,
                     };
                     steps.push(Step::Decl(decl(an, &a.lparams, a.ty, a.value, kind)));
                     steps.push(Step::Rename(a.name, an));

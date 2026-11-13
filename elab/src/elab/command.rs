@@ -337,6 +337,7 @@ impl<C: Core> Elab<C> {
                 super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+                super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }

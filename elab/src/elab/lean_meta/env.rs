@@ -2298,8 +2298,8 @@ pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 }
 
 // `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
-// declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions and
-// theorems are supported; inductive types, quotients, axioms and unsafe or partial definitions are not.
+// declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
+// theorems and axioms are supported; inductive types, quotients and unsafe or partial definitions are not.
 fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
@@ -2308,7 +2308,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let d = a[0] as O;
     let decls: Vec<O> = unsafe {
         match if is_scalar(d) { 4 } else { tag(d) } {
-            1..=3 => vec![d],
+            0..=3 => vec![d],
             5 => {
                 let mut v = Vec::new();
                 let mut l = ctor_get(d, 0);
@@ -2318,7 +2318,6 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 v
             }
-            0 => return super::boundary::meta_error(rt, "addDecl from Lean code: an axiom"),
             _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type or the quotient"),
         }
     };
@@ -2335,8 +2334,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             l = unsafe { ctor_get(l, 1) };
         }
         let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(cv, 2) })?;
-        let value = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })?;
+        // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
+        let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })? };
         let kind = match t {
+            0 => {
+                if unsafe { *ctor_scalar(v, 1, 0) } != 0 {
+                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe axiom");
+                }
+                crate::elab::decl::AuxKind::Axiom
+            }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
                 if unsafe { *ctor_scalar(v, 4, 0) } != 1 {
@@ -2397,6 +2403,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => Kind::Thm { value: x.value },
                 crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
+                crate::elab::decl::AuxKind::Axiom => Kind::Axiom,
             };
             if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false }) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));

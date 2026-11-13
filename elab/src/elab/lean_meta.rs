@@ -1653,11 +1653,13 @@ impl<C: Core> Elab<C> {
             super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
             super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
             super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+            super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
         };
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
         let export = match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
             _ if private => crate::modules::Exported::Absent,
+            _ if matches!(d.kind, super::decl::AuxKind::Axiom) => crate::modules::Exported::AsIs,
             _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
         };

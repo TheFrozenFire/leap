@@ -84,6 +84,8 @@ pub enum AuxKind {
     /// A definition with its reducibility hints.
     Def(crate::env::Hints),
     Opaque,
+    /// An axiom (`nativeEqTrue`'s `e = true`); its value is unused.
+    Axiom,
 }
 
 impl<C: Core> Elab<C> {
@@ -94,6 +96,8 @@ impl<C: Core> Elab<C> {
             Exported::AsIs
         } else if self.m.st_ref().names.is_private(name) {
             Exported::Absent
+        } else if kind == AuxKind::Axiom {
+            Exported::AsIs
         } else if kind == AuxKind::Thm || (!self.exporting && kind != AuxKind::ExposedThm) {
             Exported::Axiom
         } else {
@@ -109,6 +113,7 @@ impl<C: Core> Elab<C> {
             AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
             AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
+            AuxKind::Axiom => crate::env::Kind::Axiom,
         };
         if self.async_proof {
             self.branch_aux.insert(d.name);
@@ -1028,7 +1033,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn fork_on_add(&mut self, kind: AuxKind, compiled: bool) {
         if self.m.opts().elab_async {
             self.aux_name_idx += match kind {
-                AuxKind::Thm | AuxKind::ExposedThm => 1,
+                AuxKind::Thm | AuxKind::ExposedThm | AuxKind::Axiom => 1,
                 AuxKind::Def(_) | AuxKind::Opaque => 1 + compiled as usize,
             };
         }
