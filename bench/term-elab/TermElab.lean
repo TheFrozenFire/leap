@@ -280,13 +280,17 @@ structure ExtractState where
 def preamble (frames : List (Array Syntax)) : Array Json :=
   frames.reverse.foldl (init := #[]) fun acc f => acc ++ f.map stxToJson
 
-/-- Expand macros as `expandMacros` does, and inside `by` blocks expand only term-category macros:
-tactic syntax stays as written, since `evalTactic` tries a tactic's macro alternatives in turn. -/
+/-- Expand macros as `expandMacros` does, and inside tactic blocks (`by`, a binder's `:= by`) expand
+only term-category macros: tactic syntax stays as written, since `evalTactic` tries a tactic's macro
+alternatives in turn. Syntax quotations stay as written. -/
 partial def expandX (termKinds : NameSet) (inTactic : Bool) (stx : Syntax) : MacroM Syntax :=
   withRef stx do
     match stx with
     | .node info k args =>
-      let isBy := k == `Lean.Parser.Term.byTactic || k == `Lean.Parser.Term.byTactic'
+      if k matches .str _ "quot" | .str _ "quotSeq" | .str _ "dynamicQuot" then
+        return stx
+      let isBy := k == `Lean.Parser.Term.byTactic || k == `Lean.Parser.Term.byTactic' ||
+        k == `Lean.Parser.Term.binderTactic
       if !isBy && (!inTactic || termKinds.contains k) then
         if let some s ← expandMacro? stx then
           return ← expandX termKinds inTactic s
