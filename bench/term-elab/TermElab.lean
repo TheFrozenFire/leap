@@ -919,7 +919,7 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if let some s := Meta.getSparseCasesOnInfoCore env n then
     o.emit [("sparseCasesOn", j), ("indName", nameToJson s.indName), ("majorPos", s.majorPos),
       ("arity", s.arity), ("ctors", Json.arr (s.insterestingCtors.map nameToJson))]
-  else if isSparseCasesOn env n then o.emit [("sparseCasesOn", j)]
+  else if isSparseCasesOn env n then o.emit [("ctorElim", j)]
   if Elab.Term.elabAsElim.hasTag env n then o.emit [("elabAsElim", j)]
   if Elab.Term.elabWithoutExpectedTypeAttr.hasTag env n then o.emit [("elabWithoutExpectedType", j)]
   if Meta.coeDeclAttr.hasTag env n then o.emit [("coeDecl", j)]

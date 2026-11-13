@@ -806,7 +806,7 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
       (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
-      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
+      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnExtName, "ctorElim"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
       (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
@@ -866,6 +866,10 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ext == auxRecExt.name then
         if ← exported ["auxRecursor"] then
           out := out.push (unsafeCast n)
+    else if let some n := attr "ctorElim" then
+      if ext == sparseCasesOnExtName then
+        if ← exported ["ctorElim"] then
+          out := out.push (unsafeCast n)
     else if let some n := attr "matcherLike" then
       if ext == Meta.matcherLikeExt.name then
         if ← exported ["matcherLike"] then
@@ -882,7 +886,7 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ← exported ["sparseCasesOn"] then
         if ext == sparseCasesOnExtName then
           out := out.push (unsafeCast n)
-        else if ext == sparseCasesOnInfoExtName && (j.getObjVal? "indName").isOk then
+        else if ext == sparseCasesOnInfoExtName then
           let ctors ← IO.ofExcept do (← j.getObjValAs? (Array Json) "ctors").mapM nameOfJson
           let info : Meta.SparseCasesOnInfo := {
             indName := ← IO.ofExcept (nameOfJson (← IO.ofExcept (j.getObjVal? "indName")))
