@@ -28,9 +28,9 @@ def binarySearch (array : Array Int) (target : Int) : M Int := do
   let mut hi := length array - 1
   while lo ≤ hi do
     let mid := (← chk (lo + hi)) / 2
-    let x ← defined array[mid]?
-    if x = target then return mid
-    if target < x then hi := mid - 1 else lo := mid + 1
+    let x := array[mid]?
+    if x = some target then return mid
+    if target < (← defined x) then hi := mid - 1 else lo := mid + 1
   return -1
 ```
 
@@ -38,8 +38,7 @@ Functions live in one monad `M` with four outcomes: a value, a thrown JavaScript
 
 - A `number` used as an index, counter or length is an `Int`; `chk` makes the model stuck when a result leaves the range JavaScript represents exactly. A `number` used as data is an exact binary64 value with total operations. The lifter chooses per variable.
 - `T | undefined` is `Option T`, and reading an array is the pure `array[i]?`, as in JavaScript. `Option` is over types whose values are never `undefined`, so reading an array of optional elements gives the element type.
-- `defined` takes an `Option T` to a `T`, is stuck on `none` and lowers to nothing: the model does not describe arithmetic and comparisons on `undefined`. The lifter puts it where an `Option T` is used as a `T`: at a `!`, and wherever `tsc` under its strictest settings reports a possibly `undefined` value. It moves the `defined` to the variable's binding when no use of the variable tests for `undefined`.
-- A write outside an array is stuck, where JavaScript appends, leaves holes or sets an ordinary property; a second primitive that appends at the length lowers to the same assignment.
+- `defined` takes an `Option T` to a `T`, is stuck on `none` and lowers to nothing: the model does not describe arithmetic and comparisons on `undefined`. The lifter puts it where an `Option T` is used as a `T`: at a `!`, and wherever `tsc` under its strictest settings reports a possibly `undefined` value.- A write outside an array is stuck, where JavaScript appends, leaves holes or sets an ordinary property; a second primitive that appends at the length lowers to the same assignment.
 - Several primitives may lower to the same JavaScript and differ in where they are stuck. The lifter picks the simplest one the code needs; a wrong choice costs provability, not soundness.
 - A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../refs/aeneas.md).
 
