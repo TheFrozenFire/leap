@@ -741,6 +741,8 @@ impl<C: Core> Meta<C> {
             is_meta as u64, noncomputable as u64, bx(0) as u64]);
         // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
         // the engine returns to.
+        // The engine's local context, which Lean code running in the command does not leave changed.
+        let lctx = rt.host.elab().m.lctx();
         let m0 = state::initial(rt, &[]).map_err(tr)?;
         dec(m0);
         rt.host.command = true;
@@ -748,6 +750,7 @@ impl<C: Core> Meta<C> {
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         state::restore_version(rt, 0);
+        rt.host.elab().m.set_lctx(lctx);
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
