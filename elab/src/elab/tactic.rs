@@ -168,6 +168,16 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_seq_bracketed {
             return self.eval_seq_items(&stx.arg(1), goals);
         }
+        // `expandEval`: the module's own tactic macros are the latest of their kinds, tried before the elaborators
+        // and Lean's own macros (natively ported ones among them), which run when the expansion fails.
+        let mut macro_err = None;
+        if let Some(x) = self.module_macro_expand(stx) {
+            match self.backtracking(goals, |me, gs| me.eval_tactic(&x, gs)) {
+                Ok(()) => return Ok(()),
+                Err(e) => macro_err = Some(e),
+            }
+        }
+        let kk = &self.k;
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
         }
@@ -707,12 +717,11 @@ impl<C: Core> Elab<C> {
         if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
-        // `expandEval`: the module's own tactic macros are the latest of their kinds.
-        if let Some(x) = self.module_macro_expand(stx) {
-            return self.eval_tactic(&x, goals);
-        }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
+        }
+        if let Some(e) = macro_err {
+            return Err(e);
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
     }
