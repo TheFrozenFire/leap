@@ -70,22 +70,31 @@ impl<C: Core> Elab<C> {
     /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and
     /// `simpMatch` make over an equation's goal): simp's congruence step at each application it visits, the
     /// arguments then visited as `congrArgs` and `tryAutoCongrTheorem?` visit them (a rewritten argument by simp; an
-    /// instance, a fixed or a cast one by dsimp or not at all, which realizes nothing).
-    pub(in crate::elab) fn realize_simp_congrs(&mut self, e: Expr) -> R<()> {
+    /// instance, a fixed or a cast one by dsimp or not at all, which realizes nothing). The pass's `pre` takes an
+    /// application of a matcher (`only`, else any) that reduces as done, unvisited (`Split.simpMatch`,
+    /// `simpMatchCore`).
+    pub(in crate::elab) fn realize_simp_congrs(&mut self, e: Expr, only: Option<Name>) -> R<()> {
         let saved = self.m.lctx();
         let mut seen = rustc_hash::FxHashSet::default();
-        let r = self.realize_simp_congrs_go(e, &mut seen);
+        let r = self.realize_simp_congrs_go(e, only, &mut seen);
         self.m.set_lctx(saved);
         r
     }
 
-    fn realize_simp_congrs_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
+    fn realize_simp_congrs_go(&mut self, e: Expr, only: Option<Name>, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
         if !seen.insert(e) || self.m.is_proof(e) {
             return Ok(());
         }
         match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
+                if let Some(c) = self.m.st_ref().const_name(f)
+                    && self.m.info().matchers.contains_key(&c)
+                    && only.is_none_or(|m| m == c)
+                    && matches!(self.m.reduce_matcher(e), crate::meta::whnf::Matcher::Reduced(_))
+                {
+                    return Ok(());
+                }
                 if self.m.st_ref().const_name(f).is_some() {
                     self.realize_congr_simp(f)?;
                 }
@@ -99,7 +108,7 @@ impl<C: Core> Elab<C> {
                         None => true,
                     };
                     if visit {
-                        self.realize_simp_congrs_go(a, seen)?;
+                        self.realize_simp_congrs_go(a, only, seen)?;
                     }
                 }
                 Ok(())
@@ -107,13 +116,13 @@ impl<C: Core> Elab<C> {
             E::Lam(x, bi, d, b) => {
                 let xv = self.m.push_local(x, d, None, bi, false);
                 let b = self.m.st().instantiate1(b, xv);
-                self.realize_simp_congrs_go(b, seen)
+                self.realize_simp_congrs_go(b, only, seen)
             }
             E::Let(_, _, v, b, _) => {
                 let b = self.m.st().instantiate1(b, v);
-                self.realize_simp_congrs_go(b, seen)
+                self.realize_simp_congrs_go(b, only, seen)
             }
-            E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, seen),
+            E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, only, seen),
             _ => Ok(()),
         }
     }
