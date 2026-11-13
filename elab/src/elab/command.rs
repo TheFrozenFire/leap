@@ -476,6 +476,12 @@ impl<C: Core> Elab<C> {
         self.register_name_prefixes(n)?;
         let added = self.m.env().get(n).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
+        self.tag_construction(n, tags);
+        Ok(())
+    }
+
+    /// The records `tags` of the construction `n`, in force at once as Lean's `modifyEnv` tags it.
+    fn tag_construction(&mut self, n: Name, tags: &[&str]) {
         let nj = crate::run::name_json(&self.m.st_ref().names, n);
         for t in tags {
             let rec = match *t {
@@ -487,9 +493,9 @@ impl<C: Core> Elab<C> {
                 "ctorElim" => serde_json::json!({ "ctorElim": nj }),
                 _ => unreachable!("a construction's record"),
             };
-            self.new_entries.push(rec);
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
-        Ok(())
     }
 
     /// Lean's `mkAuxConstructions` for the inductive type `ind`: `casesOn`, `recOn`, `ctorIdx`, and `ctorElimType`,
@@ -505,11 +511,15 @@ impl<C: Core> Elab<C> {
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
+            // A single constructor's `@[macro_inline]`.
+            if matches!(self.m.env().get(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. }) if ctors.len() == 1) {
+                self.set_inline(n, 2);
+            }
             self.compile_later(&[n]);
         }
-        let elims = self.mk_ctor_elims(ind)?;
-        let compiled = !elims.is_empty();
-        for c in elims {
+        // `addAndCompile`: each is compiled before its tags (`markAuxRecursor`, `markSparseCasesOn`) make it a
+        // `casesOn`-like declaration the compiler leaves alone.
+        for c in self.mk_ctor_elims(ind)? {
             let n = c.name;
             let last = self.m.st_ref().names.last_str(n).unwrap_or_default().to_string();
             let tags: &[&str] = match last.as_str() {
@@ -517,13 +527,10 @@ impl<C: Core> Elab<C> {
                 "ctorElim" => &["reducible", "protected", "auxRecursor"],
                 _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "ctorElim"],
             };
-            self.add_derived(c, exported, tags)?;
+            self.add_derived(c, exported, &[])?;
             self.compile_later(&[n]);
-        }
-        // `addAndCompile`: each is compiled before its tags (`markAuxRecursor`, `markSparseCasesOn`) make it a
-        // `casesOn`-like declaration the compiler leaves alone, so at once.
-        if compiled {
             self.lean_meta_compile()?;
+            self.tag_construction(n, tags);
         }
         self.add_recursive_constructions(ind, exported)?;
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
