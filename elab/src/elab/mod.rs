@@ -1494,25 +1494,17 @@ impl<C: Core> Elab<C> {
         err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
     }
 
-    /// A fresh universe parameter `prefix_i`, the first unused (Mathlib's
-    /// `mkFreshLevelParam`), placed in `level_names` (oldest first) at `at`,
-    /// or as the newest.
-    pub fn fresh_level_param_named(&mut self, prefix: &str, at: Option<usize>) -> Level {
+    /// A fresh universe parameter `u_i`, the first unused (`mkFreshLevelParam`), the newest of `level_names`.
+    pub fn fresh_level_param(&mut self) -> Level {
         let mut i = 1;
         loop {
-            let n = self.m.st().names.of(&format!("{prefix}_{i}"));
+            let n = self.m.st().names.of(&format!("u_{i}"));
             if !self.level_names.contains(&n) {
-                match at {
-                    Some(k) => self.level_names.insert(k, n),
-                    None => self.level_names.push(n),
-                }
+                self.level_names.push(n);
                 return self.m.st().lv.param(n);
             }
             i += 1;
         }
-    }
-    pub fn fresh_level_param(&mut self) -> Level {
-        self.fresh_level_param_named("u", None)
     }
 
     /// Lean's `levelMVarToParam` (`LevelMVarToParam.main`): `e` with the subterms that have metavariables rebuilt, an
