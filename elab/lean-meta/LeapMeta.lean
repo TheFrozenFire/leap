@@ -1149,18 +1149,19 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
-/-- `env` with the postponed compilations of `decls` resumed (in a Core state of its own), so that their code runs. -/
-def resumePostponed (env : Environment) (opts : Options) (decls : List Name) : IO Environment := do
-  let pending := Compiler.LCNF.postponedCompileDeclsExt.getState env
-  let decls := decls.filter pending.contains
-  if decls.isEmpty then return env
-  let ctx : Core.Context := { fileName := "<initializer>", fileMap := default, options := opts }
-  let (_, s) ← (decls.forM (Compiler.LCNF.resumeCompilation · opts)).toIO ctx { env }
-  return s.env
+/-- The module's `[init]` declarations and their initializers, which every importer runs, compiled before the module
+ends: their postponed compilations resumed. -/
+def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
+  let opts ← getOptions
+  let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
+  for (decl, initDecl) in inits do
+    for n in [decl, initDecl] do
+      if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
+        Compiler.LCNF.resumeCompilation n opts
 
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
-reach it with their own phases), when the import's IR phases run it, its postponed compilation resumed first. -/
+reach it with their own phases), when the import's IR phases run it. -/
 unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
   let initRuntime := mod.irPhases != .runtime
   let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
@@ -1169,7 +1170,6 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
     if !initRuntime && getIRPhases env decl == .runtime then continue
     if (← ranInits.get).contains decl then continue
     ranInits.modify (·.insert decl)
-    let env ← resumePostponed env opts [decl, initDecl]
     if initDecl.isAnonymous then
       let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts decl
       initFn
