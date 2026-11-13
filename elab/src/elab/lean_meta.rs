@@ -11,6 +11,7 @@ mod externs;
 mod fun_ind;
 mod fresh;
 mod grind;
+mod discr_tree;
 mod handles;
 mod options;
 pub mod parser;
@@ -77,6 +78,7 @@ pub struct HostFns {
     classify: [u32; 5],
     unfold_queries: [u32; 2],
     whnf_core_queries: [u32; 2],
+    discr_tree: [u32; 2],
     grind_classify: [u32; 4],
     grind_proof: [u32; 3],
     grind_mark: [u32; 7],
@@ -444,6 +446,7 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
+            discr_tree::register(rt);
             externs::register(rt);
             simp::register(rt);
             env::register(rt);
@@ -495,6 +498,7 @@ impl<C: Core> Meta<C> {
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
+            discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
             grind_proof: ["Lean.Meta.inferType", "Lean.Meta.isProp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isDecidable"].map(|n| fun(&mut rt, n)),
             grind_mark: ["Lean.Meta.Grind.isMarkedSubsingletonApp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_4", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_5"].map(|n| fun(&mut rt, n)),

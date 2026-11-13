@@ -112,17 +112,17 @@ pub(super) fn version_state<C: Core>(rt: &Rt<H<C>>, v: usize, i: usize) -> Optio
         if rt.host.exts.realizations.active == id { rt.host.exts.base.get(&i).copied() }
         else { rt.host.exts.realizations.contexts[id - 1].view.base.get(&i).copied() }
     } else {
-        rt.host.exts.versions[v - 1].get(&i).copied()
+        rt.host.exts.versions[v - 1].get(&i).map(|s| s.0)
     }
 }
 
-pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> im::HashMap<usize, O> {
+pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> im::HashMap<usize, State> {
     if v == 0 { im::HashMap::new() }
     else if v & FROZEN != 0 {
         let id = v & !FROZEN;
         let base = if rt.host.exts.realizations.active == id { &rt.host.exts.base }
             else { &rt.host.exts.realizations.contexts[id - 1].view.base };
-        base.iter().map(|(&i, &s)| (i, s)).collect()
+        base.iter().map(|(&i, &s)| { inc(s); (i, State(s)) }).collect()
     } else { rt.host.exts.versions[v - 1].clone() }
 }
 
@@ -134,13 +134,13 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     let mut view = View::capture(&mut rt.host.exts);
     let version = exts_version(env_exts(env)?)?;
     if version > 0 && version & FROZEN == 0 {
-        for (&i, &s) in &rt.host.exts.versions[version - 1] { view.base.insert(i, s); }
+        for (&i, s) in &rt.host.exts.versions[version - 1] { view.base.insert(i, s.0); }
     }
     let checked = checked_exts(rt, env)?;
     let checked_version = exts_version(checked)?;
     dec(checked);
     for (i, s) in version_states(rt, checked_version) {
-        if rt.host.exts.checked_extensions.contains(&i) { view.base.insert(i, s); }
+        if rt.host.exts.checked_extensions.contains(&i) { view.base.insert(i, s.0); }
     }
     let mut records = super::super::RECORDS.with(|r| r.borrow().clone());
     if imported {

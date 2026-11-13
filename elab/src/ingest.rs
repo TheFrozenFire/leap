@@ -306,7 +306,7 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         _ => expr::build_table(&[base, new]),
     };
     let mut env = Env::new(b.consts);
-    env.wf = b.wf;
+    env.wf = b.wf.into();
     (b.st, env, recs, table, b.dups)
 }
 
