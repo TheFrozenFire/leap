@@ -1160,6 +1160,16 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }
+thread_local! {
+    /// Instructions Lean's compiler has run since the driver last took them.
+    static COMPILE_INSTRUCTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The instructions Lean's compiler ran (`compileDecls` of the commands' definitions) since the last call.
+pub fn take_compile_instructions() -> u64 {
+    COMPILE_INSTRUCTIONS.replace(0)
+}
+
 /// Whether a file build runs (Lean code then takes up the compiler's attributes).
 pub fn in_file_build() -> bool {
     file_build()
@@ -1290,13 +1300,16 @@ pub fn end_declaration<C: Core>() {
 }
 
 impl<C: Core> Elab<C> {
-    /// Run the Lean macros or tactic elaborators of `stx`'s kind; `None` when it has none.
-    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare
-    /// (the builtin ones are the native elaborator's): the latest macro that does not reject the command expands
-    /// it (a native expansion when there is one), and the expansion is elaborated; `None` when the kind has neither.
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
+        let start = crate::instr::raw();
+        let r = self.lean_meta_compile_go();
+        COMPILE_INSTRUCTIONS.set(COMPILE_INSTRUCTIONS.get() + (crate::instr::raw() - start));
+        r
+    }
+
+    fn lean_meta_compile_go(&mut self) -> R<()> {
         let mut groups = std::mem::take(&mut self.compile_queue);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
@@ -1401,6 +1414,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare
+    /// (the builtin ones are the native elaborator's): the latest macro that does not reject the command expands
+    /// it (a native expansion when there is one), and the expansion is elaborated; `None` when the kind has neither.
     pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
         let k = stx.node_kind()?;
         let meta = Meta::<C>::get()?;
