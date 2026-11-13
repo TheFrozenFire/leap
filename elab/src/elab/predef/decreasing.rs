@@ -36,7 +36,7 @@ fn add_scope<C: Core>(e: &mut Elab<C>, t: &Syntax, module: Name, hyg: Name) -> S
         let at = names.str(n, "_@");
         let at = names.append(at, module);
         let n2 = names.append(at, hyg);
-        return Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(n2, t.pre().to_vec())));
+        return Syntax::of_node(crate::syntax::Node::Ident(n2, t.pre().to_vec()));
     }
     if t.nargs() == 0 {
         return t.clone();

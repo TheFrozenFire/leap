@@ -1,5 +1,6 @@
 //! Lean syntax trees, read from the corpus JSON (bench/term-elab.md).
 use crate::name::{Name, Names};
+pub use crate::parse::stx::Info;
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -18,22 +19,29 @@ pub enum Node {
     Node(Name, Vec<Syntax>),
 }
 
-/// A syntax tree, cheap to clone.
+/// A syntax tree, cheap to clone, with the source information of its root (Lean's `SourceInfo`; none for a tree
+/// the elaborator makes).
 #[derive(Clone, Debug)]
-pub struct Syntax(pub Rc<Node>);
+pub struct Syntax(pub Rc<Node>, pub Info);
 
 impl Syntax {
+    pub fn of_node(node: Node) -> Syntax {
+        Syntax(Rc::new(node), Info::None)
+    }
+    pub fn with_info(node: Node, info: Info) -> Syntax {
+        Syntax(Rc::new(node), info)
+    }
     pub fn missing() -> Syntax {
-        Syntax(Rc::new(Node::Missing))
+        Syntax::of_node(Node::Missing)
     }
     pub fn node(kind: Name, args: Vec<Syntax>) -> Syntax {
-        Syntax(Rc::new(Node::Node(kind, args)))
+        Syntax::of_node(Node::Node(kind, args))
     }
     pub fn atom(s: &str) -> Syntax {
-        Syntax(Rc::new(Node::Atom(s.into())))
+        Syntax::of_node(Node::Atom(s.into()))
     }
     pub fn ident(n: Name) -> Syntax {
-        Syntax(Rc::new(Node::Ident(n, Vec::new())))
+        Syntax::of_node(Node::Ident(n, Vec::new()))
     }
     pub fn kind(&self) -> Name {
         match &*self.0 {
@@ -139,7 +147,7 @@ pub fn of_json(names: &mut Names, v: &Value) -> Syntax {
                 }
             })
             .collect();
-        return Syntax(Rc::new(Node::Ident(n, pre)));
+        return Syntax::of_node(Node::Ident(n, pre));
     }
     let k = name_of_json(names, &o["k"]);
     let args = o["c"].as_array().expect("children").iter().map(|c| of_json(names, c)).collect();

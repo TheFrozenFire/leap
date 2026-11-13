@@ -235,7 +235,11 @@ impl<H: Host> Descr<'_, H> {
     fn nullary_or_cat(&mut self, stx: &Stx, ctx: Ctx) -> R<(Expr, u32)> {
         let idn = ident(&arg(stx, 0)).ok_or("unsupported syntax")?;
         let id = self.erase(idn);
-        match self.resolve(idn, id)? {
+        let pre = match arg(stx, 0) {
+            Stx::Ident(_, _, _, pre) => pre,
+            _ => Vec::new(),
+        };
+        match self.resolve(idn, id, &pre)? {
             Res::Descr(c) => {
                 self.ensure_no_prec(stx)?;
                 Ok((self.h.st().cnst(c, &[]), 1))
@@ -265,13 +269,23 @@ impl<H: Host> Descr<'_, H> {
     }
 
     /// `resolveParserName` with `elabParserName`'s errors: a category, the parser declarations the name
-    /// resolves to, or an alias.
-    fn resolve(&mut self, id: Name, erased: Name) -> R<Res> {
+    /// resolves to (its quotation's preresolved declarations `pre` when it has some, as `resolveGlobalConst`
+    /// takes them), or an alias.
+    fn resolve(&mut self, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
         if self.h.parser_scope().cats.contains_key(&erased) {
             return Ok(Res::Category);
         }
+        let preresolved: Vec<Name> = pre.iter().filter_map(|p| match p {
+            crate::syntax::Pre::Decl(n, fields) if fields.is_empty() => Some(*n),
+            _ => None,
+        }).collect();
+        let candidates: Vec<Name> = if preresolved.is_empty() {
+            self.h.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(c, _)| c).collect()
+        } else {
+            preresolved
+        };
         let mut found = Vec::new();
-        for (c, _) in self.h.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()) {
+        for c in candidates {
             let Some(k) = self.h.find(c) else { continue };
             let ty = self.h.st_ref().get(k.ty);
             let crate::expr::E::Const(t, _) = ty else { continue };
@@ -314,7 +328,7 @@ impl<H: Host> Descr<'_, H> {
 pub fn quot_kind_of<H: Host>(h: &mut H, id: Name) -> R<Name> {
     let erased = h.st_ref().names.erase_macro_scopes(id);
     let mut d = Descr { h, lhs_prec: None };
-    Ok(match d.resolve(id, erased)? {
+    Ok(match d.resolve(id, erased, &[])? {
         Res::Category => erased,
         Res::Parser(c) | Res::Descr(c) => c,
         Res::Alias => d.h.alias(erased).and_then(|a| a.kind).ok_or("parser alias without a node kind")?,
@@ -332,7 +346,7 @@ pub enum Resolution {
 pub fn parser_resolution<H: Host>(h: &mut H, id: Name) -> R<Resolution> {
     let erased = h.st_ref().names.erase_macro_scopes(id);
     let mut d = Descr { h, lhs_prec: None };
-    Ok(match d.resolve(id, erased)? {
+    Ok(match d.resolve(id, erased, &[])? {
         Res::Category => Resolution::Category(erased),
         Res::Parser(c) | Res::Descr(c) => Resolution::Parser(c),
         Res::Alias => Resolution::Alias(d.h.alias(erased).and_then(|a| a.kind)),

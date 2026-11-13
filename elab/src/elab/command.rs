@@ -70,6 +70,8 @@ impl<C: Core> Elab<C> {
         let r = self.elab_command_core(stx);
         if r.is_err() {
             self.compile_queue.clear();
+            self.after_compile.clear();
+            self.after_compile_parsers.clear();
             self.inline_marks.clear();
         }
         r?;
@@ -94,7 +96,29 @@ impl<C: Core> Elab<C> {
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() {
             self.reset();
         }
-        self.lean_meta_compile()
+        self.lean_meta_compile()?;
+        let parsers = std::mem::take(&mut self.after_compile_parsers);
+        self.lean_meta_parser_entries(&parsers)?;
+        // Each in the context it was applied in, a declaration's continuing its name generator.
+        let mut last: Option<(Name, Vec<usize>, usize)> = None;
+        for (decl, inst, name, ctx) in std::mem::take(&mut self.after_compile) {
+            let idx = match &last {
+                Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
+                _ => ctx.aux_name_idx,
+            };
+            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting);
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) =
+                (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone(), ctx.exporting);
+            let r = self.lean_attribute(decl, &inst, &name);
+            last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
+            r?;
+        }
+        for rec in std::mem::take(&mut self.new_entries) {
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
+        Ok(())
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
@@ -881,19 +905,21 @@ impl<C: Core> Elab<C> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
-            // Code generation hints, which no record carries: the inline attributes for the compiler.
+            // Code generation hints, which no record carries: the compiler's, in a file build.
             "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
                 let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
                 self.set_inline(decl, kind as u8);
                 return Ok(());
             }
-            "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => return Ok(()),
+            "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
+                return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
+            }
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
-            "init" | "builtin_init" => return self.apply_init_attr(decl, inst),
+            "init" | "builtin_init" => return self.apply_init_attr(decl, inst, &name),
             "method_specs" => return self.method_specs_attr(decl),
             "reducible" => (crate::info::Red::Reducible, "reducible"),
             "irreducible" => (crate::info::Red::Irreducible, "irreducible"),

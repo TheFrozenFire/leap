@@ -72,6 +72,13 @@ def runError (s : Core.State) (opts : Options) (ex : Exception) : IO String := d
     return s!"internal exception {← id.getName}"
   msgString s.env opts ex.toMessageData
 
+/-- The file the build elaborates and its text's `FileMap`, which Lean code reads as `getFileName` and `getFileMap`. -/
+initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
+
+/-- The file Lean code runs in: `fileName`, whose text is `input`. -/
+def setFile (fileName input : String) : IO Unit :=
+  fileRef.set (fileName, FileMap.ofString input)
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -81,8 +88,9 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
     IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    fileName, fileMap, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
@@ -146,8 +154,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     (levelNames : List Name) :
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
-    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls,
+    fileName, fileMap, options := opts, currNamespace, openDecls,
     maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
@@ -261,8 +270,9 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
     (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) := do
+  let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
+    fileName, fileMap, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
   let s : Command.State := { Command.mkState env {} opts with
     scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]
@@ -354,6 +364,20 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 /-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
+
+/-- Whether attribute `n` is applied after the declaration is compiled (`AttributeApplicationTime.afterCompilation`). -/
+def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
+  return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
+
+/-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
+syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
+def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
+  let decls {γ} (attr : KeyedDeclsAttribute γ) := (attr.getEntries env kind).toArray.map (·.declName)
+  return match table with
+    | 0 => decls macroAttribute
+    | 1 => decls Command.commandElabAttribute
+    | 2 => decls Term.termElabAttribute
+    | _ => decls Tactic.tacticElabAttribute
 
 /-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
 command (the handler under `withExporting` when `decl` is public, as Lean runs it). Unless `auxPrefix` is anonymous, the
@@ -1076,6 +1100,44 @@ def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name �
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
     for (names, noncomputableSection) in groups do
       compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+
+/-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
+scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
+a parser is made of its declaration (`mkParserOfConstant`). -/
+def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
+  for (scope, ns, e) in entries do
+    let entry : Parser.ParserExtension.Entry ← match e with
+      | .token tk => pure (.token tk)
+      | .kind k => pure (.kind k)
+      | .category c d b => pure (.category c d b)
+      | .parser cat d prio => do
+        let categories := (Parser.parserExtension.getState (← getEnv)).categories
+        let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
+        pure (.parser cat d leading p prio)
+    modifyEnv fun env => match scope with
+      | 0 => Parser.parserExtension.addEntry env entry
+      | 1 => Parser.parserExtension.addScopedEntry env ns entry
+      | _ => Parser.parserExtension.addLocalEntry env entry
+
+/-- The `[init]` declarations the build's process has run. -/
+initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
+
+/-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
+process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
+reach it with their own phases), when the import's IR phases run it. -/
+unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
+  let initRuntime := mod.irPhases != .runtime
+  let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
+  let modEntries := modEntries ++ (regularInitAttr.ext.getModuleIREntries env modIdx).filter (!modEntries.contains ·)
+  for (decl, initDecl) in modEntries do
+    if !initRuntime && getIRPhases env decl == .runtime then continue
+    if (← ranInits.get).contains decl then continue
+    ranInits.modify (·.insert decl)
+    if initDecl.isAnonymous then
+      let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts decl
+      initFn
+    else
+      runInit env opts decl initDecl
 
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
