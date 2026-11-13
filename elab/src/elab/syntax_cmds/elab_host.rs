@@ -214,6 +214,11 @@ impl<C: Core> Elab<C> {
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
         }
+        // Each compiled as its `meta def` command is elaborated.
+        for name in out.metas {
+            self.mark_meta(name);
+            self.compile_later(&[name]);
+        }
         for (e, k) in out.parser {
             self.effects.parser.push(ParserEffect::Register(e, k));
         }

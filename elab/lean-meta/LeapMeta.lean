@@ -1,6 +1,7 @@
 module
 
 public import Lean
+public import Lean.Compiler.Options
 
 /-!
 Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
@@ -239,13 +240,14 @@ def nativeParser (id : Nat) : Parser :=
 the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, `none` when it rejects the syntax (`unsupportedSyntax`), or the
 error messages. Fresh names start with `namePrefix`. -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
+    (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) := do
   let ctx : Command.Context := {
     fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
   let s : Command.State := { Command.mkState env {} opts with
-    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true }]
+    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]
     nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
   -- Lean's command elaborator drops an abort, whose error is logged.
   let run : Command.CommandElabM Unit := try cmd stx catch ex =>
@@ -341,7 +343,8 @@ handler names auxiliary declarations with the declaration name generator `auxPre
 declaration's attributes run under its `withDeclName`). -/
 def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name) (auxIdx : Nat)
     (auxParents : List Nat) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
+    (isMeta isNoncomputable : Bool) :
     IO (Except String (Option (Environment × Nat))) :=
   runCommand (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
@@ -349,7 +352,7 @@ def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (a
         unless auxPrefix.isAnonymous do
           setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
         attr.add decl stx kind)
-    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix
+    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix isMeta isNoncomputable
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
@@ -790,13 +793,21 @@ matcher record. -/
 def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) : Except String Meta.Match.MatchEqns := do
   return { eqnNames, splitterName, splitterMatchInfo := ← matcherInfoOfJson (← Json.parse record) }
 
+/-- The private extensions that mark sparse `casesOn`s and hold their shape. -/
+def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `Lean.sparseCasesOnExt
+def metaExtName : Name := Name.mkNum `_private.Lean.Compiler.MetaAttr 0 ++ `Lean.metaExt
+def sparseCasesOnInfoExtName : Name :=
+  Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
+
 /-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
 def decodedExtensions : IO (Array (Name × String)) := do
   return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
     #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
-      (Meta.Match.Extension.extension.name, "matcher")]
+      (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
+      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnExtName, "ctorElim"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
+      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -843,6 +854,46 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
           out := out.push (unsafeCast (n, status))
         else if ext == reducibilityExtraExt.ext.name && !core then
           out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
+    else if let some n := attr "meta" then
+      if ext == metaExtName then
+        if ← exported ["meta"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "noncomputable" then
+      if ext == noncomputableExt.name then
+        if ← exported ["noncomputable"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "auxRecursor" then
+      if ext == auxRecExt.name then
+        if ← exported ["auxRecursor"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "ctorElim" then
+      if ext == sparseCasesOnExtName then
+        if ← exported ["ctorElim"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "matcherLike" then
+      if ext == Meta.matcherLikeExt.name then
+        if ← exported ["matcherLike"] then
+          out := out.push (unsafeCast n)
+    else if let some n := attr "noConfusion" then
+      if ext == noConfusionExt.name then
+        if ← exported ["noConfusion"] then
+          let arity ← IO.ofExcept (j.getObjValAs? Nat "arity")
+          let info : NoConfusionInfo ← match j.getObjValAs? Nat "fields" with
+            | .ok fields => pure (.perCtor arity fields)
+            | .error _ => pure (.regular arity (← IO.ofExcept (j.getObjValAs? Nat "lhs")) (← IO.ofExcept (j.getObjValAs? Nat "rhs")))
+          out := out.push (unsafeCast (n, info))
+    else if let some n := attr "sparseCasesOn" then
+      if ← exported ["sparseCasesOn"] then
+        if ext == sparseCasesOnExtName then
+          out := out.push (unsafeCast n)
+        else if ext == sparseCasesOnInfoExtName then
+          let ctors ← IO.ofExcept do (← j.getObjValAs? (Array Json) "ctors").mapM nameOfJson
+          let info : Meta.SparseCasesOnInfo := {
+            indName := ← IO.ofExcept (nameOfJson (← IO.ofExcept (j.getObjVal? "indName")))
+            majorPos := ← IO.ofExcept (j.getObjValAs? Nat "majorPos")
+            arity := ← IO.ofExcept (j.getObjValAs? Nat "arity")
+            insterestingCtors := ctors }
+          out := out.push (unsafeCast (n, info))
     else if let some n := attr "congrKinds" then
       if ext == congrKindsExt.name && env.contains n then
         let kinds ← IO.ofExcept do
@@ -875,6 +926,11 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
   if ext == projectionFnInfoExt.name then
     return ((out.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
       (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
+  -- Tag and map declaration extensions export their entries sorted (`binSearch` finds them by `Name.quickLt`).
+  if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name].contains ext then
+    return ((out.map fun e => (unsafeCast e : Name)).qsort Name.quickLt).map unsafeCast
+  if [noConfusionExt.name, sparseCasesOnInfoExtName].contains ext then
+    return ((out.map fun e => (unsafeCast e : Name × Unit)).qsort (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
   return out
 
 
@@ -887,8 +943,18 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name] ++
+      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
+      noncomputableExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
+
+/-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
+unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
+  let some e := (← persistentEnvExtensionsRef.get).find? (·.name == ext) | throw <| IO.userError s!"no extension {ext}"
+  let e : SimplePersistentEnvExtension Name NameSet := unsafeCast e
+  return e.getState env
+
+@[implemented_by tagStateUnsafe]
+opaque tagState (ext : Name) (env : Environment) : IO NameSet
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -968,9 +1034,42 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for (n, info) in (funIndInfoExt.getState env).toList do
       unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
         out := out.push (funIndInfoRecord info)
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
+    if changed.contains ext then
+      let old ← tagState ext env₀
+      for n in (← tagState ext env).toList do
+        unless old.contains n do
+          out := out.push <| record [(key, nameToJson n)]
   return out
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
+
+/-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
+
+/-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
+`compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
+`noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
+def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+  Command.liftCoreM do
+    for (n, k) in inlines do
+      let kind : Compiler.InlineAttributeKind := match k with
+        | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
+      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
+    for (names, noncomputableSection) in groups do
+      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+
+/-- What `leanir` does after the module: the postponed definitions compiled in their order (`resumeCompilation`),
+as code generation run apart from elaboration (`compiler.inLeanIR`, no heartbeat limit). -/
+def compilePostponedCommand : Command.CommandElab := fun _ =>
+  Command.liftCoreM <| withOptions (fun o => maxHeartbeats.set (Lean.Compiler.compiler.inLeanIR.set o true) 0) do
+    withReader (fun ctx => { ctx with maxHeartbeats := 0 }) do
+      for decls in (Lean.Compiler.LCNF.postponedCompileDeclsExt.getEntries (← getEnv)).reverse do
+        for n in decls.declNames do
+          Lean.Compiler.LCNF.resumeCompilation n (← getOptions)
+
+/-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
+def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
+  IR.findEnvDecl env n
 
 end Leap

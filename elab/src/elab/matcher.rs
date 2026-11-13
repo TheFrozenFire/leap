@@ -1969,6 +1969,8 @@ impl<C: Core> Elab<C> {
         let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
+        // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
+        self.set_inline(name, 0);
         if !splitter {
             self.module_matchers.push(name);
         }
@@ -1990,9 +1992,10 @@ impl<C: Core> Elab<C> {
     /// Adds the matcher `mk_matcher_aux_definition` prepared, with its info.
     fn register_matcher(&mut self, mi: crate::info::MatcherInfo) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no matcher to add") };
-        let kind = d.kind;
+        let (kind, name) = (d.kind, d.name);
         self.add_aux_decl(d, Some(mi), red);
         self.fork_on_add(kind, true);
+        self.compile_later(&[name]);
         Ok(())
     }
 

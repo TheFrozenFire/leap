@@ -24,8 +24,9 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
-    /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`).
-    pub commands: Vec<crate::parse::stx::Stx>,
+    /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
+    /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
+    pub commands: Vec<(crate::parse::stx::Stx, bool)>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -66,7 +67,12 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        self.elab_command_core(stx)?;
+        let r = self.elab_command_core(stx);
+        if r.is_err() {
+            self.compile_queue.clear();
+            self.inline_marks.clear();
+        }
+        r?;
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
@@ -77,7 +83,7 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        Ok(())
+        self.lean_meta_compile()
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
@@ -182,6 +188,7 @@ impl<C: Core> Elab<C> {
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
+        self.marked_meta.clear();
         self.module_matchers.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
@@ -418,6 +425,17 @@ impl<C: Core> Elab<C> {
         // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
         // Private derived definitions use the declaration context above.
         self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
+        // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
+        // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
+        if mods.has_atom("meta") || self.scope.meta {
+            for k in &block {
+                if matches!(k.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Ctor { .. }) {
+                    self.mark_meta(k.name);
+                }
+            }
+        }
+        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        self.compile_later(&types);
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
         self.m.set_hidden(&[]);
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
@@ -481,6 +499,8 @@ impl<C: Core> Elab<C> {
                 "protected" => serde_json::json!({ "protected": nj }),
                 "auxRecursor" => serde_json::json!({ "auxRecursor": nj }),
                 "elabAsElim" => serde_json::json!({ "elabAsElim": nj }),
+                "matcherLike" => serde_json::json!({ "matcherLike": nj }),
+                "ctorElim" => serde_json::json!({ "ctorElim": nj }),
                 _ => unreachable!("a construction's record"),
             };
             self.new_entries.push(rec);
@@ -496,7 +516,12 @@ impl<C: Core> Elab<C> {
         let c = self.mk_rec_on(ind)?;
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
         if let Some(c) = self.mk_ctor_idx(ind)? {
+            let n = c.name;
             self.add_derived(c, exported, &["protected"])?;
+            if self.marked_meta.contains(&ind) {
+                self.mark_meta(n);
+            }
+            self.compile_later(&[n]);
         }
         let elims = self.mk_ctor_elims(ind)?;
         for c in elims {
@@ -504,7 +529,7 @@ impl<C: Core> Elab<C> {
             let tags: &[&str] = match last.as_str() {
                 "ctorElimType" => &["reducible", "protected"],
                 "ctorElim" => &["reducible", "protected", "auxRecursor"],
-                _ => &["reducible", "elabAsElim", "protected", "auxRecursor"],
+                _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "ctorElim"],
             };
             self.add_derived(c, exported, tags)?;
         }
@@ -828,9 +853,13 @@ impl<C: Core> Elab<C> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
-            // Code generation hints, which no record carries.
-            "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
-            | "never_extract" | "csimp" | "extern" => return Ok(()),
+            // Code generation hints, which no record carries: the inline attributes for the compiler.
+            "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
+                let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
+                self.set_inline(decl, kind as u8);
+                return Ok(());
+            }
+            "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => return Ok(()),
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
@@ -997,6 +1026,10 @@ impl<C: Core> Elab<C> {
                 }
                 if c.arg(0).arg(3).has_atom("meta") {
                     self.scope.meta = true;
+                }
+                // `sectionHeader`: `@[expose]`, `public`, `noncomputable`, `meta`.
+                if k == self.k.noncomputable_section || c.arg(0).arg(2).has_atom("noncomputable") {
+                    self.scope.noncomputable = true;
                 }
                 // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
                 if c.arg(0).arg(1).has_atom("public") {

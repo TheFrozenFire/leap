@@ -115,6 +115,17 @@ impl Images {
         Ok(parts)
     }
 
+    /// Map the `.ir` (with its `.ir.sig`) of module `n` on the search path, which need not be among the loaded modules;
+    /// `None` when it has none there.
+    pub fn find_ir(&self, n: &str) -> Result<Option<Region>, region::Error> {
+        let Some(path) = self.locate(mk_name(n)) else { return Ok(None) };
+        if !path.with_extension("ir").exists() {
+            return Ok(None);
+        }
+        let sig = region::read(&path.with_extension("ir.sig"), &[])?;
+        region::read(&path.with_extension("ir"), &[sig]).map(Some)
+    }
+
     /// Map the `.olean` parts of module `n` on the search path, which need not be among the loaded modules; `None`
     /// when it is not on the path.
     pub fn find_olean(&self, n: &str) -> Result<Option<[Region; 3]>, region::Error> {

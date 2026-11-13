@@ -110,6 +110,13 @@ impl<C: Core> Elab<C> {
             }
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
+        // `elabMutualDef` tags the `let rec`s of a `meta` definition `meta` too (the declaration itself is tagged
+        // before it is elaborated).
+        for p in &preds {
+            if p.name != target && (p.modifiers.meta || self.scope.meta) {
+                self.mark_meta(p.name);
+            }
+        }
         let mut out = None;
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
@@ -298,6 +305,9 @@ impl<C: Core> Elab<C> {
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
         let compiled = compile && p.kind != DeclKind::Theorem && !p.modifiers.noncomputable;
+        if compiled {
+            self.compile_later(&[p.name]);
+        }
         if p.name == target {
             self.fork_on_add(kind, compiled);
             // The declaration is in Lean's environment from here on: its height counts for what follows it.

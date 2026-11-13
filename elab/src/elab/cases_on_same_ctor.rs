@@ -149,7 +149,7 @@ impl<C: Core> Elab<C> {
         let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
         let exported = self.same_ctor_export(decl);
         // `markMatcherLike`, `markAuxRecursor`, `addProtected`, `elabAsElim`, `setReducibleAttribute`.
-        self.add_derived(c, exported, &["auxRecursor", "protected", "elabAsElim", "reducible"])
+        self.add_derived(c, exported, &["matcherLike", "auxRecursor", "protected", "elabAsElim", "reducible"])
     }
 
     /// How a construction named `decl` is exported (`withExporting (isExporting := !isPrivateName decl)`).
@@ -321,6 +321,7 @@ impl<C: Core> Elab<C> {
         let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
         let exported = self.same_ctor_export(decl);
         self.add_derived(c, exported, &["elabAsElim"])?;
+        self.set_inline(decl, 0);
         let mi = crate::info::MatcherInfo {
             num_params: ind.nparams as u32,
             num_discrs: (ind.nindices + 3) as u32,

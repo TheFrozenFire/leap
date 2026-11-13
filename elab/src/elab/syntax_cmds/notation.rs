@@ -258,7 +258,7 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let made = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value, &Stx::Missing)?;
     // Its `app_unexpander` attribute feeds only the pretty printer.
     for (d, exported) in made {
-        out.add_const(h, d, exported);
+        if d.name == name { out.add_meta_def(h, d, exported) } else { out.add_const(h, d, exported) }
     }
     Ok(())
 }
