@@ -344,7 +344,8 @@ impl Info {
                 };
                 self.matchers.insert(name(names, x), m);
             }
-            "sparseCasesOn" => {
+            // A constructor elimination's record has no `SparseCasesOnInfo`.
+            "sparseCasesOn" if v.get("indName").is_some() => {
                 let s = SparseCasesOnInfo {
                     ind: name(names, &v["indName"]),
                     major_pos: u(&v["majorPos"]),

@@ -229,7 +229,7 @@ thread_local! {
 /// build's own modules cannot take from an image, enter those states for the modules that see it.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
-        "auxRecursor", "noConfusion", "sparseCasesOn", "meta", "noncomputable"].iter().any(|k| v.get(*k).is_some()) {
+        "auxRecursor", "noConfusion", "sparseCasesOn", "meta", "noncomputable", "matcherLike"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }

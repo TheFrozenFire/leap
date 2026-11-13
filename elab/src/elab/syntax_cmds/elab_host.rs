@@ -209,16 +209,15 @@ impl<C: Core> Elab<C> {
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
         for (c, export) in out.consts {
             let name = c.name;
-            let code = matches!(c.kind, crate::env::Kind::Def { .. } | crate::env::Kind::Opaque { .. });
             self.m.add_const(c.clone(), export);
             self.effects.consts.push(c);
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
-            // Lean's expansion makes each a `meta def`, compiled as its command is elaborated.
-            if code {
-                self.mark_meta(name);
-                self.compile_later(&[name]);
-            }
+        }
+        // Each compiled as its `meta def` command is elaborated.
+        for name in out.metas {
+            self.mark_meta(name);
+            self.compile_later(&[name]);
         }
         for (e, k) in out.parser {
             self.effects.parser.push(ParserEffect::Register(e, k));

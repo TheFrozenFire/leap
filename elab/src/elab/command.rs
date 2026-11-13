@@ -482,6 +482,8 @@ impl<C: Core> Elab<C> {
                 "protected" => serde_json::json!({ "protected": nj }),
                 "auxRecursor" => serde_json::json!({ "auxRecursor": nj }),
                 "elabAsElim" => serde_json::json!({ "elabAsElim": nj }),
+                "matcherLike" => serde_json::json!({ "matcherLike": nj }),
+                "sparseCasesOn" => serde_json::json!({ "sparseCasesOn": nj }),
                 _ => unreachable!("a construction's record"),
             };
             self.new_entries.push(rec);
@@ -510,7 +512,7 @@ impl<C: Core> Elab<C> {
             let tags: &[&str] = match last.as_str() {
                 "ctorElimType" => &["reducible", "protected"],
                 "ctorElim" => &["reducible", "protected", "auxRecursor"],
-                _ => &["reducible", "elabAsElim", "protected", "auxRecursor"],
+                _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "sparseCasesOn"],
             };
             self.add_derived(c, exported, tags)?;
         }

@@ -171,7 +171,7 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
     let body = q.compile(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
     for (c, exported) in elab_def(h, name, "Lean.Macro", &value, attrs)? {
-        out.add_const(h, c, exported);
+        if c.name == name { out.add_meta_def(h, c, exported) } else { out.add_const(h, c, exported) }
     }
     out.macros.push((k, name, kind));
     Ok(name)

@@ -80,6 +80,9 @@ pub struct Out {
     pub macros: Vec<(Name, Name, Kind)>,
     /// Those of them whose alternatives' right sides are syntax quotations, for native expansion.
     pub native_macros: Vec<(Kind, native_macro::NativeMacro)>,
+    /// The `meta def`s among the constants: the command's own definitions, not the auxiliary declarations
+    /// (matchers) their elaboration makes.
+    pub metas: Vec<Name>,
 }
 
 impl Out {
@@ -102,6 +105,11 @@ impl Out {
             _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
         self.consts.push((Const { ty, kind, ..c }, exported));
+    }
+    /// A `meta def` the command makes, added as `add_const` adds it.
+    pub fn add_meta_def<H: Host>(&mut self, h: &mut H, c: Const, exported: Exported) {
+        self.metas.push(c.name);
+        self.add_const(h, c, exported);
     }
 
     /// The doc comment and `@[...]` attributes a command's declaration `decl` gets (none when missing).

@@ -807,7 +807,7 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
       (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
       (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
-      (noncomputableExt.name, "noncomputable")]
+      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
@@ -866,6 +866,10 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ext == auxRecExt.name then
         if ← exported ["auxRecursor"] then
           out := out.push (unsafeCast n)
+    else if let some n := attr "matcherLike" then
+      if ext == Meta.matcherLikeExt.name then
+        if ← exported ["matcherLike"] then
+          out := out.push (unsafeCast n)
     else if let some n := attr "noConfusion" then
       if ext == noConfusionExt.name then
         if ← exported ["noConfusion"] then
@@ -878,7 +882,7 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if ← exported ["sparseCasesOn"] then
         if ext == sparseCasesOnExtName then
           out := out.push (unsafeCast n)
-        else if ext == sparseCasesOnInfoExtName then
+        else if ext == sparseCasesOnInfoExtName && (j.getObjVal? "indName").isOk then
           let ctors ← IO.ofExcept do (← j.getObjValAs? (Array Json) "ctors").mapM nameOfJson
           let info : Meta.SparseCasesOnInfo := {
             indName := ← IO.ofExcept (nameOfJson (← IO.ofExcept (j.getObjVal? "indName")))
@@ -919,7 +923,7 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
     return ((out.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
       (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
   -- Tag and map declaration extensions export their entries sorted (`binSearch` finds them by `Name.quickLt`).
-  if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name].contains ext then
+  if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name].contains ext then
     return ((out.map fun e => (unsafeCast e : Name)).qsort Name.quickLt).map unsafeCast
   if [noConfusionExt.name, sparseCasesOnInfoExtName].contains ext then
     return ((out.map fun e => (unsafeCast e : Name × Unit)).qsort (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
