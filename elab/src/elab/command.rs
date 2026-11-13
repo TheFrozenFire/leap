@@ -415,8 +415,19 @@ impl<C: Core> Elab<C> {
         self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
         // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
         self.m.set_hidden(&[]);
+        // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
-        names.push(self.m.st().names.str(name, "rec"));
+        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
+            Some(crate::env::Kind::Induct { nnested, .. }) => *nnested,
+            _ => 0,
+        };
+        for &t in &types {
+            names.push(self.m.st().names.str(t, "rec"));
+        }
+        for i in 1..=nested {
+            names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
+        }
         for n in names {
             self.register_name_prefixes(n)?;
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");

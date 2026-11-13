@@ -52,6 +52,12 @@ impl<C: Core> Elab<C> {
     /// new metavariables (instances synthesized), its universe levels inferred.
     pub(super) fn app_opt_m(&mut self, c: &str, args: &[Option<Expr>]) -> R<Expr> {
         let n = self.m.n(c);
+        self.app_opt_m_of(n, args)
+    }
+
+    /// `app_opt_m` of the constant `n`.
+    pub(in crate::elab) fn app_opt_m_of(&mut self, n: Name, args: &[Option<Expr>]) -> R<Expr> {
+        let c = self.m.st_ref().names.display(n);
         let Some((lparams, ty)) = self.m.find(n).map(|k| (k.lparams.clone(), k.ty)) else { return err(format!("unknown constant {c}")) };
         let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(ty, &lparams, &us);

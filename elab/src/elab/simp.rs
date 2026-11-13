@@ -301,7 +301,7 @@ impl<C: Core> Elab<C> {
         };
         Ok(SRes { expr: r2.expr, proof })
     }
-    fn mk_congr_arg(&mut self, f: Expr, h: Expr) -> R<Expr> {
+    pub(super) fn mk_congr_arg(&mut self, f: Expr, h: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
         let Some((a, x, y, _)) = self.eq_parts(ht) else { return err("congrArg: equality expected") };
         let fx = self.m.st().app(f, x);
@@ -322,7 +322,7 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(ty)?;
         Ok(self.mk_const_app("congrFun", &[u, v], &[d, beta, f, g, h, a]))
     }
-    fn mk_congr(&mut self, h1: Expr, h2: Expr) -> R<Expr> {
+    pub(super) fn mk_congr(&mut self, h1: Expr, h2: Expr) -> R<Expr> {
         let t1 = self.m.infer(h1)?;
         let t2 = self.m.infer(h2)?;
         let (Some((_, f, g, _)), Some((a, x, y, _))) = (self.eq_parts(t1), self.eq_parts(t2)) else { return err("congr: equalities expected") };
