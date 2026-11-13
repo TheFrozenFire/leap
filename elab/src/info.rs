@@ -79,6 +79,9 @@ pub const ALWAYS: u32 = u32::MAX;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClassInfo {
     pub out_params: Vec<u32>,
+    /// The positions of the universe parameters that are outputs (Lean's `outLevelParams`: computed by
+    /// `computeOutLevelParams`, or given by `@[univ_out_params]`, whose later entry replaces the class's).
+    pub out_level_params: Vec<u32>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

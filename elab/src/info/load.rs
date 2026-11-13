@@ -273,7 +273,10 @@ impl Info {
                 self.added.push((module, Added::DefaultInstance { class, inst, prio: u(&v["priority"]) }));
             }
             "class" => {
-                let c = ClassInfo { out_params: v["outParams"].as_array().unwrap().iter().map(u).collect() };
+                let c = ClassInfo {
+                    out_params: v["outParams"].as_array().unwrap().iter().map(u).collect(),
+                    out_level_params: v["outLevelParams"].as_array().unwrap().iter().map(u).collect(),
+                };
                 self.classes.insert(name(names, x), c);
             }
             "structure" => {
