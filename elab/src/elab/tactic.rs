@@ -1598,7 +1598,48 @@ impl<C: Core> Elab<C> {
     /// `rfl` (Lean's `MVarId.applyRfl`): the two sides unify (at the ambient transparency), then
     /// `Eq.refl`, `Iff.refl` or `HEq.refl`, or else the first `@[refl]` lemma for the relation
     /// that `apply` closes the goal with.
+    /// `rfl`: its macro alternatives, the latest first (`exact Iff.rfl`, `exact HEq.rfl`, `eq_refl`), then
+    /// `apply_rfl`, whose error is the one reported.
     pub(super) fn tac_rfl(&mut self, goals: &mut Goals) -> R<()> {
+        for c in ["Iff.rfl", "HEq.rfl"] {
+            let t = self.quoted_global(c);
+            if self.backtracking(goals, |me, gs| me.tac_exact(&t, gs)).is_ok() {
+                return Ok(());
+            }
+        }
+        if self.backtracking(goals, |me, gs| me.tac_eq_refl(gs)).is_ok() {
+            return Ok(());
+        }
+        self.tac_apply_rfl(goals)
+    }
+
+    /// `eq_refl` (`MVarId.refl`): the target in whnf (`getType'`) an equation whose sides are definitionally equal,
+    /// closed by `Eq.refl`.
+    fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.enter_goal(g);
+        let t = self.m.instantiate_mvars(t);
+        let t = self.m.whnf(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("eq_refl: equality expected") };
+        if c != self.m.k().eq || args.len() != 3 {
+            return err("eq_refl: equality expected");
+        }
+        let (a, l, r) = (args[0], self.m.instantiate_mvars(args[1]), self.m.instantiate_mvars(args[2]));
+        if !self.m.is_def_eq(l, r)? {
+            return err("eq_refl: the two sides are not definitionally equal");
+        }
+        let refl = self.m.n("Eq.refl");
+        let refl = self.m.st().cnst_l(refl, us);
+        let v = self.m.st().apps(refl, &[a, l]);
+        self.m.assign(g, v);
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// `apply_rfl` (`MVarId.applyRfl`): the target at reducible transparency, `Eq`, `Iff`, `HEq` or a relation with
+    /// `@[refl]` lemmas.
+    fn tac_apply_rfl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
         let t = self.m.whnf_r(t);
