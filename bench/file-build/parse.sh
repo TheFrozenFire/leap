@@ -21,13 +21,13 @@ out=$(cd "$out" && pwd)
 files=$(cat "$here/../verif-elab/$project-files.txt" "$here/../verif-elab/$project-heldout-files.txt" | sort)
 cd "$dir"
 export LEAN_PATH=$(lake env printenv LEAN_PATH) lean out project here
-[ -s "$out/$project/export.jsonl" ] || systemd-run --user --scope -q -p MemoryMax=24G -E LEAN_PATH "$lean" --run "$here/ParseExport.lean" \
+[ -s "$out/$project/export.jsonl" ] || systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAN_PATH "$lean" --run "$here/ParseExport.lean" \
   "$out/$project/export.jsonl" $(for f in $files; do echo "${f%.lean}" | tr / .; done)
 one() {
   f=$1 o="$out/$project/${1%.lean}.jsonl"
   [ -s "$o" ] && return 0
   mkdir -p "$(dirname "$o")"
-  systemd-run --user --scope -q -p MemoryMax=12G -E LEAN_PATH "$lean" --load-dynlib="$out/libinstructions.so" --run "$here/ParseDump.lean" \
+  systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=12G -E LEAN_PATH "$lean" --load-dynlib="$out/libinstructions.so" --run "$here/ParseDump.lean" \
     "$(echo "${f%.lean}" | tr / .)" "$f" "$o.tmp" --state > "$o.log" 2>&1 && mv "$o.tmp" "$o" || echo "failed: $f"
 }
 export -f one

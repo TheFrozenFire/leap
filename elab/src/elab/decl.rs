@@ -535,7 +535,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Activate scoped instances and local attributes for the declaration.
-    fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
+    pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
         let mut undo = Vec::new();
         for &(n, r) in &self.scope.local_red.clone() {
             let old = self.m.info().red(n);
@@ -669,7 +669,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerminationHint` and `elabTerminationHints`: the `termination_by` and `decreasing_by` of a
     /// declaration's body.
-    fn termination_hints(&mut self, val: &Syntax) -> R<super::predef::TerminationHints> {
+    pub(super) fn termination_hints(&mut self, val: &Syntax) -> R<super::predef::TerminationHints> {
         let suffix = if val.kind() == self.k.decl_val_simple {
             val.arg(2)
         } else if val.kind() == self.k.decl_val_eqns {
@@ -730,7 +730,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-    fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
+    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
         Ok(if kind == DeclKind::Opaque && val.is_missing() {
             let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])

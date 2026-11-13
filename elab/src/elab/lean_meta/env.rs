@@ -90,6 +90,17 @@ impl RecordDecoder {
     }
 }
 
+/// An owned extension-state root. Persistent map branches retain the versions they share.
+#[derive(PartialEq, Eq)]
+struct State(O);
+
+impl Clone for State {
+    fn clone(&self) -> Self { inc(self.0); Self(self.0) }
+}
+impl Drop for State {
+    fn drop(&mut self) { dec(self.0); }
+}
+
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
@@ -110,7 +121,7 @@ pub struct Exts {
     build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
-    pub versions: Vec<im::HashMap<usize, O>>,
+    versions: Vec<im::HashMap<usize, State>>,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
@@ -652,7 +663,7 @@ pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O)
     let mut changed = false;
     for (i, s) in realize::version_states(rt, cv) {
         if rt.host.exts.checked_extensions.contains(&i) && states.get(&i) != Some(&s)
-            && realize::version_state(rt, cv0, i) != Some(s) {
+            && realize::version_state(rt, cv0, i) != Some(s.0) {
             states.insert(i, s);
             changed = true;
         }
@@ -1443,9 +1454,9 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     }
     let i = ext_idx(ext);
     if version > 0
-        && let Some(&s) = rt.host.exts.versions[version - 1].get(&i)
+        && let Some(s) = rt.host.exts.versions[version - 1].get(&i)
     {
-        return Ok(s);
+        return Ok(s.0);
     }
     if scope != 0 && rt.host.exts.realizations.active() != scope {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
@@ -1843,8 +1854,9 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     let v = exts_version(env_exts(env)?)?;
     for &i in idxs {
-        let s = rt.host.exts.versions[v - 1][&i];
-        super::handles::make_lasting(&mut rt.host, s)?;
+        let s = rt.host.exts.versions[v - 1][&i].0;
+        let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).copied().unwrap_or(bx(0)) } else { bx(0) };
+        super::handles::make_lasting(&mut rt.host, s, previous)?;
         inc(s);
         if let Some(old) = rt.host.exts.base.insert(i, s) {
             dec(old);
@@ -2045,9 +2057,9 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
-            let state = objects.copy(rt, state)?;
+            let state = objects.copy(rt, state.0)?;
             mark_persistent(state);
-            states.insert(index, state);
+            states.insert(index, State(state));
         }
         rt.host.exts.versions[version - 1] = states;
         Ok(())
@@ -2063,8 +2075,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     let v = exts_version(exts)?;
     let scope = realize::extension_scope(rt, v);
     let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
-    mark_persistent(s);
-    m.insert(ext_idx(ext), s);
+    m.insert(ext_idx(ext), State(s));
     rt.host.exts.versions.push(m);
     rt.host.exts.version_scopes.push(scope);
     let o = unsafe { alloc_external(K_EXTS, rt.host.exts.versions.len()) };

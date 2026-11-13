@@ -46,6 +46,10 @@ mod tags {
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
     durable: rustc_hash::FxHashSet<usize>,
+    /// Nonpersistent objects stay alive through the declaration's extension versions.
+    local_durable: rustc_hash::FxHashSet<usize>,
+    image_generation: usize,
+    images: Vec<(usize, usize)>,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
     lasting: FxHashMap<u32, O>,
     local: FxHashMap<u32, O>,
@@ -105,6 +109,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
+        self.local_durable.clear();
         for &o in &self.made {
             // Handles become dead, but those made lasting since (`make_lasting`); the lists and literals made for them
             // stay as they are.
@@ -204,15 +209,37 @@ fn persistent(o: O) -> O {
 /// The handle of store term `e`.
 /// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
-pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
-    let mut todo = vec![root];
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() || !h.hs.durable.insert(o as usize) {
+/// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
+pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
+    if h.hs.image_generation != h.im.generation {
+        h.hs.images.clear();
+        for module in &h.im.modules {
+            for r in std::iter::once(module.ir).chain(module.olean.into_iter().flatten()) {
+                h.hs.images.push((r.begin, r.begin + r.size));
+            }
+        }
+        h.hs.images.sort_unstable();
+        h.hs.images.dedup();
+        h.hs.image_generation = h.im.generation;
+    }
+    let mut todo = vec![(root, previous)];
+    let (mut fields, mut prior) = (Vec::new(), Vec::new());
+    while let Some((o, previous)) = todo.pop() {
+        if o == previous || is_scalar(o) || o.is_null() {
             continue;
         }
+        // Image subgraphs contain only stock Lean objects, never native context handles.
+        let address = o as usize;
+        let image = h.hs.images.partition_point(|r| r.0 <= address);
+        if image > 0 && address < h.hs.images[image - 1].1 { continue; }
+        let visited = if unsafe { is_persistent(o) } { &mut h.hs.durable } else { &mut h.hs.local_durable };
+        if !visited.insert(address) { continue; }
         unsafe {
             if tag(o) != EXTERNAL {
-                children(o, &mut todo);
+                fields.clear(); prior.clear();
+                children(o, &mut fields);
+                if !is_scalar(previous) && !previous.is_null() { children(previous, &mut prior); }
+                todo.extend(fields.iter().enumerate().map(|(i, &field)| (field, prior.get(i).copied().unwrap_or(bx(0)))));
                 continue;
             }
             let (k, d) = (external_kind(o), external_data(o));

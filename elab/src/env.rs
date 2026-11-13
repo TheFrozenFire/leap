@@ -172,7 +172,7 @@ pub struct Env {
     /// [`Env::push`] adds.
     index: crate::name::MapVec<u32>,
     /// The functions defined by well-founded recursion, outside the constant index.
-    pub wf: rustc_hash::FxHashMap<Name, WfEqnInfo>,
+    pub wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, WfEqnInfo>>,
     revisions: Vec<(usize, usize, Name, u32, u32)>,
     revision: usize,
 }
@@ -651,7 +651,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     while !r.done() {
         consts.push(read_const(&mut r));
     }
-    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin"), revisions: Vec::new(), revision: 0 };
+    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), revisions: Vec::new(), revision: 0 };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 

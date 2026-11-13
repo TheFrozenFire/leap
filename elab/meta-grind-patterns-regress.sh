@@ -9,7 +9,7 @@ out=$(realpath "$3")
 s=${SCRATCH:-$HOME/code/leap-scratch}
 (
   cd "$here/lean-meta"
-  timeout 30 systemd-run --user --scope -q -p MemoryMax=4G lake env lean GrindPatternTests.lean
+  timeout 30 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=4G lake env lean GrindPatternTests.lean
 ) > "$out/roundtrip.log" 2>&1
 python3 - "$corpus/comppoly-env/modules" "$s/projects/CompPoly" "$out/source" "$here/meta-grind-patterns-regress" <<'LINKS'
 from pathlib import Path
@@ -31,7 +31,7 @@ for i in owned:
         dest.symlink_to(project / rel)
 LINKS
 export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
-timeout 300 systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
+timeout 300 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
   -E LEAP_TRACE_META_CLASSES=grind.ematch.instance "$bin" build "$out/source" \
   "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out/build" CompPoly.Multivariate.Unlawful > "$out/run.log" 2>&1

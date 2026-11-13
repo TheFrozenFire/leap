@@ -366,7 +366,7 @@ pub struct Meta {
     pub import_all_modules: Vec<Name>,
     /// The position of each module in the current module's import order (`Modules::import_rank`): the order its
     /// imported instances entered Lean's instance tree.
-    pub import_rank: Vec<u32>,
+    pub import_rank: Rc<[u32]>,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
     pub lasting: lasting::Lasting,
@@ -383,7 +383,7 @@ pub struct Meta {
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
     pub(crate) environment_limit: usize,
-    realization_parent: Option<(usize, rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>)>,
+    realization_parent: Option<(usize, crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>)>,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
@@ -489,7 +489,7 @@ impl Meta {
             kernel_pending: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
-            import_rank: Vec::new(),
+            import_rank: Rc::from([]),
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),

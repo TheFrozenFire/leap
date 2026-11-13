@@ -41,6 +41,7 @@ pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
 pub mod let_rec;
+pub mod mutual_def;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
