@@ -1616,8 +1616,11 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             let add = unsafe { ctor_get(p, 3) };
             for k in 0..unsafe { array_size(entries) } {
                 let entry = unsafe { array_get(entries, k) };
-                let name = native_name(&mut rt.host, unsafe { ctor_get(entry, 0) });
-                if rt.host.elab().m.is_hidden(name) { continue; }
+                let tag = matches!(name.as_str(), "Lean.auxRecExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
+                    | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt");
+                let decl = if tag { entry } else { unsafe { ctor_get(entry, 0) } };
+                let decl = native_name(&mut rt.host, decl);
+                if rt.host.elab().m.is_hidden(decl) { continue; }
                 inc(add);
                 inc(entry);
                 st = rt.apply(add, &[st, entry])?;
