@@ -291,6 +291,7 @@ pub(super) struct Imported {
     srcs: Vec<(Src, bool)>,
     image_pos: FxHashMap<usize, usize>,
     by_name: FxHashMap<String, usize>,
+    by_native_module: FxHashMap<Name, usize>,
 }
 
 /// The imports of module `module`'s environment (built once, as import work).
@@ -345,8 +346,10 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     };
     let (mut modules, mut all, mut data) = (Vec::with_capacity(mods.len()), Vec::new(), Vec::with_capacity(mods.len()));
     let (mut image_pos, mut by_name) = (FxHashMap::default(), FxHashMap::default());
+    let mut by_native_module = FxHashMap::default();
     for (k, &(src, name, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
         by_name.insert(lean_rt::name::name_string(name), k);
+        by_native_module.insert(native_name(&mut rt.host, name), k);
         let import = import_obj(name, import_all, exported, meta);
         let e = mk(0, &[import], 2);
         unsafe {
@@ -384,7 +387,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     }
     mark_persistent(h);
     let srcs = mods.iter().map(|m| (m.0, m.6)).collect();
-    Ok(Imported { header: h, srcs, image_pos, by_name })
+    Ok(Imported { header: h, srcs, image_pos, by_name, by_native_module })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
@@ -950,8 +953,7 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     let i = match rt.host.elab().m.module_of(c) {
         // A constant: its module's position (`const2ModIdx` from the modules' constants).
         Some(m) => {
-            let m = rt.host.elab().m.st_ref().names.display(m);
-            return Ok(rt.host.exts.headers[&module.0].by_name.get(&m).copied());
+            return Ok(rt.host.exts.headers[&module.0].by_native_module.get(&m).copied());
         }
         // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
         None => match extra_owner(rt, n) {

@@ -301,6 +301,9 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
     rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
     rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(a[0] as O, a[1] as O).is_lt() } as u64), Own::Borrow);
+    for name in ["Lean.Name.quickCmp", "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl"] {
+        rt.over(name, |_, a| Ok(lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, [a[0], a[1]]).unwrap()), Own::Borrow);
+    }
     rt.over("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized, Own::Borrow);
     rt.over("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq, Own::Borrow);
     rt.over("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0", parent_contains, Own::Borrow);

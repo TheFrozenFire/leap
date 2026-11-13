@@ -150,6 +150,20 @@ fn name_append<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::name::name_append(a[0] as O, a[1] as O) as u64)
 }
 
+fn name_append_hygienic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    // `Name.hasMacroScopes`: numeric suffixes ending at the string `_hyg`.
+    for &arg in a {
+        let mut name = arg as O;
+        unsafe {
+            while !is_scalar(name) && tag(name) == 2 { name = ctor_get(name, 0); }
+            if !is_scalar(name) && str_bytes(ctor_get(name, 1)) == b"_hyg" {
+                return rt.fallback(a);
+            }
+        }
+    }
+    name_append(rt, a)
+}
+
 fn name_strings<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut name = bx(0);
     for &s in a { name = name_node(&[name as u64, s], 1); }
@@ -160,6 +174,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Name.str._override", name_str, Own::Decl);
     rt.over("Lean.Name.num._override", name_num, Own::Decl);
     rt.over("Lean.Name.appendCore", name_append, Own::Borrow);
+    rt.over("Lean.Name.append", name_append_hygienic, Own::Borrow);
     for n in 1..=8 { rt.over(&format!("Lean.Name.mkStr{n}"), name_strings, Own::Decl); }
     rt.over("Lean.Expr.sort._override", sort, Own::Decl);
     rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
@@ -256,6 +271,7 @@ mod tests {
             let mut names = vec!["Lean.Name.str._override".to_string(), "Lean.Name.num._override".to_string()];
             names.extend((1..=8).map(|n| format!("Lean.Name.mkStr{n}")));
             names.push("Lean.Name.appendCore".to_string());
+            names.push("Lean.Name.append".to_string());
             let fs: Vec<_> = names.iter().map(|n| super::super::super::fun(rt, n)).collect();
             let kinds: Vec<_> = fs.iter().map(|&f| match rt.fns[f as usize].kind {
                 lean_rt::interp::Kind::Prim(native, own) => (native, own),
@@ -303,12 +319,22 @@ mod tests {
             for &prefix in &suffixes {
                 for &suffix in &suffixes {
                     compare(rt, 10, &[prefix as u64, suffix as u64]);
+                    compare(rt, 11, &[prefix as u64, suffix as u64]);
                     let args = [prefix as u64, suffix as u64];
                     let lt = super::super::super::fun(rt, "Lean.Name.quickLt");
                     let expected = rt.call_ir(lt, &args).unwrap();
                     assert_eq!(Some(expected), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameLt, args));
+                    let cmp = super::super::super::fun(rt, "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl");
+                    let expected = rt.call_ir(cmp, &args).unwrap();
+                    assert_eq!(Some(expected), lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, args));
                 }
             }
+            let scoped = lean_rt::name::mk_name_num(lean_rt::images::mk_name("Names.scoped._@.Module._hyg"), 17);
+            for &name in &suffixes {
+                compare(rt, 11, &[name as u64, scoped as u64]);
+                compare(rt, 11, &[scoped as u64, name as u64]);
+            }
+            dec(scoped);
             for suffix in suffixes { dec(suffix); }
             for s in strings { dec(s); }
             for n in numbers { dec(n); }
