@@ -1312,8 +1312,10 @@ mod expression_tests {
             let rt = &mut layer.rt;
             fn yes(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> { dec(args[0] as O); Ok(bx(1) as u64) }
             fn found(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> { dec(args[0] as O); Ok(bx(0) as u64) }
-            rt.prim("search_yes", yes, Own::Decl);
-            rt.prim("search_found", found, Own::Decl);
+            for (name, predicate) in [("search_yes", yes as Prim<H<Native>>), ("search_found", found)] {
+                let function = rt.fun_id(lean_rt::images::mk_name(name));
+                rt.fns[function as usize].kind = lean_rt::interp::Kind::Prim(predicate, Own::Decl);
+            }
             let term = elab.m.st.prop();
             let input = expr(&mut rt.host, term);
             for (name, query) in [("search_yes", find::<Native> as Prim<H<Native>>), ("search_found", find_ext::<Native>)] {
