@@ -375,8 +375,12 @@ fn syntax_and_pat<H: Host>(h: &mut H, named: bool, id: &Stx, stx: &Stx) -> R<(St
         }
         _ => {}
     }
-    if (kind_is(h, stx, "Lean.Parser.Syntax.sepBy") || kind_is(h, stx, "Lean.Parser.Syntax.sepBy1")) && let Some(sep) = str_lit(h, &arg(stx, 3)) {
-        return Ok((stx.clone(), splice(h, "sepBy", &arg(stx, 1), &format!("{sep}*"))?));
+    // `sepBy($stx, $sep:str …)`: its parsers (`many1`) a single one.
+    if (kind_is(h, stx, "Lean.Parser.Syntax.sepBy") || kind_is(h, stx, "Lean.Parser.Syntax.sepBy1"))
+        && arg(stx, 1).args().len() == 1
+        && let Some(sep) = str_lit(h, &arg(stx, 3))
+    {
+        return Ok((stx.clone(), splice(h, "sepBy", &arg(&arg(stx, 1), 0), &format!("{sep}*"))?));
     }
     let pat = arg_antiquot(h, stx, id)?;
     if named {

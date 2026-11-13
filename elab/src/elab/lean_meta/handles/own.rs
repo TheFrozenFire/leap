@@ -51,6 +51,10 @@ fn shell(o: O, shape: &Shape) -> O {
 }
 
 impl Objects {
+    pub(crate) fn end_declaration(&mut self) {
+        for (_, (input, output)) in self.stable.drain() { dec(input); dec(output); }
+    }
+
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
         if self.generation != rt.host.im.generation {
             self.images.clear();

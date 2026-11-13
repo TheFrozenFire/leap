@@ -57,14 +57,20 @@ pub(crate) fn ref_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(v)
 }
 pub(crate) fn ref_put<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let value = stored(rt, a[2] as O, a[3] as O)?;
+    ref_set(rt, a[2] as O, a[3] as O)?;
+    o(bx(0))
+}
+
+/// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
+pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
+    let value = stored(rt, reference, value)?;
     unsafe {
-        let p = cell_val(a[2] as O);
+        let p = cell_val(reference);
         let old = *p;
         *p = value;
         dec(old);
     }
-    o(bx(0))
+    Ok(())
 }
 pub(crate) fn ref_swap<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let value = stored(rt, a[2] as O, a[3] as O)?;

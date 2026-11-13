@@ -73,7 +73,8 @@ impl<C: Core> Elab<C> {
             // `x@h:p`: `namedPattern x p h`.
             let id = stx.arg(0);
             self.pattern_process_var(&id, vars)?;
-            let h = if stx.arg(2).nargs() == 0 { Syntax::ident(self.m.n("h")) } else { stx.arg(2).arg(0) };
+            // Without a name, the quotation `(h)`: a hygienic `h`.
+            let h = if stx.arg(2).nargs() == 0 { Syntax::ident(self.macro_scoped("h")) } else { stx.arg(2).arg(0) };
             let p = self.collect_pattern(&stx.arg(3), vars)?;
             self.pattern_process_var(&h, vars)?;
             let f = Syntax::ident(self.m.n("namedPattern"));

@@ -210,6 +210,9 @@ impl Meta {
             return self.whnf_core(r);
         }
         let e = if f2 == f { e } else { self.st.apps(f2, &args) };
+        if self.cfg.no_iota {
+            return e;
+        }
         match self.reduce_matcher(e) {
             Matcher::Reduced(r) => return self.whnf_core(r),
             Matcher::Partial | Matcher::Stuck => return e,

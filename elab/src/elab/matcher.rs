@@ -188,11 +188,11 @@ impl<C: Core> Elab<C> {
     /// `Alt.applyFVarSubst`: the substitution applied to the patterns, the types of the pattern variables, the
     /// right-hand side and the constraints. A pattern variable whose type changes is redeclared with the new type
     /// (Lean updates the declaration in place).
-    fn alt_subst(&mut self, alt: &Alt, s: &FVarSubst, drop: Option<u32>) -> Alt {
+    fn alt_subst(&mut self, alt: &Alt, s: &FVarSubst, drop: &[u32]) -> Alt {
         let mut r: FxHashMap<u32, u32> = FxHashMap::default();
         let mut decls = Vec::new();
         for &x in &alt.fvar_decls {
-            if Some(x) == drop {
+            if drop.contains(&x) {
                 continue;
             }
             let d = self.m.fdecl(x).clone();
@@ -219,7 +219,7 @@ impl<C: Core> Elab<C> {
     fn alt_replace(&mut self, alt: &Alt, x: u32, v: Expr) -> Alt {
         let mut s = FVarSubst::default();
         s.insert(x, v);
-        self.alt_subst(alt, &s, Some(x))
+        self.alt_subst(alt, &s, &[x])
     }
 
     fn example_replace(&mut self, ex: &Example, x: u32, by: &Example) -> Example {
@@ -735,7 +735,7 @@ impl<C: Core> Elab<C> {
                         if !keep {
                             continue;
                         }
-                        let mut a = self.alt_subst(a, &sg.subst, None);
+                        let mut a = self.alt_subst(a, &sg.subst, &[]);
                         let first = a.patterns.remove(0);
                         let mut pats = match first {
                             Pattern::Ctor(_, _, _, fps) => fps,
@@ -756,7 +756,7 @@ impl<C: Core> Elab<C> {
                         if matches!(a.patterns.first(), Some(Pattern::Ctor(..))) {
                             continue;
                         }
-                        alts.push(self.alt_subst(a, &sg.subst, None));
+                        alts.push(self.alt_subst(a, &sg.subst, &[]));
                     }
                     out.push(Problem { g: sg.g, vars, alts, examples });
                 }
@@ -873,7 +873,7 @@ impl<C: Core> Elab<C> {
                         _ => return err("match: unexpected pattern in value step"),
                     };
                     if keep {
-                        let mut a = self.alt_subst(a, &subst, None);
+                        let mut a = self.alt_subst(a, &subst, &[]);
                         a.patterns.remove(0);
                         alts.push(a);
                     }
@@ -978,7 +978,7 @@ impl<C: Core> Elab<C> {
                     if matches!(alt.patterns.first(), Some(Pattern::ArrayLit(_, ps)) if ps.len() != n) {
                         continue;
                     }
-                    let mut alt = self.alt_subst(alt, &subst, None);
+                    let mut alt = self.alt_subst(alt, &subst, &[]);
                     let first = alt.patterns.remove(0);
                     let mut pats = match first {
                         Pattern::ArrayLit(_, ps) => ps,
@@ -1296,9 +1296,12 @@ impl<C: Core> Elab<C> {
                     ps.push(*q);
                     ps.extend(rest);
                     a.patterns = ps;
+                    // `replaceFVarId x v` then `replaceFVarId h rfl`, at once: `h`'s type mentions `x`.
                     let r = self.mk_eq_refl(v)?;
-                    let a = self.alt_replace(&a, x, v);
-                    alts.push(self.alt_replace(&a, h, r));
+                    let mut s = FVarSubst::default();
+                    s.insert(x, v);
+                    s.insert(h, r);
+                    alts.push(self.alt_subst(&a, &s, &[x, h]));
                 }
                 _ => alts.push(a.clone()),
             }

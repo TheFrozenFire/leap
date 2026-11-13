@@ -21,6 +21,8 @@ struct Quot {
     used: rustc_hash::FxHashSet<u32>,
     idx: Option<u32>,
     next: u64,
+    /// Inside a realization (`realizeConst`'s fresh `Core` run): no quotation context.
+    realizing: bool,
 }
 
 thread_local! {
@@ -37,7 +39,14 @@ pub(crate) fn next_scope() -> u64 {
 /// The quotation context names with macro scopes take in `module` (Lean's `quotContext`): the declaration's
 /// `module.idx._hygCtx` (`withInitQuotContext`), else the module.
 pub(crate) fn quot_context(names: &mut Names, module: Name) -> Name {
-    match QUOT.with(|q| { let q = q.borrow(); if q.module == Some(module) { q.idx } else { None } }) {
+    let (idx, realizing) = QUOT.with(|q| {
+        let q = q.borrow();
+        (if q.module == Some(module) { q.idx } else { None }, q.realizing)
+    });
+    if realizing {
+        return Name::ANON;
+    }
+    match idx {
         Some(i) => {
             let n = names.num(module, i as u64);
             names.str(n, "_hygCtx")
@@ -124,6 +133,24 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `f` as a realization runs (`realizeConst`'s `Core` run from a fresh state): names take scopes without a
+    /// quotation context, from `firstFrontendMacroScope + 1`; the enclosing context and counter after.
+    pub(super) fn with_realization_quot_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            let outer = (q.realizing, q.next);
+            q.realizing = true;
+            q.next = FIRST_SCOPE;
+            outer
+        });
+        let r = f(self);
+        QUOT.with(|q| {
+            let mut q = q.borrow_mut();
+            (q.realizing, q.next) = outer;
+        });
+        r
+    }
+
     /// The scopes `elabTermAux` takes for `stx`: its own, and its builtin macro's try.
     pub(super) fn elab_term_scopes(&mut self, stx: &crate::syntax::Syntax) {
         let kind = stx.kind();
@@ -159,13 +186,13 @@ impl<C: Core> Elab<C> {
     /// them, with that context, among its imported components.
     pub fn add_scope(&mut self, n: Name, k: u64) -> Name {
         let module = self.module;
-        let idx = QUOT.with(|q| {
+        let (idx, realizing) = QUOT.with(|q| {
             let q = q.borrow();
-            if q.module == Some(module) { q.idx } else { None }
+            (if q.module == Some(module) { q.idx } else { None }, q.realizing)
         });
         let names = &mut self.m.st().names;
-        let mut ctx = module;
-        if let Some(i) = idx {
+        let mut ctx = if realizing { Name::ANON } else { module };
+        if !realizing && let Some(i) = idx {
             ctx = names.num(ctx, i as u64);
             ctx = names.str(ctx, "_hygCtx");
         }

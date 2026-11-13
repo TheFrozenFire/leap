@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let proof = r?;
-        let Some((keys, perm)) = self.thm_keys(proof, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone())? else {
+        let Some((keys, perm)) = self.thm_keys(proof, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else {
             return err("method_specs: not an equation");
         };
         let ps: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -282,7 +282,7 @@ impl<C: Core> Elab<C> {
         let n = self.m.find(thm).map_or(0, |c| c.lparams.len());
         let us: Vec<_> = (0..n).map(|_| self.m.new_lmvar()).collect();
         let c = self.m.st().cnst(thm, &us);
-        let Some((_, perm)) = self.thm_keys(c, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone())? else { return Ok(None) };
+        let Some((_, perm)) = self.thm_keys(c, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { return Ok(None) };
         self.try_theorem_pub(ctx, e, LocalProof::Const(thm), perm)
     }
 }

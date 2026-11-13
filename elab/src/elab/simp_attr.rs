@@ -205,7 +205,7 @@ impl<C: Core> Elab<C> {
         };
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
-            let Some((keys, perm)) = self.thm_keys(pv, false, Default::default())? else { return err("Unexpected kind of simp theorem") };
+            let Some((keys, perm)) = self.thm_keys(pv, false, Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
             let names = &self.m.st_ref().names;

@@ -4,7 +4,8 @@
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
 //! component starting with `_`), names a matcher or a declaration under one (a component `match_N`) or carries macro
 //! scopes; such names compare up to one injective renaming per module,
-//! and one present on one side only does not count. The constants compare in their universe parameters, kinds and
+//! and one present on one side only does not count. A binder name with macro scopes, which no other declaration
+//! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same
 //! set. A module is compatible when what importers read is: the exported constants in their export forms, the
 //! elaboration-data records and the parser entries.
@@ -60,6 +61,8 @@ pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
 enum Undo {
     Map(Name),
     Inv(Name),
+    BinderMap(Name),
+    BinderInv(Name),
     Seen(Expr, Expr),
 }
 
@@ -69,7 +72,10 @@ struct Renaming<'a> {
     st: &'a Store,
     map: FxHashMap<Name, Name>,
     inv: FxHashMap<Name, Name>,
-    /// The pairs of terms found equal.
+    /// The renaming of the declaration being compared's binder names with macro scopes.
+    binders: FxHashMap<Name, Name>,
+    binders_inv: FxHashMap<Name, Name>,
+    /// The pairs of terms found equal in the declaration being compared.
     seen: FxHashSet<(Expr, Expr)>,
     trail: Vec<Undo>,
 }
@@ -83,6 +89,12 @@ impl Renaming<'_> {
                 }
                 Undo::Inv(b) => {
                     self.inv.remove(&b);
+                }
+                Undo::BinderMap(a) => {
+                    self.binders.remove(&a);
+                }
+                Undo::BinderInv(b) => {
+                    self.binders_inv.remove(&b);
                 }
                 Undo::Seen(a, b) => {
                     self.seen.remove(&(a, b));
@@ -100,6 +112,23 @@ impl Renaming<'_> {
         self.map.insert(a, b);
         self.inv.insert(b, a);
         self.trail.extend([Undo::Map(a), Undo::Inv(b)]);
+        true
+    }
+    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
+    fn binder(&mut self, a: Name, b: Name) -> bool {
+        let names = &self.st.names;
+        if !(names.has_macro_scopes(a) && names.has_macro_scopes(b)) {
+            return a == b;
+        }
+        if let Some(&m) = self.binders.get(&a) {
+            return m == b;
+        }
+        if self.binders_inv.contains_key(&b) {
+            return false;
+        }
+        self.binders.insert(a, b);
+        self.binders_inv.insert(b, a);
+        self.trail.extend([Undo::BinderMap(a), Undo::BinderInv(b)]);
         true
     }
     fn names(&mut self, a: &[Name], b: &[Name]) -> bool {
@@ -137,12 +166,12 @@ impl Renaming<'_> {
                 }
                 (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
                     todo.extend([(t, s), (e, f)]);
-                    i == j && self.name(n, m)
+                    i == j && self.binder(n, m)
                 }
                 // Stock's exports write every `let` as dependent (`have`s included): the flag is not compared.
                 (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) => {
                     todo.extend([(t, s), (v, w), (e, f)]);
-                    self.name(n, m)
+                    self.binder(n, m)
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
                 (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
@@ -179,6 +208,10 @@ impl Renaming<'_> {
         d
     }
     fn fields(&mut self, a: &Const, b: &Const) -> Option<&'static str> {
+        // A declaration's own binder renaming: the pairs found equal under another declaration's do not carry over.
+        self.binders.clear();
+        self.binders_inv.clear();
+        self.seen.clear();
         if !self.name(a.name, b.name) {
             return Some("name");
         }
@@ -251,7 +284,7 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
         let by_name: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
         let stock_names: FxHashSet<Name> = s.iter().map(|c| c.name).collect();
         let mut paired: FxHashSet<Name> = FxHashSet::default();
-        let mut rn = Renaming { st, map: FxHashMap::default(), inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
+        let mut rn = Renaming { st, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
         for &(a, b) in renamed {
             assert!(rn.name(a, b), "an injective hygienic renaming");
         }

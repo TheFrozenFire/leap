@@ -34,11 +34,14 @@ pub struct Cfg {
     pub proj_i: bool,
     /// Whether whnfCore leaves projections alone (`proj := .no`), as simp indexes theorems and terms.
     pub proj_none: bool,
+    /// Whether whnfCore leaves matchers, recursors and quotients alone (`iota := false`), as simp indexes global
+    /// theorems (`simpGlobalConfig`).
+    pub no_iota: bool,
 }
 
 impl Cfg {
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none]
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota]
             .iter()
             .enumerate()
             .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -56,6 +59,7 @@ impl Cfg {
             in_tc: b(7),
             proj_i: b(8),
             proj_none: b(9),
+            no_iota: b(10),
         }
     }
 }
@@ -73,6 +77,7 @@ impl Default for Cfg {
             in_tc: false,
             proj_i: false,
             proj_none: false,
+            no_iota: false,
         }
     }
 }
@@ -1267,21 +1272,22 @@ impl Meta {
         }
     }
 
-    /// `fun xs => v`, eta-reduced at each binder that is not a `let`.
+    /// `fun xs => v`, eta-reduced at each binder that is not a `let` (`mkBinding`'s `etaReduce`): after the
+    /// metavariables whose context has the binder are made to depend on it, so they block the reduction.
     pub(crate) fn mk_lambda_eta(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
         let mut r = v;
         for &x in xs.iter().rev() {
             let id = self.fvar_id(x);
-            // Eta: `fun x => f x` with `x` not in `f`.
-            if let E::App(f, a) = self.st.get(r)
-                && a == x
-                && self.fvars[id as usize].val.is_none()
-                && !self.mentions_fvar(f, id)
-            {
-                r = f;
-                continue;
-            }
             r = self.mk_binding(true, &[id], r, false)?;
+            // Eta: `fun x => f x` with `x` not in `f`.
+            if self.fvars[id as usize].val.is_none()
+                && let E::Lam(_, _, _, b) = self.st.get(r)
+                && let E::App(f, a) = self.st.get(b)
+                && self.st.get(a) == E::BVar(0)
+                && !self.st.has_loose_bvar(f, 0)
+            {
+                r = self.st.lower_loose(f, 1, 1);
+            }
         }
         Ok(r)
     }

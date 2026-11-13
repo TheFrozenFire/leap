@@ -95,7 +95,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Split.simpMatch` on the target: matcher applications that reduce replaced by the alternative they
     /// select, outermost first.
     fn simp_match_goal(&mut self, g: &Goal) -> R<Option<Goal>> {
-        self.realize_simp_congrs(g.target)?;
+        self.realize_simp_congrs(g.target, None)?;
         let mut memo = rustc_hash::FxHashMap::default();
         let t = self.simp_match_visit_only(g.target, None, &mut memo);
         Ok((t != g.target).then(|| Goal { ctx: g.ctx.clone(), target: t }))
@@ -403,7 +403,7 @@ impl<C: Core> Elab<C> {
     /// alternative they select (`reduceRecMatcher?`).
     fn simp_matcher_target(&mut self, e: Expr, m: Name, eqn: Name, ctx: &[Expr]) -> R<Expr> {
         // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
-        self.realize_simp_congrs(e)?;
+        self.realize_simp_congrs(e, Some(m))?;
         let mut memo = rustc_hash::FxHashMap::default();
         Ok(self.simp_match_visit_only(e, Some((m, eqn, ctx)), &mut memo))
     }
