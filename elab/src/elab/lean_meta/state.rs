@@ -12,6 +12,7 @@ use super::handles::{expr, fvar_name, mvar_name, to_expr};
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::expr::{E, Expr};
+use crate::level::LNode;
 use crate::meta::{Ctx, MKind};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, name_string};
@@ -496,12 +497,13 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 
 /// The engine's metavariables Lean code reaches from `roots` and from the values of `fresh` (new assignments):
 /// through occurrences, assignments, types, local contexts and delayed assignments.
-fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> FxHashSet<u32> {
+fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let version = rt.host.sync.versions.last().expect("synchronized context");
     let (known, skipped) = (version.mvars, version.skipped.clone());
     let m = &mut rt.host.elab().m;
     let mut stack: Vec<Expr> = roots.to_vec();
     let mut out = FxHashSet::default();
+    let mut levels = Vec::new();
     // Declared metavariables' types and contexts are already in the Lean state. Only new assignments can
     // introduce further declarations through them.
     for &i in fresh {
@@ -511,7 +513,7 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
     let mut seen = FxHashSet::default();
     let mut ctxs = FxHashSet::default();
     while let Some(e) = stack.pop() {
-        if !m.st_ref().has_mvar(e) || !seen.insert(e) {
+        if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) {
             continue;
         }
         match m.st_ref().get(e) {
@@ -535,6 +537,8 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
                     }
                 }
             }
+            E::Sort(l) => levels.push(l),
+            E::Const(_, us) => levels.extend_from_slice(m.st_ref().lv.list_get(us)),
             E::App(f, x) => stack.extend([f, x]),
             E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
             E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
@@ -542,7 +546,21 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
             _ => {}
         }
     }
-    out
+    let mut universe = FxHashSet::default();
+    let mut seen_levels = FxHashSet::default();
+    while let Some(l) = levels.pop() {
+        if !m.st_ref().lv.has_mvar(l) || !seen_levels.insert(l) { continue; }
+        match m.st_ref().lv.get(l) {
+            LNode::MVar(i) => {
+                universe.insert(i);
+                levels.extend(m.lassignment(i));
+            }
+            LNode::Succ(l) => levels.push(l),
+            LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
+            _ => {}
+        }
+    }
+    (out, universe)
 }
 
 /// Add to `m` (consumed) the engine's universe metavariables Lean code has seen (those with Lean names) since
@@ -569,6 +587,17 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
         for i in std::mem::take(&mut check) {
             if let Some(l) = rt.host.elab().m.lassignment(i) {
                 let name = rt.host.hs.lmvar_name[&i];
+                let mut todo = vec![l];
+                let mut seen = FxHashSet::default();
+                while let Some(u) = todo.pop() {
+                    if !rt.host.elab().m.st_ref().lv.has_mvar(u) || !seen.insert(u) { continue; }
+                    match rt.host.elab().m.st_ref().lv.get(u) {
+                        LNode::MVar(j) => { super::handles::lmvar_name(&mut rt.host, j); }
+                        LNode::Succ(u) => todo.push(u),
+                        LNode::Max(a, b) | LNode::IMax(a, b) => todo.extend([a, b]),
+                        _ => {}
+                    }
+                }
                 let v = super::handles::level(&mut rt.host, l);
                 m = call(rt, f.assign_level, &[m as u64, name as u64, v as u64])?;
                 lopen.remove(&i);
@@ -990,15 +1019,21 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let mut fresh: Vec<u32> = if scanned { Vec::new() }
         else { rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect() };
     fresh.sort_unstable();
-    let levels_new = {
+    let mut levels_new = {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
         rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
     };
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
-    if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().has_mvar(e)) {
+    if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
         return Ok(m);
     }
-    let reach = reachable(rt, roots, &fresh);
+    let (reach, universe) = reachable(rt, roots, &fresh);
+    // Native handles project their fields lazily. Declare universes before Lean can project a level
+    // out of the returned term, a metavariable type, or its local context.
+    let mut universe: Vec<_> = universe.into_iter().collect();
+    universe.sort_unstable();
+    for i in universe { super::handles::lmvar_name(&mut rt.host, i); }
+    levels_new |= rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog;
     let mut decls: Vec<u32> = reach.iter().copied().filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i)).collect();
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
