@@ -1337,7 +1337,11 @@ impl<C: Core> Elab<C> {
     fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+            // The field as written, a macro's hygienic identifier included.
+            let key = it.arg(1).ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n).to_string()
+            }).unwrap_or_default();
             if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
                 let on = it.kind() == self.k.pos_config_item;
                 match key.as_str() {
