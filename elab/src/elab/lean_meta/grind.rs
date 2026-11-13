@@ -5,7 +5,8 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
-/// The completed grind simproc table, keyed by its immutable environment inputs.
+/// The completed grind simproc table, keyed by its immutable environment inputs. Its keys and closed procedures
+/// contain no declaration-local expressions, so the table can be shared by declarations of the module.
 #[derive(Default)]
 pub(super) struct Simprocs {
     helpers: Option<[u32; 3]>,
@@ -306,6 +307,11 @@ mod tests {
                 assert_eq!(tag(expected), 0);
                 let first = rt.call_borrowing(f, &args).unwrap() as O;
                 same(expected, first);
+                let repeated = rt.call_borrowing(f, &args).unwrap() as O;
+                assert_eq!(ctor_get(first, 0), ctor_get(repeated, 0));
+                dec(repeated);
+                rt.host.hs.end_declaration();
+                rt.host.exts.end_declaration();
                 let repeated = rt.call_borrowing(f, &args).unwrap() as O;
                 assert_eq!(ctor_get(first, 0), ctor_get(repeated, 0));
                 dec(repeated);

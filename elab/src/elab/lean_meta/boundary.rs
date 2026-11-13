@@ -569,34 +569,33 @@ fn known<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
 /// `instantiate` and its variants: bound variable `i` (past `s`) becomes `subst[i]`, or `subst[n - 1 - i]`
 /// when `rev`.
 fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
-    let mut all = vec![e];
-    all.extend_from_slice(subst);
-    match known(rt, &all)? {
-        Some(v) => {
-            let mut s = v[1..].to_vec();
-            if !rev {
-                s.reverse();
-            }
-            let r = rt.host.elab().m.st().instantiate_rev(v[0], &s);
-            Ok(expr(&mut rt.host, r) as u64)
-        }
-        None => Ok(terms::instantiate(rt, e, 0, subst, rev)? as u64),
+    if subst.is_empty() || handles::expr_range(rt, e)? == 0 {
+        inc(e);
+        return Ok(e as u64);
     }
+    if let Some(native) = handles::try_expr(&mut rt.host, e)?
+        && let Some(mut values) = known(rt, subst)?
+    {
+        if !rev { values.reverse(); }
+        let r = rt.host.elab().m.st().instantiate_rev(native, &values);
+        return Ok(expr(&mut rt.host, r) as u64);
+    }
+    Ok(terms::instantiate(rt, e, 0, subst, rev)? as u64)
 }
 pub(super) fn instantiate<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = objs(a[1] as O);
-    inst_go(rt, a[0] as O, &s, false)
+    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
+    inst_go(rt, a[0] as O, s, false)
 }
 pub(super) fn instantiate1<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inst_go(rt, a[0] as O, &[a[1] as O], false)
 }
 pub(super) fn instantiate_rev<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = objs(a[1] as O);
-    inst_go(rt, a[0] as O, &s, true)
+    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
+    inst_go(rt, a[0] as O, s, true)
 }
 pub(super) fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = objs(a[3] as O);
+    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
     if b > en || en > s.len() {
         return trap("instantiateRange: invalid range");
     }
@@ -604,7 +603,7 @@ pub(super) fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
 }
 pub(super) fn instantiate_rev_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = objs(a[3] as O);
+    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
     if b > en || en > s.len() {
         return trap("instantiateRevRange: invalid range");
     }
@@ -1274,6 +1273,58 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn instantiation_ranges_match_object_substitution_without_importing_unseen_locals() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let locals: Vec<_> = ["range.x", "range.y", "range.z"].into_iter().map(|text| {
+                let name = lean_rt::images::mk_name(text);
+                rt.call(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O
+            }).collect();
+            for &o in &locals { inc(o); }
+            let values = lean_rt::prims::array::mk_array(&locals);
+            let zero = elab.m.st.bvar(0);
+            let one = elab.m.st.bvar(1);
+            let app = elab.m.st.app(one, zero);
+            let prop = elab.m.st.prop();
+            let bound = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, one);
+            let closed = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, zero);
+            for term in [zero, app, bound, closed] {
+                let term = expr(&mut rt.host, term);
+                let range = handles::expr_range(rt, term).unwrap();
+                assert_eq!(range, (handles::expr_data(rt, term).unwrap() >> 44) as u32);
+                for begin in 0..=locals.len() {
+                    for end in begin..=locals.len() {
+                        let args = [term as u64, bx(begin) as u64, bx(end) as u64, values as u64];
+                        for (handler, rev) in [(instantiate_range::<Native> as Prim<H<Native>>, false), (instantiate_rev_range::<Native>, true)] {
+                            let expected = terms::instantiate(rt, term, 0, &locals[begin..end], rev).unwrap();
+                            let result = handler(rt, &args).unwrap() as O;
+                            assert!(terms::eq(rt, result, expected, true).unwrap());
+                            if begin == end || term == expr(&mut rt.host, closed) { assert_eq!(result, term); }
+                            dec(result); dec(expected);
+                        }
+                    }
+                }
+            }
+            let closed_local = inst_go(rt, locals[0], &locals[1..], false).unwrap() as O;
+            assert_eq!(closed_local, locals[0]);
+            dec(closed_local);
+            let closed = expr(&mut rt.host, closed);
+            assert!(instantiate_range(rt, &[closed as u64, bx(2) as u64, bx(1) as u64, values as u64]).is_err());
+            assert!(instantiate_rev_range(rt, &[closed as u64, bx(0) as u64, bx(4) as u64, values as u64]).is_err());
+            dec(values);
+            for o in locals { dec(o); }
+            rt.host.hs.end_declaration();
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

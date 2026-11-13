@@ -412,6 +412,19 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
     }
 }
 
+/// The loose bound variable range, read from the representation that already holds the expression.
+pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u32> {
+    unsafe {
+        if tag(o) != EXTERNAL {
+            return Ok((*(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) >> 44) as u32);
+        }
+    }
+    let (kind, slot) = live(o)?;
+    if kind != K_EXPR { return trap("bound variable range of a non-expression handle"); }
+    let e = Expr(rt.host.hs.slot(slot).id);
+    Ok(rt.host.elab().m.st_ref().ex.info(e).lbr())
+}
+
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
 pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     unsafe {

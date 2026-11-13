@@ -1098,7 +1098,6 @@ pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
         report_profile_of(m);
         m.rt.host.reducibility.clear();
-        m.rt.host.grind_simprocs.clear();
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;

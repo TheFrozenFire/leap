@@ -1489,28 +1489,35 @@ impl<H: Host> Rt<H> {
             let fixed = closure_fixed(c);
             let fun = closure_fun(c) as u32;
             let n = args.len();
+            let unique = is_exclusive(c);
             if fixed + n < arity {
                 let r = alloc_closure(fun as usize, arity as u16, (fixed + n) as u16);
                 for i in 0..fixed {
                     let a = *closure_args(c).add(i);
-                    inc(a);
+                    if !unique { inc(a); }
                     *closure_args(r).add(i) = a;
                 }
                 for (i, a) in args.iter().enumerate() {
                     *closure_args(r).add(fixed + i) = *a;
                 }
-                dec(c);
+                if unique { free_cell(c); } else { dec(c); }
                 return Ok(r);
             }
             let take = arity - fixed;
+            if fixed == 0 {
+                dec(c);
+                let values = std::slice::from_raw_parts(args.as_ptr() as *const u64, take);
+                let r = self.call(fun, values)? as O;
+                return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
+            }
             let mut all = Buf::with_len(arity);
             let v = all.slice_mut();
             for i in 0..fixed {
                 let a = *closure_args(c).add(i);
-                inc(a);
+                if !unique { inc(a); }
                 v[i] = a as u64;
             }
-            dec(c);
+            if unique { free_cell(c); } else { dec(c); }
             for (i, a) in args[..take].iter().enumerate() {
                 v[fixed + i] = *a as u64;
             }
@@ -1647,6 +1654,47 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn closure_application_transfers_unique_captures_and_keeps_shared_captures_alive() {
+        fn capture(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let value = args[0] as O;
+            assert_eq!(unsafe { is_exclusive(value) }, unbx(args[1] as O) == 1);
+            assert_eq!(unsafe { ctor_get(value, 0) }, bx(19));
+            Ok(value as u64)
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("capture", capture, Own::Decl);
+        let f = named(&mut rt, "capture");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..3).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
+            ret: Ty::TObject, ext: None, body: bx(0),
+        });
+        for fixed in 0..=1 {
+            for shared in [false, true] {
+                for partial in [false, true] {
+                    unsafe {
+                        let value = alloc_ctor(0, 1, 0);
+                        ctor_set(value, 0, bx(19));
+                        let closure = alloc_closure(f as usize, 3, fixed);
+                        if fixed != 0 { *closure_args(closure) = value; }
+                        if shared { inc(closure); }
+                        let mut args = Vec::new();
+                        if fixed == 0 { args.push(value); }
+                        args.extend([bx(usize::from(!(shared && fixed != 0))), bx(0)]);
+                        let result = if partial {
+                            let next = rt.apply(closure, &args[..1]).unwrap();
+                            rt.apply(next, &args[1..]).unwrap()
+                        } else { rt.apply(closure, &args).unwrap() };
+                        assert_eq!(result, value);
+                        dec(result);
+                        if shared { dec(closure); }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

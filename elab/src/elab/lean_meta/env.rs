@@ -1545,6 +1545,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project && rt.host.exts.order == order {
         return;
     }
+    rt.host.grind_simprocs.clear();
     rt.host.exts.order = order.to_vec();
     rt.host.exts.owners_ready = false;
     rt.host.exts.visible = Some(visible);
