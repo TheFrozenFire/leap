@@ -950,7 +950,7 @@ impl<H: Host> Rt<H> {
             unsafe { *fp.add(i) = a };
         }
         self.frames.push(f);
-        let r = self.run(f, code, fp);
+        let r = self.run(code, fp);
         self.stack.pop(fp);
         self.unwind_frames(base, r.is_err());
         r
@@ -1044,7 +1044,7 @@ impl<H: Host> Rt<H> {
                 }
                 let base = self.frames.len();
                 self.frames.push(g);
-                let r = self.run(g, p, nfp);
+                let r = self.run(p, nfp);
                 self.stack.pop(nfp);
                 self.unwind_frames(base, r.is_err());
                 return r;
@@ -1155,10 +1155,10 @@ impl<H: Host> Rt<H> {
         Ok(e)
     }
 
-    /// Run function `f`'s body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
+    /// Run body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
     /// callee's frame follows the words of its return ([`RET`]: the caller's body, its frame, and the operation after
     /// the call with the variable the result goes to), and `depth` counts the calls the loop is in.
-    fn run(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64) -> R<u64> {
+    fn run(&mut self, mut p: &'static Prog, mut fp: *mut u64) -> R<u64> {
         let mut depth = 0usize;
         let (mut ops, mut args, mut tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
         // Sampling charges inline primitives to their caller, as it does inlined IR bodies.
@@ -1207,7 +1207,7 @@ impl<H: Host> Rt<H> {
                             Ok::<_, Trap>(nfp)
                         }) }?;
                         *self.frames.last_mut().expect("IR tail caller") = g;
-                        (f, p, fp) = (g, q, nfp);
+                        (p, fp) = (q, nfp);
                         (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                         pc = ops;
                         continue;
@@ -1236,7 +1236,7 @@ impl<H: Host> Rt<H> {
                             *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
                         }
                         depth += 1;
-                        (f, p, fp) = (g, q, nfp);
+                        (p, fp) = (q, nfp);
                         (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                         pc = ops;
                         continue;
@@ -1282,22 +1282,18 @@ impl<H: Host> Rt<H> {
                     wr!(x, v as u64);
                     dec(o);
                 }
-                Op::Case { y, obj, t, len } => {
+                Op::Case { y, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
-                    let tg = if obj {
-                        let o = v as O;
-                        if is_scalar(o) {
-                            unbx(o)
-                        } else {
-                            let tg = unsafe { tag(o) };
-                            if tg == EXTERNAL { H::ext_tag(self, o)? } else { tg as usize }
-                        }
+                    let o = v as O;
+                    let tg = if is_scalar(o) {
+                        unbx(o)
                     } else {
-                        v as usize
+                        let tg = unsafe { tag(o) };
+                        if tg == EXTERNAL { H::ext_tag(self, o)? } else { tg as usize }
                     };
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
                     if e == NONE {
-                        return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(f)));
+                        return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(self.current())));
                     }
                     pc = unsafe { ops.add(e as usize) };
                 }
@@ -1305,7 +1301,7 @@ impl<H: Host> Rt<H> {
                     let tg = unsafe { *fp.add(y as usize) } as usize;
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
                     if e == NONE {
-                        return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(f)));
+                        return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
                     pc = unsafe { ops.add(e as usize) };
                 }
@@ -1319,8 +1315,6 @@ impl<H: Host> Rt<H> {
                     let (q, cfp, w) = unsafe { (&*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2)) };
                     self.stack.pop(r);
                     self.frames.pop();
-                    // The caller is the innermost frame again.
-                    f = *self.frames.last().expect("IR caller frame");
                     (p, fp) = (q, cfp);
                     (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                     pc = unsafe { ops.add(w as u32 as usize) };
@@ -1419,7 +1413,7 @@ impl<H: Host> Rt<H> {
                     };
                     wr!(x, value);
                     let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { NONE };
-                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(f))); }
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
                     pc = unsafe { ops.add(next as usize) };
                 }
                 Op::TailSelf { a, n } => {
@@ -1532,7 +1526,7 @@ impl<H: Host> Rt<H> {
                                     *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
                                 }
                                 depth += 1;
-                                (f, p, fp) = (g, q, nfp);
+                                (p, fp) = (q, nfp);
                                 (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                                 pc = ops;
                                 continue;
@@ -1567,7 +1561,7 @@ impl<H: Host> Rt<H> {
                         unsafe { free_cell(o) }
                     }
                 }
-                Op::Unreachable => return trap(format!("unreachable code in {}", self.name_of(f))),
+                Op::Unreachable => return trap(format!("unreachable code in {}", self.name_of(self.current()))),
             }
         }
     }

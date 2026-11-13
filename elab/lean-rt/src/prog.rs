@@ -377,7 +377,7 @@ pub enum Op {
     /// Assign the jump's `n` destination/source pairs from `args[a..]`, then continue at `to`.
     Jmp { to: u32, a: u32, n: u32 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
-    Case { y: u32, obj: bool, t: u32, len: u32 },
+    Case { y: u32, t: u32, len: u32 },
     /// `case` on a scalar.
     CaseU { y: u32, t: u32, len: u32 },
     /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
@@ -543,7 +543,7 @@ impl Fl<'_> {
                     }
                     _ => false,
                 };
-                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, obj: true, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
+                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
                 let mut starts = Vec::with_capacity(alts.len());
                 for (_, blk) in alts {
                     starts.push(self.block(blk));
