@@ -1454,18 +1454,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `kabstract` with `occs`: the instances of `p` in `e`, counted from 1 in its traversal order,
     /// abstracted where `occs` contains their position.
     fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &Occs, off: u32, i: &mut u32) -> R<Expr> {
-        let head = |me: &Self, e: Expr| {
-            let (f, args) = me.m.st_ref().app_args(e);
-            let k = match me.m.st_ref().get(f) {
-                E::Const(c, _) => Some((0, c.0)),
-                E::FVar(x) => Some((1, x)),
-                E::MVar(m) => Some((2, m)),
-                E::Proj(_, j, _) => Some((3, j)),
-                _ => None,
-            };
-            (k, args.len())
-        };
-        if self.m.st_ref().ex.lbr(e) == 0 && head(self, e) == head(self, p) && head(self, p).0.is_some() {
+        if self.m.st_ref().ex.lbr(e) == 0 && self.m.head_index_args(e) == self.m.head_index_args(p) {
             let s = self.m.save();
             if self.m.is_def_eq(e, p)? {
                 let n = *i;

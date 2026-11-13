@@ -40,6 +40,11 @@ impl Meta {
         }
     }
 
+    /// `head_index` and `head_num_args` of `e`.
+    pub fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize) {
+        (self.head_index(e), self.head_num_args(e))
+    }
+
     /// `e` with the subterms definitionally equal to `p` (with the same head)
     /// replaced by a loose bound variable.
     pub fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {

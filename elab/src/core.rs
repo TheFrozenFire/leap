@@ -202,6 +202,8 @@ pub trait Core: 'static {
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr;
     fn consume_type_annotations(&mut self, e: Expr) -> Expr;
     fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr>;
+    /// Lean's `toHeadIndex` and `headNumArgs` of `e`, through metadata and `let`s.
+    fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize);
     fn mk_nat_big(&mut self, n: BigUint) -> Expr;
 
     // For tactics.
@@ -615,6 +617,9 @@ impl Core for Meta {
     }
     fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {
         Meta::kabstract(self, e, p)
+    }
+    fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize) {
+        Meta::head_index_args(self, e)
     }
     fn mk_nat_big(&mut self, n: BigUint) -> Expr {
         Meta::mk_nat_big(self, n)
