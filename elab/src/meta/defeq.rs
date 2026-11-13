@@ -1272,21 +1272,22 @@ impl Meta {
         }
     }
 
-    /// `fun xs => v`, eta-reduced at each binder that is not a `let`.
+    /// `fun xs => v`, eta-reduced at each binder that is not a `let` (`mkBinding`'s `etaReduce`): after the
+    /// metavariables whose context has the binder are made to depend on it, so they block the reduction.
     pub(crate) fn mk_lambda_eta(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
         let mut r = v;
         for &x in xs.iter().rev() {
             let id = self.fvar_id(x);
-            // Eta: `fun x => f x` with `x` not in `f`.
-            if let E::App(f, a) = self.st.get(r)
-                && a == x
-                && self.fvars[id as usize].val.is_none()
-                && !self.mentions_fvar(f, id)
-            {
-                r = f;
-                continue;
-            }
             r = self.mk_binding(true, &[id], r, false)?;
+            // Eta: `fun x => f x` with `x` not in `f`.
+            if self.fvars[id as usize].val.is_none()
+                && let E::Lam(_, _, _, b) = self.st.get(r)
+                && let E::App(f, a) = self.st.get(b)
+                && self.st.get(a) == E::BVar(0)
+                && !self.st.has_loose_bvar(f, 0)
+            {
+                r = self.st.lower_loose(f, 1, 1);
+            }
         }
         Ok(r)
     }
