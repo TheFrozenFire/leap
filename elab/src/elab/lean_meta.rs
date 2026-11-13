@@ -77,8 +77,10 @@ pub struct HostFns {
     classify: [u32; 5],
     whnf_core_queries: [u32; 2],
     grind_classify: [u32; 4],
+    grind_proof: [u32; 3],
+    grind_mark: [u32; 7],
     head_beta: u32,
-    ematch: [u32; 8],
+    ematch: [u32; 9],
     grind_root: u32,
 }
 
@@ -214,6 +216,9 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
         handles::sproj(rt, o, n, off)
     }
+    fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
+        handles::expr_flags(rt, o)
+    }
 }
 
 /// The meta layer of a thread.
@@ -238,7 +243,7 @@ thread_local! {
 /// build's own modules cannot take from an image, enter those states for the modules that see it.
 pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
-        "auxRecursor", "noConfusion", "sparseCasesOn", "meta", "noncomputable", "matcherLike"].iter().any(|k| v.get(*k).is_some()) {
+        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
     }
 }
@@ -471,6 +476,8 @@ impl<C: Core> Meta<C> {
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick"].map(|n| fun(&mut rt, n)),
+            grind_proof: ["Lean.Meta.inferType", "Lean.Meta.isProp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isDecidable"].map(|n| fun(&mut rt, n)),
+            grind_mark: ["Lean.Meta.Grind.isMarkedSubsingletonApp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_4", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_5"].map(|n| fun(&mut rt, n)),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             lit_to_ctor: fun(&mut rt, "Lean.Meta.litToCtor"),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
@@ -483,6 +490,7 @@ impl<C: Core> Meta<C> {
                 "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?",
                 "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern",
                 "Lean.Meta.Grind.GenPatternInfo.assign?",
+                "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?",
             ].map(|n| fun(&mut rt, n)),
         };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
@@ -1199,7 +1207,6 @@ pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
         report_profile_of(m);
         m.rt.host.reducibility.clear();
-        m.rt.host.grind_simprocs.clear();
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;

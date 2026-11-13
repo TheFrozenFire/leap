@@ -68,14 +68,15 @@ struct RegistryArray {
 /// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
 /// their attribute first, so unrelated sets need not decode each other's theorem expressions.
 struct RecordDecoder {
-    kind: String,
+    kinds: Vec<String>,
     attributes: Vec<serde_json::Value>,
 }
 
 impl RecordDecoder {
     fn accepts(&self, record: &str) -> bool {
-        if record_kind(record) != self.kind { return false; }
-        if !matches!(self.kind.as_str(), "simp" | "grind") { return true; }
+        let kind = record_kind(record);
+        if !self.kinds.iter().any(|k| k == kind) { return false; }
+        if !matches!(kind, "simp" | "grind") { return true; }
         use serde::Deserialize;
         let (_, value) = record.split_once(':').expect("a record's first value");
         let attribute = serde_json::Value::deserialize(&mut serde_json::Deserializer::from_str(value));
@@ -650,8 +651,9 @@ fn some(o: O) -> O {
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
     check_env(env)?;
     let n = native_name(&mut rt.host, name);
-    if hidden(rt, env, n) { return Ok(None); }
-    Ok(constant_info(&mut rt.host, n))
+    let value = if hidden(rt, env, n) { None } else { constant_info(&mut rt.host, n) };
+    rt.host.grind_simprocs.read_constant(name, value);
+    Ok(value)
 }
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
@@ -1207,10 +1209,13 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     if rt.host.exts.decoded.is_none() {
         let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
         let arr = est_value(rt, out, "the decoded extensions")?;
-        let mut kinds: FxHashMap<String, RecordDecoder> = (0..unsafe { array_size(arr) }).map(|k| {
+        // An extension's records of each kind it is listed with.
+        let mut kinds: FxHashMap<String, RecordDecoder> = FxHashMap::default();
+        for k in 0..unsafe { array_size(arr) } {
             let pair = unsafe { array_get(arr, k) };
-            unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), RecordDecoder { kind: str_ref(ctor_get(pair, 1)).to_string(), attributes: Vec::new() }) }
-        }).collect();
+            let (ext, kind) = unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), str_ref(ctor_get(pair, 1)).to_string()) };
+            kinds.entry(ext).or_insert_with(|| RecordDecoder { kinds: Vec::new(), attributes: Vec::new() }).kinds.push(kind);
+        }
         dec(arr);
         for registry in ["Leap.simpSets", "Leap.grindExtensions"] {
             let f = rt.find(lean_rt::images::mk_name(registry)).expect("record extension registry");
@@ -1562,6 +1567,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project && rt.host.exts.order == order {
         return;
     }
+    rt.host.grind_simprocs.clear();
     rt.host.exts.order = order.to_vec();
     rt.host.exts.visible = Some(visible);
     rt.host.exts.project = project;
@@ -2493,7 +2499,7 @@ mod import_tests {
     }
     #[test]
     fn record_attribute_filter_preserves_name_components_and_escapes() {
-        let decoder = RecordDecoder { kind: "simp".into(), attributes: vec![serde_json::json!(["foo.bar", 0, "x\"y"]), serde_json::json!(["alias"])] };
+        let decoder = RecordDecoder { kinds: vec!["simp".into()], attributes: vec![serde_json::json!(["foo.bar", 0, "x\"y"]), serde_json::json!(["alias"])] };
         assert!(decoder.accepts(r#"{"simp":["foo.bar",0,"x\"y"],"unfold":["f"]}"#));
         assert!(decoder.accepts(r#"{"simp":["alias"],"unfold":["f"]}"#));
         assert!(!decoder.accepts(r#"{"simp":["foo.bar","0","x\"y"],"unfold":["f"]}"#));
@@ -2570,10 +2576,11 @@ mod import_tests {
             decoded(rt, "").unwrap();
             let mut records = Vec::new();
             for decoder in rt.host.exts.decoded.as_ref().unwrap().values() {
+                let kind = &decoder.kinds[0];
                 for attr in &decoder.attributes {
                     for (decl, scope) in [(r#"["RecordTest","f"]"#, "null"), (r#"["_private","RecordTest",0,"f"]"#, r#"["RecordTest","ns"]"#)] {
-                        let entry = if decoder.kind == "simp" { "unfold" } else { "ext" };
-                        records.push(format!("{{\"{}\":{attr},\"{entry}\":{decl},\"scope\":{scope}}}", decoder.kind));
+                        let entry = if kind == "simp" { "unfold" } else { "ext" };
+                        records.push(format!("{{\"{}\":{attr},\"{entry}\":{decl},\"scope\":{scope}}}", kind));
                     }
                 }
             }
@@ -2584,8 +2591,9 @@ mod import_tests {
                 let ext = unsafe { ctor_get(array_get(registered, j), 1) };
                 let name = lean_rt::name::name_string(ext);
                 let Some(decoder) = rt.host.exts.decoded.as_ref().unwrap().get(&name) else { continue; };
-                if !matches!(decoder.kind.as_str(), "simp" | "grind") { continue; }
-                let raw: Vec<_> = records.iter().filter(|r| record_kind(r) == decoder.kind).map(|r| mk_string(r)).collect();
+                let kind = decoder.kinds[0].as_str();
+                if !matches!(kind, "simp" | "grind") { continue; }
+                let raw: Vec<_> = records.iter().filter(|r| record_kind(r) == kind).map(|r| mk_string(r)).collect();
                 let raw = lean_rt::prims::array::mk_array(&raw);
                 for private in [false, true] {
                     for o in [env, ext, raw] { inc(o); }
