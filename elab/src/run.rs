@@ -65,9 +65,9 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
             hidden.extend(aux.iter().map(|a| syntax::name_of_json(&mut e.m.st().names, a)));
         }
         e.m.set_hidden(&hidden);
-        // The replay's build elaborates the declaration before the module's later declarations: the instances the
-        // module declares from its position on are none instance search finds.
-        e.m.hidden_instances = if opts.module_env { e.m.module_instances_from(target).into_iter().collect() } else { Default::default() };
+        // The instances the module declares from the declaration's position on, which the corpus replay hides from
+        // instance search (`laterInstances`).
+        e.m.hidden_instances = v["laterInstances"].as_array().expect("laterInstances").iter().map(|n| syntax::name_of_json(&mut e.m.st().names, n)).collect();
         e.decl_name = target;
         e.aux_name_base = target;
         e.aux_name_idx = 1;

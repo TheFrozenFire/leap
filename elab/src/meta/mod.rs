@@ -300,7 +300,7 @@ pub struct Meta {
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
-    /// module declares from the declaration's position on.
+    /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
     /// ahead of the hidden stock constants of the same names until `reset`.
@@ -592,17 +592,6 @@ impl Meta {
         self.hidden = hidden.first().copied();
         self.hidden_added.clear();
         self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
-    }
-    /// The instances of the current module declared at or after the constant `target`, in the environment's order.
-    pub fn module_instances_from(&self, target: Name) -> Vec<Name> {
-        let Some(m) = self.modules.as_ref().and_then(|ms| ms.current) else { return Vec::new() };
-        let Some((at, _)) = self.env.get_indexed(target) else { return Vec::new() };
-        self.info
-            .instances
-            .iter()
-            .filter(|e| e.module == m && self.env.get_indexed(e.name).is_some_and(|(i, _)| i >= at))
-            .map(|e| e.name)
-            .collect()
     }
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
