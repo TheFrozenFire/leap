@@ -688,7 +688,7 @@ impl Meta {
         for &i in found.iter() {
             let e = &self.info.instances[i as usize];
             let (name, scope) = (e.name, e.scope);
-            if maybe_hidden && self.is_hidden(name) {
+            if (maybe_hidden && self.is_hidden(name)) || self.hidden_instances.contains(&name) {
                 hid = true;
                 continue;
             }
