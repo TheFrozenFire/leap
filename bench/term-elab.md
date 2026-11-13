@@ -33,7 +33,7 @@ The environment is all of Mathlib exported by lean4export 3.1 (`lake env leanexp
 A declaration passes when:
 
 - leap-kernel accepts the elaborated declaration in Mathlib's environment;
-- it is compatible with the stock declaration: its universe parameters are stock's, its type equals stock's exactly, and for definitions, instances and abbreviations so does its value, both as Lean's `==` (binder names, binder kinds and metadata aside) up to a renaming of auxiliary declarations (names that are internal, `Name.isInternal`, or carry macro scopes, paired one to one where the terms mention them and compared the same way);
+- it is compatible with the stock declaration: its universe parameters are stock's, its type equals stock's exactly, and for definitions, instances and abbreviations so does its value, both as Lean's `==` (binder names, binder kinds and metadata aside) up to a renaming of auxiliary declarations (names that are internal, `Name.isInternal`, name a matcher, `D.match_N`, or a declaration under one, or carry macro scopes, paired one to one where the terms mention them and compared the same way);
 - the elaborator never saw the declaration itself: the target constant and its auxiliary constants (names under the target's name, such as `X._proof_1`) are absent from the environment it elaborates against, instance search included, and the elaborated terms do not mention them.
 
 Proofs of theorems are anything leap-kernel accepts.

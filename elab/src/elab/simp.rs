@@ -3614,6 +3614,11 @@ impl<C: Core> Elab<C> {
         self.add_hyp_thm_as(ctx, h, inv, pre, origin, DEFAULT_PRIO)
     }
 
+    /// A hypothesis `h` as a simp lemma, left to right, post.
+    pub(crate) fn add_hyp_thm_pub(&mut self, ctx: &mut SimpCtx, h: Expr) -> R<()> {
+        self.add_hyp_thm(ctx, h, false, false)
+    }
+
     pub(crate) fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         let ps = self.m.st().lv.list(&[]);
         self.add_term_thm(ctx, h, ps, inv, pre, origin, prio)

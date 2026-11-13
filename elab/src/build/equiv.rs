@@ -2,7 +2,8 @@
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
 //! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
-//! component starting with `_`) or carries macro scopes; such names compare up to one injective renaming per module,
+//! component starting with `_`), names a matcher or a declaration under one (a component `match_N`) or carries macro
+//! scopes; such names compare up to one injective renaming per module,
 //! and one present on one side only does not count. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same
 //! set. A module is compatible when what importers read is: the exported constants in their export forms, the
@@ -47,9 +48,12 @@ impl Report {
     }
 }
 
-/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal`) or carrying macro scopes.
+/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal`), a matcher (`D.match_N`, as `mkAuxName`
+/// names them) or a declaration under one, or carrying macro scopes.
 pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
-    names.has_macro_scopes(n) || names.parts(n).iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_')))
+    let matcher = |s: &str| s.strip_prefix("match_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+    names.has_macro_scopes(n)
+        || names.parts(n).iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_') || matcher(names.sym_str(*s))))
 }
 
 /// What the renaming made: undone back to a checkpoint when a comparison fails.

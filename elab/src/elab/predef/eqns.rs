@@ -391,12 +391,175 @@ impl<C: Core> Elab<C> {
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+            } else if self.in_file
+                && !self.is_recursive_definition(c)
+                && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
+            {
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }
             names.push(n);
         }
         Ok(Some(names))
+    }
+
+    /// Lean's `mkEqnProof` for a non-recursive definition `c`: the equation `ty` as a goal, its binders introduced,
+    /// `rfl`, else the left side's `c` unfolded (`deltaLHS`) and `go`'s steps.
+    fn mk_eqn_proof_goal(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
+        let base = self.m.lctx();
+        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        let saved = self.m.save();
+        let r = (|| -> R<bool> {
+            let mut n = 0;
+            let mut t = ty;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            let g = self.mvar_id(mv);
+            let (_, g) = self.intro_n(g, n, &[], false, true)?;
+            if self.eqn_goal_refl(g)? {
+                return Ok(true);
+            }
+            // `deltaLHS`.
+            let target = self.goal_type(g);
+            let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
+            let (f, args) = self.m.st_ref().app_args(lhs);
+            let E::Const(fc, us) = self.m.st_ref().get(f) else { return Ok(false) };
+            if fc != c {
+                return Ok(false);
+            }
+            let args = args.to_vec();
+            let Some(v) = self.m.instantiate_value(c, us) else { return Ok(false) };
+            let lhs2 = self.m.st().beta(v, &args);
+            let g = self.replace_eq_lhs(g, lhs2, rhs)?;
+            self.eqn_proof_go(g, 0)
+        })();
+        self.m.set_lctx(base);
+        match r {
+            Ok(true) => Ok(Some(self.m.instantiate_mvars(mv))),
+            _ => {
+                self.m.restore(saved);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The goal `g : lhs = rhs` replaced by `lhs2 = rhs`, `lhs2` definitionally equal to `lhs`.
+    fn replace_eq_lhs(&mut self, g: u32, lhs2: Expr, rhs: Expr) -> R<u32> {
+        self.goal_type(g);
+        let t = self.mk_eq(lhs2, rhs)?;
+        let ng = self.new_goal_of(g, t);
+        self.m.assign(g, ng);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// `tryURefl`: the goal's sides definitionally equal, closed by `Eq.refl`.
+    fn eqn_goal_refl(&mut self, g: u32) -> R<bool> {
+        let target = self.goal_type(g);
+        let Some((alpha, l, r)) = self.match_eq(target) else { return Ok(false) };
+        if !self.try_urefl(l, r) {
+            return Ok(false);
+        }
+        let u = self.m.get_level(alpha)?;
+        let p = self.mk_const_app("Eq.refl", &[u], &[alpha, l]);
+        self.m.assign(g, p);
+        Ok(true)
+    }
+
+    /// `mkEqnProof.go`: `rfl`, `contradiction`, `whnfReducibleLHS?`, `simp` with the hypotheses (`simpTargetStar`),
+    /// then `casesOnStuckLHS?` or `splitTarget?`, each new goal again.
+    fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
+        if depth > 32 {
+            return Ok(false);
+        }
+        if self.eqn_goal_refl(g)? {
+            return Ok(true);
+        }
+        let s = self.m.save();
+        if self.contradiction_core(g)? {
+            return Ok(true);
+        }
+        self.m.restore(s);
+        let target = self.goal_type(g);
+        let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
+        // `whnfReducibleLHS?`.
+        let lhs_r = self.m.whnf_r(lhs);
+        if lhs_r != lhs {
+            let g2 = self.replace_eq_lhs(g, lhs_r, rhs)?;
+            return self.eqn_proof_go(g2, depth + 1);
+        }
+        // `simpTargetStar` with `dsimp := false` and no simprocs.
+        {
+            let cfg = crate::elab::simp::SimpCfg { dsimp: false, fail_if_unchanged: false, ..Default::default() };
+            let mut ctx = crate::elab::simp::SimpCtx::new(Vec::new(), cfg);
+            ctx.simprocs = false;
+            self.goal_type(g);
+            for x in self.m.ctx_fvars(self.m.lctx()) {
+                let t = self.m.fdecl(x).ty;
+                if self.m.is_prop(t) {
+                    let xe = self.m.st().fvar(x);
+                    self.add_hyp_thm_pub(&mut ctx, xe)?;
+                }
+            }
+            let s = self.m.save();
+            match self.simp_target(&mut ctx, g) {
+                Ok(None) => return Ok(true),
+                Ok(Some(g2)) if g2 != g => return self.eqn_proof_go(g2, depth + 1),
+                _ => self.m.restore(s),
+            }
+        }
+        // `casesOnStuckLHS?`.
+        let w = self.m.whnf(lhs);
+        let (rf, rargs) = self.m.st_ref().app_args(w);
+        if let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.st_ref().const_name(rf).and_then(|r| self.m.find(r).map(|k| k.kind.clone()))
+            && let Some(&major) = rargs.get((nparams + nmotives + nminors + nindices) as usize)
+            && let E::FVar(x) = self.m.st_ref().get(major)
+        {
+            let s = self.m.save();
+            if let Ok(sgs) = self.meta_cases(g, x, &[], false, None) {
+                let mut ok = true;
+                for sg in sgs {
+                    if !self.eqn_proof_go(sg.g, depth + 1)? {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    return Ok(true);
+                }
+            }
+            self.m.restore(s);
+        }
+        // `splitTarget?`.
+        let target = self.goal_type(g);
+        match self.find_split(target) {
+            Some(crate::elab::split::Split::Match(m)) => {
+                let gs = self.split_match(g, m)?;
+                for sg in gs {
+                    if !self.eqn_proof_go(sg, depth + 1)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Some(crate::elab::split::Split::If(cond)) => {
+                let h = self.m.n("h");
+                let h = self.inaccessible(h);
+                let tags = self.by_cases_dec_tags(g);
+                let (gp, gn) = self.by_cases_core(g, cond, h, tags)?;
+                for sg in [gp, gn] {
+                    let mut gs = vec![sg];
+                    self.simp_if(None, &mut gs)?;
+                    if !self.eqn_proof_go(gs[0], depth + 1)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
     /// `mkEqnProof`'s `unfoldLHS`: specialize the unfolding theorem, then prove the resulting equation
