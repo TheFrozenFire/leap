@@ -502,7 +502,8 @@ impl<'a, H: Host> Q<'a, H> {
         match stx {
             Stx::Ident(_, (a, b), val, own) => {
                 let raw = self.h.source()[*a as usize..*b as usize].to_string();
-                let pres = self.preresolve(*val, own);
+                // Without hygiene: no macro scope, and only the identifier's own preresolution.
+                let pres = if self.h.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
                 let mut pre = Vec::new();
                 for p in pres {
                     pre.push(match p {
@@ -522,7 +523,7 @@ impl<'a, H: Host> Q<'a, H> {
                 let raw = self.capp("String.toRawSubstring'", vec![raw]);
                 let v = self.q_name(*val);
                 let (ctx, scp) = (Syntax::ident(self.qvars[2]), Syntax::ident(self.qvars[1]));
-                let scoped = self.capp("Lean.addMacroScope", vec![ctx, v, scp]);
+                let scoped = if self.h.hygiene() { self.capp("Lean.addMacroScope", vec![ctx, v, scp]) } else { v };
                 let pre = self.q_list(pre);
                 Ok(self.capp("Lean.Syntax.ident", vec![info, raw, scoped, pre]))
             }

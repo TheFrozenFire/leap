@@ -129,6 +129,8 @@ pub struct Opts {
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
+    /// `hygiene`
+    pub hygiene: bool,
 }
 
 impl Default for Opts {
@@ -143,6 +145,7 @@ impl Default for Opts {
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
+            hygiene: true,
         }
     }
 }
@@ -159,6 +162,7 @@ impl Opts {
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "Elab.async" => self.elab_async = on,
+            "hygiene" => self.hygiene = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             _ => {}

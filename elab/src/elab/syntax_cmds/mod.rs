@@ -48,6 +48,8 @@ pub trait Host {
     /// The variables a quotation's expansion binds, `info`, `scp` and `quotCtx`: hygienic names in the macro scope
     /// the expansion runs in, fresh for each expansion.
     fn quot_vars(&mut self) -> [Name; 3];
+    /// The `hygiene` option: off, a quotation's identifiers are quoted as they are.
+    fn hygiene(&self) -> bool;
     /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
     fn is_node_kind(&self, n: Name) -> bool;
     /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations its
