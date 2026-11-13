@@ -201,7 +201,61 @@ fn grind_const_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(info) as u64)
 }
 
+/// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
+pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[a.len() - 2] as O), 0) };
+    let [status, projection] = rt.host.fns.unfold_queries;
+    let mut constants = FxHashMap::default();
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![a[0] as O];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e as usize) { continue; }
+        match tag_of(rt, e)? {
+            CONST => {
+                let name = field(rt, e, 0)?;
+                let key = lean_rt::name::NameKey(name);
+                let candidate = match constants.get(&key) {
+                    Some(&value) => value,
+                    None => {
+                        let mut candidate = rt.call_borrowing(status, &[env as u64, name as u64])? == 0;
+                        unsafe {
+                            if candidate && !is_scalar(name) && tag(name) == 1 {
+                                let prefix = ctor_get(name, 0);
+                                if !is_scalar(prefix) && tag(prefix) == 1 {
+                                    let root = ctor_get(prefix, 0);
+                                    if !is_scalar(root) && tag(root) == 1 && ctor_get(root, 0) == bx(0)
+                                        && str_bytes(ctor_get(root, 1)) == b"Lean" && str_bytes(ctor_get(prefix, 1)) == b"Grind"
+                                        && matches!(str_bytes(ctor_get(name, 1)), b"EqMatch" | b"MatchCond" | b"nestedDecidable")
+                                    { candidate = false; }
+                                }
+                            }
+                        }
+                        if candidate {
+                            let info = rt.call_borrowing(projection, &[env as u64, name as u64])? as O;
+                            candidate = is_scalar(info);
+                            dec(info);
+                        }
+                        constants.insert(key, candidate);
+                        candidate
+                    }
+                };
+                if candidate { return Ok(lean_rt::prims::sys::io_ok(bx(1)) as u64); }
+            }
+            APP => todo.extend([field(rt, e, 1)?, field(rt, e, 0)?]),
+            LAM | FORALL => todo.extend([field(rt, e, 2)?, field(rt, e, 1)?]),
+            LET => todo.extend([field(rt, e, 3)?, field(rt, e, 2)?, field(rt, e, 1)?]),
+            MDATA => todo.push(field(rt, e, 1)?),
+            PROJ => todo.push(field(rt, e, 2)?),
+            _ => {}
+        }
+    }
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    for name in ["Lean.Meta.Sym.isUnfoldReducibleTarget", "Lean.Meta.Sym.isUnfoldReducibleTarget._redArg"] {
+        rt.over(name, unfold_target, Own::Borrow);
+    }
     rt.over("_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps", collect_deps, Own::Borrow);
     rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
     rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
@@ -226,6 +280,81 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use lean_rt::images::mk_name;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn unfold_targets_equal_lean_across_environment_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let name = elab.m.st().names.of("UnfoldQuery.target");
+            let native = elab.m.st().cnst(name, &[]);
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let native = expr(&mut rt.host, native);
+            let mut env = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let initial = env; inc(initial);
+            let set = super::super::super::fun(rt, "_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore");
+            let projection = super::super::super::fun(rt, "Lean.addProjectionFnInfo");
+            let target = super::super::super::fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget._redArg");
+            let full = super::super::super::fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget");
+            for f in [target, full] {
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+            }
+            let names: Vec<_> = ["UnfoldQuery.target", "UnfoldQuery.proj", "Lean.Grind.EqMatch", "Lean.Grind.MatchCond", "Lean.Grind.nestedDecidable", "Other.Grind.EqMatch", "Lean.Grind.EqMatch.child"].into_iter().map(mk_name).collect();
+            for &name in &names {
+                let next = rt.call_borrowing(set, &[env as u64, name as u64, 0, 0, bx(0) as u64]).unwrap() as O;
+                dec(env); env = next;
+            }
+            let extended = rt.call_borrowing(projection, &[env as u64, names[1] as u64, names[0] as u64, bx(0) as u64, bx(0) as u64, 0]).unwrap() as O;
+            let mut pool = vec![native, mk_bvar(rt, 0).unwrap()];
+            for &name in &names {
+                let u = rt.call_borrowing(rt.host.hs.level_ctor[4], &[name as u64]).unwrap() as O;
+                let list = unsafe { alloc_ctor(1, 2, 0) };
+                unsafe { ctor_set(list, 0, u); ctor_set(list, 1, bx(0)); }
+                for us in [bx(0), list] {
+                    pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[CONST], &[name as u64, us as u64]).unwrap() as O);
+                    dec(us);
+                }
+            }
+            let atoms = pool.clone();
+            let empty = super::super::super::fun(rt, "Lean.KVMap.empty");
+            let metadata = rt.call(empty, &[]).unwrap();
+            for &e in &atoms {
+                pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[APP], &[e as u64, e as u64]).unwrap() as O);
+                for kind in [LAM, FORALL] {
+                    pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[names[0] as u64, e as u64, pool[1] as u64, 0]).unwrap() as O);
+                }
+                pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[LET], &[names[0] as u64, pool[1] as u64, e as u64, pool[1] as u64, 0]).unwrap() as O);
+                pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[metadata, e as u64]).unwrap() as O);
+                pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[PROJ], &[names[0] as u64, bx(0) as u64, e as u64]).unwrap() as O);
+            }
+            dec(metadata as O);
+            for source in [initial, env, extended, env, initial] {
+                let core = unsafe { alloc_ctor(0, 1, 0) };
+                inc(source); unsafe { ctor_set(core, 0, source); }
+                let state = unsafe { alloc_cell(REF, core, bx(0)) };
+                for &e in &pool {
+                    for args in [vec![e as u64, state as u64, 0], vec![e as u64, bx(0) as u64, state as u64, 0]] {
+                        let f = if args.len() == 3 { target } else { full };
+                        let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                        let actual = unfold_target(rt, &args).unwrap() as O;
+                        unsafe { assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0)); }
+                        dec(actual); dec(expected);
+                    }
+                }
+                dec(state);
+            }
+            for e in pool { dec(e); }
+            for n in names { dec(n); }
+            rt.host.reducibility.clear();
+            dec(extended); dec(env); dec(initial);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
