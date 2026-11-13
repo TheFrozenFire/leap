@@ -35,3 +35,65 @@ impl<'a, T: Clone + 'a> IntoIterator for &'a mut Shared<T> where &'a mut T: Into
 impl<T, A> FromIterator<A> for Shared<T> where T: FromIterator<A> {
     fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self { T::from_iter(iter).into() }
 }
+
+/// A flat immutable prefix and a persistent append tail for declaration-time environment snapshots.
+#[derive(Clone)]
+pub struct AppendVec<T: Clone> {
+    base: Shared<Vec<T>>,
+    tail: im::Vector<T>,
+}
+
+impl<T: Clone> From<Vec<T>> for AppendVec<T> {
+    fn from(base: Vec<T>) -> Self { Self { base: base.into(), tail: im::Vector::new() } }
+}
+impl<T: Clone> AppendVec<T> {
+    pub fn len(&self) -> usize { self.base.len() + self.tail.len() }
+    pub fn get(&self, i: usize) -> Option<&T> {
+        if i < self.base.len() { self.base.get(i) } else { self.tail.get(i - self.base.len()) }
+    }
+    pub fn push(&mut self, value: T) { self.tail.push_back(value); }
+}
+impl<T: Clone> std::ops::Index<usize> for AppendVec<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T { self.get(i).expect("environment vector index") }
+}
+impl<T: Clone> std::ops::IndexMut<usize> for AppendVec<T> {
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        if i < self.base.len() { &mut self.base[i] } else { &mut self.tail[i - self.base.len()] }
+    }
+}
+impl<T: Clone + serde::Serialize> serde::Serialize for AppendVec<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.base.iter().chain(self.tail.iter()))
+    }
+}
+impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for AppendVec<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<T>::deserialize(deserializer).map(Self::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn environment_vector_branches_share_prefix_and_isolate_updates() {
+        let mut current = AppendVec::from(vec![1u32, 2, 3]);
+        current.push(4);
+        let saved = current.clone();
+        current.push(5);
+        current[3] = 40;
+        assert!(Rc::ptr_eq(&current.base.0, &saved.base.0));
+        assert_eq!(saved.len(), 4);
+        assert_eq!(saved[3], 4);
+        assert_eq!(current[3], 40);
+        current[0] = 10;
+        assert_eq!(saved[0], 1);
+        let bytes = bincode::serialize(&current).unwrap();
+        assert_eq!(bytes, bincode::serialize(&vec![10u32, 2, 3, 40, 5]).unwrap());
+        let restored: AppendVec<u32> = bincode::deserialize(&bytes).unwrap();
+        assert_eq!(restored.len(), 5);
+        assert_eq!(restored[4], 5);
+    }
+}

@@ -195,6 +195,7 @@ pub struct Exts {
 
 impl Exts {
     pub fn end_declaration(&mut self) {
+        self.realizations.end_declaration();
         // Only versions reachable from retained realization objects cross a declaration reset.
         for v in self.declaration_versions..self.versions.len() {
             if !self.retained_versions.contains(&(v + 1)) { self.versions[v].clear(); }

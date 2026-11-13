@@ -382,8 +382,8 @@ pub struct Modules {
     /// Whether each module is a `module` file (others export everything).
     is_module: crate::shared::Shared<Vec<bool>>,
     /// The module of each constant, in the environment's order.
-    of_const: crate::shared::Shared<Vec<u32>>,
-    form: crate::shared::Shared<Vec<Exported>>,
+    of_const: crate::shared::AppendVec<u32>,
+    form: crate::shared::AppendVec<Exported>,
     /// The axiom form of the constants exported as axioms.
     axioms: crate::shared::Shared<FxHashMap<u32, Const>>,
     /// Constants other modules took up as their own (`adopt`), by position: each taking module and how it exports
@@ -397,8 +397,8 @@ struct SavedModules {
     names: crate::shared::Shared<Vec<Name>>,
     imports: crate::shared::Shared<Vec<Vec<Import>>>,
     is_module: crate::shared::Shared<Vec<bool>>,
-    of_const: crate::shared::Shared<Vec<u32>>,
-    form: crate::shared::Shared<Vec<Exported>>,
+    of_const: crate::shared::AppendVec<u32>,
+    form: crate::shared::AppendVec<Exported>,
     axioms: Vec<u32>,
     adopted: crate::shared::Shared<FxHashMap<u32, Vec<(u32, Exported)>>>,
 }
