@@ -1451,6 +1451,10 @@ impl<H: Host> Rt<H> {
                     wr!(x, v);
                 }
                 Op::Pap { x, f: g, a, n } => {
+                    // A function whose IR the runtime lacks is the host's to resolve, as for a call.
+                    if self.fns[g as usize].head.is_none() {
+                        H::resolve(self, g)?;
+                    }
                     let arity = match self.arity(g) {
                         Some(a) => a,
                         None => return trap(format!("partial application of {} without a declaration", self.name_of(g))),

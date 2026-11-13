@@ -86,8 +86,8 @@ pub fn matches(names: &mut Names, p: &Pat, s: &Syntax, binds: &mut Vec<(Name, Sy
 /// The syntax `t` builds with the variables `binds`, each identifier's name given its macro scope by `scoped`.
 pub fn instantiate(t: &Tmpl, binds: &[(Name, Syntax)], scoped: &mut dyn FnMut(Name) -> Name) -> Syntax {
     match t {
-        Tmpl::Atom(v) => Syntax(Rc::new(Node::Atom(v.clone()))),
-        Tmpl::Ident(n, pre) => Syntax(Rc::new(Node::Ident(scoped(*n), pre.clone()))),
+        Tmpl::Atom(v) => Syntax::of_node(Node::Atom(v.clone())),
+        Tmpl::Ident(n, pre) => Syntax::of_node(Node::Ident(scoped(*n), pre.clone())),
         Tmpl::Node(k, args) => Syntax::node(*k, args.iter().map(|a| instantiate(a, binds, scoped)).collect()),
         Tmpl::Var(x) => binds.iter().rev().find(|(y, _)| y == x).map(|(_, s)| s.clone()).expect("a pattern variable"),
     }

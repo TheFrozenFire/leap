@@ -33,6 +33,9 @@ struct Stages {
     load: u64,
     parse: u64,
     elaborate: u64,
+    /// Lean's compiler on the module's definitions, run interpreted (`compileDecls`), apart from the elaboration it
+    /// ends.
+    compile: u64,
     write: u64,
     compare: u64,
     stand_in: u64,
@@ -48,7 +51,9 @@ fn meta_instructions() -> [u64; 2] {
 
 impl Stages {
     fn elaborated(&mut self, start: u64, meta: [u64; 2]) {
-        self.elaborate += crate::instr::raw() - start;
+        let compile = crate::elab::lean_meta::take_compile_instructions();
+        self.elaborate += (crate::instr::raw() - start).saturating_sub(compile);
+        self.compile += compile;
         let end = meta_instructions();
         for i in 0..2 { self.meta[i] += end[i].saturating_sub(meta[i]); }
     }
@@ -201,7 +206,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             };
         }
         line["onStandIns"] = json!(upstream);
-        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
+        line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_threads() - module_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
@@ -328,8 +333,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
-    if let Err(reason) = crate::elab::lean_meta::begin_module(e) {
-        return Status::Failed { stage: "load", command: None, line: None, kind: None, reason };
+    let file = super::layout::source(project, m);
+    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text) {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());

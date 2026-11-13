@@ -147,7 +147,6 @@ pub struct Exts {
     entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
-    owners: ImageOwners,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
@@ -155,8 +154,6 @@ pub struct Exts {
     replay_local: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
-    /// Whether all visible image parts have been added to the constant-owner index.
-    owners_ready: bool,
     record_module: Option<(Name, String)>,
     /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
@@ -969,6 +966,19 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     Ok(r)
 }
 
+/// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
+/// image declares.
+pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
+    let c = native_name(&mut rt.host, n);
+    match rt.host.elab().m.module_of(c) {
+        Some(m) => {
+            let m = rt.host.elab().m.st_ref().names.display(m);
+            !module_indices(rt).contains_key(&m)
+        }
+        None => rt.host.elab().m.find(c).is_some(),
+    }
+}
+
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
     for (m, _) in rt.host.exts.project.clone() {
@@ -998,71 +1008,6 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
         rt.host.exts.excluded += d;
     }
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
-}
-
-/// Constant names can occur in several images when imports realize the same declaration. Public and private
-/// name tables are indexed independently; a view selects the first owner whose selected part contains the name.
-/// The compiler's auxiliary declarations (a module IR's `extraConstNames`) belong to both parts, as Lean's
-/// `const2ModIdx` takes them from the IR data of every imported module.
-#[derive(Default)]
-struct ImageOwners {
-    parts: rustc_hash::FxHashSet<(usize, bool)>,
-    extras: rustc_hash::FxHashSet<usize>,
-    names: FxHashMap<NameKey, smallvec::SmallVec<[(usize, u8); 1]>>,
-}
-
-impl ImageOwners {
-    fn add(&mut self, module: usize, private: bool, names: O) {
-        self.add_names(module, if private { 2 } else { 1 }, names);
-        self.parts.insert((module, private));
-    }
-    fn add_extra(&mut self, module: usize, names: O) {
-        self.add_names(module, 3, names);
-        self.extras.insert(module);
-    }
-    fn add_names(&mut self, module: usize, bit: u8, names: O) {
-        for k in 0..unsafe { array_size(names) } {
-            let owners = self.names.entry(NameKey(unsafe { array_get(names, k) })).or_default();
-            if let Some((_, parts)) = owners.iter_mut().find(|(m, _)| *m == module) {
-                *parts |= bit;
-            } else { owners.push((module, bit)); }
-        }
-    }
-    fn find(&self, n: O, visible: Option<&FxHashMap<usize, bool>>) -> Option<usize> {
-        self.names.get(&NameKey(n))?.iter().filter_map(|&(module, parts)| {
-            let private = match visible { Some(view) => *view.get(&module)?, None => true };
-            (parts & if private { 2 } else { 1 } != 0).then_some(module)
-        }).min()
-    }
-}
-
-/// The module (image index) that declares the constant named `n` (a Lean name, borrowed), when an image does.
-pub fn module_of_const<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
-    if !rt.host.exts.owners_ready {
-        let (indexed, d) = crate::instr::excluding(|| index_owners(rt));
-        rt.host.exts.excluded += d;
-        indexed?;
-        rt.host.exts.owners_ready = true;
-    }
-    Ok(rt.host.exts.owners.find(n, rt.host.exts.visible.as_ref()))
-}
-
-fn index_owners<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    for i in 0..rt.host.im.modules.len() {
-        let private = match &rt.host.exts.visible {
-            Some(view) => match view.get(&i) { Some(&p) => p, None => continue },
-            None => true,
-        };
-        if rt.host.exts.owners.parts.contains(&(i, private)) { continue; }
-        let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let names = unsafe { ctor_get(parts[if private { 2 } else { 0 }].root, lean_rt::region::module_data::CONST_NAMES) };
-        rt.host.exts.owners.add(i, private, names);
-        if !rt.host.exts.owners.extras.contains(&i) {
-            let extra = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
-            rt.host.exts.owners.add_extra(i, extra);
-        }
-    }
-    Ok(())
 }
 
 /// Extension names are decoded once for each image part. The images retain the borrowed entry arrays.
@@ -1770,11 +1715,15 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     }
     rt.host.grind_simprocs.clear();
     rt.host.exts.order = order.to_vec();
-    rt.host.exts.owners_ready = false;
     rt.host.exts.visible = Some(visible);
     rt.host.exts.project = project;
     rt.host.exts.layers_ready = false;
     ensure_import_layers(rt);
+    forget_states(rt);
+}
+
+/// Forget the extension states and constant forms computed for the current module.
+fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
     for (_, s) in rt.host.exts.base.drain() {
@@ -2210,6 +2159,79 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
+/// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
+/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
+/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
+    let env = environment(rt, module)?;
+    let (header, srcs) = {
+        let i = imported(rt, module)?;
+        (i.header, i.srcs.clone())
+    };
+    if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
+        return Ok(());
+    }
+    let f = rt.host.fns.run_module_inits;
+    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let modules = unsafe { ctor_get(header, 3) };
+    rt.initializing += 1;
+    let r = (|| {
+        for (k, (src, _)) in srcs.iter().enumerate() {
+            if !matches!(src, Src::Build(_)) {
+                continue;
+            }
+            let m = unsafe { array_get(modules, k) };
+            inc(opts);
+            let out = rt.call(f, &[env as u64, opts as u64, m as u64, bx(k) as u64, bx(0) as u64])? as O;
+            let v = est_value(rt, out, "the module's initializers")?;
+            dec(v);
+        }
+        Ok(())
+    })();
+    rt.initializing -= 1;
+    dec(opts);
+    // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
+    // `addImportedFn` takes from `attributeMapRef`.
+    let attrs = rt.find(lean_rt::images::mk_name("Lean.attributeExtension")).expect("attributeExtension");
+    let p = rt.call(attrs, &[])? as O;
+    let i = ext_idx(unsafe { ctor_get(p, 0) });
+    rt.host.exts.dependency_states.retain(|&(_, j), s| {
+        if j == i { dec(*s); }
+        j != i
+    });
+    forget_states(rt);
+    rt.host.exts.realizations.finish_initializers(module);
+    r
+}
+
+/// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value as
+/// `decl`'s.
+pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (env, decl, init) = (a[0] as O, a[2] as O, a[3] as O);
+    rt.host.eval_envs.push(env);
+    let r = (|| {
+        let mut fs = [0; 2];
+        for (k, n) in [decl, init].into_iter().enumerate() {
+            let f = rt.fun_id(n);
+            if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
+                return Ok(Err(format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n))));
+            }
+            fs[k] = f;
+        }
+        rt.inits.insert(fs[0], fs[1]);
+        rt.init_order.push(fs[0]);
+        Ok(match rt.run_inits().pop() {
+            None => Ok(()),
+            Some(failed) => Err(failed),
+        })
+    })();
+    rt.host.eval_envs.pop();
+    Ok(match r? {
+        Ok(()) => lean_rt::prims::sys::io_ok(bx(0)),
+        Err(m) => lean_rt::prims::sys::io_error_msg(&m),
+    } as u64)
+}
+
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
 pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
@@ -2522,40 +2544,6 @@ mod tests;
 #[cfg(test)]
 mod import_tests {
     use super::*;
-
-    #[test]
-    fn constant_owner_index_matches_ordered_imports_at_each_visibility() {
-        let names: Vec<_> = ["shared", "private", "late", "absent"].map(lean_rt::images::mk_name).into();
-        let [shared, private, late, _] = names[..] else { unreachable!() };
-        let parts = [
-            (1, false, vec![shared, private, late]),
-            (0, true, vec![shared, private]),
-            (0, false, vec![shared]),
-            (1, true, vec![shared, private, late]),
-        ];
-        let mut owners = ImageOwners::default();
-        for (m, private, ns) in &parts {
-            for &n in ns { inc(n); }
-            let array = lean_rt::prims::array::mk_array(ns);
-            owners.add(*m, *private, array);
-            dec(array);
-        }
-        for view in [None, Some(vec![]), Some(vec![(0, false)]), Some(vec![(1, false)]),
-            Some(vec![(0, false), (1, false)]), Some(vec![(0, true), (1, false)]),
-            Some(vec![(0, false), (1, true)]), Some(vec![(0, true), (1, true)])]
-        {
-            let visible = view.map(|v| v.into_iter().collect::<FxHashMap<_, _>>());
-            let mut replay = FxHashMap::default();
-            for m in 0..2 {
-                let private = match &visible { Some(v) => match v.get(&m) { Some(&p) => p, None => continue }, None => true };
-                let ns = &parts.iter().find(|(i, p, _)| *i == m && *p == private).unwrap().2;
-                for &n in ns { replay.entry(NameKey(n)).or_insert(m); }
-            }
-            for &n in &names { assert_eq!(owners.find(n, visible.as_ref()), replay.get(&NameKey(n)).copied()); }
-        }
-        drop(owners);
-        for n in names { dec(n); }
-    }
 
     #[test]
     fn extension_entry_index_preserves_first_match_and_absence() {

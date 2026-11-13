@@ -290,6 +290,9 @@ impl<C: Core> Elab<C> {
         }
         let value = self.cnst(m, &us);
         self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        // `setInlineAttribute`, and `compileDecl (logErrors := false)`.
+        self.set_inline(splitter, 0);
+        self.compile_queue.push((vec![splitter], true));
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 

@@ -42,7 +42,6 @@ struct View {
     scoped_entries_layer: usize,
     initial: rustc_hash::FxHashSet<usize>,
     replay_local: rustc_hash::FxHashSet<usize>,
-    owners_ready: bool,
     record_module: Option<(Name, String)>,
     visible: Option<FxHashMap<usize, bool>>,
     module_error: Option<String>,
@@ -64,7 +63,7 @@ impl View {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, epoch, added_at, consts, dependency_layer, import_layer, layers_ready,
             layer_records, order, scoped_dependency_layer, scoped_import_layer, scoped_entries_layer, initial,
-            replay_local, owners_ready, record_module, visible, module_error, project, carried,
+            replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
     fn capture(exts: &mut Exts) -> Self {
@@ -82,7 +81,10 @@ pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O
     r
 }
 
-impl Scopes { pub(super) fn active(&self) -> usize { self.active } }
+impl Scopes {
+    pub(super) fn active(&self) -> usize { self.active }
+    pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
+}
 
 pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> usize { rt.host.exts.realizations.invocation }
 
@@ -167,7 +169,6 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     view.consts.clear();
     view.found.clear();
     view.checked_env = 0;
-    view.owners_ready = false;
     view.envs.clear();
     let id = rt.host.exts.realizations.contexts.len() + 1;
     let epoch = env_epoch(env);

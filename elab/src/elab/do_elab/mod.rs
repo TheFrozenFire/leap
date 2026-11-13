@@ -848,7 +848,7 @@ impl<C: Core> Elab<C> {
     /// An identifier for the global constant `n`, whatever is in scope (as a quotation's).
     fn do_global(&mut self, n: &str) -> Syntax {
         let n = self.m.n(n);
-        Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(n, Vec::new())])))
+        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
     }
 
     /// `let x ← act`.

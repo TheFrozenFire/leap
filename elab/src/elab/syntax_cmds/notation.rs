@@ -450,10 +450,24 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     Ok((k, pats, kind))
 }
 
-/// `elabElab`: the syntax command, and `elab_rules : cat | `($pat) => rhs`, which is not ported yet.
+/// `elabElab`: the syntax command, and `elab_rules : cat <= e? | `($pat) => rhs` (a global attribute).
 pub fn elab_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
-    macro_syntax(h, stx, out)?;
-    out.log(Err("the elab's elab_rules: not ported yet".into()));
+    let (k, pats, _) = macro_syntax(h, stx, out)?;
+    let tail = arg(stx, 8);
+    let cat = ident(&arg(&tail, 1)).ok_or("unsupported syntax")?;
+    let expty = if is_none(h, &arg(&tail, 2)) { None } else { ident(&arg(&arg(&tail, 2), 1)) };
+    let pat = Stx::node(k, pats);
+    let rhs = arg(&tail, 4);
+    // The `elab_rules` is a command of its own, whose error is logged.
+    let r = (|| {
+        let mut q = Q::new(&mut *h);
+        let rhs = q.conv(&rhs)?;
+        let empty = null(h, vec![]);
+        let global = node(h, "Lean.Parser.Term.attrKind", vec![empty]);
+        let no_attrs = null(h, vec![]);
+        super::rules::elab_aux(h, Kind::Global, &global, k, Some(cat), expty, vec![(vec![Pat::Quot(pat)], rhs)], &arg(stx, 0), &no_attrs, out)
+    })();
+    out.log(r);
     Ok(())
 }
 

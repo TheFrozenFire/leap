@@ -56,7 +56,7 @@ impl<'a, H: Host> Q<'a, H> {
     /// `mkCIdent c`: an identifier that refers to the constant `c` whatever is in scope.
     pub(super) fn cid(&mut self, c: &str) -> Syntax {
         let n = self.n(c);
-        Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(n, Vec::new())])))
+        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
     }
     /// A fresh hygienic name for a variable the expansion binds.
     fn fresh(&mut self, base: &str) -> Name {
@@ -173,9 +173,9 @@ impl<'a, H: Host> Q<'a, H> {
     pub fn conv(&mut self, stx: &Stx) -> R<Syntax> {
         match stx {
             Stx::Missing => Ok(Syntax::missing()),
-            Stx::Atom(_, v) => Ok(Syntax(Rc::new(Node::Atom(v.clone())))),
-            Stx::Ident(_, _, n, pre) => Ok(Syntax(Rc::new(Node::Ident(*n, pre.clone())))),
-            Stx::Node(_, k, args) => {
+            Stx::Atom(i, v) => Ok(Syntax::with_info(Node::Atom(v.clone()), *i)),
+            Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
+            Stx::Node(i, k, args) => {
                 if self.is_quot(stx) {
                     return self.stx_quot_expand(stx);
                 }
@@ -204,7 +204,7 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(Syntax::node(*k, a));
                 }
                 let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
-                Ok(Syntax::node(*k, a))
+                Ok(Syntax::with_info(Node::Node(*k, a), *i))
             }
         }
     }

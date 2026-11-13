@@ -206,6 +206,21 @@ impl<C: Core> Elab<C> {
         Some(self.apply_out(out))
     }
 
+    /// The attribute instance `attrKind macro k` of a macro in force as `kind` says.
+    fn macro_attr_instance(&mut self, k: crate::name::Name, kind: Kind) -> crate::syntax::Syntax {
+        use crate::syntax::Syntax;
+        let mut n = |s: &str| self.m.st().names.of(s);
+        let null = n("null");
+        let modifier = match kind {
+            Kind::Global => Vec::new(),
+            Kind::Scoped(_) => vec![Syntax::node(n("Lean.Parser.Term.scoped"), vec![Syntax::atom("scoped")])],
+            Kind::Local => vec![Syntax::node(n("Lean.Parser.Term.local"), vec![Syntax::atom("local")])],
+        };
+        let attr_kind = Syntax::node(n("Lean.Parser.Term.attrKind"), vec![Syntax::node(null, modifier)]);
+        let simple = Syntax::node(n("Lean.Parser.Attr.simple"), vec![Syntax::ident(n("macro")), Syntax::node(null, vec![Syntax::ident(k)])]);
+        Syntax::node(n("Lean.Parser.Term.attrInstance"), vec![attr_kind, simple])
+    }
+
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
         for (c, export) in out.consts {
             let name = c.name;
@@ -219,6 +234,11 @@ impl<C: Core> Elab<C> {
             self.mark_meta(name);
             self.compile_later(&[name]);
         }
+        // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
+        // declaration is compiled (the parser attributes apply after compilation), the others at once.
+        let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
+        self.lean_meta_parser_entries(&now)?;
+        self.after_compile_parsers.extend(parsers);
         for (e, k) in out.parser {
             self.effects.parser.push(ParserEffect::Register(e, k));
         }
@@ -227,6 +247,9 @@ impl<C: Core> Elab<C> {
             self.add_native_macro(kind, m);
         }
         for (k, decl, kind) in out.macros {
+            // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
+            let inst = self.macro_attr_instance(k, kind);
+            self.defer_attribute(decl, &inst, "macro");
             let names = &self.m.st_ref().names;
             let scope = match kind {
                 Kind::Global => serde_json::Value::Null,

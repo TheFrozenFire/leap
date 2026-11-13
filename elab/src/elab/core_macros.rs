@@ -7,7 +7,6 @@ use crate::core::Core;
 use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::{Node, Pre, Syntax};
-use std::rc::Rc;
 
 /// An operator notation: its syntax kind, the elaborator node its macro writes (`binop%`, …) and the function.
 const OPERATORS: &[(&str, &str, &str, &str)] = &[
@@ -405,7 +404,7 @@ impl<C: Core> Elab<C> {
     fn core_macro_global(&mut self, sc: u64, full: &str) -> Syntax {
         let n = self.m.st().names.of(full);
         let scoped = self.add_scope(n, sc);
-        Syntax(Rc::new(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())])))
+        Syntax::of_node(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())]))
     }
 
     fn core_macro_app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
