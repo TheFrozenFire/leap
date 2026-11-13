@@ -375,7 +375,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// does not know (those of instance search's own local context, in its traces).
 pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
-    if (handles::expr_data(rt, a[1] as O)? >> 41) & 3 == 0 {
+    if (handles::expr_flags(rt, a[1] as O)? >> 41) & 3 == 0 {
         return unchanged_instantiation(m, a[1] as O);
     }
     state::sync(rt, m)?;
@@ -1246,6 +1246,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
         ("Lean.Meta.whnfEasyCases._at_.Lean.Meta.whnfImp.spec_3", whnf_easy_cases),
         ("Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3", whnf_core_easy_cases),
+        ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core_easy_cases),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
@@ -1354,6 +1355,7 @@ mod expression_tests {
             let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
             for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
             let whnf = super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let whnf_go = super::super::fun(rt, "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go");
             let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
             let core_ctx = unsafe {
                 let cold = alloc_ctor(0, 12, 0);
@@ -1370,7 +1372,7 @@ mod expression_tests {
                 let id = terms::field(rt, e, 0).unwrap();
                 let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>), (whnf, app, whnf_core_easy_cases::<Native>)] {
+                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>), (whnf, app, whnf_core_easy_cases::<Native>), (whnf_go, e, whnf_core_easy_cases::<Native>), (whnf_go, app, whnf_core_easy_cases::<Native>)] {
                     let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
                     for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
                     let expected = rt.call_ir(f, &args).unwrap() as O;

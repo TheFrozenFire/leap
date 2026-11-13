@@ -16,7 +16,7 @@ fn original<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<u64> {
 /// `litToCtor` instantiates metavariables, then recognizes raw naturals, `OfNat.ofNat` and `Neg.neg`.
 fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = a[0] as O;
-    if expr_data(rt, e)? & (3 << 41) == 0 {
+    if super::super::handles::expr_flags(rt, e)? & (3 << 41) == 0 {
         let mut head = e;
         loop {
             match tag_of(rt, head)? {
@@ -337,6 +337,48 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     answer(if matches!(value, 1 | 3) { value } else { 0 })
 }
 
+/// Lean's proof/decidable dispatch, retaining its type inference, proposition test and WHNF query.
+fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    let quick = grind_quick(rt, args)? as O;
+    if unsafe { tag(quick) } != 0 { return Ok(quick as u64); }
+    let kind = unsafe { unbx(ctor_get(quick, 0)) };
+    dec(quick);
+    if kind == 0 { return answer(0); }
+    let helpers = rt.host.fns.grind_proof;
+    let typed = rt.call_borrowing(helpers[0], args)? as O;
+    if unsafe { tag(typed) } != 0 { return Ok(typed as u64); }
+    let result = (|| {
+        let ty = unsafe { ctor_get(typed, 0) };
+        let proof = |ty: O| unsafe {
+            let result = alloc_ctor(1, 1, 0);
+            inc(ty); ctor_set(result, 0, ty);
+            lean_rt::prims::sys::io_ok(result) as u64
+        };
+        if kind == 1 { return Ok(proof(ty)); }
+        let mut call_args = [0; 6];
+        call_args.copy_from_slice(args);
+        call_args[0] = ty as u64;
+        let prop = rt.call_borrowing(helpers[1], &call_args)? as O;
+        if unsafe { tag(prop) } != 0 { return Ok(prop as u64); }
+        let is_prop = unsafe { unbx(ctor_get(prop, 0)) } != 0;
+        dec(prop);
+        if is_prop { return Ok(proof(ty)); }
+        let decidable = rt.call_borrowing(helpers[2], &call_args)? as O;
+        if unsafe { tag(decidable) } != 0 { return Ok(decidable as u64); }
+        let option = unsafe { ctor_get(decidable, 0) };
+        let result = if is_scalar(option) { answer(0) } else { unsafe {
+            let p = ctor_get(option, 0);
+            let result = alloc_ctor(2, 1, 0);
+            inc(p); ctor_set(result, 0, p);
+            Ok(lean_rt::prims::sys::io_ok(result) as u64)
+        } };
+        dec(decidable);
+        result
+    })();
+    dec(typed);
+    result
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.litToCtor", lit_to_ctor, Own::Borrow);
     rt.over("Lean.Meta.constructorApp?", constructor_app, Own::Borrow);
@@ -349,6 +391,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProp", arrow_prop, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProposition", arrow_proposition, Own::Borrow);
     rt.over("_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidableQuick", grind_quick, Own::Borrow);
+    rt.over("_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable", grind_proof, Own::Borrow);
 }
 
 #[cfg(test)]
@@ -381,6 +424,25 @@ mod tests {
                 elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind, unsafe_: false }, crate::modules::Exported::AsIs);
                 text
             }).collect();
+            let proposition_name = elab.m.st.names.of("ClassifierTest.c0");
+            let proposition = elab.m.st.cnst(proposition_name, &[]);
+            let decidable_name = elab.m.st.names.of("Decidable");
+            let decidable_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, type_);
+            let decidable = elab.m.st.cnst(decidable_name, &[]);
+            let decision_type = elab.m.st.app(decidable, proposition);
+            let mut proof_terms = vec![prop, identity];
+            for (text, ty) in [("Decidable", decidable_type), ("ClassifierTest.proof", proposition), ("ClassifierTest.decision", decision_type)] {
+                let name = elab.m.st.names.of(text);
+                elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+                proof_terms.push(elab.m.st.cnst(name, &[]));
+            }
+            let consume_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, proposition, type_);
+            let consume_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, proposition, consume_type);
+            let consume = elab.m.st.names.of("ClassifierTest.consume");
+            elab.m.add_const(crate::env::Const { name: consume, lparams: vec![], ty: consume_type, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+            let consume = elab.m.st.cnst(consume, &[]);
+            let repeated_proof = *proof_terms.iter().nth(3).unwrap();
+            let repeated_proof = elab.m.st.apps(consume, &[repeated_proof, repeated_proof]);
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let natives: &[(&str, Prim<H<Native>>, usize)] = &[
@@ -453,6 +515,10 @@ mod tests {
                 inc(empty); ctor_set(cache, 0, empty); ctor_set(cache, 1, empty);
                 let state = alloc_ctor(0, 9, 0);
                 for i in 0..9 { ctor_set(state, i, bx(0)); }
+                let generator = alloc_ctor(0, 2, 0);
+                ctor_set(generator, 0, lean_rt::images::mk_name("_uniq"));
+                ctor_set(generator, 1, bx(1));
+                ctor_set(state, 2, generator);
                 inc(env); ctor_set(state, 0, env); ctor_set(state, 5, cache);
                 alloc_cell(REF, state, bx(0))
             };
@@ -466,6 +532,67 @@ mod tests {
                 *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
                 ctx
             };
+            let proof_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable");
+            for &e in &proof_terms {
+                let e = super::super::super::handles::expr(&mut rt.host, e);
+                let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                rt.fns[proof_fn as usize].kind = Kind::Ir;
+                rt.fns[proof_fn as usize].host = false;
+                let expected = rt.call_borrowing(proof_fn, &args).unwrap() as O;
+                rt.fns[proof_fn as usize].kind = Kind::Prim(grind_proof, Own::Borrow);
+                rt.fns[proof_fn as usize].host = true;
+                let actual = rt.call_borrowing(proof_fn, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(expected), 0);
+                    assert_eq!(tag(actual), 0);
+                    let (x, y) = (ctor_get(actual, 0), ctor_get(expected, 0));
+                    assert_eq!(obj_tag(x), obj_tag(y));
+                    if !is_scalar(x) { assert!(eq(rt, ctor_get(x, 0), ctor_get(y, 0), true).unwrap()); }
+                }
+                dec(actual); dec(expected);
+            }
+            let mark_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit");
+            let mut mark_terms = Vec::new();
+            for &e in &proof_terms {
+                mark_terms.push(super::super::super::handles::expr(&mut rt.host, e));
+            }
+            mark_terms.push(super::super::super::handles::expr(&mut rt.host, repeated_proof));
+            for &e in &mark_terms.clone() {
+                let mdata = rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[bx(0) as u64, e as u64]).unwrap() as O;
+                mark_terms.push(mdata);
+            }
+            let make_ref = || unsafe {
+                let map = alloc_ctor(0, 2, 0);
+                ctor_set(map, 0, bx(0));
+                ctor_set(map, 1, lean_rt::prims::array::mk_array(&[bx(0); 16]));
+                alloc_cell(REF, map, bx(0))
+            };
+            for &e in &mark_terms {
+                let (expected_cache, actual_cache) = (make_ref(), make_ref());
+                let mut args = [e as u64, expected_cache as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                rt.fns[mark_fn as usize].kind = Kind::Ir;
+                rt.fns[mark_fn as usize].host = false;
+                let expected = rt.call_borrowing(mark_fn, &args).unwrap() as O;
+                rt.fns[mark_fn as usize].kind = Kind::Prim(super::super::mark::visit, Own::Borrow);
+                rt.fns[mark_fn as usize].host = true;
+                args[1] = actual_cache as u64;
+                let actual = rt.call_borrowing(mark_fn, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(expected), 0);
+                    assert_eq!(tag(actual), 0);
+                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                    let x = super::super::sharing::pointer_find(*cell_val(expected_cache), e);
+                    let y = super::super::sharing::pointer_find(*cell_val(actual_cache), e);
+                    assert_eq!(ctor_get(*cell_val(expected_cache), 0), ctor_get(*cell_val(actual_cache), 0));
+                    assert_eq!(x.is_some(), y.is_some());
+                    if let (Some(x), Some(y)) = (x, y) { assert!(eq(rt, x, y, true).unwrap()); }
+                }
+                // A second visit must return the cached object itself.
+                let again = rt.call_borrowing(mark_fn, &args).unwrap() as O;
+                unsafe { assert_eq!(ctor_get(actual, 0), ctor_get(again, 0)); }
+                dec(again); dec(actual); dec(expected); dec(actual_cache); dec(expected_cache);
+            }
+            for e in mark_terms { dec(e); }
             for &(f, _, n) in &functions {
                 for &e in &pool {
                     for arity in [bx(0), bx(1), bx(2), bx(3), bx(usize::MAX >> 1), big] {

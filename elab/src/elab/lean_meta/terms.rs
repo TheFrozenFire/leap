@@ -16,6 +16,7 @@ mod queries;
 mod sharing;
 mod normalize;
 mod classify;
+mod mark;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
@@ -24,6 +25,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     sharing::register(rt);
     normalize::register(rt);
     classify::register(rt);
+    mark::register(rt);
 }
 
 type H<C> = MetaHost<C>;
@@ -54,10 +56,10 @@ fn range<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<u32> {
     super::handles::expr_range(rt, o)
 }
 fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((expr_data(rt, o)? >> 40) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
 }
 fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((expr_data(rt, o)? >> 41) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
 }
 
 /// Lean's constructor of tag `t` on owned arguments.
@@ -165,7 +167,7 @@ fn keep(e: O) -> R<Option<O>> {
 /// (owned).
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
     replace(rt, e, &mut |rt, m, _| {
-        if (expr_data(rt, m)? >> 41) & 3 == 0 {
+        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
         match try_expr(&mut rt.host, m)? {
@@ -289,7 +291,7 @@ fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: O, args: &[O]) -> R<O> {
 /// (`?` before a metavariable's), to show it (owned).
 pub fn name_unknown<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
     replace(rt, e, &mut |rt, m, _| {
-        if (expr_data(rt, m)? >> 40) & 3 == 0 {
+        if (super::handles::expr_flags(rt, m)? >> 40) & 3 == 0 {
             return keep(m);
         }
         let t = tag_of(rt, m)?;

@@ -355,6 +355,8 @@ pub enum Op {
     Incs { a: u32, n: u32 },
     /// `proj` and `inc` of the result.
     ProjInc { x: u32, i: u32, y: u32, n: u32 },
+    /// `proj`, `inc` of the result and `dec` of the source constructor.
+    TakeProj { x: u32, i: u32, y: u32, n: u32 },
     Dec { x: u32 },
     /// `dec` of the `n` variables from `a`.
     Decs { a: u32, n: u32 },
@@ -595,6 +597,9 @@ impl Fl<'_> {
     fn dec(&mut self, start: u32, x: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
+            Some(Op::ProjInc { x: result, i, y, n }) if x == y && result != y && n > 0 => {
+                self.replace_last(Op::TakeProj { x: result, i, y, n });
+            }
             Some(Op::Dec { x: y }) => {
                 self.replace_last(Op::Decs { a: end, n: 2 });
                 self.p.args.extend([y, x]);

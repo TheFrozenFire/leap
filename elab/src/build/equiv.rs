@@ -294,47 +294,67 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
 
 /// `v` as JSON with each object's keys in order.
 fn canonical(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::Object(o) => {
-            let mut ks: Vec<&String> = o.keys().collect();
-            ks.sort();
-            let fields: Vec<String> = ks.iter().map(|k| format!("{}:{}", serde_json::Value::String((*k).clone()), canonical(&o[*k]))).collect();
-            format!("{{{}}}", fields.join(","))
+    struct Canonical<'a>(&'a serde_json::Value);
+    impl serde::Serialize for Canonical<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match self.0 {
+                serde_json::Value::Object(o) => {
+                    use serde::ser::SerializeMap;
+                    let mut ks: Vec<&String> = o.keys().collect();
+                    ks.sort_unstable();
+                    let mut map = serializer.serialize_map(Some(o.len()))?;
+                    for k in ks { map.serialize_entry(k, &Canonical(&o[k]))?; }
+                    map.end()
+                }
+                serde_json::Value::Array(a) => serializer.collect_seq(a.iter().map(Canonical)),
+                v => serde::Serialize::serialize(v, serializer),
+            }
         }
-        serde_json::Value::Array(a) => format!("[{}]", a.iter().map(canonical).collect::<Vec<_>>().join(",")),
-        _ => v.to_string(),
     }
+    serde_json::to_string(&Canonical(v)).expect("a JSON value")
 }
 
-/// `v` with the names `to` has renamed.
-fn rename(v: serde_json::Value, to: &FxHashMap<String, serde_json::Value>) -> serde_json::Value {
-    use serde_json::Value;
-    match v {
-        Value::Array(a) => match to.get(&canonical(&Value::Array(a.clone()))) {
-            Some(n) => n.clone(),
-            None => Value::Array(a.into_iter().map(|x| rename(x, to)).collect()),
-        },
-        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, rename(x, to))).collect()),
-        v => v,
+/// Name arrays have only string and natural-number components. Other arrays cannot be name keys.
+struct RecordRenaming(FxHashMap<Vec<serde_json::Value>, serde_json::Value>);
+
+impl RecordRenaming {
+    fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
+        Self(pairs.iter().map(|&(a, b)| {
+            let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
+            (key, crate::run::name_json(names, b))
+        }).collect())
+    }
+
+    fn apply(&self, v: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        if self.0.is_empty() { return v; }
+        match v {
+            Value::Array(a) => {
+                if a.iter().all(|v| v.is_string() || v.as_u64().is_some())
+                    && let Some(n) = self.0.get(&a) { return n.clone(); }
+                Value::Array(a.into_iter().map(|x| self.apply(x)).collect())
+            }
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, self.apply(x))).collect()),
+            v => v,
+        }
     }
 }
 
 /// Ordered exported data, with the constants' renaming applied to stock's names.
 pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ours: &serde_json::Value, r: &Report) -> bool {
-    let to = r.renamed.iter().map(|&(a, b)| (canonical(&crate::run::name_json(names, a)), crate::run::name_json(names, b))).collect();
-    canonical(&rename(stock.clone(), &to)) == canonical(ours)
+    let to = RecordRenaming::new(names, &r.renamed);
+    canonical(&to.apply(stock.clone())) == canonical(ours)
 }
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them.
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
-    let to: FxHashMap<String, serde_json::Value> =
-        r.renamed.iter().map(|&(a, b)| (canonical(&crate::run::name_json(names, a)), crate::run::name_json(names, b))).collect();
+    let to = RecordRenaming::new(names, &r.renamed);
     let set = |s: &str, rn: bool| -> FxHashMap<String, usize> {
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).expect("a JSON record");
-            let v = if rn { rename(v, &to) } else { v };
+            let v = if rn { to.apply(v) } else { v };
             *m.entry(canonical(&v)).or_default() += 1;
         }
         m

@@ -412,6 +412,20 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
     }
 }
 
+/// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
+pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
+    unsafe {
+        if tag(o) != EXTERNAL {
+            return Ok(*(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) & (u64::MAX << 40));
+        }
+    }
+    let (kind, slot) = live(o)?;
+    if kind != K_EXPR { return trap("expression flags of a non-expression handle"); }
+    let e = Expr(rt.host.hs.slot(slot).id);
+    let info = rt.host.elab().m.st_ref().ex.info(e);
+    Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44)
+}
+
 /// The loose bound variable range, read from the representation that already holds the expression.
 pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u32> {
     unsafe {
@@ -811,10 +825,19 @@ mod tests {
             for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
                 for id in ids {
                     let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    let flags = if kind == K_EXPR { Some(expr_flags(rt, handle).unwrap()) } else { None };
+                    if kind == K_EXPR {
+                        let (_, slot) = live(handle).unwrap();
+                        assert!(rt.host.hs.slot(slot).data.is_none());
+                    }
                     let actual = if kind == K_EXPR { expr_data(rt, handle).unwrap() } else { level_data(rt, handle).unwrap() };
                     let reference = materialize(rt, handle, &mut memo).unwrap();
                     let expected = if is_scalar(reference) { 2221 } else { unsafe { *(ctor_scalar(reference, ctor_num_objs(reference), 0) as *const u64) } };
                     assert_eq!(actual, expected, "kind {kind}, id {id}");
+                    if let Some(flags) = flags {
+                        assert_eq!(flags, expected & (u64::MAX << 40), "flags of expression {id}");
+                        assert_eq!(expr_flags(rt, reference).unwrap(), flags);
+                    }
                     dec(reference);
                 }
             }
