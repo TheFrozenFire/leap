@@ -474,10 +474,13 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t`,
-    /// and the substitution for the reverted locals rebuilt with that type.
+    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t` in its place, the locals
+    /// from `h` on reverted and introduced again in their order, and the substitution for them.
     pub(super) fn replace_local_defeq(&mut self, g: u32, h: u32, t: Expr) -> R<(FVarSubst, u32)> {
-        let (reverted, g2) = self.revert(g, &[h], true)?;
+        self.goal_type(g);
+        let fvars = self.m.ctx_fvars(self.m.lctx());
+        let Some(i) = fvars.iter().position(|&x| x == h) else { return err("replaceLocalDeclDefEq: unknown hypothesis") };
+        let (reverted, g2) = self.revert(g, &fvars[i..], true)?;
         let gt = self.goal_type(g2);
         let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
         let nt = self.m.st().pi(n, bi, t, b);
