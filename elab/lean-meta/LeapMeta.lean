@@ -1047,12 +1047,13 @@ def compileCommand (groups : Array (Array Name × Bool)) : Command.CommandElab :
       compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
 /-- What `leanir` does after the module: the postponed definitions compiled in their order (`resumeCompilation`),
-as code generation run apart from elaboration (`compiler.inLeanIR`). -/
+as code generation run apart from elaboration (`compiler.inLeanIR`, no heartbeat limit). -/
 def compilePostponedCommand : Command.CommandElab := fun _ =>
-  Command.liftCoreM <| withOptions (Lean.Compiler.compiler.inLeanIR.set · true) do
-    for decls in (Lean.Compiler.LCNF.postponedCompileDeclsExt.getEntries (← getEnv)).reverse do
-      for n in decls.declNames do
-        Lean.Compiler.LCNF.resumeCompilation n (← getOptions)
+  Command.liftCoreM <| withOptions (fun o => maxHeartbeats.set (Lean.Compiler.compiler.inLeanIR.set o true) 0) do
+    withReader (fun ctx => { ctx with maxHeartbeats := 0 }) do
+      for decls in (Lean.Compiler.LCNF.postponedCompileDeclsExt.getEntries (← getEnv)).reverse do
+        for n in decls.declNames do
+          Lean.Compiler.LCNF.resumeCompilation n (← getOptions)
 
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
