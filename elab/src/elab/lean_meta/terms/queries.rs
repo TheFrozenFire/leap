@@ -2,6 +2,42 @@
 use super::*;
 use lean_rt::interp::Own;
 
+/// `NameMap` and `NameSet` use the same size-balanced tree and `Name.quickCmp` order.
+fn name_tree_value(mut tree: O, key: O) -> Option<O> {
+    unsafe {
+        while !is_scalar(tree) {
+            match lean_rt::name::name_quick_cmp(key, ctor_get(tree, 1)) {
+                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
+                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
+                std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
+            }
+        }
+    }
+    None
+}
+
+fn name_map_find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let args = &a[a.len() - 2..];
+    Ok(match name_tree_value(args[0] as O, args[1] as O) {
+        None => bx(0),
+        Some(value) => unsafe {
+            let result = alloc_ctor(1, 1, 0);
+            inc(value);
+            ctor_set(result, 0, value);
+            result
+        },
+    } as u64)
+}
+
+fn name_map_contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let args = &a[a.len() - 2..];
+    Ok(name_tree_value(args[0] as O, args[1] as O).is_some() as u64)
+}
+
+fn name_tree_contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    Ok(name_tree_value(a[1] as O, a[0] as O).is_some() as u64)
+}
+
 fn level_list_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(levels_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
@@ -253,6 +289,11 @@ pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.NameMap.find?", name_map_find, Own::Borrow);
+    rt.over("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", name_map_find, Own::Borrow);
+    rt.over("Lean.NameMap.contains", name_map_contains, Own::Borrow);
+    rt.over("Lean.NameSet.contains", name_map_contains, Own::Borrow);
+    rt.over("Std.DTreeMap.Internal.Impl.contains._at_.Lean.NameMap.contains.spec_0._redArg", name_tree_contains, Own::Borrow);
     for name in ["Lean.Meta.Sym.isUnfoldReducibleTarget", "Lean.Meta.Sym.isUnfoldReducibleTarget._redArg"] {
         rt.over(name, unfold_target, Own::Borrow);
     }
@@ -280,6 +321,85 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use lean_rt::images::mk_name;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_map_queries_equal_lean_for_persistent_maps_and_sets() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let seams: [(&str, lean_rt::interp::Prim<H<Native>>); 5] = [
+                ("Lean.NameMap.find?", name_map_find),
+                ("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", name_map_find),
+                ("Lean.NameMap.contains", name_map_contains),
+                ("Lean.NameSet.contains", name_map_contains),
+                ("Std.DTreeMap.Internal.Impl.contains._at_.Lean.NameMap.contains.spec_0._redArg", name_tree_contains),
+            ];
+            let functions: Vec<_> = seams.iter().map(|(name, _)| super::super::super::fun(rt, name)).collect();
+            for &f in &functions {
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+            }
+            let insert = super::super::super::fun(rt, "Lean.NameMap.insert");
+            let set_insert = super::super::super::fun(rt, "Lean.NameSet.insert");
+            let mut names: Vec<_> = ["", "tree", "tree.child", "tree.λ", "other", "tree.0"].into_iter().map(mk_name).collect();
+            for i in 0..64 {
+                let parent = mk_name("tree");
+                names.push(lean_rt::name::mk_name_num(parent, i));
+            }
+            // Equal keys need not share their objects with the keys stored in a map.
+            let queries: Vec<_> = names.iter().copied().chain([mk_name("missing"), mk_name("tree.child")]).collect();
+            let mut trees = vec![(bx(1), bx(1))];
+            for reverse in [false, true] {
+                let (mut map, mut set) = (bx(1), bx(1));
+                for j in 0..names.len() {
+                    let i = if reverse { names.len() - 1 - j } else { j };
+                    inc(names[i]);
+                    let value = lean_rt::name::mk_name_str(names[i], "value");
+                    let next = rt.call_borrowing(insert, &[bx(0) as u64, map as u64, names[i] as u64, value as u64]).unwrap() as O;
+                    let next_set = rt.call_borrowing(set_insert, &[set as u64, names[i] as u64]).unwrap() as O;
+                    dec(value); dec(map); dec(set);
+                    (map, set) = (next, next_set);
+                    if j % 9 == 0 || j + 1 == names.len() { inc(map); inc(set); trees.push((map, set)); }
+                }
+                dec(map); dec(set);
+            }
+            let mut retained = Vec::new();
+            for &(map, set) in &trees {
+                for &key in &queries {
+                    for (i, &f) in functions.iter().enumerate() {
+                        let args = match i {
+                            0 | 2 => vec![bx(0) as u64, map as u64, key as u64],
+                            1 => vec![map as u64, key as u64],
+                            3 => vec![set as u64, key as u64],
+                            _ => vec![key as u64, map as u64],
+                        };
+                        let expected = rt.call_borrowing(f, &args).unwrap();
+                        let actual = seams[i].1(rt, &args).unwrap();
+                        if i < 2 {
+                            unsafe {
+                                assert_eq!(is_scalar(actual as O), is_scalar(expected as O));
+                                if !is_scalar(expected as O) {
+                                    assert_eq!(ctor_get(actual as O, 0), ctor_get(expected as O, 0));
+                                    retained.push(actual as O); inc(actual as O);
+                                }
+                            }
+                            dec(expected as O); dec(actual as O);
+                        } else { assert_eq!(actual, expected); }
+                    }
+                }
+            }
+            for (map, set) in trees { dec(map); dec(set); }
+            for result in retained {
+                unsafe { assert_eq!(lean_rt::name::name_string(ctor_get(result, 0)).rsplit('.').next(), Some("value")); }
+                dec(result);
+            }
+            for query in &queries[names.len()..] { dec(*query); }
+            for name in names { dec(name); }
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
