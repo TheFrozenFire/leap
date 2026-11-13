@@ -409,12 +409,26 @@ unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
 opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
   Array EnvExtensionEntry
 
+/-- The compilations `env`'s module postponed and has not resumed, each group once. -/
+def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
+  let mut seen : NameSet := {}
+  let mut out := #[]
+  for (_, e) in Compiler.LCNF.postponedCompileDeclsExt.getState env do
+    if !e.declNames.any seen.contains then
+      seen := e.declNames.foldl (·.insert ·) seen
+      out := out.push e
+  return out
+
 /-- The entries extension `ext` exports from `env`'s state at the exported and at the private level (its
-`exportEntriesFn`: what `.olean` and `.olean.private` store). -/
+`exportEntriesFn`: what `.olean` and `.olean.private` store). The postponed compilations a module exports are the
+ones still pending, which its importers resume when they need them. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
     Array EnvExtensionEntry × Array EnvExtensionEntry :=
-  let oe := ext.exportEntriesFn env (ext.getState env)
-  (oe.exported, oe.private)
+  if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
+    (#[], (pendingCompilations env).map unsafeCast)
+  else
+    let oe := ext.exportEntriesFn env (ext.getState env)
+    (oe.exported, oe.private)
 
 unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
 
@@ -1107,8 +1121,11 @@ def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name �
       let kind : Compiler.InlineAttributeKind := match k with
         | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
-    for (names, noncomputableSection) in groups do
-      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+    -- Lean's checks run now and code is generated when something needs it (`compiler.postponeCompile`): `meta`
+    -- definitions at once, others when a compilation that runs code reaches them (`resumeCompilation`).
+    withOptions (Compiler.compiler.postponeCompile.set · true) do
+      for (names, noncomputableSection) in groups do
+        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
@@ -1131,9 +1148,18 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
+/-- `env` with the postponed compilations of `decls` resumed (in a Core state of its own), so that their code runs. -/
+def resumePostponed (env : Environment) (opts : Options) (decls : List Name) : IO Environment := do
+  let pending := Compiler.LCNF.postponedCompileDeclsExt.getState env
+  let decls := decls.filter pending.contains
+  if decls.isEmpty then return env
+  let ctx : Core.Context := { fileName := "<initializer>", fileMap := default, options := opts }
+  let (_, s) ← (decls.forM (Compiler.LCNF.resumeCompilation · opts)).toIO ctx { env }
+  return s.env
+
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
-reach it with their own phases), when the import's IR phases run it. -/
+reach it with their own phases), when the import's IR phases run it, its postponed compilation resumed first. -/
 unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
   let initRuntime := mod.irPhases != .runtime
   let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
@@ -1142,6 +1168,7 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
     if !initRuntime && getIRPhases env decl == .runtime then continue
     if (← ranInits.get).contains decl then continue
     ranInits.modify (·.insert decl)
+    let env ← resumePostponed env opts [decl, initDecl]
     if initDecl.isAnonymous then
       let initFn ← IO.ofExcept <| env.evalConst (checkMeta := false) (IO Unit) opts decl
       initFn

@@ -1666,7 +1666,21 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             let ordered = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
             for o in [add, ctx] { inc(o); }
             let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
-            let st = est_value(rt, out, &format!("the state of {name}"))?;
+            let mut st = est_value(rt, out, &format!("the state of {name}"))?;
+            // The build postpones compilation (`Leap.compileCommand`): the compilations the imported build modules
+            // left pending are pending here too, so that a compilation that needs them resumes them.
+            if name == "Lean.Compiler.LCNF.postponedCompileDeclsExt" {
+                let add_entry = unsafe { ctor_get(p, 3) };
+                for (m, _) in imported_project(rt) {
+                    let es = module_entries(rt, &m, true, &name);
+                    for k in 0..unsafe { array_size(es) } {
+                        let e = unsafe { array_get(es, k) };
+                        inc(e);
+                        inc(add_entry);
+                        st = rt.apply(add_entry, &[st, e])?;
+                    }
+                }
+            }
             rt.host.exts.imported_states.insert(key, st);
         }
         let st = rt.host.exts.imported_states[&key];
