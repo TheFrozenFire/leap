@@ -9,12 +9,74 @@ struct Held(O);
 impl Held {
     fn borrowed(o: O) -> Self { inc(o); Self(o) }
     fn result(&self) -> u64 { inc(self.0); self.0 as u64 }
+    fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
 }
+impl Clone for Held { fn clone(&self) -> Self { Self::borrowed(self.0) } }
 impl Drop for Held { fn drop(&mut self) { dec(self.0); } }
+
+fn append(result: Held, values: O) -> Held {
+    unsafe {
+        let n = array_size(values);
+        if n == 0 { return result; }
+        let result = lean_rt::prims::array::exclusive(result.into_object(), n);
+        let offset = array_size(result);
+        for i in 0..n {
+            let value = array_get(values, i); inc(value);
+            *array_data(result).add(offset + i) = value;
+        }
+        set_array_size(result, offset + n);
+        Held(result)
+    }
+}
+
+/// Depth-first retrieval visits wildcard edges before the exact edge. Key reduction still runs in MetaM.
+fn match_loop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let a = &a[a.len() - 8..];
+    let todo: Vec<_> = unsafe { (0..array_size(a[0] as O)).map(|i| Held::borrowed(array_get(a[0] as O, i))).collect() };
+    let mut work = vec![(todo, a[1] as O)];
+    let mut result = Held::borrowed(a[2] as O);
+    let mut args = [0; 8];
+    args[1] = 1; // `isMatch := true`.
+    args[2] = 0; // `root := false`.
+    args[3..].copy_from_slice(&a[3..]);
+    let key_args = rt.host.fns.discr_tree[2];
+    while let Some((mut todo, node)) = work.pop() {
+        unsafe {
+            if todo.is_empty() { result = append(result, ctor_get(node, 0)); continue; }
+            let children = ctor_get(node, 1);
+            let n = array_size(children);
+            if n == 0 { continue; }
+            let e = todo.pop().unwrap();
+            args[0] = e.0 as u64;
+            let reduced = Held(rt.call_borrowing(key_args, &args)? as O);
+            if tag(reduced.0) != 0 { return Ok(reduced.result()); }
+            let pair = ctor_get(reduced.0, 0);
+            let (key, extra) = (ctor_get(pair, 0), ctor_get(pair, 1));
+            // Push the exact branch first so that the wildcard branch runs first.
+            if key != bx(0) {
+                use super::simp::trie::key_lt;
+                let found = lean_rt::prims::array::bin_search(children, 0, n - 1, |entry| {
+                    let other = ctor_get(entry, 0);
+                    if key_lt(other, key) { std::cmp::Ordering::Less }
+                    else if key_lt(key, other) { std::cmp::Ordering::Greater }
+                    else { std::cmp::Ordering::Equal }
+                });
+                if let Some(entry) = found {
+                    let mut next = todo.clone();
+                    next.extend((0..array_size(extra)).map(|i| Held::borrowed(array_get(extra, i))));
+                    work.push((next, ctor_get(entry, 1)));
+                }
+            }
+            let first = array_get(children, 0);
+            if ctor_get(first, 0) == bx(0) { work.push((todo, ctor_get(first, 1))); }
+        }
+    }
+    Ok(lean_rt::prims::sys::io_ok(result.into_object()) as u64)
+}
 
 fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut e = Held::borrowed(a[0] as O);
-    let [whnf, unfold] = rt.host.fns.discr_tree;
+    let [whnf, unfold, _] = rt.host.fns.discr_tree;
     let mut args = [0; 7];
     args[2..].copy_from_slice(&a[1..]);
     loop {
@@ -50,6 +112,7 @@ fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step", reduce_step, Own::Borrow);
+    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop", match_loop, Own::Borrow);
 }
 
 #[cfg(test)]
@@ -105,9 +168,46 @@ mod tests {
                 ctx
             };
             let core_context = Held(core_context);
+            let matching = super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop");
+            for name in ["_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop",
+                "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop._redArg"] {
+                if let Some(f) = rt.find(lean_rt::images::mk_name(name)) {
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                    rt.fns[f as usize].host = false;
+                }
+            }
+            fn node(keys: &[O], depth: usize, seed: usize) -> O {
+                let children: Vec<_> = if depth == 0 { vec![] } else {
+                    keys.iter().enumerate().map(|(i, &key)| {
+                        let child = node(keys, depth - 1, 8 * seed + i + 1);
+                        let pair = unsafe { alloc_ctor(0, 2, 0) };
+                        inc(key);
+                        unsafe { ctor_set(pair, 0, key); ctor_set(pair, 1, child); }
+                        pair
+                    }).collect()
+                };
+                let out = unsafe { alloc_ctor(0, 2, 0) };
+                unsafe {
+                    ctor_set(out, 0, lean_rt::prims::array::mk_array(&[bx(seed)]));
+                    ctor_set(out, 1, lean_rt::prims::array::mk_array(&children));
+                }
+                out
+            }
+            let literal = unsafe { let o = alloc_ctor(0, 1, 0); ctor_set(o, 0, bx(7)); o };
+            let lit_key = unsafe { let o = alloc_ctor(2, 1, 0); ctor_set(o, 0, literal); o };
+            let const_key = unsafe {
+                let o = alloc_ctor(4, 2, 0);
+                ctor_set(o, 0, lean_rt::images::mk_name("RootReduction.atom")); ctor_set(o, 1, bx(0)); o
+            };
+            let mut keys = [bx(0), bx(1), lit_key, const_key, bx(5)];
+            keys.sort_by(|&a, &b| if super::super::simp::trie::key_lt(a, b) { std::cmp::Ordering::Less }
+                else if super::super::simp::trie::key_lt(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
+            let tree = Held(node(&keys, 3, 1));
+            dec(lit_key); dec(const_key);
             for term in terms {
                 let input = super::super::handles::expr(&mut rt.host, term);
                 let mut results = Vec::new();
+                let mut matches = Vec::new();
                 for native in [false, true] {
                     let mctx = super::super::state::initial(rt, &[term]).unwrap();
                     let state = unsafe {
@@ -136,9 +236,23 @@ mod tests {
                         rt.call_ir(step, &args)
                     }.unwrap() as O;
                     unsafe { assert_eq!(tag(output), 0); let value = ctor_get(output, 0); inc(value); results.push(value); }
+                    let todo = Held(lean_rt::prims::array::mk_array(&[input]));
+                    let initial = Held(lean_rt::prims::array::mk_array(&[bx(100)]));
+                    let mut args = vec![bx(0) as u64; rt.fns[matching as usize].head.as_ref().unwrap().params.len()];
+                    let start = args.len() - 8;
+                    args[start..].copy_from_slice(&[todo.0 as u64, tree.0 as u64, initial.0 as u64,
+                        context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
+                    let found = Held(if native { match_loop(rt, &args) }
+                        else { rt.call_borrowing(matching, &args) }.unwrap() as O);
+                    unsafe {
+                        assert_eq!(tag(found.0), 0);
+                        let values = ctor_get(found.0, 0);
+                        matches.push((0..array_size(values)).map(|i| unbx(array_get(values, i))).collect::<Vec<_>>());
+                    }
                     dec(output); dec(state); dec(core);
                 }
                 assert!(terms::eq(rt, results[0], results[1], false).unwrap());
+                assert_eq!(matches[0], matches[1]);
                 for value in results { dec(value); }
             }
             rt.host.elab = std::ptr::null_mut();
