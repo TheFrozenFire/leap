@@ -436,10 +436,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
-    // `leanir`: the code the module's compilation postponed.
-    if let Err(x) = cx.e.lean_meta_compile_postponed() {
-        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: message(&cx.e, x) };
-    }
     let i0 = crate::instr::raw();
     let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
     stages.write += crate::instr::raw() - i0;

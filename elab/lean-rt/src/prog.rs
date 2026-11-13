@@ -75,6 +75,8 @@ pub enum Bi {
     /// Whether a bit range in `Expr.data` is nonzero.
     ExprHas { shift: u8, width: u8 },
     ExprIs(u8),
+    ExprIsAtomic,
+    ExprIsAppOf,
     /// The head of an application spine, optionally stripping metadata.
     ExprAppFn { mdata: bool },
     ExprAppNumArgs { mdata: bool },
@@ -113,7 +115,8 @@ impl Bi {
 
     pub(crate) fn bool_args(self) -> Option<usize> {
         match self {
-            Bi::ExprHas { .. } | Bi::ExprIs(_) => Some(1),
+            Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
+            Bi::ExprIsAppOf => Some(2),
             Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
