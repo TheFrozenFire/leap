@@ -79,7 +79,7 @@ impl<H: Host> Copy for Entry<H> {}
 
 /// The words before a callee's frame that say where its call returns to.
 #[cfg_attr(feature = "rc-check", allow(dead_code))]
-const RET: u32 = 3;
+const RET: u32 = 4;
 
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
@@ -1156,8 +1156,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// Run body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
-    /// callee's frame follows the words of its return ([`RET`]: the caller's body, its frame, and the operation after
-    /// the call with the variable the result goes to), and `depth` counts the calls the loop is in.
+    /// callee's frame follows the words of its return ([`RET`]: the caller's body, its frame, the operation after
+    /// the call, and the result variable), and `depth` counts the calls the loop is in.
     fn run(&mut self, mut p: &'static Prog, mut fp: *mut u64) -> R<u64> {
         let mut depth = 0usize;
         let (mut ops, mut args, mut tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
@@ -1194,20 +1194,20 @@ impl<H: Host> Rt<H> {
                 if depth == 0 { return Ok(v); }
                 depth -= 1;
                 let r = unsafe { fp.sub(RET as usize) };
-                let (q, cfp, w) = unsafe { (&*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2)) };
+                let (q, cfp, next, x) = unsafe { (&*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2) as *const Op, *r.add(3) as u32) };
                 self.stack.pop(r);
                 self.frames.pop();
                 (p, fp) = (q, cfp);
                 (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
-                pc = unsafe { ops.add(w as u32 as usize) };
-                wr!((w >> 32) as u32, v);
+                pc = next;
+                wr!(x, v);
             }};
         }
         loop {
             let op = unsafe { &*pc };
             pc = unsafe { pc.add(1) };
             match *op {
-                Op::Tail { x, f: g, a, n } => {
+                Op::Tail { f: g, a, n, .. } => {
                     #[cfg(not(feature = "rc-check"))]
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
@@ -1228,7 +1228,7 @@ impl<H: Host> Rt<H> {
                         continue;
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
-                    wr!(x, v);
+                    return_value!(v);
                 }
                 Op::Fap { x, f: g, a, n } => {
                     #[cfg(not(feature = "rc-check"))]
@@ -1248,7 +1248,8 @@ impl<H: Host> Rt<H> {
                             let r = nfp.sub(RET as usize);
                             *r = p as *const Prog as u64;
                             *r.add(1) = fp as u64;
-                            *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
+                            *r.add(2) = pc as u64;
+                            *r.add(3) = x as u64;
                         }
                         depth += 1;
                         (p, fp) = (q, nfp);
@@ -1533,7 +1534,8 @@ impl<H: Host> Rt<H> {
                                     let r = nfp.sub(RET as usize);
                                     *r = p as *const Prog as u64;
                                     *r.add(1) = fp as u64;
-                                    *r.add(2) = pc.offset_from(ops) as u64 | (x as u64) << 32;
+                                    *r.add(2) = pc as u64;
+                                    *r.add(3) = x as u64;
                                 }
                                 depth += 1;
                                 (p, fp) = (q, nfp);
@@ -1794,6 +1796,39 @@ mod tests {
                     dec(result);
                     unsafe { assert_eq!((*input).rc, 1); }
                     dec(input);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn primitive_tail_returns_preserve_ownership_and_caller_continuations() {
+        fn identity(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> { Ok(a[0]) }
+        for trace in [false, true] {
+            for nested in [false, true] {
+                let mut rt = Rt::new(TestHost);
+                rt.trace = trace;
+                let native = ir(&mut rt, "tail_identity", 1, vec![Op::Ret { y: 0 }], vec![]);
+                rt.fns[native as usize].kind = Kind::Prim(identity, Own::Decl);
+                rt.entry[native as usize] = Entry::Slow;
+                let tail = ir(&mut rt, "primitive_tail", 1, vec![
+                    Op::Tail { x: 1, f: native, a: 0, n: 1 }, Op::Unreachable], vec![0]);
+                let caller = ir(&mut rt, "primitive_tail_caller", 1, vec![
+                    Op::Fap { x: 1, f: tail, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
+                for f in [native, tail, caller] {
+                    let head = rt.fns[f as usize].head.as_mut().unwrap();
+                    head.ret = Ty::Object;
+                    head.params[0].ty = Ty::Object;
+                    head.params[0].borrow = false;
+                }
+                for _ in 0..2 {
+                    let input = mk_string("tail result");
+                    let result = rt.call_borrowing(if nested { caller } else { tail }, &[input as u64]).unwrap() as O;
+                    assert_eq!(result, input);
+                    unsafe { assert_eq!((*input).rc, 2); }
+                    dec(result); dec(input);
+                    assert!(rt.frames.is_empty());
+                    assert_eq!(rt.stack.top, 0);
                 }
             }
         }
@@ -2094,7 +2129,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         fn check(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
             #[cfg(not(feature = "rc-check"))]
-            { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 7); }
+            { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 4 + RET as usize); }
             Ok(42)
         }
         let leaf = ir(&mut rt, "tail_leaf", 0, vec![Op::Ret { y: 0 }], vec![]);
