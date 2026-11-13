@@ -1224,10 +1224,7 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        // No heartbeat limit, for the engine's queries as for Lean's.
-        let limit = std::mem::replace(&mut self.m.opts_mut().max_heartbeats, 0);
         let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
-        self.m.opts_mut().max_heartbeats = limit;
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
