@@ -325,15 +325,20 @@ impl<C: Core> Elab<C> {
         self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
+        // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
         self.decl_attrs = true;
-        let applied = self.apply_decl_attrs(name, &attrs);
+        let applied = (|| {
+            self.apply_decl_attrs_at(name, &attrs, false)?;
+            if el.kind == super::decl::DeclKind::Abbrev {
+                let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
+                self.m.add_entry(&rec);
+                self.effects.entries.push(rec);
+            }
+            self.apply_decl_attrs_at(name, &attrs, true)
+        })();
         self.decl_attrs = false;
         applied?;
-        if el.kind == super::decl::DeclKind::Abbrev {
-            // `abbrev` is `@[reducible]`.
-            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
-            self.new_entries.push(rec);
-        }
         Ok(())
     }
 
