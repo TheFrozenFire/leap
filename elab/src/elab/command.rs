@@ -849,6 +849,23 @@ impl<C: Core> Elab<C> {
     /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
     /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
     /// which names the attribute it registers (`rust_type`'s `rustType`).
+    /// Lean's `elabAttr`: the attribute instance `inst` with the macros of its attribute expanded (`simps!` is a macro
+    /// for `simps !`).
+    pub(super) fn expand_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
+        let mut attr = inst.arg(1);
+        let mut expanded = false;
+        while let Some(r) = self.lean_meta_expand_macro(&attr) {
+            attr = r.map_err(Ex::Error)?;
+            expanded = true;
+        }
+        if !expanded {
+            return Ok(inst.clone());
+        }
+        let mut args = inst.args().to_vec();
+        args[1] = attr;
+        Ok(Syntax(std::rc::Rc::new(crate::syntax::Node::Node(inst.kind(), args)), inst.1.clone()))
+    }
+
     pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
         let attr = inst.arg(1);
         if attr.kind() == self.m.n("Lean.Parser.Attr.simple") {
@@ -888,8 +905,9 @@ impl<C: Core> Elab<C> {
         // `applyAttributesCore` under `withDeclName`.
         let r = self.with_aux_name_base(decl, |me| {
             for a in attrs {
-                if me.attr_after_compilation(a) == after_compilation {
-                    me.apply_attr(decl, a)?;
+                let a = me.expand_attr_instance(a)?;
+                if me.attr_after_compilation(&a) == after_compilation {
+                    me.apply_attr(decl, &a)?;
                 }
             }
             Ok(())

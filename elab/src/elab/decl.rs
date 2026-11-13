@@ -346,6 +346,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
         for a in c.arg(2).args() {
+            let a = &if a.kind() == self.k.attr_instance { self.expand_attr_instance(a)? } else { a.clone() };
             if a.kind() == self.k.erase_attr {
                 let what = a.text(&self.m.st().names);
                 if what.contains("simp") {
