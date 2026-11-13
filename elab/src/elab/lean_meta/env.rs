@@ -143,6 +143,9 @@ pub struct Exts {
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), O>,
+    /// The state of `postponedCompileDeclsExt` with the compilations every finished build module left pending, which
+    /// each module's state starts from (one persistent map, shared).
+    pending_compilations: Option<O>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<(usize, usize), usize>,
@@ -1667,17 +1670,19 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             for o in [add, ctx] { inc(o); }
             let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
             let mut st = est_value(rt, out, &format!("the state of {name}"))?;
-            // The build postpones compilation (`Leap.compileCommand`): the compilations the imported build modules
-            // left pending are pending here too, so that a compilation that needs them resumes them.
-            if name == "Lean.Compiler.LCNF.postponedCompileDeclsExt" {
-                let add_entry = unsafe { ctor_get(p, 3) };
-                for (m, _) in imported_project(rt) {
-                    let es = module_entries(rt, &m, true, &name);
-                    for k in 0..unsafe { array_size(es) } {
-                        let e = unsafe { array_get(es, k) };
-                        inc(e);
-                        inc(add_entry);
-                        st = rt.apply(add_entry, &[st, e])?;
+            // The build postpones compilation (`Leap.compileCommand`): the compilations the finished build modules
+            // left pending are pending here too, so that a compilation that needs them resumes them. Those of modules
+            // this one does not import are never asked for.
+            if name == POSTPONED {
+                match rt.host.exts.pending_compilations {
+                    Some(all) => {
+                        dec(st);
+                        inc(all);
+                        st = all;
+                    }
+                    None => {
+                        inc(st);
+                        rt.host.exts.pending_compilations = Some(st);
                     }
                 }
             }
@@ -1854,11 +1859,32 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     Ok(mk(0, &[exported, private, ir], 0))
 }
 
-/// Take what build module `module` exports (`module_export`'s triple, in a mapped region) for its importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+/// The extension of Lean's postponed compilations.
+const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
+
+/// Take what build module `module` exports (`module_export`'s triple, in a mapped region) for its importers, its
+/// pending compilations into the shared state later modules start from.
+pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> R<()> {
     let parts = [0, 1].map(|k| index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
+    let es = module_entries(rt, module, true, POSTPONED);
+    let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
+    if unsafe { array_size(es) } > 0 {
+        let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+        let pexts = unsafe { *cell_val(r) };
+        let p = (0..unsafe { array_size(pexts) }).map(|k| unsafe { array_get(pexts, k) })
+            .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }) == POSTPONED).expect("postponedCompileDeclsExt");
+        let add_entry = unsafe { ctor_get(p, 3) };
+        for k in 0..unsafe { array_size(es) } {
+            let e = unsafe { array_get(es, k) };
+            inc(e);
+            inc(add_entry);
+            st = rt.apply(add_entry, &[st, e])?;
+        }
+    }
+    rt.host.exts.pending_compilations = Some(st);
+    Ok(())
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.

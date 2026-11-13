@@ -1172,7 +1172,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
         dec(root);
         written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
         let region = lean_rt::region::read(path, &[]).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
-        env::add_module_entries(rt, &module, region.root);
+        env::add_module_entries(rt, &module, region.root).map_err(|Trap(t)| format!("meta layer: the module's pending compilations: {t}"))?;
         Ok(())
     })();
     meta.rt.host.elab = saved;
