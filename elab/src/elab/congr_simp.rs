@@ -70,9 +70,9 @@ impl<C: Core> Elab<C> {
     /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and
     /// `simpMatch` make over an equation's goal): simp's congruence step at each application it visits, the
     /// arguments then visited as `congrArgs` and `tryAutoCongrTheorem?` visit them (a rewritten argument by simp; an
-    /// instance, a fixed or a cast one by dsimp or not at all, which realizes nothing). The pass's `pre` takes an
-    /// application of a matcher (`only`, else any) that reduces as done, unvisited (`Split.simpMatch`,
-    /// `simpMatchCore`).
+    /// instance, a fixed or a cast one by dsimp or not at all, which realizes nothing). The pass's `pre` takes as
+    /// done, unvisited, an application of the matcher `only` (`simpMatchCore`: its equation theorem applies), or
+    /// without `only` one of any matcher that reduces (`Split.simpMatch`).
     pub(in crate::elab) fn realize_simp_congrs(&mut self, e: Expr, only: Option<Name>) -> R<()> {
         let saved = self.m.lctx();
         let mut seen = rustc_hash::FxHashSet::default();
@@ -90,8 +90,7 @@ impl<C: Core> Elab<C> {
                 let (f, args) = self.m.st_ref().app_args(e);
                 if let Some(c) = self.m.st_ref().const_name(f)
                     && self.m.info().matchers.contains_key(&c)
-                    && only.is_none_or(|m| m == c)
-                    && matches!(self.m.reduce_matcher(e), crate::meta::whnf::Matcher::Reduced(_))
+                    && (only == Some(c) || only.is_none() && matches!(self.m.reduce_matcher(e), crate::meta::whnf::Matcher::Reduced(_)))
                 {
                     return Ok(());
                 }
