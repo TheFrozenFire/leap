@@ -203,17 +203,12 @@ impl Meta {
             if !self.st.ex.has_any_mvar(ty2) {
                 return Ok((ty2, ty2, false));
             }
-            // `ToLevel`-like classes without parameters: no output parameters.
-            if matches!(self.st.get(body), E::Const(..)) {
-                return Ok((ty2, ty2, false));
-            }
             let (f, args) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok((ty2, ty2, false)) };
-            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok((ty2, ty2, false)) };
-            let out_levels = self.out_level_params(c, &outs);
-            if outs.is_empty() && out_levels.is_empty() {
-                return Ok((ty2, ty2, false));
-            }
+            let outs = match self.info.classes.get(&c) {
+                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
+                _ => return Ok((ty2, ty2, false)),
+            };
             let wild = self.st.fvar(TC_FVAR_BASE - 1);
             let mut nargs = args.to_vec();
             for &i in &outs {
@@ -221,17 +216,6 @@ impl Meta {
                     nargs[i as usize] = wild;
                 }
             }
-            let us = if out_levels.is_empty() {
-                us
-            } else {
-                let wild_name = self.st.names.of("__wild__");
-                let wild_level = self.st.lv.param(wild_name);
-                let mut ls = self.st.lv.list_get(us).to_vec();
-                for &k in &out_levels {
-                    ls[k] = wild_level;
-                }
-                self.st.lv.list(&ls)
-            };
             let f2 = self.st.cnst_l(c, us);
             let body2 = self.st.apps(f2, &nargs);
             let key = self.mk_forall(&xs, body2)?;
@@ -245,25 +229,11 @@ impl Meta {
         let saved = self.lctx;
         let r = (|| {
             let (xs, body) = self.forall_telescope(ty);
-            if matches!(self.st.get(body), E::Const(..)) {
-                return Ok(ty);
-            }
             let (f, args) = self.st.app_args(body);
-            let E::Const(c, us) = self.st.get(f) else { return Ok(ty) };
-            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok(ty) };
-            let out_levels = self.out_level_params(c, &outs);
-            if outs.is_empty() && out_levels.is_empty() {
-                return Ok(ty);
-            }
-            // The universe parameters only output parameters mention, as fresh universe metavariables.
-            let f = if out_levels.is_empty() {
-                f
-            } else {
-                let mut ls = self.st.lv.list_get(us).to_vec();
-                for &k in &out_levels {
-                    ls[k] = self.new_lmvar();
-                }
-                self.st.cnst(c, &ls)
+            let E::Const(c, _) = self.st.get(f) else { return Ok(ty) };
+            let outs = match self.info.classes.get(&c) {
+                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
+                _ => return Ok(ty),
             };
             let mut ct = self.infer(f)?;
             let mut nargs = args.to_vec();
@@ -280,67 +250,6 @@ impl Meta {
         })();
         self.lctx = saved;
         r
-    }
-
-    /// Lean's `computeOutLevelParams` (`getOutLevelParamPositions?`): the positions of the universe parameters of the
-    /// class `c` that occur in no parameter's domain but those of its output parameters `outs`.
-    fn out_level_params(&self, c: Name, outs: &[u32]) -> Vec<usize> {
-        let Some(ci) = self.find(c) else { return Vec::new() };
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut visited = rustc_hash::FxHashSet::default();
-        let mut t = ci.ty;
-        let mut i = 0;
-        while let E::Pi(_, _, d, b) = self.st.get(t) {
-            if !outs.contains(&i) {
-                self.level_params_in(d, &mut seen, &mut visited);
-            }
-            t = b;
-            i += 1;
-        }
-        ci.lparams.iter().enumerate().filter(|(_, p)| !seen.contains(*p)).map(|(k, _)| k).collect()
-    }
-
-    fn level_params_in(&self, e: Expr, out: &mut rustc_hash::FxHashSet<Name>, visited: &mut rustc_hash::FxHashSet<Expr>) {
-        if !visited.insert(e) {
-            return;
-        }
-        match self.st.get(e) {
-            E::Sort(l) => self.level_params_of(l, out),
-            E::Const(_, us) => {
-                for &l in self.st.lv.list_get(us) {
-                    self.level_params_of(l, out);
-                }
-            }
-            E::App(f, a) => {
-                self.level_params_in(f, out, visited);
-                self.level_params_in(a, out, visited);
-            }
-            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
-                self.level_params_in(d, out, visited);
-                self.level_params_in(b, out, visited);
-            }
-            E::Let(_, t, v, b, _) => {
-                self.level_params_in(t, out, visited);
-                self.level_params_in(v, out, visited);
-                self.level_params_in(b, out, visited);
-            }
-            E::Proj(_, _, x) | E::MData(_, x) => self.level_params_in(x, out, visited),
-            _ => {}
-        }
-    }
-
-    fn level_params_of(&self, l: Level, out: &mut rustc_hash::FxHashSet<Name>) {
-        match self.st.lv.get(l) {
-            crate::level::LNode::Param(n) => {
-                out.insert(n);
-            }
-            crate::level::LNode::Succ(a) => self.level_params_of(a, out),
-            crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
-                self.level_params_of(a, out);
-                self.level_params_of(b, out);
-            }
-            _ => {}
-        }
     }
 
     fn assign_out_params(&mut self, ty: Expr, result: Expr) -> R<bool> {
