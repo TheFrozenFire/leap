@@ -85,6 +85,14 @@ pub struct Constructor {
     pub unsafe_: bool,
 }
 
+/// One member of a [`Declaration::MutualDefinitions`] block.
+#[derive(Clone, Debug)]
+pub struct MutualDefinition {
+    pub signature: Signature,
+    pub value: Expr,
+    pub hints: Hints,
+}
+
 /// Input declarations. Constructor and recursor declarations can only be
 /// installed by the inductive validator; recursors are generated internally.
 #[derive(Clone, Debug)]
@@ -112,6 +120,16 @@ pub enum Declaration {
     Quotient {
         signature: Signature,
         kind: QuotientKind,
+    },
+    /// Unsafe or partial definitions whose bodies may refer to each other, as
+    /// Lean adds the `_unsafe_rec` clique of a `partial def` with `let rec`s.
+    /// Every member's value has the whole block in scope; types do not. The
+    /// block is installed as uninterpreted entries, all or none. `Safe` is
+    /// rejected: safe mutual recursion reaches the kernel compiled to
+    /// recursors or well-founded recursion.
+    MutualDefinitions {
+        defs: Vec<MutualDefinition>,
+        safety: Safety,
     },
 }
 
@@ -165,6 +183,8 @@ impl Input {
     /// Unsafe and partial plain declarations are installed after validating
     /// closed syntax, universe parameters and dependency scope, without a
     /// typing job. Their bodies never unfold and safe declarations cannot use them.
+    /// Unsafe and partial mutual definition blocks are installed the same way,
+    /// with every member's name in scope in every member's value.
     /// Identical existing declarations are no-ops, including their count and
     /// queue; differing content or partially present mutual blocks is an error.
     /// Inductive blocks retain all generated recursors and their terms.
@@ -220,6 +240,31 @@ impl Input {
                 crate::quotient::declare(self, d, kind)?;
                 self.count += 1;
                 Ok(())
+            }
+            Declaration::MutualDefinitions { defs, safety } => {
+                let (unsafe_, partial) = match safety {
+                    Safety::Safe => {
+                        return Err("safe mutual definitions are not accepted".into());
+                    }
+                    Safety::Unsafe => (true, false),
+                    Safety::Partial => (false, true),
+                };
+                if defs.is_empty() {
+                    return Err("empty mutual definition block".into());
+                }
+                let mut decls = Vec::with_capacity(defs.len());
+                for def in defs {
+                    self.valid_expr(def.value)?;
+                    let value = def.value;
+                    let d = def.signature.into_decl(
+                        self,
+                        Kind::Definition { value, hints: def.hints },
+                        unsafe_,
+                        partial,
+                    )?;
+                    decls.push((d, value));
+                }
+                self.mutual_definitions(decls)
             }
         }
     }

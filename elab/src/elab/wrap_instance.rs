@@ -149,6 +149,32 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.m.st().apps(f, &vals)))
     }
 
+    /// Lean's `elabPrivateDecl` (`private_decl% e`): in an exporting context, `e` elaborated and synthesized outside
+    /// it as an inlined auxiliary definition `D._private_i` (`mkAuxDefinitionFor`), `meta` when the declaration is;
+    /// elsewhere `e` itself.
+    pub(super) fn elab_private_decl(&mut self, stx: &crate::syntax::Syntax, expected: Option<Expr>) -> R<Expr> {
+        let e = stx.arg(1);
+        if !(self.module_file && self.exporting) {
+            return self.elab_term(&e, expected, true, true);
+        }
+        let name = self.mk_aux_decl_name("_private");
+        let exporting = std::mem::replace(&mut self.exporting, false);
+        let r = (|| {
+            let v = self.with_synthesize(|me| me.elab_term(&e, expected, true, true))?;
+            let v = self.m.instantiate_mvars(v);
+            let ty = self.m.infer(v)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let v = self.mk_aux_definition(name, ty, v, Red::Semireducible, false)?;
+            self.set_inline(name, 0);
+            if self.marked_meta.contains(&self.decl_name) {
+                self.mark_meta(name);
+            }
+            Ok(v)
+        })();
+        self.exporting = exporting;
+        r
+    }
+
     /// Lean's `mkAuxDefinition name type value (compile := false)` with the reducibility status `red`: the closure as
     /// a definition of regular hints, applied to what it closes over; exported unless `expose` is false
     /// (`withoutExporting`).

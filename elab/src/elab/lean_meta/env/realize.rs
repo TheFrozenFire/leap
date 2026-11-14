@@ -15,6 +15,16 @@ pub(super) struct Scopes {
     invocation: usize,
     next_invocation: usize,
     objects: super::super::handles::Objects,
+    native_options: Option<NativeOptions>,
+}
+
+struct NativeOptions {
+    source: O,
+    value: crate::meta::Opts,
+}
+
+impl Drop for NativeOptions {
+    fn drop(&mut self) { dec(self.source); }
 }
 
 struct Context {
@@ -397,14 +407,9 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // their caller's native name maps are still active.
     let action = owned(rt, a[0] as O)?;
     let result = isolated_scope(rt, id, |rt| {
-        let f = rt.find(lean_rt::images::mk_name("Leap.realizationNativeOptions")).expect("native realization options");
-        let values = rt.call_borrowing(f, &[opts as u64])? as O;
-        for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
-            "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
-            "maxHeartbeats", "synthInstance.maxHeartbeats"].iter().enumerate() {
-            rt.host.elab().m.opts_mut().set(key, unsafe { str_ref(array_get(values, i)) });
-        }
-        dec(values);
+        let hygiene = rt.host.elab().m.opts().hygiene;
+        *rt.host.elab().m.opts_mut() = native_options(rt, opts)?;
+        rt.host.elab().m.opts_mut().hygiene = hygiene;
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
             inc(action); inc(env); inc(opts);
@@ -416,6 +421,25 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     });
     dec(action);
     result
+}
+
+/// Decode an immutable option snapshot once while it remains the last one used by a realization.
+fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
+    if let Some(cached) = &rt.host.exts.realizations.native_options && cached.source == opts {
+        return Ok(cached.value);
+    }
+    let f = rt.find(lean_rt::images::mk_name("Leap.realizationNativeOptions")).expect("native realization options");
+    let values = rt.call_borrowing(f, &[opts as u64])? as O;
+    let mut value = crate::meta::Opts::default();
+    for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
+        "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
+        "maxHeartbeats", "synthInstance.maxHeartbeats"].iter().enumerate() {
+        value.set(key, unsafe { str_ref(array_get(values, i)) });
+    }
+    dec(values);
+    inc(opts);
+    rt.host.exts.realizations.native_options = Some(NativeOptions { source: opts, value });
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -482,6 +506,17 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let opts = super::super::super::options::caller(rt).unwrap() as O;
+            let original = native_options(rt, opts).unwrap();
+            let calls = rt.calls;
+            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            assert_eq!(rt.calls, calls);
+            rt.host.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
+            let changed = super::super::super::options::caller(rt).unwrap() as O;
+            rt.host.elab().scope.options.pop();
+            assert_eq!(native_options(rt, changed).unwrap().max_synth_pending_depth, 9);
+            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            dec(changed); dec(opts);
             let state = mk_string("retained extension state");
             inc(state);
             let mut states = im::HashMap::new();
@@ -509,6 +544,15 @@ mod tests {
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key);
+            let closed = expr(&mut rt.host, ty);
+            let first = mk(0, &[closed], 0);
+            super::super::super::handles::make_lasting(&mut rt.host, first, bx(0)).unwrap();
+            dec(first);
+            inc(key);
+            let reused = mk(0, &[key], 0);
+            assert_eq!(reused, first);
+            assert!(super::super::super::handles::make_lasting(&mut rt.host, reused, bx(0)).is_err());
+            dec(reused);
             // A local handle beside a reference back to its parent requires a copied cyclic graph.
             unsafe {
                 let reference = alloc_cell(REF, bx(0), bx(0));
@@ -526,7 +570,17 @@ mod tests {
             let env = environment(rt, Name::ANON).unwrap();
             let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
             rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            let cached_index = usize::MAX >> 2;
+            let cached = mk_string("captured extension state");
+            rt.host.exts.base.insert(cached_index, cached);
             let frozen = freeze(rt, env, false).unwrap();
+            let ext = mk(0, &[bx(cached_index)], 0);
+            let invocation = rt.host.exts.realizations.next_invocation;
+            let version = exts_version(env_exts(frozen).unwrap()).unwrap();
+            assert_eq!(super::super::state(rt, ext, version).unwrap().0, cached);
+            assert_eq!(built_state(rt, ext, frozen).unwrap().unwrap().0, cached);
+            assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
+            dec(ext);
             let auxiliary = lean_name(&mut rt.host, auxiliary);
             let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);
@@ -560,6 +614,19 @@ mod tests {
             assert_eq!(unsafe { (*state).rc }, 1);
             dec(state);
             dec(descriptor);
+            let borrowed = mk_string("isolated built-state lookup");
+            inc(borrowed);
+            let index = usize::MAX >> 1;
+            let ext = mk(0, &[bx(index)], 0);
+            let retained = with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.base.insert(index, borrowed).is_none());
+                Ok(built_state(rt, ext, frozen)?.unwrap())
+            }).unwrap();
+            assert_eq!(unsafe { (*borrowed).rc }, 2);
+            drop(retained);
+            assert_eq!(unsafe { (*borrowed).rc }, 1);
+            dec(borrowed);
+            dec(ext);
             let discarded = mk_string("failed realization extension state");
             inc(discarded);
             let result: R<()> = with_scope(rt, scope(frozen), |rt| {

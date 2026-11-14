@@ -1004,8 +1004,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
     // The messages other than errors the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
-    let out = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
-    let start = super::env::est_value(rt, out, "the forwarded messages")?;
+    let start = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
     rt.host.elab().scope.ns = outer_ns;
     rt.host.command = command;
@@ -1028,8 +1027,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let st = unsafe { *cell_val(s_ref) };
     let f = rt.host.fns.end_forward;
-    let out = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
-    let st = super::env::est_value(rt, out, "the forwarded messages")?;
+    let st = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
     match r {
         Ok(()) => ok(bx(0)),

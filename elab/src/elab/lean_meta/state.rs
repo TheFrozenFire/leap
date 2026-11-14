@@ -67,7 +67,7 @@ impl Skipped {
 pub struct Version<S> {
     /// The Lean object (one reference held).
     pub obj: O,
-    pub saved: S,
+    pub saved: Option<S>,
     /// The engine's metavariables below `mvars` it may declare, those it declares without an assignment, and
     /// its depth.
     pub mvars: usize,
@@ -90,6 +90,8 @@ pub struct Version<S> {
 
 pub struct Sync<C: Core> {
     pub versions: Vec<Version<C::Saved>>,
+    until_collection: usize,
+    empty_ids: im::HashSet<u32>,
     /// No declared, unassigned metavariable gained an assignment at this native revision.
     scanned_revision: Option<u64>,
     /// The engine's metavariable context depth relative to the first version's (the engine's `restore` keeps
@@ -131,6 +133,8 @@ impl<C: Core> Sync<C> {
     pub fn new(f: Fns) -> Self {
         Sync {
             versions: Vec::new(),
+            until_collection: 0,
+            empty_ids: im::HashSet::new(),
             scanned_revision: None,
             depth: 0,
             lctx_of: FxHashMap::default(),
@@ -142,9 +146,34 @@ impl<C: Core> Sync<C> {
             f,
         }
     }
+    fn record(&mut self, version: Version<C::Saved>) {
+        self.versions.push(version);
+        if self.until_collection == 0 {
+            self.collect_versions();
+            self.until_collection = self.versions.len().max(4096);
+        }
+        self.until_collection -= 1;
+    }
+
+    /// Keep the base, current context, and contexts Lean or a native callback can still restore.
+    fn collect_versions(&mut self) {
+        let last = self.versions.len().saturating_sub(1);
+        for v in self.versions.iter_mut().take(last).skip(1) {
+            if is_scalar(v.obj) || unsafe { (*v.obj).rc != 1 } { continue; }
+            let obj = std::mem::replace(&mut v.obj, bx(0));
+            v.saved = None;
+            v.open = self.empty_ids.clone();
+            v.lmvars = self.empty_ids.clone();
+            v.lopen = self.empty_ids.clone();
+            v.skipped = Skipped::default();
+            dec(obj);
+        }
+    }
+
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
         self.scanned_revision = None;
+        self.until_collection = 0;
         for v in self.versions.drain(..) {
             dec(v.obj);
         }
@@ -490,7 +519,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let mut skipped = Skipped::default();
     skipped.insert_range(0, n as u32);
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false });
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false });
     rt.host.sync.scanned_revision = None;
     write_back(rt, m, roots)
 }
@@ -733,7 +762,7 @@ fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
 /// Restore a version's engine state, depth and names, including after an interrupted synchronization.
 pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let v = &rt.host.sync.versions[i];
-    let (saved, depth, renamed) = (v.saved.clone(), v.depth, v.renamed);
+    let (saved, depth, renamed) = (v.saved.as_ref().expect("a live synchronized context").clone(), v.depth, v.renamed);
     rt.host.elab().m.restore(saved);
     set_depth(rt, depth);
     unrename(rt, renamed);
@@ -765,6 +794,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     // A context Lean made from one of the versions, the newest it extends.
     for i in (0..=top).rev() {
         let base = rt.host.sync.versions[i].obj;
+        if is_scalar(base) { continue; }
         let (mut decls, mut assigns, mut delayed, mut removed) = (Vec::new(), Vec::new(), Vec::new(), false);
         unsafe {
             phm_added(ctor_get(base, mctx::DECLS), ctor_get(m, mctx::DECLS), &mut decls, &mut removed);
@@ -955,7 +985,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
         let renamed = rt.host.hs.renamed.len();
-        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+        rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
         rt.host.sync.scanned_revision = None;
         return Ok(());
     }
@@ -991,7 +1021,7 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let saved = rt.host.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
     rt.host.sync.scanned_revision = None;
     Ok(c)
 }
@@ -1076,7 +1106,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let saved = rt.host.elab().m.save();
     inc(m);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
