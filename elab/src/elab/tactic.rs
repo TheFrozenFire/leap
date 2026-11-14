@@ -634,16 +634,14 @@ impl<C: Core> Elab<C> {
             // `let d` is `refine_lift let d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
-            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
-            return self.tac_refine(&t, goals);
+            return self.refine_lift(t, goals);
         }
         if k == kk.tactic_let_i || k == kk.tactic_have_i {
             // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let (kind, kw) = if k == kk.tactic_let_i { (self.k.let_i, "letI") } else { (self.k.have_i, "haveI") };
             let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
-            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
-            return self.tac_refine(&t, goals);
+            return self.refine_lift(t, goals);
         }
         if k == kk.tactic_have {
             let decl = stx.arg(2).arg(0);
@@ -677,14 +675,15 @@ impl<C: Core> Elab<C> {
                     let ty = self.m.instantiate_mvars(ty);
                     return err(format!("unsolved goals: {}", self.show(ty)));
                 }
+                // `refine_lift`'s `rotate_right`: the main goal first.
+                if !main.is_empty() { main.rotate_right(1); }
                 goals.splice(0..1, main);
                 return Ok(());
             }
             // `have d` is `refine_lift have d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
-            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
-            return self.tac_refine(&t, goals);
+            return self.refine_lift(t, goals);
         }
         if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
@@ -800,6 +799,17 @@ impl<C: Core> Elab<C> {
         }
         self.m.assign(g, r);
         goals.remove(0);
+        Ok(())
+    }
+
+    /// `refine_lift e`: `focus (refine no_implicit_lambda% e; rotate_right)`, the last new goal (the body's `?_`)
+    /// first.
+    fn refine_lift(&mut self, e: Syntax, goals: &mut Goals) -> R<()> {
+        let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), e]);
+        let mut main = vec![self.main_goal(goals)?];
+        self.tac_refine(&t, &mut main)?;
+        if !main.is_empty() { main.rotate_right(1); }
+        goals.splice(0..1, main);
         Ok(())
     }
 
