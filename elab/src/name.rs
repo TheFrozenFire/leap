@@ -141,6 +141,8 @@ pub struct Names {
     str_map: FxHashMap<Box<str>, u32>,
     /// The names `of` made, by their dotted strings.
     of_map: FxHashMap<Box<str>, Name>,
+    /// Lean computed hashes for the immutable names whose hash has been read.
+    lean_hashes: std::cell::RefCell<FxHashMap<Name, u64>>,
 }
 
 fn part_hash(pre: Name, p: Part) -> u64 {
@@ -179,6 +181,22 @@ impl Names {
     }
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+    /// Lean's cached `Name.hash`, including the hashes of the prefix's components.
+    pub fn lean_hash(&self, n: Name) -> u64 {
+        fn compute(names: &Names, hashes: &mut FxHashMap<Name, u64>, n: Name) -> u64 {
+            if n.is_anon() { return 1723; }
+            if let Some(&h) = hashes.get(&n) { return h; }
+            let prefix = compute(names, hashes, names.prefix(n));
+            let component = match names.part(n) {
+                Part::Str(s) => lean_rt::name::string_hash(names.sym_str(s).as_bytes()),
+                Part::Num(v) => v,
+            };
+            let h = lean_rt::name::mix_hash(prefix, component);
+            hashes.insert(n, h);
+            h
+        }
+        compute(self, &mut self.lean_hashes.borrow_mut(), n)
     }
     /// The base's symbol `s`.
     fn base_sym(&self, s: &str) -> Option<u32> {
@@ -532,6 +550,35 @@ impl NameDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lean_hash_matches_runtime_computed_fields_across_name_extensions() {
+        use lean_rt::{name::{name_hash, name_node}, obj::{bx, dec, inc, mk_string}};
+        let mut names = Names::new();
+        let mut prefix = Name::ANON;
+        let mut object = bx(0);
+        for i in 0..64 {
+            let (part, component, kind) = if i % 3 == 0 {
+                (Part::Num(i), bx(i as usize), 2)
+            } else {
+                let text = format!("α_component_{i}");
+                (Part::Str(names.sym(&text)), mk_string(&text), 1)
+            };
+            let prefix_hash = names.lean_hash(prefix);
+            prefix = names.mk(prefix, part);
+            object = name_node(object, component, kind);
+            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(object) });
+            assert_eq!(names.lean_hash(names.prefix(prefix)), prefix_hash);
+            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(object) });
+            inc(object);
+            let sibling = names.str(prefix, "sibling");
+            let sibling_object = name_node(object, mk_string("sibling"), 1);
+            assert_eq!(names.lean_hash(sibling), unsafe { name_hash(sibling_object) });
+            dec(sibling_object);
+        }
+        dec(object);
+        assert_eq!(names.lean_hash(Name::ANON), 1723);
+    }
 
     #[test]
     fn mapped_names_and_prefixes_intern_identically_with_appended_components() {
