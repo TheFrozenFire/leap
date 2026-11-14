@@ -31,6 +31,28 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
+    /// Lean's `getPos?`: the position of the tree's head, its root's or else its first child's that has one.
+    pub fn head_pos(&self) -> Option<u32> {
+        self.1.pos().or_else(|| self.args().iter().find_map(|a| a.head_pos()))
+    }
+
+    /// The end of the tree's tail, its root's or else its last child's that has one.
+    pub fn tail_end(&self) -> Option<u32> {
+        let own = match self.1 {
+            Info::None => None,
+            Info::Orig { end, .. } | Info::Synth { end, .. } => Some(end),
+        };
+        own.or_else(|| self.args().iter().rev().find_map(|a| a.tail_end()))
+    }
+
+    /// Lean's `SourceInfo.fromRef`: synthetic, the range of `self`; none when it has no position.
+    pub fn synth_info(&self) -> Info {
+        match (self.head_pos(), self.tail_end()) {
+            (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
+            _ => Info::None,
+        }
+    }
+
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
     }

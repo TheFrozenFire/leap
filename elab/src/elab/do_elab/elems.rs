@@ -105,6 +105,24 @@ impl<C: Core> Elab<C> {
         if k == kk.do_repeat {
             return self.elab_do_repeat(ctx, stx, dec);
         }
+        // `elabDoDbgTrace`, `elabDoAssert`, `elabDoDebugAssert`: the term `dbg_trace msg; body` (`assert! c; body`,
+        // `debug_assert! c; body`) at the block's monad, its body the rest of the block with a unit result.
+        let term_kind = if k == kk.do_dbg_trace {
+            Some((kk.term_dbg_trace, "dbg_trace"))
+        } else if k == kk.do_assert {
+            Some((kk.term_assert, "assert!"))
+        } else if k == kk.do_debug_assert {
+            Some((kk.term_debug_assert, "debug_assert!"))
+        } else {
+            None
+        };
+        if let Some((tk, kw)) = term_kind {
+            let mg = self.monad_app(ctx, ctx.block_ty);
+            let dec = self.ensure_unit(ctx, dec)?;
+            let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
+            let term = Syntax::with_info(crate::syntax::Node::Node(tk, vec![Syntax::atom(kw), stx.arg(1), Syntax::atom(";"), body]), stx.synth_info());
+            return self.elab_ensuring(&term, Some(mg));
+        }
         err(format!("elaboration function for `{}` has not been implemented", self.m.st_ref().names.display(k)))
     }
 

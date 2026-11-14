@@ -158,6 +158,16 @@ const LOCAL: usize = 1 << 40;
 
 impl Handles {
     /// Forget the converted objects, releasing them.
+    /// The engine's variable `x` for Lean's free variable ID `id` from now on. Converted terms that mention `id` stand
+    /// for the variable it named before, so the conversions are released when that changes.
+    pub fn map_fvar(&mut self, id: NameKey, x: u32) -> Option<u32> {
+        let old = self.fvar_of.insert(id, x);
+        if old.is_some_and(|o| o != x) {
+            self.release_conversions();
+        }
+        old
+    }
+
     pub fn release_conversions(&mut self) {
         for o in self.conv_held.drain(..) {
             dec(o);

@@ -929,9 +929,18 @@ impl<C: Core> Meta<C> {
     fn run_term(&mut self, f: u32, stx: O, expected: Option<crate::expr::Expr>) -> Result<TermOut, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let roots: Vec<crate::expr::Expr> = expected.into_iter().collect();
-        let mctx = state::initial(rt, &roots).map_err(tr)?;
+        // The metavariables of the expected type and of the local context's types and values, with their
+        // assignments: Lean code reads the context's declarations through them (Qq's `QuotedDefEq` hypotheses).
         let c = rt.host.elab().m.lctx();
+        let mut roots: Vec<crate::expr::Expr> = expected.into_iter().collect();
+        {
+            let m = &rt.host.elab().m;
+            for x in m.ctx_fvars(c) {
+                let d = m.fdecl(x);
+                roots.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| m.st_ref().ex.has_any_mvar(e)));
+            }
+        }
+        let mctx = state::initial(rt, &roots).map_err(tr)?;
         let lctx = state::lean_lctx(rt, c).map_err(tr)?;
         inc(lctx);
         let insts = lean_rt::prims::array::mk_array(&[]);
@@ -970,7 +979,9 @@ impl<C: Core> Meta<C> {
                 c
             };
         }
-        let args = [elab_fn as u64, stx as u64, expected as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, bx(0) as u64];
+        // `Term.Context.mayPostpone`: the elaborator may postpone unless the engine is in its last, no-postponing pass.
+        let may_postpone = rt.host.elab().may_postpone;
+        let args = [elab_fn as u64, stx as u64, expected as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, may_postpone as u64, bx(0) as u64];
         let r = match rt.call(rt.host.fns.run_term, &args) {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
