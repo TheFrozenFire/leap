@@ -2,13 +2,13 @@
 use super::*;
 use lean_rt::interp::Own;
 
-struct Subst {
+struct Subst<const CACHE: bool> {
     params: Vec<(O, O)>,
     exprs: FxHashMap<usize, O>,
     updates: [Option<u32>; 4],
 }
 
-impl Subst {
+impl<const CACHE: bool> Subst<CACHE> {
     fn level<C: Core>(&mut self, rt: &mut Rt<H<C>>, u: O) -> R<O> {
         if is_scalar(u) { inc(u); return Ok(u); }
         let t = tag_of(rt, u)?;
@@ -57,7 +57,7 @@ impl Subst {
 
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: O) -> R<O> {
         if (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 { inc(e); return Ok(e); }
-        if let Some(&r) = self.exprs.get(&(e as usize)) { inc(r); return Ok(r); }
+        if CACHE && let Some(&r) = self.exprs.get(&(e as usize)) { inc(r); return Ok(r); }
         let t = tag_of(rt, e)?;
         let result = match t {
             SORT => {
@@ -114,21 +114,31 @@ impl Subst {
             }
             _ => { inc(e); e }
         };
-        inc(result);
-        self.exprs.insert(e as usize, result);
+        if CACHE {
+            inc(result);
+            self.exprs.insert(e as usize, result);
+        }
         Ok(result)
     }
 }
 
-fn substitute<C: Core>(rt: &mut Rt<H<C>>, e: O, params: Vec<(O, O)>) -> R<u64> {
+fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: O, params: Vec<(O, O)>) -> R<u64> {
     if params.is_empty() { inc(e); return Ok(e as u64); }
-    let mut subst = Subst { params, exprs: FxHashMap::default(), updates: [None; 4] };
+    let mut subst = Subst::<CACHE> { params, exprs: FxHashMap::default(), updates: [None; 4] };
     let result = subst.expr(rt, e);
     for (_, v) in subst.exprs { dec(v); }
     result.map(|o| o as u64)
 }
 
 pub(super) fn list<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    list_inner::<C, true>(rt, a)
+}
+
+fn list_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    list_inner::<C, false>(rt, a)
+}
+
+fn list_inner<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (mut ps, mut us) = (a[1] as O, a[2] as O);
     let mut params = Vec::new();
     unsafe {
@@ -138,7 +148,7 @@ pub(super) fn list<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             us = ctor_get(us, 1);
         }
     }
-    substitute(rt, a[0] as O, params)
+    substitute::<C, CACHE>(rt, a[0] as O, params)
 }
 
 fn constant_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -150,10 +160,14 @@ fn list_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     list(rt, &[a[2], a[0], a[1]])
 }
 
+fn list_core_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    list_no_cache(rt, &[a[2], a[0], a[1]])
+}
+
 fn array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ps, us) = (a[1] as O, a[2] as O);
     let params = unsafe { (0..array_size(ps).min(array_size(us))).map(|j| (array_get(ps, j), array_get(us, j))).collect() };
-    substitute(rt, a[0] as O, params)
+    substitute::<C, true>(rt, a[0] as O, params)
 }
 
 fn array_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -162,6 +176,8 @@ fn array_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Expr.instantiateLevelParams", list, Own::Borrow);
+    rt.over("Lean.Expr.instantiateLevelParamsNoCache", list_no_cache, Own::Borrow);
+    rt.over("Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", list_core_no_cache, Own::Borrow);
     rt.over("Lean.ConstantInfo.instantiateTypeLevelParams", constant_type, Own::Borrow);
     rt.over("Lean.Expr.instantiateLevelParamsArray", array, Own::Borrow);
     rt.over("Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", list_core, Own::Borrow);
@@ -194,12 +210,13 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            for name in ["Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
+            for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
                 let f = rt.find(mk_name(name)).unwrap();
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
             }
             let (fl, fa) = (rt.find(mk_name("Lean.Expr.instantiateLevelParams")).unwrap(), rt.find(mk_name("Lean.Expr.instantiateLevelParamsArray")).unwrap());
+            let fnc = rt.find(mk_name("Lean.Expr.instantiateLevelParamsNoCache")).unwrap();
             let fc = rt.find(mk_name("Lean.ConstantInfo.instantiateTypeLevelParams")).unwrap();
             let names = [mk_name("u"), mk_name("v"), mk_name("w")];
             let mut levels = vec![bx(0)];
@@ -253,10 +270,10 @@ mod tests {
                             assert!(eq(rt, actual, expected, true).unwrap());
                             dec(expected); dec(actual); dec(info);
                         }
-                        for (f, p, u, array_input) in [(fl, pl, ul, false), (fa, pa, ua, true)] {
+                        for (f, p, u, array_input) in [(fl, pl, ul, false), (fnc, pl, ul, false), (fa, pa, ua, true)] {
                             let input = [e as u64, p as u64, u as u64];
                             let expected = rt.call_borrowing(f, &input).unwrap() as O;
-                            let actual = if array_input { array(rt, &input) } else { list(rt, &input) }.unwrap() as O;
+                            let actual = if array_input { array(rt, &input) } else if f == fnc { list_no_cache(rt, &input) } else { list(rt, &input) }.unwrap() as O;
                             assert!(eq(rt, actual, expected, true).unwrap());
                             assert_eq!(expr_data(rt, actual).unwrap(), expr_data(rt, expected).unwrap());
                             dec(actual);
