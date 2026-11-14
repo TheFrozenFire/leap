@@ -718,6 +718,8 @@ pub struct Engine<'a> {
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
     meta: &'a [Meta],
+    #[cfg(debug_assertions)]
+    frozen_len: usize,
     pub env: &'a Environment,
     s: Store,
     params: Vec<Name>,
@@ -1136,6 +1138,8 @@ impl<'a> Engine<'a> {
             .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
+            #[cfg(debug_assertions)]
+            frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
             nodes: nodes.map_or(&[], |b| b.contiguous()),
             meta: meta.map_or(&[], |b| b.contiguous()),
             t,
@@ -1810,7 +1814,8 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
             return self.guarded(|en| en.eval_compound(env, e));
         }
@@ -1824,7 +1829,8 @@ impl<'a> Engine<'a> {
     }
 
     fn literal(&mut self, e: Expr) -> V {
-        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
@@ -3190,7 +3196,8 @@ impl<'a> Engine<'a> {
     /// Infer the type of term `e` under `env`; with `check`,
     /// fully check it.
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         match *self.view().node(e) {
             Node::Bound(i) => {
                 let v = self.view().lookup(env, i)?;
