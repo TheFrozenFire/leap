@@ -201,6 +201,7 @@ pub struct Exts {
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
+    ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Declaration-extension states with the replay target and its auxiliary declarations omitted.
@@ -555,7 +556,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     for (src, has_data) in srcs {
         let es = match src {
             Src::Image(i) if has_data => per_image(i),
-            Src::Image(i) => lean_rt::images::Images::entries(rt.host.im.modules[i].ir.root, name),
+            Src::Image(i) => ir_entries(rt, i, name),
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
                 build.get(&t).copied()
@@ -1218,6 +1219,15 @@ fn image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, part: usize, name: &
         rt.host.exts.image_entries.insert(key, index_entries(entries));
     }
     Ok(rt.host.exts.image_entries[&key].get(name).copied())
+}
+
+/// An IR image's imported entries are immutable for the lifetime of the runtime.
+fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
+    let entries = rt.host.exts.ir_entries.entry(module).or_insert_with(|| {
+        let root = rt.host.im.modules[module].ir.root;
+        index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
+    });
+    entries.get(name).copied()
 }
 
 fn index_entries(entries: O) -> FxHashMap<String, O> {
@@ -2123,7 +2133,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         };
         build.insert(m, es);
     }
-    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
+    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| ir_entries(rt, m, &name)).collect();
     let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, |m| ir[m], &build)?;
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
