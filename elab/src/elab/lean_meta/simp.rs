@@ -1048,6 +1048,9 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
+        if std::env::var_os("LEAP_TRACE_META").is_some() {
+            eprintln!("[simp] dsimproc {}", rt.host.elab().m.st_ref().names.display(h.name));
+        }
         let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
         let s = transform_step(rt, r);
         dec(r);
