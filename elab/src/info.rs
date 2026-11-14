@@ -737,8 +737,22 @@ struct Views {
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
+    checkpoints: FxHashSet<u64>,
     disk: Option<std::path::PathBuf>,
     disk_keys: FxHashSet<u64>,
+}
+
+impl Views {
+    fn index(&mut self, info: &Info) {
+        for i in self.added..info.added.len() {
+            self.sources.entry(info.added[i].0).or_default().0.push(i);
+        }
+        for i in self.instances..info.instances.len() {
+            self.sources.entry(info.instances[i].module).or_default().1.push(i);
+        }
+        self.added = info.added.len();
+        self.instances = info.instances.len();
+    }
 }
 
 impl Info {
@@ -812,14 +826,7 @@ impl Info {
     /// distinguish a module still being elaborated from its completed import state.
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         let mut views = std::mem::take(&mut self.views);
-        for i in views.added..self.added.len() {
-            views.sources.entry(self.added[i].0).or_default().0.push(i);
-        }
-        for i in views.instances..self.instances.len() {
-            views.sources.entry(self.instances[i].module).or_default().1.push(i);
-        }
-        views.added = self.added.len();
-        views.instances = self.instances.len();
+        views.index(self);
         if views.layers.is_empty() {
             views.layers.push(View::default());
         }
@@ -850,10 +857,21 @@ impl Info {
             views.bases.insert(key, layer);
             prefix = count;
         }
-        for (i, &(m, key)) in dependencies.iter().enumerate().skip(prefix) {
-            layer = self.extend_view(names, modules, visible, &mut views, layer, &[m]);
+        let mut first = prefix;
+        for (i, &(_, key)) in dependencies.iter().enumerate().skip(prefix) {
+            let count = i + 1;
+            if count != dependencies.len() && !count.is_power_of_two() && !views.checkpoints.contains(&key) { continue; }
+            self.restore_view(&views.layers[layer]);
+            let mut instances = views.layers[layer].first.clone();
+            for &(m, _) in &dependencies[first..count] {
+                let (added, imported) = &views.sources[&m];
+                self.apply_view_source(names, modules, visible, &mut instances, m, added, imported);
+            }
+            layer = views.layers.len();
+            views.layers.push(self.capture_view(instances));
             views.bases.insert(key, layer);
-            if (i + 1).is_power_of_two() && !views.disk_keys.contains(&key) {
+            first = count;
+            if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
                     let bytes = bincode::serialize(&views.layers[layer]).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
@@ -865,6 +883,31 @@ impl Info {
         self.restore_view(&views.layers[layer]);
         self.views = views;
     }
+    /// Retain the shared branch points of the build's dependency import sequences. Sources between two
+    /// branch points can update one view without retaining their intermediate persistent-map roots.
+    pub fn plan_views(&mut self, modules: &crate::modules::Modules, targets: impl IntoIterator<Item = u32>) {
+        use std::hash::{Hash, Hasher};
+        let mut views = std::mem::take(&mut self.views);
+        views.index(self);
+        let mut children = FxHashMap::default();
+        for target in targets {
+            let visible = modules.visible(target);
+            let mut hash = rustc_hash::FxHasher::default();
+            let mut previous = 0;
+            for &m in &self.source_order[..views.base_sources] {
+                if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+                (m, m == ALWAYS || modules.sees_entry(&visible, m, || true)).hash(&mut hash);
+                let key = hash.finish();
+                if let Some(child) = children.insert(previous, key) && child != key {
+                    views.checkpoints.insert(previous);
+                }
+                previous = key;
+            }
+            views.checkpoints.insert(previous);
+        }
+        self.views = views;
+    }
+
     /// Cache dependency views alongside the immutable dependency snapshot.
     pub fn cache_views(&mut self, snapshot: &std::path::Path) {
         let disk = snapshot.join("views");
@@ -890,28 +933,34 @@ impl Info {
             }
             self.restore_view(&views.layers[layer]);
             let mut first = views.layers[layer].first.clone();
-            for &i in added {
-                let a = &self.added[i].1;
-                if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
-                    self.apply(a.clone());
-                }
-            }
-            for &i in instances {
-                let e = &self.instances[i];
-                if !private && names.is_private(e.name) { continue; }
-                let n = e.name;
-                if !first.contains_key(&n) {
-                    first.insert(n, i as u32);
-                    self.inst_trie.insert(&self.inst_keys[i], i as u32);
-                }
-                self.set_instance_priority(first[&n], self.inst_prio[i]);
-                self.inst_index.insert(n, i as u32);
-            }
+            self.apply_view_source(names, modules, visible, &mut first, m, added, instances);
             layer = views.layers.len();
             views.layers.push(self.capture_view(first));
             views.prefixes.insert(key, layer);
         }
         layer
+    }
+    fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
+        visible: &crate::modules::ModuleSet, first: &mut SharedMap<Name, u32>, m: u32,
+        added: &[usize], instances: &[usize]) {
+        let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
+        for &i in added {
+            let a = &self.added[i].1;
+            if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
+                self.apply(a.clone());
+            }
+        }
+        for &i in instances {
+            let e = &self.instances[i];
+            if !private && names.is_private(e.name) { continue; }
+            let n = e.name;
+            if !first.contains_key(&n) {
+                first.insert(n, i as u32);
+                self.inst_trie.insert(&self.inst_keys[i], i as u32);
+            }
+            self.set_instance_priority(first[&n], self.inst_prio[i]);
+            self.inst_index.insert(n, i as u32);
+        }
     }
 }
 

@@ -180,7 +180,13 @@ mod tests {
         let mut modules = Modules { current: None, closures: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(st.names.of("A"), &[], true);
-        let b = modules.add_module(st.names.of("B"), &[(a, true, false, false)], true);
+        let mut chain = a;
+        let mut pads = Vec::new();
+        for i in 0..20 {
+            chain = modules.add_module(st.names.of(&format!("Pad{i}")), &[(chain, true, false, false)], true);
+            pads.push(chain);
+        }
+        let b = modules.add_module(st.names.of("B"), &[(chain, true, false, false)], true);
         let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
         let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));
         let public = st.names.of("inst");
@@ -193,6 +199,9 @@ mod tests {
             (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
             (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
         ];
+        for (i, m) in pads.into_iter().enumerate() {
+            records.push((m, serde_json::json!({"alias": ["x"], "target": [format!("pad{i}")]})));
+        }
         for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
         let cache = std::env::temp_dir().join(format!("leap-view-layers-{}", std::process::id()));
         for run in 0..2 {
@@ -202,6 +211,7 @@ mod tests {
             }
             info.prepare_instance_priorities();
             info.cache_views(&cache);
+            if run > 0 { info.plan_views(&modules, [a, b, c]); }
             for m in [b, c, a, b, c] {
                 let visible = modules.visible(m);
                 info.module_view(&st.names, &modules, &visible);
