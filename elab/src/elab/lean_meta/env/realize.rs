@@ -15,6 +15,16 @@ pub(super) struct Scopes {
     invocation: usize,
     next_invocation: usize,
     objects: super::super::handles::Objects,
+    native_options: Option<NativeOptions>,
+}
+
+struct NativeOptions {
+    source: O,
+    value: crate::meta::Opts,
+}
+
+impl Drop for NativeOptions {
+    fn drop(&mut self) { dec(self.source); }
 }
 
 struct Context {
@@ -397,14 +407,9 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // their caller's native name maps are still active.
     let action = owned(rt, a[0] as O)?;
     let result = isolated_scope(rt, id, |rt| {
-        let f = rt.find(lean_rt::images::mk_name("Leap.realizationNativeOptions")).expect("native realization options");
-        let values = rt.call_borrowing(f, &[opts as u64])? as O;
-        for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
-            "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
-            "maxHeartbeats", "synthInstance.maxHeartbeats"].iter().enumerate() {
-            rt.host.elab().m.opts_mut().set(key, unsafe { str_ref(array_get(values, i)) });
-        }
-        dec(values);
+        let hygiene = rt.host.elab().m.opts().hygiene;
+        *rt.host.elab().m.opts_mut() = native_options(rt, opts)?;
+        rt.host.elab().m.opts_mut().hygiene = hygiene;
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
             inc(action); inc(env); inc(opts);
@@ -416,6 +421,25 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     });
     dec(action);
     result
+}
+
+/// Decode an immutable option snapshot once while it remains the last one used by a realization.
+fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
+    if let Some(cached) = &rt.host.exts.realizations.native_options && cached.source == opts {
+        return Ok(cached.value);
+    }
+    let f = rt.find(lean_rt::images::mk_name("Leap.realizationNativeOptions")).expect("native realization options");
+    let values = rt.call_borrowing(f, &[opts as u64])? as O;
+    let mut value = crate::meta::Opts::default();
+    for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
+        "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
+        "maxHeartbeats", "synthInstance.maxHeartbeats"].iter().enumerate() {
+        value.set(key, unsafe { str_ref(array_get(values, i)) });
+    }
+    dec(values);
+    inc(opts);
+    rt.host.exts.realizations.native_options = Some(NativeOptions { source: opts, value });
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -482,6 +506,17 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let opts = super::super::super::options::caller(rt).unwrap() as O;
+            let original = native_options(rt, opts).unwrap();
+            let calls = rt.calls;
+            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            assert_eq!(rt.calls, calls);
+            rt.host.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
+            let changed = super::super::super::options::caller(rt).unwrap() as O;
+            rt.host.elab().scope.options.pop();
+            assert_eq!(native_options(rt, changed).unwrap().max_synth_pending_depth, 9);
+            assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
+            dec(changed); dec(opts);
             let state = mk_string("retained extension state");
             inc(state);
             let mut states = im::HashMap::new();
