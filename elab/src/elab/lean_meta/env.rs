@@ -757,16 +757,28 @@ fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
 
-/// A borrowed constant, after this environment's visibility and hidden-target checks.
-pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+/// A constant retained across an isolated environment's temporary cache lifetime.
+pub(super) struct Constant(pub O);
+
+impl Constant {
+    fn retain(o: O) -> Self { inc(o); Self(o) }
+    pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+}
+
+impl Drop for Constant {
+    fn drop(&mut self) { dec(self.0); }
+}
+
+/// A retained constant, after this environment's visibility and hidden-target checks.
+pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     check_env(env)?;
     let n = native_name(&mut rt.host, name);
     let value = realize::with_environment(rt, env, |rt| Ok(match () {
         _ if hidden(rt, env, n) => None,
         _ if exporting(env) => public_constant(&mut rt.host, n),
         _ => constant_info(&mut rt.host, n),
-    }))?;
-    rt.host.grind_simprocs.read_constant(name, value);
+    }.map(Constant::retain)))?;
+    rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
     Ok(value)
 }
 
@@ -833,8 +845,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
-            inc(c);
-            some(c) as u64
+            some(c.into_object()) as u64
         }
         None => bx(0) as u64,
     })
@@ -846,8 +857,8 @@ fn constant_val(ci: O) -> O {
 pub(super) fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
-            inc(constant_val(c));
-            some(constant_val(c)) as u64
+            inc(constant_val(c.0));
+            some(constant_val(c.0)) as u64
         }
         None => bx(0) as u64,
     })
@@ -858,7 +869,8 @@ fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some(c) = lookup_constant(rt, a[0] as O, a[1] as O)? else { return Ok(bx(0) as u64) };
+    let Some(constant) = lookup_constant(rt, a[0] as O, a[1] as O)? else { return Ok(bx(0) as u64) };
+    let c = constant.0;
     let kind = match unsafe { tag(c) } {
         1 => 0,
         2 => 1,
@@ -935,8 +947,8 @@ fn constants_arg<C: Core>(rt: &Rt<H<C>>, a: &[u64]) -> Option<(O, O)> {
     Some((a[i] as O, *a.get(i + 1)? as O))
 }
 /// The constant `key` (a Lean name, borrowed) in the constant map `consts`: none that Lean code added after the map.
-fn constants_find<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> R<Option<O>> {
-    realize::with_constants(rt, consts, |rt| Ok(constants_find_active(rt, consts, key)))
+fn constants_find<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> R<Option<Constant>> {
+    realize::with_constants(rt, consts, |rt| Ok(constants_find_active(rt, consts, key).map(Constant::retain)))
 }
 
 fn constants_find_active<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Option<O> {
@@ -951,8 +963,7 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     Ok(match constants_find(rt, consts, key)? {
         Some(c) => {
-            inc(c);
-            some(c) as u64
+            some(c.into_object()) as u64
         }
         None => bx(0) as u64,
     })

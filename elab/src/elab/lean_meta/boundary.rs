@@ -180,6 +180,7 @@ fn whnf_stuck_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     dec(matcher);
     let stuck = if is_matcher { false }
         else if let Some(info) = super::env::lookup_constant(rt, env, name)? {
+            let info = info.0;
             match unsafe { tag(info) } {
                 0 | 4 | 7 => false,
                 1 => rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0,
@@ -245,7 +246,8 @@ fn whnf_core_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
 fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> R<u64> {
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    if let Some(info) = super::env::lookup_constant(rt, env, a[0] as O)? {
+    if let Some(constant) = super::env::lookup_constant(rt, env, a[0] as O)? {
+        let info = constant.0;
         let kind = unsafe { tag(info) };
         if kind == 1 {
             inc(info);

@@ -502,7 +502,19 @@ mod tests {
                 dec(copy); dec(graph);
             }
             let env = environment(rt, Name::ANON).unwrap();
+            let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
+            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let frozen = freeze(rt, env, false).unwrap();
+            let auxiliary = lean_name(&mut rt.host, auxiliary);
+            let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
+            assert_eq!(unsafe { tag(constant.0) }, 0);
+            assert_eq!(unsafe { (*constant.0).rc }, 1);
+            let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
+            let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
+            assert_eq!(unsafe { tag(from_map.0) }, 0);
+            assert_eq!(unsafe { (*from_map.0).rc }, 1);
+            drop(constant);
+            drop(from_map);
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
             with_scope(rt, scope(frozen), |rt| {
