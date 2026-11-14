@@ -54,6 +54,8 @@ pub enum Bi {
     NameEq,
     NameLt,
     NameCmp,
+    NameLexCmp,
+    NameLexLt,
     /// Lean's name constructors, consuming their parent and string or numeral.
     NameStr,
     NameNum,
@@ -123,7 +125,7 @@ impl Bi {
         match self {
             Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
             Bi::ExprIsAppOf => Some(2),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
     }
@@ -237,6 +239,12 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
         Bi::NameLt => Some(u64::from(unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) }.is_lt())),
         Bi::NameCmp => Some(match unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) } {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        }),
+        Bi::NameLexLt => Some(u64::from(unsafe { crate::name::name_cmp(a[0] as O, a[1] as O) }.is_lt())),
+        Bi::NameLexCmp => Some(match unsafe { crate::name::name_cmp(a[0] as O, a[1] as O) } {
             std::cmp::Ordering::Less => 0,
             std::cmp::Ordering::Equal => 1,
             std::cmp::Ordering::Greater => 2,
