@@ -54,6 +54,12 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var]) -> R<Vec<Const>> {
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
+        // A structure's parts, which this block's structure (if any) sets: none left from a failed command.
+        self.struct_subobjects.clear();
+        self.struct_defaults.clear();
+        self.struct_inherited_defaults.clear();
+        self.struct_auto_params.clear();
+        self.struct_protected.clear();
         // The universe names: the scope's, then the declaration's own (`expandDeclId`), the same for every type.
         let decl_univs = |d: &Syntax| -> Vec<Name> {
             let us = d.arg(1).arg(1);
@@ -425,15 +431,10 @@ impl<C: Core> Elab<C> {
         let mut taken: Vec<Name> = Vec::new();
         let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
         let mut auto_params: Vec<(usize, Name, Level)> = Vec::new();
-        self.struct_subobjects.clear();
-        self.struct_defaults.clear();
-        self.struct_inherited_defaults.clear();
         // The ancestors reached through subobjects, at their universes and parameters, and the parents' fields that
         // are subobjects.
         let mut ancestors: Vec<Ancestor> = Vec::new();
         let mut subobject_lets: Vec<u32> = Vec::new();
-        self.struct_auto_params.clear();
-        self.struct_protected.clear();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().to_vec() {
                 if p.atom_val().is_some() {
