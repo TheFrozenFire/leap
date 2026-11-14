@@ -1022,46 +1022,56 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lean_meta_simproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
-            eprintln!("[simp] simproc {}", rt.host.elab().m.st_ref().names.display(h.name));
-        }
-        let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
-        if h.dsimp {
-            let s = transform_step(rt, r);
-            dec(r);
-            return engine::<C, _>(s.map(Ok));
-        }
-        let s = (|| -> R<Step> {
-            unsafe {
-                let res = |o: O, rt: &mut Rt<H<C>>| -> R<SRes> {
-                    let ex = to_expr(&mut rt.host, ctor_get(o, 0))?;
-                    let p = ctor_get(o, 1);
-                    let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, ctor_get(p, 0))?) };
-                    Ok(SRes { expr: ex, proof })
-                };
-                Ok(match tag(r) {
-                    0 => Step::Done(res(ctor_get(r, 0), rt)?),
-                    1 => Step::Visit(res(ctor_get(r, 0), rt)?),
-                    _ => {
-                        let o = ctor_get(r, 0);
-                        Step::Continue(if is_scalar(o) { None } else { Some(res(ctor_get(o, 0), rt)?) })
-                    }
-                })
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            if std::env::var_os("LEAP_TRACE_META").is_some() {
+                eprintln!("[simp] simproc {}", rt.host.elab().m.st_ref().names.display(h.name));
             }
+            let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
+            if h.dsimp {
+                let s = transform_step(rt, r);
+                dec(r);
+                return engine::<C, _>(s.map(Ok));
+            }
+            let s = (|| -> R<Step> {
+                unsafe {
+                    let res = |o: O, rt: &mut Rt<H<C>>| -> R<SRes> {
+                        let ex = to_expr(&mut rt.host, ctor_get(o, 0))?;
+                        let p = ctor_get(o, 1);
+                        let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, ctor_get(p, 0))?) };
+                        Ok(SRes { expr: ex, proof })
+                    };
+                    Ok(match tag(r) {
+                        0 => Step::Done(res(ctor_get(r, 0), rt)?),
+                        1 => Step::Visit(res(ctor_get(r, 0), rt)?),
+                        _ => {
+                            let o = ctor_get(r, 0);
+                            Step::Continue(if is_scalar(o) { None } else { Some(res(ctor_get(o, 0), rt)?) })
+                        }
+                    })
+                }
+            })();
+            dec(r);
+            engine::<C, _>(s.map(Ok))
         })();
-        dec(r);
-        engine::<C, _>(s.map(Ok))
+        rt.host.elab = saved;
+        result
     }
 
     pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
-            eprintln!("[simp] dsimproc {}", rt.host.elab().m.st_ref().names.display(h.name));
-        }
-        let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
-        let s = transform_step(rt, r);
-        dec(r);
-        engine::<C, _>(s.map(Ok))
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            if std::env::var_os("LEAP_TRACE_META").is_some() {
+                eprintln!("[simp] dsimproc {}", rt.host.elab().m.st_ref().names.display(h.name));
+            }
+            let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
+            let s = transform_step(rt, r);
+            dec(r);
+            engine::<C, _>(s.map(Ok))
+        })();
+        rt.host.elab = saved;
+        result
     }
 }
 

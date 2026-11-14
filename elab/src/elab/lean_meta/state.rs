@@ -331,7 +331,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 if let Some(xs) = rt.host.hs.fvar_alts.get(&NameKey(id))
                     && let Some(&x) = xs.iter().find(|x| have.contains(x))
                 {
-                    rt.host.hs.fvar_of.insert(NameKey(id), x);
+                    rt.host.hs.map_fvar(NameKey(id), x);
                 }
             }
         }
@@ -404,7 +404,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             mark_persistent(id);
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
-            if let Some(old) = rt.host.hs.fvar_of.insert(NameKey(id), x) {
+            if let Some(old) = rt.host.hs.map_fvar(NameKey(id), x) {
                 rt.host.hs.fvar_alts.entry(NameKey(id)).or_insert_with(|| vec![old]).push(x);
                 let st = rt.host.elab().m.st();
                 let root = st.fvar_root(old);
@@ -435,7 +435,7 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, d: O) -> R<Option<u32>> {
     let alts = rt.host.hs.fvar_alts.get(&NameKey(id)).cloned().unwrap_or_default();
     for x in std::iter::once(x).chain(alts.into_iter().rev().filter(|&y| y != x)) {
         if same_decl(rt, x, d)? {
-            rt.host.hs.fvar_of.insert(NameKey(id), x);
+            rt.host.hs.map_fvar(NameKey(id), x);
             return Ok(Some(x));
         }
     }

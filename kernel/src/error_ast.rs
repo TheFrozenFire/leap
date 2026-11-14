@@ -3,10 +3,10 @@
 use vstd::prelude::*;
 verified_items! {
     #[cfg_attr(not(verus),derive(Debug))]
-    pub enum Error {Invalid(String),Unsupported(String)}
+    pub enum Error<E> {Invalid(E),Unsupported(E)}
 }
 verified_impl! {
-    [impl Error] {
+    [impl<E> Error<E>] {
         pub fn exit_code(&self) -> (result:i32)
         [ensures result==match self {Self::Invalid(_)=>1i32,Self::Unsupported(_)=>2i32},result!=0,]
         {match self {Self::Invalid(_)=>1i32,Self::Unsupported(_)=>2i32}}

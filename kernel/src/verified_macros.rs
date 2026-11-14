@@ -7,6 +7,10 @@ macro_rules! proof {
 }
 #[cfg(not(verus))]
 macro_rules! verified_fn {
+    ($(#[$attr:meta])* $vis:vis fn $name:ident<$generic:ident>($($arg:ident: $ty:ty),* $(,)?) -> ($ret:ident: $out:ty)
+        [$($contract:tt)*] $body:block) => {
+        $(#[$attr])* $vis fn $name<$generic>($($arg: $ty),*) -> $out $body
+    };
     ($(#[$attr:meta])* $vis:vis fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> ($ret:ident: $out:ty)
         [$($contract:tt)*] $body:block) => {
         $(#[$attr])* $vis fn $name($($arg: $ty),*) -> $out $body
@@ -14,6 +18,10 @@ macro_rules! verified_fn {
 }
 #[cfg(verus)]
 macro_rules! verified_fn {
+    ($(#[$attr:meta])* $vis:vis fn $name:ident<$generic:ident>($($arg:ident: $ty:ty),* $(,)?) -> ($ret:ident: $out:ty)
+        [$($contract:tt)*] $body:block) => {
+        verus! { $(#[$attr])* $vis fn $name<$generic>($($arg: $ty),*) -> ($ret: $out) $($contract)* $body }
+    };
     ($(#[$attr:meta])* $vis:vis fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> ($ret:ident: $out:ty)
         [$($contract:tt)*] $body:block) => {
         verus! { $(#[$attr])* $vis fn $name($($arg: $ty),*) -> ($ret: $out) $($contract)* $body }

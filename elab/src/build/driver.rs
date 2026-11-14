@@ -51,7 +51,8 @@ fn meta_instructions() -> [u64; 2] {
 }
 
 impl Stages {
-    fn elaborated(&mut self, start: u64, meta: [u64; 2]) {
+    fn elaborated(&mut self, start: u64, meta: [u64; 2], kernel: u64) {
+        self.check += crate::instr::background() - kernel;
         let compile = crate::elab::lean_meta::take_compile_instructions();
         self.elaborate += (crate::instr::raw() - start).saturating_sub(compile.total);
         self.compile += compile.total;
@@ -64,7 +65,7 @@ impl Stages {
 }
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
-    let startup = crate::instr::count_with_threads();
+    let startup = crate::instr::count_with_workers();
     let mut phase = crate::instr::raw();
     std::fs::create_dir_all(out).expect("create OUT");
     let layout = Layout::new(export, project);
@@ -78,7 +79,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
+    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
@@ -186,7 +187,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
         let meta_start = meta_instructions();
-        let module_start = crate::instr::count_with_threads();
+        let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let s = match blocker {
@@ -201,9 +202,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if let Status::Failed { .. } = s {
             let parse = cx.stock_parse.remove(m).unwrap_or_default();
             let visibility = cx.visibility[layout.stock[k]].clone();
-            let i0 = crate::instr::count_with_threads();
+            let i0 = crate::instr::count_with_workers();
             let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
-            stages.stand_in += crate::instr::count_with_threads() - i0 - stages.stand_in_check;
+            stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
@@ -226,7 +227,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
-            "total": crate::instr::count_with_threads() - module_start});
+            "total": crate::instr::count_with_workers() - module_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         let meta_end = meta_instructions();
@@ -243,10 +244,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
-    let teardown = crate::instr::count_with_threads();
+    let teardown = crate::instr::count_with_workers();
     drop(cx);
-    eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_threads() - teardown) as f64 / 1e9);
-    eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_threads() - startup) as f64 / 1e9);
+    eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
+    eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
 }
 
 fn startup_phase(name: &str, start: &mut u64) {
@@ -398,6 +399,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         while let Some((stx, text, meta)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
+            let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             // A deriving handler's command runs in its `meta` scope; a command's own scope changes (`meta section`) stay.
@@ -407,7 +409,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             if forced {
                 e.scope.meta = false;
             }
-            stages.elaborated(i0, meta0);
+            stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
                 let mut reason = message(e, x);
@@ -450,22 +452,23 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         e.leave_top_level_command(e.m.project_opts);
     }
     let meta0 = meta_instructions();
+    let kernel0 = crate::instr::background();
     let i0 = crate::instr::raw();
     let end = e.end_file();
-    stages.elaborated(i0, meta0);
+    stages.elaborated(i0, meta0, kernel0);
     if let Err(x) = end {
         return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
-        // Every constant the module added, checked by leap-kernel in the environment of the modules built before.
-        let i0 = crate::instr::count_with_threads();
+        // The kernel checks while the caller writes the module's persistent-extension entries.
+        let i0 = crate::instr::count_with_workers();
         let m = &mut cx.e.m;
         let r = match (&mut m.kernel, &cx.unloaded) {
-            (Some(k), _) => k.check(&m.st, &refs),
+            (Some(k), _) => k.submit(&m.st, &refs),
             (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
         };
-        stages.check += crate::instr::count_with_threads() - i0;
+        stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
@@ -473,6 +476,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let i0 = crate::instr::raw();
     let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
     stages.write += crate::instr::raw() - i0;
+    if !refs.is_empty() {
+        let i0 = crate::instr::count_with_workers();
+        let checked = cx.e.m.kernel.as_mut().expect("submitted kernel check").finish();
+        stages.check += crate::instr::count_with_workers() - i0;
+        if let Err(reason) = checked {
+            let _ = std::fs::remove_file(cx.out.join(format!("{m}.entries")));
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
     if let Err(reason) = written {
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
@@ -549,12 +561,12 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     }
     let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
     let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
-    let i0 = crate::instr::count_with_threads();
+    let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {
         (Some(k), _) => k.check(&meta.st, &refs),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
-    stages.stand_in_check += crate::instr::count_with_threads() - i0;
+    stages.stand_in_check += crate::instr::count_with_workers() - i0;
     checked?;
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     for l in records.lines().filter(|l| !l.is_empty()) {
@@ -565,20 +577,14 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     Ok(())
 }
 
-/// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
-/// constants of every module it accepted.
-/// One checker retains the shared evaluation state across consecutive declarations.
-const KERNEL_THREADS: usize = 1;
-
 /// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
 /// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every
 /// module with constants then fails the check.
 fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
-    let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
-    let i0 = crate::instr::count_with_threads();
-    match crate::kernel::Kernel::load(kernel, threads) {
+    let i0 = crate::instr::count_with_workers();
+    match crate::kernel::worker::BuildKernel::start(kernel) {
         Ok(k) => {
-            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9);
+            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_workers() - i0) as f64 / 1e9);
             m.kernel = Some(k);
             None
         }

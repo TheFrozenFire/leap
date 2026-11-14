@@ -1903,7 +1903,7 @@ impl Nested {
         loop {
             let prefix = input.env.name("_nested");
             let base = input.env.replace_prefix(j, 0, prefix).unwrap();
-            let mut suffix = String::new();
+            let mut suffix = String::from("_");
             push_decimal(&mut suffix, self.next as u64);
             let aux = input.env.append_after(base, &suffix);
             self.next += 1;

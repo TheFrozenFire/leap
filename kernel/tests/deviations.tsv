@@ -74,3 +74,4 @@ corner_checkdel_d_anc_nocall_bad.ndjson	reject	auxiliary recursors are identifie
 corner_recpos_perm_names.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
 corner_recpos_split_copy.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
 corner_recpos_merge_defeq.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+nested_aux_clash.ndjson	reject	Lean 4.35 auxiliary names expose the forged preexisting _nested.List_2.cons declaration; the official kernel also rejects this constructor-name collision

@@ -1,6 +1,8 @@
 //! The term-level interface to the checking engine, and declaration checking.
 use crate::{
+    declaration::{Declaration, Safety, Signature},
     env::*,
+    error::{Error, KernelException, LocalContext, LocalDeclaration},
     nbe::{Engine, Store},
     term::*,
 };
@@ -28,7 +30,13 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
-    let r = check_typed(&mut en, d, value, theorem);
+    let r = check_typed(&mut en, d, value, theorem).map_err(|mut error| {
+        if matches!(error.exception(), KernelException::Other(message) if message == "unknown local") {
+            let expr = if en.t.meta[d.ty as usize].free != 0 { d.ty } else { value.unwrap_or(d.ty) };
+            error = Error::structured(KernelException::DeclHasFVars { name: d.name, expr }, "unknown local");
+        }
+        error.attach(&mut en.t, env); error
+    });
     let (t, store) = en.into_parts();
     (t, store, r)
 }
@@ -36,15 +44,56 @@ pub fn check_declaration(
 /// `check_declaration` on an engine under the declaration's parameters.
 fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
     let tt = en.infer_term(true, d.ty)?;
-    en.level_of_sort(tt)?;
+    en.level_of_sort(tt)
+        .map_err(|error| en.type_expected(error, d.ty, "type expected"))?;
     if theorem && !en.is_sort_zero(tt)? {
-        return Err("theorem type is not a proposition".into());
+        return Err(Error::structured(
+            KernelException::ThmTypeIsNotProp {
+                name: d.name,
+                ty: d.ty,
+            },
+            "theorem type is not a proposition",
+        ));
     }
     if let Some(value) = value {
         let vt = en.infer_term(true, value)?;
         let ty = en.eval_term(d.ty)?;
         if !en.types_agree(vt, ty)? {
-            return Err("value does not have the declared type".into());
+            let given_type = en.read_back(vt)?;
+            let signature = Signature {
+                name: d.name,
+                params: d.params.clone(),
+                ty: d.ty,
+            };
+            let declaration = if theorem {
+                Declaration::Theorem { signature, value }
+            } else if let Kind::Definition { hints, .. } = d.kind {
+                Declaration::Definition {
+                    signature,
+                    value,
+                    hints,
+                    safety: if d.partial {
+                        Safety::Partial
+                    } else if d.unsafe_ {
+                        Safety::Unsafe
+                    } else {
+                        Safety::Safe
+                    },
+                }
+            } else {
+                Declaration::Opaque {
+                    signature,
+                    value,
+                    unsafe_: d.unsafe_,
+                }
+            };
+            return Err(Error::structured(
+                KernelException::DeclTypeMismatch {
+                    declaration,
+                    given_type,
+                },
+                "value does not have the declared type",
+            ));
         }
     }
     Ok(())
@@ -88,6 +137,22 @@ impl<'a> Checker<'a> {
             Node::Proj(n, i, a) => format!("{}.{}({})", self.en.env.names[*n as usize], i, sub(*a)),
             Node::Nat(n) => n.to_string(),
             Node::Str(s) => format!("{s:?}"),
+        }
+    }
+    fn local_context(&self) -> LocalContext {
+        LocalContext {
+            locals: self
+                .en
+                .locals
+                .iter()
+                .enumerate()
+                .map(|(i, &(ty, value))| LocalDeclaration {
+                    index: i as u32,
+                    ty,
+                    value,
+                })
+                .collect(),
+            bound: Vec::new(),
         }
     }
     pub fn local(&mut self, ty: Expr, val: Option<Expr>) -> Expr {
@@ -177,17 +242,21 @@ impl<'a> Checker<'a> {
     pub fn infer_sort(&mut self, e: Expr, check: bool) -> Result<Level> {
         let en = &mut self.en;
         let ty = en.infer_term(check, e)?;
-        let l = en.level_of_sort(ty).map_err(|_| {
-            crate::error::Error::from(format!("sort expected as the type of expression {e}"))
+        let l = en.level_of_sort(ty).map_err(|error| {
+            en.type_expected(
+                error,
+                e,
+                format!("sort expected as the type of expression {e}"),
+            )
         })?;
         Ok(en.export_level(l))
     }
     pub fn sort(&mut self, e: Expr) -> Result<Level> {
         let en = &mut self.en;
         let v = en.eval_term(e)?;
-        let l = en
-            .level_of_sort(v)
-            .map_err(|_| crate::error::Error::from(format!("sort expected at expression {e}")))?;
+        let l = en.level_of_sort(v).map_err(|error| {
+            en.type_expected(error, e, format!("sort expected at expression {e}"))
+        })?;
         Ok(en.export_level(l))
     }
     /// The domain and body (with loose bound variable 0) of a function type.
@@ -196,7 +265,11 @@ impl<'a> Checker<'a> {
         if let Node::Pi(a, b) = self.en.t.nodes[w as usize] {
             Ok((a, b))
         } else {
-            Err(format!("function type expected at expression {e}").into())
+            let lctx = self.local_context();
+            Err(Error::structured(
+                KernelException::FunExpected { lctx, expr: e },
+                format!("function type expected at expression {e}"),
+            ))
         }
     }
     /// Whether `e`'s type is `Prop`.

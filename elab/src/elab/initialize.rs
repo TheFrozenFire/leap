@@ -86,6 +86,38 @@ impl<C: Core> Elab<C> {
     /// `decl_name%` (Lean's `elabDeclName`): the declaration being elaborated as a term, `quote declName`
     /// elaborated: a name of strings only is the quoted name `` `n `` (its `toExpr`: `Name.mkStrₖ` of up to eight
     /// strings, else the `Name.str` chain), any other the `Name.mkStr`/`Name.mkNum` applications `quote` writes.
+    /// Lean's `elabPanic` (`panic! msg`): `panicWithPosWithDecl "M" "D" line col msg` (`panicWithPos` outside a
+    /// declaration), at the position of its syntax in the command's source (`getRefPosition`: the line from 1, the
+    /// column in characters).
+    pub(super) fn elab_panic(&mut self, stx: &crate::syntax::Syntax, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
+        let pos = stx.head_pos().unwrap_or(0) as usize;
+        let (line, col) = match &self.parser_view {
+            Some(v) => {
+                let before = &v.src[..pos.min(v.src.len())];
+                let line = before.matches('\n').count() + 1;
+                let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+                (line, col)
+            }
+            None => (1, 0),
+        };
+        let module = self.m.st_ref().names.display(self.module).to_string();
+        let arg = stx.arg(1);
+        let (line, col) = (self.ds_num(line as u64), self.ds_num(col as u64));
+        let m = self.ds_str(&module);
+        let new = if self.decl_name.is_anon() {
+            let f = self.m.n("panicWithPos");
+            let f = self.ds_root(f)?;
+            self.ds_app(f, vec![m, line, col, arg])
+        } else {
+            let d = self.m.st_ref().names.display(self.decl_name).to_string();
+            let d = self.ds_str(&d);
+            let f = self.m.n("panicWithPosWithDecl");
+            let f = self.ds_root(f)?;
+            self.ds_app(f, vec![m, d, line, col, arg])
+        };
+        self.elab(&new, expected)
+    }
+
     pub(super) fn elab_decl_name(&mut self) -> R<crate::expr::Expr> {
         let n = self.decl_name;
         if n.is_anon() {

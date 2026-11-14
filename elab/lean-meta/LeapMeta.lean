@@ -188,7 +188,7 @@ error message. As `runTactic` otherwise. -/
 def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
     (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name)
-    (levelNames : List Name) :
+    (levelNames : List Name) (mayPostpone : Bool) :
     IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions opts)
   let (fileName, fileMap) ← fileRef.get
@@ -207,7 +207,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
         if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
         unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
-  let r ← ((x.run {} { levelNames }).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  let r ← ((x.run { mayPostpone } { levelNames }).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok (((e?, ts), ms), s) =>
     setAuxDeclNGen s.auxDeclNGen
