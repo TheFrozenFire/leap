@@ -25,23 +25,23 @@ pub struct LocalDeclaration {
 }
 
 impl LocalContext {
-    fn map_exprs(self, f: &mut impl FnMut(Expr) -> Expr) -> Self {
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
         let mut locals = Vec::with_capacity(self.locals.len());
         for local in self.locals {
-            locals.push(local.map_exprs(f));
+            locals.push(local.import_exprs(importer));
         }
         let mut bound = Vec::with_capacity(self.bound.len());
         for local in self.bound {
-            bound.push(local.map_exprs(f));
+            bound.push(local.import_exprs(importer));
         }
         Self { locals, bound }
     }
 }
 impl LocalDeclaration {
-    fn map_exprs(self, f: &mut impl FnMut(Expr) -> Expr) -> Self {
-        let ty = f(self.ty);
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
+        let ty = importer.expr(self.ty);
         let value = match self.value {
-            Some(value) => Some(f(value)),
+            Some(value) => Some(importer.expr(value)),
             None => None,
         };
         Self { index: self.index, ty, value }
@@ -122,47 +122,47 @@ impl KernelException {
             _ => None,
         }
     }
-    fn map_exprs(self, mut f: impl FnMut(Expr) -> Expr) -> Self {
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
         match self {
             Self::DeclTypeMismatch { declaration, given_type } => {
                 let declaration = match declaration {
                     Declaration::Definition { mut signature, value, hints, safety } => {
-                        signature.ty = f(signature.ty);
-                        Declaration::Definition { signature, value: f(value), hints, safety }
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Definition { signature, value: importer.expr(value), hints, safety }
                     }
                     Declaration::Theorem { mut signature, value } => {
-                        signature.ty = f(signature.ty);
-                        Declaration::Theorem { signature, value: f(value) }
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Theorem { signature, value: importer.expr(value) }
                     }
                     Declaration::Opaque { mut signature, value, unsafe_ } => {
-                        signature.ty = f(signature.ty);
-                        Declaration::Opaque { signature, value: f(value), unsafe_ }
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Opaque { signature, value: importer.expr(value), unsafe_ }
                     }
                     _ => unreachable!("type mismatch of a declaration without a value"),
                 };
-                Self::DeclTypeMismatch { declaration, given_type: f(given_type) }
+                Self::DeclTypeMismatch { declaration, given_type: importer.expr(given_type) }
             }
-            Self::DeclHasMVars { name, expr } => Self::DeclHasMVars { name, expr: f(expr) },
-            Self::DeclHasFVars { name, expr } => Self::DeclHasFVars { name, expr: f(expr) },
+            Self::DeclHasMVars { name, expr } => Self::DeclHasMVars { name, expr: importer.expr(expr) },
+            Self::DeclHasFVars { name, expr } => Self::DeclHasFVars { name, expr: importer.expr(expr) },
             Self::FunExpected { lctx, expr } => Self::FunExpected {
-                lctx: lctx.map_exprs(&mut f), expr: f(expr),
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr),
             },
             Self::TypeExpected { lctx, expr } => Self::TypeExpected {
-                lctx: lctx.map_exprs(&mut f), expr: f(expr),
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr),
             },
             Self::LetTypeMismatch { lctx, name, given_type, expected_type } => Self::LetTypeMismatch {
-                lctx: lctx.map_exprs(&mut f), name, given_type: f(given_type), expected_type: f(expected_type),
+                lctx: lctx.import_exprs(importer), name, given_type: importer.expr(given_type), expected_type: importer.expr(expected_type),
             },
             Self::ExprTypeMismatch { lctx, expr, expected_type } => Self::ExprTypeMismatch {
-                lctx: lctx.map_exprs(&mut f), expr: f(expr), expected_type: f(expected_type),
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr), expected_type: importer.expr(expected_type),
             },
             Self::AppTypeMismatch { lctx, app, fn_type, arg_type } => Self::AppTypeMismatch {
-                lctx: lctx.map_exprs(&mut f), app: f(app), fn_type: f(fn_type), arg_type: f(arg_type),
+                lctx: lctx.import_exprs(importer), app: importer.expr(app), fn_type: importer.expr(fn_type), arg_type: importer.expr(arg_type),
             },
             Self::InvalidProj { lctx, proj } => Self::InvalidProj {
-                lctx: lctx.map_exprs(&mut f), proj: f(proj),
+                lctx: lctx.import_exprs(importer), proj: importer.expr(proj),
             },
-            Self::ThmTypeIsNotProp { name, ty } => Self::ThmTypeIsNotProp { name, ty: f(ty) },
+            Self::ThmTypeIsNotProp { name, ty } => Self::ThmTypeIsNotProp { name, ty: importer.expr(ty) },
             other => other,
         }
     }
@@ -231,14 +231,13 @@ impl Diagnostic {
         }
         // Own only reachable diagnostic syntax. Sharing a newly frozen input
         // suffix would prevent rollback while the caller still holds the error.
-        let mut copied = Terms::new();
         let mut importer = Importer {
             source: terms,
-            target: &mut copied,
+            target: Terms::new(),
             exprs: FxHashMap::default(),
             levels: FxHashMap::default(),
         };
-        let exception = self.0.exception.clone().map_exprs(|e| importer.expr(e));
+        let exception = self.0.exception.clone().import_exprs(&mut importer);
         let mut legacy_nodes = FxHashMap::default();
         if let Presentation::Application {
             app,
@@ -271,7 +270,7 @@ impl Diagnostic {
             }
         }
         self.0.storage = Some(Storage {
-            terms: copied,
+            terms: importer.target,
             names: (0..env.names.len()).map(|i| env.names[i].clone()).collect(),
             exception,
             legacy_nodes,
@@ -338,12 +337,13 @@ impl Error {
         if let Some(storage) = &details.storage {
             let mut importer = Importer {
                 source: &storage.terms,
-                target: terms,
+                target: std::mem::take(terms),
                 exprs: FxHashMap::default(),
                 levels: FxHashMap::default(),
             };
             details.exception = storage.exception.clone();
-            details.exception = details.exception.clone().map_exprs(|e| importer.expr(e));
+            details.exception = details.exception.clone().import_exprs(&mut importer);
+            *terms = importer.target;
         }
     }
 }
@@ -415,7 +415,7 @@ impl Storage {
 
 struct Importer<'a> {
     source: &'a Terms,
-    target: &'a mut Terms,
+    target: Terms,
     exprs: FxHashMap<Expr, Expr>,
     levels: FxHashMap<u32, u32>,
 }

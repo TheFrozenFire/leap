@@ -2865,21 +2865,26 @@ impl<'a> Engine<'a> {
             match e {
                 Elim::App(a) => {
                     let pi = match self.ty_pi(ty) {
-                        Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
-                        {
-                            let mut prefix = self.head_value(h);
-                            for elim in self.view().elims(sp).into_iter().take(position + 1) {
-                                prefix = self.neutral_app(prefix, elim);
+                        Ok(pi) => pi,
+                        Err(failure) => {
+                            if let Failure::Error(error) = failure {
+                                if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") {
+                                    let mut prefix = self.head_value(h);
+                                    for elim in self.view().elims(sp).into_iter().take(position + 1) {
+                                        prefix = self.neutral_app(prefix, elim);
+                                    }
+                                    let expr = self.quote(prefix)?;
+                                    return Err(error
+                                        .replace_exception(KernelException::FunExpected {
+                                            lctx: LocalContext::default(),
+                                            expr,
+                                        })
+                                        .into());
+                                }
+                                return Err(error.into());
                             }
-                            let expr = self.quote(prefix)?;
-                            return Err(error
-                                .replace_exception(KernelException::FunExpected {
-                                    lctx: LocalContext::default(),
-                                    expr,
-                                })
-                                .into());
+                            return Err(failure);
                         }
-                        result => result?,
                     };
                     if check {
                         let dom = self.pi_domain(pi)?;
@@ -4188,14 +4193,15 @@ impl<'a> Engine<'a> {
             Val::Lam(..) | Val::Pi(..) | Val::LamType(..) => {
                 let dom = en.lam_domain(v)?;
                 let de = en.quote(dom)?;
-                let be = en.under(dom, |en, x| {
-                    let body = if matches!(en.view().val(v), Val::Lam(..)) {
-                        en.apply(v, x)?
-                    } else {
-                        en.instantiate(v, x)?
-                    };
-                    en.quote(body)
-                })?;
+                let x = en.fresh(en.d, dom);
+                en.d += 1;
+                let be = match en.quote_body(v, x) {
+                    Ok(body) => {
+                        en.d -= 1;
+                        body
+                    }
+                    Err(failure) => return Err(en.binder_failure(failure, dom)),
+                };
                 Ok(en.t.node(if matches!(en.view().val(v), Val::Lam(..)) {
                     Node::Lam(de, be)
                 } else {
@@ -4234,6 +4240,15 @@ impl<'a> Engine<'a> {
                 Ok(e)
             }
         })
+    }
+
+    fn quote_body(&mut self, v: V, x: V) -> Result<Expr> {
+        let body = if matches!(self.view().val(v), Val::Lam(..)) {
+            self.apply(v, x)?
+        } else {
+            self.instantiate(v, x)?
+        };
+        self.quote(body)
     }
 
     // ------------------------------------------------------------ entry points

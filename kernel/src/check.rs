@@ -30,13 +30,17 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
-    let r = check_typed(&mut en, d, value, theorem).map_err(|mut error| {
-        if error.is_unknown_local() {
-            let expr = if en.t.meta[d.ty as usize].free != 0 { d.ty } else { value.unwrap_or(d.ty) };
-            error = Error::structured(KernelException::DeclHasFVars { name: d.name, expr }, "unknown local");
+    let r = match check_typed(&mut en, d, value, theorem) {
+        Ok(()) => Ok(()),
+        Err(mut error) => {
+            if error.is_unknown_local() {
+                let expr = if en.t.meta[d.ty as usize].free != 0 { d.ty } else { value.unwrap_or(d.ty) };
+                error = Error::structured(KernelException::DeclHasFVars { name: d.name, expr }, "unknown local");
+            }
+            error.attach(&mut en.t, env);
+            Err(error)
         }
-        error.attach(&mut en.t, env); error
-    });
+    };
     let (t, store) = en.into_parts();
     (t, store, r)
 }
