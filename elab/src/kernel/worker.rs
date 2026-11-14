@@ -312,6 +312,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         };
         kernel.to.reset();
         store.as_mut().unwrap().ex.rewind();
+        store.as_mut().unwrap().ex.release_unused_pages();
         send(output, &Response::Done { result, instructions: crate::instr::count_with_threads() - start })?;
     }
 }

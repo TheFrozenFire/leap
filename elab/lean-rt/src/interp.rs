@@ -1652,6 +1652,7 @@ impl<H: Host> Rt<H> {
                 Op::TailAp { x, c, a, n } => apply_closure!(true, x, c, a, n),
                 Op::Box { x, y, sc } => wr!(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
                 Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, rd!(y))),
+                Op::ValPair { x, y, first, second } => { wr!(x, first); wr!(y, second); }
                 Op::IsShared { x, y } => wr!(x, unsafe { is_shared(rd!(y)) } as u64),
                 Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, val(fp, y) as O) },
                 Op::SetTag { x, c } => unsafe { (*rd!(x)).tag = c as u8 },
@@ -2347,6 +2348,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn literal_pairs_preserve_scalar_object_and_branch_values() {
+        fn check(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            assert_eq!(a[0], u64::MAX);
+            assert_eq!(unsafe { str_ref(a[1] as O) }, "literal pair");
+            assert_eq!(a[2], bx(7) as u64);
+            Ok(a[3])
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("check_literals", check, Own::Borrow);
+        let check = named(&mut rt, "check_literals");
+        let number = crate::prims::num::mk_nat_u64(u64::MAX);
+        let text = mk_string("literal pair");
+        mark_persistent(number);
+        mark_persistent(text);
+        let alts = (0..2).map(|branch| (Some(branch), Block {
+            instrs: vec![
+                Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(number))),
+                Instr::VDecl(2, Ty::Object, Expr::Lit(Lit::Str(text))),
+                Instr::VDecl(3, Ty::Object, Expr::Ctor(CtorInfo {
+                    name: bx(0), cidx: 7, size: 0, usize: 0, ssize: 0,
+                }, vec![])),
+                Instr::VDecl(4, Ty::U8, Expr::Lit(Lit::Num(bx(branch as usize)))),
+                Instr::VDecl(5, Ty::U8, Expr::Fap(check, (1..=4).map(Arg::Var).collect())),
+            ],
+            term: Box::new(Term::Ret(Arg::Var(5))),
+        })).collect();
+        let f = named(&mut rt, "literal_branches");
+        let code = Code { params: vec![0], nvars: 6, jps: vec![], body: Block {
+            instrs: vec![], term: Box::new(Term::Case(bx(0), 0, Ty::U8, alts)),
+        }};
+        let p = flatten(f, code, &|_| None);
+        assert_eq!(std::mem::size_of::<Op>(), 32);
+        assert_eq!(p.ops.iter().filter(|op| matches!(op, Op::ValPair { .. })).count(), 4);
+        let p = Box::leak(Box::new(p));
+        rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
+            params: vec![Param { x: 0, borrow: false, ty: Ty::U8 }],
+            ret: Ty::U8, ext: None, body: bx(0) });
+        rt.fns[f as usize].kind = Kind::Ir;
+        rt.fns[f as usize].code = Some(p);
+        rt.entry[f as usize] = Entry::Ir(p);
+        for branch in [0, 1, 0, 1] { assert_eq!(rt.call(f, &[branch]).unwrap(), branch); }
     }
 
     #[test]

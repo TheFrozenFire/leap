@@ -81,8 +81,8 @@ fn unsafe_packages_do_not_support_structural_projection_or_eta() {
         Store::default(),
         vec![],
     );
-    let a = ck.local(ty, None);
-    let b = ck.local(ty, None);
+    let a = ck.local(ty, None, None);
+    let b = ck.local(ty, None, None);
     // The unsafe singleton's inhabitants cannot be equated by structure eta.
     assert!(!ck.defeq(a, b).unwrap());
     let projection = ck.en.t.node(Node::Proj(name, 0, a));

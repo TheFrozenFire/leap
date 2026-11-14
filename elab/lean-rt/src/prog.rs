@@ -370,6 +370,8 @@ pub enum Op {
     Unbox { x: u32, y: u32, sc: Sc },
     /// A value known when flattened: a literal, or a constructor without fields.
     Val { x: u32, v: u64 },
+    /// Two consecutive constant assignments.
+    ValPair { x: u32, y: u32, first: u64, second: u64 },
     /// Return a literal or constructor without fields directly.
     ValRet { v: u64 },
     IsShared { x: u32, y: u32 },
@@ -501,6 +503,15 @@ impl Fl<'_> {
                         && let Some(Op::Proj { x: prior, i: field, y: source }) = self.last(start)
                     {
                         self.replace_last(Op::ProjPair { first: [prior, field, source], second: [*x, *i, *y] });
+                    } else if matches!(e, Expr::Lit(_) | Expr::Ctor(_, _)) && !tail {
+                        self.vdecl(*x, ty, e, false);
+                        let end = self.p.ops.len();
+                        if end >= start as usize + 2
+                            && let (Op::Val { x, v: first }, Op::Val { x: y, v: second }) = (self.p.ops[end - 2], self.p.ops[end - 1])
+                        {
+                            self.p.ops.pop();
+                            self.replace_last(Op::ValPair { x, y, first, second });
+                        }
                     } else {
                         self.vdecl(*x, ty, e, tail);
                     }

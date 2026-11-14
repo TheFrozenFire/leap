@@ -251,3 +251,67 @@ fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_version
     dec(local);
     dec(imported);
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn parametric_attribute_queries_match_lean_for_both_export_orders() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let env = environment(rt, Name::ANON).unwrap();
+        let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
+        let full = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?");
+        let reduced = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?._redArg");
+        let absent = lean_rt::images::mk_name("ParametricAttributeTest.absent");
+        let local = lean_rt::images::mk_name("ParametricAttributeTest.local");
+        let mut present = 0;
+        for attr_name in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
+            let init = super::super::fun(rt, attr_name);
+            let attr = rt.call(init, &[]).unwrap() as O;
+            let ext = unsafe { ctor_get(attr, 1) };
+            let state = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
+            let modules = unsafe { ctor_get(state.0, 0) };
+            let mut names = vec![local, absent];
+            rt.host.exts.extra_owners.insert(NameKey(absent), 0);
+            for (position, (source, _)) in sources.iter().enumerate() {
+                let Src::Image(image) = source else { continue };
+                let entries = unsafe { array_get(modules, position) };
+                for i in 0..unsafe { array_size(entries) }.min(2) {
+                    let name = unsafe { ctor_get(array_get(entries, i), 0) };
+                    rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                    names.push(name);
+                    present += 1;
+                }
+            }
+            for f in [full, reduced] {
+                for preserve_order in [0, 1] {
+                    for &name in &names {
+                        let mut args = vec![bx(0) as u64, ext as u64, preserve_order, env as u64, name as u64];
+                        if f == full { args.insert(0, 0); }
+                        for id in [full, reduced] {
+                            rt.fns[id as usize].kind = lean_rt::interp::Kind::Ir;
+                            rt.fns[id as usize].host = false;
+                        }
+                        let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                        rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(parametric_attribute_get, Own::Borrow);
+                        rt.fns[f as usize].host = true;
+                        let actual = rt.call_borrowing(f, &args).unwrap() as O;
+                        assert_eq!(is_scalar(actual), is_scalar(expected), "{attr_name}");
+                        if !is_scalar(actual) {
+                            assert!(unsafe { lean_rt::name::name_eq(ctor_get(actual, 0), ctor_get(expected, 0)) });
+                        }
+                        dec(expected); dec(actual);
+                    }
+                }
+            }
+            dec(attr);
+        }
+        assert!(present > 0);
+        dec(local); dec(absent);
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}

@@ -18,6 +18,7 @@ mod sharing;
 mod normalize;
 mod classify;
 mod mark;
+mod apps;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
@@ -28,6 +29,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     normalize::register(rt);
     classify::register(rt);
     mark::register(rt);
+    apps::register(rt);
 }
 
 type H<C> = MetaHost<C>;

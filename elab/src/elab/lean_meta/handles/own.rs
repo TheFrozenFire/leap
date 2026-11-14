@@ -78,6 +78,17 @@ impl Objects {
             self.images.dedup();
             self.generation = rt.host.im.generation;
         }
+        if is_scalar(root) || root.is_null() { return Ok(root); }
+        let key = root as usize;
+        let image = self.images.partition_point(|r| r.0 <= key);
+        if (image > 0 && key < self.images[image - 1].1) || self.persistent.contains(&key) {
+            inc(root);
+            return Ok(root);
+        }
+        if let Some(&(_, output)) = self.stable.get(&key) {
+            inc(output);
+            return Ok(output);
+        }
         let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
         let mut pending: FxHashMap<usize, Node> = FxHashMap::default();
         let mut stack = vec![(root, false)];

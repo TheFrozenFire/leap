@@ -201,6 +201,7 @@ pub struct Exts {
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
+    ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Declaration-extension states with the replay target and its auxiliary declarations omitted.
@@ -555,7 +556,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     for (src, has_data) in srcs {
         let es = match src {
             Src::Image(i) if has_data => per_image(i),
-            Src::Image(i) => lean_rt::images::Images::entries(rt.host.im.modules[i].ir.root, name),
+            Src::Image(i) => ir_entries(rt, i, name),
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
                 build.get(&t).copied()
@@ -1218,6 +1219,15 @@ fn image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, part: usize, name: &
         rt.host.exts.image_entries.insert(key, index_entries(entries));
     }
     Ok(rt.host.exts.image_entries[&key].get(name).copied())
+}
+
+/// An IR image's imported entries are immutable for the lifetime of the runtime.
+fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
+    let entries = rt.host.exts.ir_entries.entry(module).or_insert_with(|| {
+        let root = rt.host.im.modules[module].ir.root;
+        index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
+    });
+    entries.get(name).copied()
 }
 
 fn index_entries(entries: O) -> FxHashMap<String, O> {
@@ -2123,7 +2133,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         };
         build.insert(m, es);
     }
-    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
+    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| ir_entries(rt, m, &name)).collect();
     let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, |m| ir[m], &build)?;
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
@@ -2215,8 +2225,10 @@ fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(value as u64)
 }
 
-/// Imported declaration extensions search the declaring module's immutable, sorted entries.
-fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<Constant>>> {
+enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
+
+/// Imported declaration extensions search the declaring module's immutable entries in their export order.
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Option<Option<Constant>>> {
     check_env(env)?;
     let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
@@ -2226,12 +2238,21 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
     let entries = unsafe { array_get(modules, i) };
     let n = unsafe { array_size(entries) };
     if n == 0 { return Ok(Some(None)); }
+    if matches!(keys, DeclarationKeys::OrderedPairs) {
+        for j in 0..n {
+            let entry = unsafe { array_get(entries, j) };
+            if unsafe { lean_rt::name::name_eq(ctor_get(entry, 0), name) } {
+                return Ok(Some(Some(Constant::retain(entry))));
+            }
+        }
+        return Ok(Some(None));
+    }
     // Array.binSearchAux uses inclusive endpoints, including its choice among equal keys.
     let (mut lo, mut hi) = (0, n - 1);
     loop {
         let mid = lo + (hi - lo) / 2;
         let entry = unsafe { array_get(entries, mid) };
-        let key = if pair { unsafe { ctor_get(entry, 0) } } else { entry };
+        let key = if matches!(keys, DeclarationKeys::Names) { entry } else { unsafe { ctor_get(entry, 0) } };
         match unsafe { lean_rt::name::name_quick_cmp(key, name) } {
             std::cmp::Ordering::Less => {
                 if mid == hi { return Ok(Some(None)); }
@@ -2259,7 +2280,7 @@ fn map_declaration_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, a[5], true)? {
+    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, a[5], DeclarationKeys::SortedPairs)? {
         Some(Some(entry)) => {
             let value = unsafe { ctor_get(entry.0, 1) };
             inc(value);
@@ -2275,7 +2296,7 @@ fn map_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, 0, true)? {
+    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, 0, DeclarationKeys::SortedPairs)? {
         Some(found) => Ok(found.is_some() as u64),
         None => original_declaration_query(rt, a),
     }
@@ -2286,7 +2307,7 @@ fn tag_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, false)? {
+    let r = match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
         Some(found) => Ok(found.is_some() as u64),
         None => original_declaration_query(rt, a),
     };
@@ -2297,8 +2318,26 @@ fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
 fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_environment(rt, a[1] as O, |rt| {
         let ext = unsafe { ctor_get(a[0] as O, 1) };
-        match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, false)? {
+        match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
             Some(found) => Ok(found.is_some() as u64),
+            None => original_declaration_query(rt, a),
+        }
+    })
+}
+
+/// `ParametricAttribute.getParamFromExt?`: imported values follow the extension's ordered or sorted export.
+fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let args = &a[a.len() - 4..];
+    let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
+    realize::with_environment(rt, env, |rt| {
+        let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
+        match declaration_entry(rt, ext, env, name, 0, keys)? {
+            Some(Some(entry)) => {
+                let value = unsafe { ctor_get(entry.0, 1) };
+                inc(value);
+                Ok(some(value) as u64)
+            }
+            Some(None) => Ok(bx(0) as u64),
             None => original_declaration_query(rt, a),
         }
     })
@@ -2794,6 +2833,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains),
         ("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains),
         ("Lean.TagAttribute.hasTag", attribute_has_tag),
+        ("Lean.ParametricAttribute.getParamFromExt?", parametric_attribute_get),
+        ("Lean.ParametricAttribute.getParamFromExt?._redArg", parametric_attribute_get),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];

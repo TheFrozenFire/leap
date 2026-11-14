@@ -542,6 +542,7 @@ pub unsafe fn is_shared(o: O) -> bool {
 }
 /// Make `o` and everything it reaches persistent (cached constants).
 pub fn mark_persistent(o: O) {
+    if is_scalar(o) || o.is_null() || unsafe { (*o).rc == 0 } { return; }
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
         // A thunk not forced yet holds a null value.

@@ -163,15 +163,16 @@ fn listn_nested_application_exports_full_function_type_and_local_context() {
     assert_eq!(&*input.env.names[aux as usize], "_nested.List_2");
     // Checker locals retain their actual free-variable identities.
     match input.t.nodes[arg as usize] {
-        Node::Free(index) => assert!(
-            lctx.locals
-                .iter()
-                .any(|local| local.index == index && local.ty == *arg_type)
-        ),
-        Node::Bound(index) => assert_eq!(
-            lctx.bound[lctx.bound.len() - 1 - index as usize].ty,
-            *arg_type
-        ),
+        Node::Free(index) => {
+            let local = lctx.locals.iter().find(|local| local.index == index).unwrap();
+            assert_eq!(local.ty, *arg_type);
+            assert_eq!(local.binder, Some(cty));
+        }
+        Node::Bound(index) => {
+            let local = &lctx.bound[lctx.bound.len() - 1 - index as usize];
+            assert_eq!(local.ty, *arg_type);
+            assert_eq!(local.binder, Some(cty));
+        }
         ref other => panic!("field local: {other:?}"),
     }
     assert_eq!(error.exit_code(), 1);
@@ -265,6 +266,7 @@ fn bound_context_and_whole_function_type_are_exported_without_rendering() {
     assert_eq!(*arg_type, ty);
     assert_eq!(lctx.bound.len(), 1);
     assert_eq!(lctx.bound[0].ty, ty);
+    assert_eq!(lctx.bound[0].binder, Some(value));
     assert_eq!(
         error.to_string(),
         "bad: application type mismatch at (f b0): argument b0 expected Ok(\"A\") got Ok(\"Sort(1)\") (depth 1)"
@@ -457,4 +459,29 @@ fn mismatch_identifies_the_failing_application_prefix() {
     assert_eq!(*app, prefix);
     assert_eq!(*fn_type, ft);
     assert_eq!(*arg_type, ty);
+}
+
+#[test]
+fn pi_body_failure_retains_its_source_binder() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let a = input.env.name("A");
+    axiom(&mut input, a, ty);
+    let at = input.t.constant(a, &[]);
+    let f = input.env.name("f");
+    let ft = input.t.node(Node::Pi(at, at));
+    axiom(&mut input, f, ft);
+    input.flush().unwrap();
+    let function = input.t.constant(f, &[]);
+    let argument = input.t.node(Node::Bound(0));
+    let app = input.t.app(function, argument);
+    let binder = input.t.node(Node::Pi(ty, app));
+    let bad = input.env.name("bad");
+    axiom(&mut input, bad, binder);
+    let error = input.flush().unwrap_err();
+    let KernelException::AppTypeMismatch { lctx, .. } = error.exception() else {
+        panic!("{error:?}")
+    };
+    assert_eq!(lctx.bound.len(), 1);
+    assert_eq!(lctx.bound[0].binder, Some(binder));
 }

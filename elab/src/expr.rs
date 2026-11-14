@@ -266,6 +266,8 @@ struct Slab<T: Copy> {
     ptr: *mut T,
     len: usize,
     plen: usize,
+    /// Largest local prefix truncated since unused pages were returned to the OS.
+    truncated: usize,
 }
 
 impl<T: Copy> Slab<T> {
@@ -276,7 +278,7 @@ impl<T: Copy> Slab<T> {
             libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
-        Slab { ptr: p as *mut T, len: 0, plen: 0 }
+        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -294,7 +296,24 @@ impl<T: Copy> Slab<T> {
         self.len += 1;
     }
     fn truncate(&mut self, n: usize) {
+        self.truncated = self.truncated.max(self.len);
         self.len = self.len.min(n);
+    }
+    fn release_unused(&mut self) {
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        assert!(page > 0, "the OS page size");
+        let page = page as usize;
+        let size = std::mem::size_of::<T>();
+        // Keep a small reusable prefix; persistent entries live beyond the local address range.
+        let begin = (self.len * size).max(1 << 20).div_ceil(page) * page;
+        let end = (self.truncated * size).div_ceil(page) * page;
+        if begin < end {
+            // SAFETY: whole pages of this slab's private mapping, beyond its live local prefix and
+            // before the persistent segment. Slab elements are Copy and require no destruction.
+            let result = unsafe { libc::madvise((self.ptr as *mut u8).add(begin).cast(), end - begin, libc::MADV_DONTNEED) };
+            assert_eq!(result, 0, "release unused term pages: {}", std::io::Error::last_os_error());
+        }
+        self.truncated = self.len;
     }
     fn local(&self) -> &[T] {
         // SAFETY: the first `len` entries are written.
@@ -793,6 +812,13 @@ impl Exprs {
         self.strs.truncate(s);
         self.kvs.truncate(k);
     }
+
+    /// Return unused local term pages at a module or kernel-request boundary, keeping live and persisted terms.
+    pub fn release_unused_pages(&mut self) {
+        self.nodes.release_unused();
+        self.info.release_unused();
+        self.spine.release_unused();
+    }
 }
 
 const FRONT_BITS: u32 = 18;
@@ -836,4 +862,32 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
         i = (i + 1) & mask;
     }
     t[i] = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
+        let mut slab = Slab::<u64>::new();
+        let count = (4 << 20) / 8;
+        let kept = (2 << 20) / 8 + 3;
+        for i in 0..count { slab.push(i as u64 + 1); }
+        slab.persist(0x123456789);
+        slab.truncate(kept);
+        slab.release_unused();
+        for i in 0..kept { assert_eq!(*slab.at(i), i as u64 + 1); }
+        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let discarded = (kept * 8).div_ceil(page) * page / 8;
+        // The discarded page remains mapped and is demand-zero memory.
+        assert_eq!(unsafe { *slab.ptr.add(discarded) }, 0);
+        for i in kept..count { slab.push(i as u64 + 2); }
+        slab.release_unused();
+        for i in kept..count { assert_eq!(*slab.at(i), i as u64 + 2); }
+        slab.truncate(0);
+        slab.release_unused();
+        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+    }
 }

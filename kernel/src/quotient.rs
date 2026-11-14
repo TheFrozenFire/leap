@@ -92,9 +92,9 @@ fn check_eq(
 ) -> Result<()> {
     let sort = ck.en.t.node(Node::Sort(eu));
     let prop = ck.en.t.node(Node::Sort(0));
-    let a = ck.local(sort, None);
-    let x = ck.local(a, None);
-    let y = ck.local(a, None);
+    let a = ck.local(sort, None, None);
+    let x = ck.local(a, None, None);
+    let y = ck.local(a, None, None);
     let expected_eq = ck.bind(&[a, x, y], prop, false);
     if !ck.en.t.same_structure(expected_eq, eq_info.ty) {
         return Err("quotient package Eq type mismatch".into());
@@ -126,11 +126,11 @@ fn check_quotient_type(
 ) -> Result<()> {
     let su = ck.en.t.node(Node::Sort(u));
     let prop = ck.en.t.node(Node::Sort(0));
-    let alpha = ck.local(su, None);
-    let a = ck.local(alpha, None);
-    let b = ck.local(alpha, None);
+    let alpha = ck.local(su, None, None);
+    let a = ck.local(alpha, None, None);
+    let b = ck.local(alpha, None, None);
     let rt = ck.bind(&[a, b], prop, false);
-    let rel = ck.local(rt, None);
+    let rel = ck.local(rt, None, None);
     let q = ck.en.t.constant(quot, &[u]);
     let q = ck.en.t.apps(q, &[alpha, rel]);
     let expected = match kind {
@@ -138,30 +138,30 @@ fn check_quotient_type(
         "ctor" => ck.bind(&[alpha, rel, a], q, false),
         "lift" => {
             let sv = ck.en.t.node(Node::Sort(v));
-            let beta = ck.local(sv, None);
+            let beta = ck.local(sv, None, None);
             let ft = ck.bind(&[a], beta, false);
-            let f = ck.local(ft, None);
+            let f = ck.local(ft, None, None);
             let rab = ck.en.t.apps(rel, &[a, b]);
-            let h = ck.local(rab, None);
+            let h = ck.local(rab, None, None);
             let fa = ck.en.t.app(f, a);
             let fb = ck.en.t.app(f, b);
             let eq = ck.en.t.constant(eq, &[v]);
             let eq = ck.en.t.apps(eq, &[beta, fa, fb]);
             let ht = ck.bind(&[a, b, h], eq, false);
-            let h = ck.local(ht, None);
-            let x = ck.local(q, None);
+            let h = ck.local(ht, None, None);
+            let x = ck.local(q, None, None);
             ck.bind(&[alpha, rel, beta, f, h, x], beta, false)
         }
         "ind" => {
-            let x = ck.local(q, None);
+            let x = ck.local(q, None, None);
             let bt = ck.bind(&[x], prop, false);
-            let beta = ck.local(bt, None);
+            let beta = ck.local(bt, None, None);
             let ctor = ck.en.t.constant(mk, &[u]);
             let ctor = ck.en.t.apps(ctor, &[alpha, rel, a]);
             let ba = ck.en.t.app(beta, ctor);
             let ht = ck.bind(&[a], ba, false);
-            let h = ck.local(ht, None);
-            let x = ck.local(q, None);
+            let h = ck.local(ht, None, None);
+            let x = ck.local(q, None, None);
             let bx = ck.en.t.app(beta, x);
             ck.bind(&[alpha, rel, beta, h, x], bx, false)
         }

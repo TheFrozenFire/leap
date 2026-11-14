@@ -22,6 +22,8 @@ pub struct LocalDeclaration {
     pub index: u32,
     pub ty: Expr,
     pub value: Option<Expr>,
+    /// The source Π/λ/let opened for this local, or `None` for internal locals.
+    pub binder: Option<Expr>,
 }
 
 impl LocalContext {
@@ -44,7 +46,11 @@ impl LocalDeclaration {
             Some(value) => Some(importer.expr(value)),
             None => None,
         };
-        Self { index: self.index, ty, value }
+        let binder = match self.binder {
+            Some(binder) => Some(importer.expr(binder)),
+            None => None,
+        };
+        Self { index: self.index, ty, value, binder }
     }
 }
 
@@ -544,6 +550,7 @@ mod tests {
                         index: 0,
                         ty,
                         value: Some(prop),
+                        binder: Some(fn_type),
                     }],
                     bound: vec![],
                 },
@@ -571,6 +578,7 @@ mod tests {
         };
         assert_eq!(input.u.levels[level as usize], Univ::Succ(0));
         assert_eq!(lctx.locals[0].ty, *arg_type);
+        assert_eq!(lctx.locals[0].binder, Some(*fn_type));
         assert_eq!(
             input.nodes[*fn_type as usize],
             Node::Pi(*arg_type, *arg_type)

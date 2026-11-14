@@ -2,7 +2,7 @@
 use crate::{
     declaration::{Declaration, Safety, Signature},
     env::*,
-    error::{Error, KernelException, LocalContext, LocalDeclaration},
+    error::{Error, KernelException, LocalContext},
     nbe::{Engine, Store},
     term::*,
 };
@@ -158,25 +158,16 @@ impl<'a> Checker<'a> {
         }
     }
     fn local_context(&self) -> LocalContext {
-        LocalContext {
-            locals: self
-                .en
-                .locals
-                .iter()
-                .enumerate()
-                .map(|(i, &(ty, value))| LocalDeclaration {
-                    index: i as u32,
-                    ty,
-                    value,
-                })
-                .collect(),
-            bound: Vec::new(),
-        }
+        self.en.diagnostic_context()
     }
-    pub fn local(&mut self, ty: Expr, val: Option<Expr>) -> Expr {
+    /// Register an internal local, or a local opened from the given source binder.
+    pub fn local(&mut self, ty: Expr, val: Option<Expr>, binder: Option<Expr>) -> Expr {
         let i =
             u32::try_from(self.en.locals.len()).expect("local context exhausted its index type");
         self.en.locals.push((ty, val));
+        if let Some(binder) = binder {
+            self.en.local_binders.push((i, binder));
+        }
         self.en.t.node(Node::Free(i))
     }
     /// The index of local `v`.
@@ -235,19 +226,19 @@ impl<'a> Checker<'a> {
         body
     }
     /// Walk the Π binders of `e` while `next` gives a value for each: it
-    /// gets the binder's position and its domain with the earlier binders
-    /// replaced by their values. The values, and the rest of `e` with them
+    /// gets the binder's position, its domain with the earlier binders
+    /// replaced by their values, and its source node. The values, and the rest of `e` with them
     /// replaced. Each part of `e` is instantiated once.
     pub fn telescope(
         &mut self,
         e: Expr,
-        mut next: impl FnMut(&mut Self, usize, Expr) -> Result<Option<Expr>>,
+        mut next: impl FnMut(&mut Self, usize, Expr, Expr) -> Result<Option<Expr>>,
     ) -> Result<(Vec<Expr>, Expr)> {
         let mut values = Vec::new();
         let mut body = e;
         while let Node::Pi(a, b) = self.en.t.nodes[body as usize] {
             let domain = self.en.t.subst_many(a, &values);
-            let Some(v) = next(self, values.len(), domain)? else {
+            let Some(v) = next(self, values.len(), domain, body)? else {
                 break;
             };
             values.push(v);
@@ -277,11 +268,11 @@ impl<'a> Checker<'a> {
         })?;
         Ok(en.export_level(l))
     }
-    /// The domain and body (with loose bound variable 0) of a function type.
-    pub fn pi(&mut self, e: Expr) -> Result<(Expr, Expr)> {
+    /// The source node, domain and body (with loose bound variable 0) of a function type.
+    pub fn pi(&mut self, e: Expr) -> Result<(Expr, Expr, Expr)> {
         let w = self.whnf(e)?;
         if let Node::Pi(a, b) = self.en.t.nodes[w as usize] {
-            Ok((a, b))
+            Ok((w, a, b))
         } else {
             let lctx = self.local_context();
             Err(Error::structured(
@@ -496,15 +487,15 @@ mod tests {
         let h = t.constant(h, &[]);
         let mut ck = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
         let motive_type = ck.en.t.node(Node::Pi(both_expr, type_));
-        let motive = ck.local(motive_type, None);
-        let x = ck.local(p, None);
-        let y = ck.local(q, None);
+        let motive = ck.local(motive_type, None, None);
+        let x = ck.local(p, None, None);
+        let y = ck.local(q, None, None);
         let cf = ck.en.t.constant(ctor, &[]);
         let constructed = ck.en.t.apps(cf, &[x, y]);
         let result = ck.en.t.app(motive, constructed);
         let minor_type = ck.bind(&[x, y], result, false);
-        let minor = ck.local(minor_type, None);
-        let major = ck.local(both_expr, None);
+        let minor = ck.local(minor_type, None, None);
+        let major = ck.local(both_expr, None, None);
         let result = ck.en.t.app(motive, major);
         let rec_type = ck.bind(&[motive, minor, major], result, false);
         let rhs = ck.en.t.apps(minor, &[x, y]);
@@ -563,4 +554,28 @@ mod tests {
         checker.infer(lambda, true).unwrap();
         assert!(!checker.defeq(lambda, g).unwrap());
     }
+
+    #[test]
+    fn checker_context_distinguishes_source_openings_from_internal_locals() {
+        use crate::{env::Environment, nbe::Store, term::Terms};
+        let environment = Environment::new();
+        let mut ck = Checker::new(Terms::new(), &environment, Store::default(), vec![]);
+        let prop = ck.en.t.node(Node::Sort(0));
+        let one = ck.en.t.succ(0);
+        let ty = ck.en.t.node(Node::Sort(one));
+        ck.local(ty, None, None);
+        let binder = ck.en.t.node(Node::Pi(ty, ty));
+        let (locals, _) = ck.telescope(binder, |ck, _, domain, source| {
+            Ok(Some(ck.local(domain, None, Some(source))))
+        }).unwrap();
+        let bad = ck.en.t.app(prop, locals[0]);
+        let error = ck.infer(bad, true).unwrap_err();
+        let KernelException::FunExpected { lctx, .. } = error.exception() else {
+            panic!("{error:?}")
+        };
+        assert_eq!(lctx.locals.len(), 2);
+        assert_eq!(lctx.locals[0].binder, None);
+        assert_eq!(lctx.locals[1].binder, Some(binder));
+    }
+
 }

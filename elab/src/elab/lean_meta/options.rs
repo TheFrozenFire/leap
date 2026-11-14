@@ -12,30 +12,65 @@ thread_local! {
     static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
 }
 
+/// `NameMap` lookup in the immutable tree selected by the caller.
+fn find(mut tree: O, key: O) -> Option<O> {
+    unsafe {
+        while !is_scalar(tree) {
+            match lean_rt::name::name_quick_cmp(key, ctor_get(tree, 1)) {
+                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
+                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
+                std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
+            }
+        }
+    }
+    None
+}
+
 /// `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every query.
 fn declaration<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
     let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[args[1]])? as O);
     unsafe {
         if tag(registry.0) != 0 { inc(registry.0); return Ok(registry.0 as u64); }
-        let mut tree = ctor_get(registry.0, 0);
-        while !is_scalar(tree) {
-            match lean_rt::name::name_quick_cmp(args[0] as O, ctor_get(tree, 1)) {
-                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
-                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
-                std::cmp::Ordering::Equal => {
-                    let value = ctor_get(tree, 2);
-                    inc(value);
-                    return Ok(lean_rt::prims::sys::io_ok(value) as u64);
-                }
-            }
+        if let Some(value) = find(ctor_get(registry.0, 0), args[0] as O) {
+            inc(value);
+            return Ok(lean_rt::prims::sys::io_ok(value) as u64);
         }
         let name = env::State(rt.call_borrowing(rt.host.fns.option_registry[1], &[args[0], 1])? as O);
         Ok(lean_rt::prims::sys::io_error_msg(&format!("Unknown option `{}`", str_ref(name.0))) as u64)
     }
 }
 
+fn bool_value(opts: O, name: O, default: u64) -> u64 {
+    unsafe {
+        match find(ctor_get(opts, 0), name) {
+            Some(value) if tag(value) == 1 => *ctor_scalar(value, 0, 0) as u64,
+            _ => default,
+        }
+    }
+}
+
+fn bool_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    unsafe { Ok(bool_value(a[0] as O, ctor_get(a[1] as O, 0), unbx(ctor_get(a[1] as O, 1)) as u64)) }
+}
+
+fn nat_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let option = a[1] as O;
+        let value = match find(ctor_get(a[0] as O, 0), ctor_get(option, 0)) {
+            Some(value) if tag(value) == 3 => ctor_get(value, 0),
+            _ => ctor_get(option, 1),
+        };
+        inc(value);
+        Ok(value as u64)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over("Lean.getOptionDecl", declaration, Own::Borrow);
+    rt.over("Lean.Options.getBool", |_, a| Ok(bool_value(a[0] as O, a[1] as O, a[2])), Own::Borrow);
+    // This core specialization fixes `KVMap.Value Bool` to Lean's built-in dictionary.
+    rt.over("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option, Own::Borrow);
+    rt.over("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option, Own::Borrow);
 }
 
 /// Options used when importing the module, before any source command changes them.
@@ -98,6 +133,61 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn core_option_queries_match_lean_for_missing_and_mistyped_values() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let get = super::super::fun(rt, "Lean.Options.getBool");
+            let option_get = super::super::fun(rt, "Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0");
+            let nat_get = super::super::fun(rt, "Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0");
+            let insert = super::super::fun(rt, "Lean.NameMap.insert");
+            let name = env::State(lean_rt::images::mk_name("native.option"));
+            let absent = env::State(lean_rt::images::mk_name("native.absent"));
+            let mut maps = vec![env::State(bx(1))];
+            for kind in 0..4 {
+                let value = env::State(unsafe {
+                    let object = kind == 0 || kind == 3;
+                    let value = alloc_ctor(if kind == 3 { 3 } else if kind == 0 { 0 } else { 1 }, usize::from(object), usize::from(!object));
+                    if kind == 0 { ctor_set(value, 0, mk_string("not a Bool")); }
+                    else if kind == 3 { ctor_set(value, 0, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(1u8) << 100)); }
+                    else { *ctor_scalar(value, 0, 0) = (kind == 2) as u8; }
+                    value
+                });
+                maps.push(env::State(rt.call_borrowing(insert, &[bx(0) as u64, bx(1) as u64, name.0 as u64, value.0 as u64]).unwrap() as O));
+            }
+            for map in maps {
+                let opts = env::State(unsafe {
+                    let opts = alloc_ctor(0, 1, 1);
+                    inc(map.0); ctor_set(opts, 0, map.0);
+                    *ctor_scalar(opts, 1, 0) = 0;
+                    opts
+                });
+                for key in [name.0, absent.0] {
+                    for default in 0..2 {
+                        let args = [opts.0 as u64, key as u64, default];
+                        assert_eq!(rt.call_ir(get, &args).unwrap(), bool_value(opts.0, key, default));
+                        let option = env::State(unsafe {
+                            let option = alloc_ctor(0, 2, 0);
+                            inc(key); ctor_set(option, 0, key);
+                            ctor_set(option, 1, bx(default as usize));
+                            option
+                        });
+                        let args = [opts.0 as u64, option.0 as u64];
+                        assert_eq!(rt.call_ir(option_get, &args).unwrap(), bool_option(rt, &args).unwrap());
+                        unsafe { ctor_set(option.0, 1, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(default + 1) << 90)); }
+                        let expected = env::State(rt.call_ir(nat_get, &args).unwrap() as O);
+                        let actual = env::State(nat_option(rt, &args).unwrap() as O);
+                        assert_eq!(lean_rt::prims::num::big(actual.0), lean_rt::prims::num::big(expected.0));
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
