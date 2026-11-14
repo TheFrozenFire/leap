@@ -1188,3 +1188,104 @@ fn mutual_block_types_do_not_see_siblings_and_values_use_their_arity() {
     assert!(error.contains("universe arity mismatch"), "{error}");
     assert_eq!((i.count, i.env.decls.len()), (0, 0));
 }
+
+#[test]
+fn quotient_lift_requires_quotient_constructor() {
+    let fixture = include_str!("../../tests/api/quotient.ndjson");
+    for ndjson in [false, true] {
+        let mut input = input();
+        let natural = input.env.name("Nat");
+        let zero = input.env.str_name(natural, "zero");
+        let succ = input.env.str_name(natural, "succ");
+        let one = input.t.succ(0);
+        let type_ = input.t.node(Node::Sort(one));
+        let natural_type = input.t.constant(natural, &[]);
+        let successor_type = input.t.node(Node::Pi(natural_type, natural_type));
+        let nat = InductiveBlock {
+            params: 0,
+            types: vec![ind(sig(natural, &[], type_), vec![
+                ctor(zero, &[], natural_type, 0),
+                ctor(succ, &[], successor_type, 1),
+            ])],
+        };
+        input.declare(Declaration::Inductive(nat)).unwrap();
+        input.flush().unwrap();
+        let mut source = String::new();
+        let mut doc = Document::default();
+        for line in fixture.lines() {
+            let value = doc.parse(line).unwrap();
+            if let Some(quotient) = value.get("quot") {
+                let kind = quotient.field("kind").unwrap().as_str().unwrap();
+                if matches!(&*kind, "ctor" | "ind") {
+                    continue;
+                }
+            }
+            if value.get("def").is_some() {
+                continue;
+            }
+            source.push_str(line);
+            source.push('\n');
+        }
+        let error = if ndjson {
+            input.read(source.as_bytes(), None).unwrap_err()
+        } else {
+            source.lines().skip(1).try_for_each(|line| {
+                match crate::ingest::decode(&mut doc, line).unwrap() {
+                    Record::Other(value) => typed_record(&mut input, value),
+                    term => input.commit(term),
+                }
+            }).unwrap_err()
+        };
+        assert!(matches!(error.exception(),
+            crate::error::KernelException::UnknownConstant { name }
+            if *name == input.env.name_map["Quot.mk"]));
+        assert!(input.env.get(input.env.name_map["Quot.lift"]).is_err());
+    }
+}
+
+#[test]
+fn quotient_eliminators_require_both_prerequisites_to_be_installed_and_safe() {
+    for kind in ["lift", "ind"] {
+        for prerequisite in ["Quot", "Quot.mk"] {
+            for fault in ["missing", "unsafe", "partial"] {
+                for ndjson in [false, true] {
+                    let mut input = input();
+                    let mut doc = Document::default();
+                    for line in include_str!("../../tests/api/quotient.ndjson").lines().skip(1) {
+                        let value = doc.parse(line).unwrap();
+                        if value.get("quot").is_some_and(|q|
+                            &*q.field("kind").unwrap().as_str().unwrap() == kind)
+                        {
+                            input.flush().unwrap();
+                            let name = input.env.name_map[prerequisite];
+                            let mut declaration = input.env.get(name).unwrap().clone();
+                            let declarations = crate::env::copy_on_write(&mut input.env.decls);
+                            if fault == "missing" {
+                                declarations.remove(&name);
+                            } else {
+                                declaration.unsafe_ = fault == "unsafe";
+                                declaration.partial = fault == "partial";
+                                declarations.insert(name, std::sync::Arc::new(declaration));
+                            }
+                            let error = if ndjson { input.record(value) }
+                                else { typed_record(&mut input, value) }.unwrap_err();
+                            match (fault, error.exception()) {
+                                ("missing", crate::error::KernelException::UnknownConstant { name: n }) =>
+                                    assert_eq!(*n, name),
+                                (_, crate::error::KernelException::Other(message)) =>
+                                    assert_eq!(message,
+                                        "quotient eliminators require safe Quot and Quot.mk declarations"),
+                                _ => panic!("unexpected quotient prerequisite error: {error}"),
+                            }
+                            break;
+                        }
+                        match crate::ingest::decode(&mut doc, line).unwrap() {
+                            Record::Other(value) => typed_record(&mut input, value).unwrap(),
+                            term => input.commit(term).unwrap(),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

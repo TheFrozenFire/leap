@@ -1810,6 +1810,7 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
         if self.view().has_free(e) {
             return self.guarded(|en| en.eval_compound(env, e));
         }
@@ -1823,6 +1824,7 @@ impl<'a> Engine<'a> {
     }
 
     fn literal(&mut self, e: Expr) -> V {
+        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
@@ -3188,6 +3190,7 @@ impl<'a> Engine<'a> {
     /// Infer the type of term `e` under `env`; with `check`,
     /// fully check it.
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
+        debug_assert!(self.nodes.is_empty() || (e as usize) < self.nodes.len());
         match *self.view().node(e) {
             Node::Bound(i) => {
                 let v = self.view().lookup(env, i)?;

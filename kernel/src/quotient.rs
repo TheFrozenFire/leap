@@ -38,6 +38,13 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     };
     let quot = input.env.name("Quot");
     let mk = input.env.name("Quot.mk");
+    if matches!(kind, "lift" | "ind") {
+        let quotient = input.env.get(quot)?;
+        let constructor = input.env.get(mk)?;
+        if quotient.unsafe_ || quotient.partial || constructor.unsafe_ || constructor.partial {
+            return Err("quotient eliminators require safe Quot and Quot.mk declarations".into());
+        }
+    }
     let eq = input.env.name("Eq");
     let eq_info = input.env.get(eq)?;
     let Kind::Inductive {
