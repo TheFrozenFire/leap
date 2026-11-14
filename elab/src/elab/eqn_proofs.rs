@@ -575,8 +575,14 @@ impl<C: Core> Elab<C> {
         let new_lhs = self.rewrap(&wrap, rw_rhs);
         let new_goal = self.mk_eq(new_lhs, rhs)?;
         let new_ty = self.m.mk_forall(&xs, new_goal)?;
-        // `go`'s `simpMatch?` is a simp pass over the goal: the congruence theorems its visit realizes.
-        self.realize_simp_congrs(new_goal, None)?;
+        // `go`'s first step: `tryURefl`, else (no contradiction there) `whnfReducibleLHS?` (the functional `f._f`
+        // unfolded), then `simpMatch?`, a simp pass over the goal: the congruence theorems its visit realizes.
+        let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(new_lhs, rhs))).unwrap_or(false);
+        if !refl {
+            let lhs_r = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(new_lhs));
+            let goal_r = self.mk_eq(lhs_r, rhs)?;
+            self.realize_simp_congrs(goal_r, None)?;
+        }
         let Some(p2) = self.prove_by_cases(new_ty, 0)? else { return Ok(None) };
         let p2 = self.m.st().apps(p2, &xs);
         let x = self.m.n("x");
