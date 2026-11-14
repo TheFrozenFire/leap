@@ -1665,23 +1665,33 @@ impl<H: Host> Rt<H> {
     /// or ownership scan, but retain their frame for native re-entry and trap attribution.
     fn call_applied(&mut self, f: u32, args: &[u64]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
-        if !self.trace && self.profile.is_none()
-            && let Entry::Prim(p, mut owned) = unsafe { *self.entry.get_unchecked(f as usize) }
-        {
-            self.calls += 1;
-            let base = self.frames.len();
-            self.frames.push(f);
-            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
-            let result = p(self, args);
-            self.meter_switch(metered);
-            self.unwind_frames(base, result.is_err());
-            if result.is_ok() {
-                while owned != 0 {
-                    dec(args[owned.trailing_zeros() as usize] as O);
-                    owned &= owned - 1;
+        if !self.trace && self.profile.is_none() {
+            match unsafe { *self.entry.get_unchecked(f as usize) } {
+                Entry::Ir(code) => {
+                    self.calls += 1;
+                    let metered = self.meter_switch(1);
+                    let result = self.enter(f, code, args);
+                    self.meter_switch(metered);
+                    return result;
                 }
+                Entry::Prim(p, mut owned) => {
+                    self.calls += 1;
+                    let base = self.frames.len();
+                    self.frames.push(f);
+                    let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+                    let result = p(self, args);
+                    self.meter_switch(metered);
+                    self.unwind_frames(base, result.is_err());
+                    if result.is_ok() {
+                        while owned != 0 {
+                            dec(args[owned.trailing_zeros() as usize] as O);
+                            owned &= owned - 1;
+                        }
+                    }
+                    return result;
+                }
+                _ => {}
             }
-            return result;
         }
         self.call(f, args)
     }
@@ -2408,6 +2418,7 @@ mod tests {
             assert_eq!(CLOCK_READS.load(Ordering::Relaxed), reads, "native calls stay in the native span");
             let worker = named(rt, "meter_worker");
             let value = rt.call_ir(worker, &[0])?;
+            assert_eq!(rt.call_applied(worker, &[0])?, value);
             CLOCK.fetch_add(20, Ordering::Relaxed);
             let missing = named(rt, "meter_missing");
             assert!(rt.call(missing, &[]).is_err());
@@ -2432,7 +2443,7 @@ mod tests {
             assert!(rt.frames.is_empty());
             assert_eq!(rt.meter.as_ref().unwrap().kind, 0);
         }
-        assert_eq!(rt.meter.as_ref().unwrap().totals(), [14, 80]);
+        assert_eq!(rt.meter.as_ref().unwrap().totals(), [28, 80]);
         assert!(matches!(rt.entry[host as usize], Entry::Prim(..)));
         assert!(rt.profile.is_none());
     }
