@@ -599,7 +599,7 @@ pub struct Info {
     pub classes: crate::shared::Shared<FxHashMap<Name, ClassInfo>>,
     pub structures: crate::shared::Shared<FxHashMap<Name, StructInfo>>,
     pub projections: crate::shared::Shared<FxHashMap<Name, ProjInfo>>,
-    pub matchers: crate::shared::Shared<FxHashMap<Name, MatcherInfo>>,
+    pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::Shared<FxHashMap<Name, SparseCasesOnInfo>>,
     pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
