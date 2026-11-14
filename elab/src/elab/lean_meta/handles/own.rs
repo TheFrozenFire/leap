@@ -32,15 +32,15 @@ struct Node {
     shell: O,
 }
 
-fn shell(o: O, shape: &Shape) -> O {
+fn shell(o: O) -> O {
     unsafe {
-        match shape {
-            Shape::Ctor => copy_ctor(o),
-            Shape::Array => {
+        match tag(o) {
+            t if t <= MAX_CTOR_TAG => copy_ctor(o),
+            ARRAY => {
                 let fields: Vec<_> = (0..array_size(o)).map(|i| { let c = array_get(o, i); inc(c); c }).collect();
                 lean_rt::prims::array::mk_array(&fields)
             }
-            Shape::Closure => {
+            CLOSURE => {
                 let copy = alloc_closure(closure_fun(o), closure_arity(o) as u16, closure_fixed(o) as u16);
                 for i in 0..closure_fixed(o) { let c = *closure_args(o).add(i); inc(c); *closure_args(copy).add(i) = c; }
                 copy
@@ -84,7 +84,7 @@ impl Objects {
             return Ok(output);
         }
         let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
-        let mut pending: FxHashMap<usize, Node> = FxHashMap::default();
+        let mut pending: Vec<(usize, Node)> = Vec::new();
         let mut stack = vec![(root, false)];
         let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
             if is_scalar(o) || o.is_null() { (o, true) } else { values[&(o as usize)] }
@@ -94,10 +94,9 @@ impl Objects {
                 if is_scalar(o) || o.is_null() { continue; }
                 let key = o as usize;
                 if !ready {
-                    if values.contains_key(&key) { continue; }
-                    if let Some(node) = pending.get_mut(&key) {
-                        node.shell = shell(o, &node.shape);
-                        values.insert(key, (node.shell, false));
+                    if let Some((value, _)) = values.get_mut(&key) {
+                        // A null value marks an ancestor whose immutable shell a cycle needs.
+                        if value.is_null() { *value = shell(o); }
                         continue;
                     }
                     if self.images.contains(key) {
@@ -171,12 +170,17 @@ impl Objects {
                     if matches!(node.shape, Shape::Plain) {
                         inc(o); values.insert(key, (o, true)); continue;
                     }
+                    values.entry(key).or_insert((std::ptr::null_mut(), false));
                     stack.push((o, true));
                     stack.extend(node.children.iter().rev().map(|&c| (c, false)));
-                    pending.insert(key, node);
+                    pending.push((key, node));
                     continue;
                 }
-                let mut node = pending.remove(&key).expect("an object's children were visited");
+                let (pending_key, mut node) = pending.pop().expect("an object's children were visited");
+                debug_assert_eq!(key, pending_key);
+                node.shell = values[&key].0;
+                // Mutable cells already have their identity in the value table.
+                if matches!(node.shape, Shape::Cell) { node.shell = std::ptr::null_mut(); }
                 let mut stable = !matches!(node.shape, Shape::Cell | Shape::Extensions);
                 let mut unchanged = true;
                 for child in &mut node.children {
@@ -189,7 +193,7 @@ impl Objects {
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
                 if node.shell.is_null() && !(unchanged && stable)
                     && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
-                    node.shell = shell(o, &node.shape);
+                    node.shell = shell(o);
                     values.insert(key, (node.shell, false));
                 }
                 let output = unsafe {
@@ -239,7 +243,7 @@ impl Objects {
                         Shape::Plain => unreachable!("an atomic object has no changed children"),
                     }
                 };
-                if let Some((old, _)) = values.insert(key, (output, stable)) { dec(old); }
+                if let Some((old, _)) = values.insert(key, (output, stable)) { if !old.is_null() { dec(old); } }
                 if stable {
                     inc(o); inc(output);
                     self.stable.insert(key, (o, output));
@@ -249,7 +253,7 @@ impl Objects {
             inc(output);
             Ok(output)
         })();
-        for (_, (object, _)) in values { dec(object); }
+        for (_, (object, _)) in values { if !object.is_null() { dec(object); } }
         result
     }
 }
@@ -318,6 +322,22 @@ mod tests {
                 assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
                 let value = *cell_val(ctor_get(second, 1));
                 assert_eq!(tag(value), tags::MVAR as u8);
+
+                let recursive_cell = alloc_cell(REF, bx(0), bx(0));
+                let recursive = alloc_ctor(0, 2, 0);
+                ctor_set(recursive, 0, recursive_cell);
+                ctor_set(recursive, 1, expr(&mut rt.host, term));
+                inc(recursive);
+                *cell_val(recursive_cell) = recursive;
+                let copied = objects.copy(rt, recursive).unwrap();
+                assert_ne!(copied, recursive);
+                assert_eq!(*cell_val(recursive_cell), copied);
+                assert_eq!(ctor_get(copied, 0), recursive_cell);
+                assert_eq!(tag(ctor_get(copied, 1)), tags::MVAR as u8);
+                *cell_val(recursive_cell) = bx(0);
+                dec(copied);
+                dec(copied);
+                dec(recursive);
                 objects.end_declaration();
                 rt.host.hs.end_declaration();
                 assert_eq!(tag(value), tags::MVAR as u8);
