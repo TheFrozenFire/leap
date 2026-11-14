@@ -111,6 +111,10 @@ def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
   forwarded.set (all.extract 0 start)
   return { s with messages := (all.extract start all.size).foldl (·.add ·) s.messages }
 
+/-- Log `msg` as an error at `ref`, as `elabCommand`'s `withLogging` logs the error of a command it elaborates. -/
+def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
+  logErrorAt ref msg
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
