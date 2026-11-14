@@ -13,6 +13,13 @@ use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
+/// One type of an inductive block: its command's declaration syntax, constructors and name.
+pub(super) struct IndView<'a> {
+    pub d: Syntax,
+    pub ctors: Ctors<'a>,
+    pub name: Name,
+}
+
 /// Where a block's constructors come from.
 #[derive(Clone, Copy)]
 pub(super) enum Ctors<'a> {
@@ -37,19 +44,33 @@ impl<C: Core> Elab<C> {
     /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
     /// constructors in order.
     pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
+        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name }], vars)
+    }
+
+    /// Lean's `elabInductiveViews` for the block `views` (a `mutual` block's inductive types, or one `inductive` or
+    /// `structure`): its types, then their constructors in order. The types share the first header's parameters
+    /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
+    /// block keeps fixed become parameters, the resulting universe is inferred from all the constructors.
+    pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var]) -> R<Vec<Const>> {
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
-        // The universe names: the scope's, then the declaration's own (`expandDeclId`).
-        let decl_id = d.arg(1);
-        let mut univs = self.scope.univs.clone();
-        let us = decl_id.arg(1);
-        if us.nargs() > 0 {
-            for u in us.arg(1).args() {
-                if let Some(n) = u.ident_name() {
-                    univs.push(n);
-                }
-            }
+        // A structure's parts, which this block's structure (if any) sets: none left from a failed command.
+        self.struct_subobjects.clear();
+        self.struct_defaults.clear();
+        self.struct_inherited_defaults.clear();
+        self.struct_auto_params.clear();
+        self.struct_protected.clear();
+        // The universe names: the scope's, then the declaration's own (`expandDeclId`), the same for every type.
+        let decl_univs = |d: &Syntax| -> Vec<Name> {
+            let us = d.arg(1).arg(1);
+            if us.nargs() > 0 { us.arg(1).args().iter().filter_map(|u| u.ident_name()).collect() } else { Vec::new() }
+        };
+        let own = decl_univs(&views[0].d);
+        if views.iter().any(|v| decl_univs(&v.d) != own) {
+            return err("invalid mutual inductive declaration, all types must have the same universe parameters");
         }
+        let mut univs = self.scope.univs.clone();
+        univs.extend(own);
         self.level_names = univs.clone();
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
@@ -66,195 +87,275 @@ impl<C: Core> Elab<C> {
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
         let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        // The header (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
-        // introduce; those the type introduces are indices. The type is `Sort _` when omitted.
-        let sig = d.arg(2);
-        let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
-        let ty_spec = sig.arg(1);
-        let ty_stx = if ty_spec.kind() == self.k.type_spec {
-            Some(ty_spec.arg(1))
-        } else if ty_spec.nargs() > 0 {
-            Some(ty_spec.arg(0).arg(1))
-        } else {
-            None
-        };
-        let ((params, ty), autos) = self.with_auto_bound(|me| {
-            let params = me.elab_binders(&binders)?;
-            let ty = match &ty_stx {
-                Some(t) => {
-                    let lctx = me.m.lctx();
-                    let (t, indices) = me.with_auto_bound(|me| {
-                        let t = me.elab_type(t)?;
-                        me.synthesize(Postpone::No)?;
-                        Ok(t)
-                    })?;
-                    let indices = me.add_auto_bound(indices, Vec::new())?;
-                    let t = me.m.instantiate_mvars(t);
-                    let t = me.m.mk_forall(&indices, t)?;
-                    me.m.set_lctx(lctx);
-                    t
-                }
-                None => {
-                    let u = me.m.new_lmvar();
-                    me.m.st().sort(u)
-                }
-            };
-            Ok((params, ty))
-        })?;
-        let params = self.add_auto_bound(autos, params)?;
-        // Lean's `allUserLevelNames`: the universe names once the header is elaborated, its auto-bound ones included.
-        let user_univs = self.level_names.clone();
-        let ty = self.m.instantiate_mvars(ty);
-        let (nindices, result) = {
-            let (mut n, mut t) = (0u32, ty);
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                n += 1;
-                t = b;
-            }
-            (n, t)
-        };
-        let E::Sort(_) = self.m.st_ref().get(result) else {
-            return err("invalid inductive type, resultant type is not a sort");
-        };
-        let header = self.m.mk_forall(&params, ty)?;
-        // The type as an auxiliary declaration under its short name (`withInductiveLocalDecls`), its type over the
-        // parameters.
-        let short = {
-            let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
-            self.m.n(&last)
-        };
-        let ind = self.m.push_local(short, header, None, BI::Default, false);
-        let ind_id = self.m.fvar_id(ind);
-        self.aux_rec_decls.push((ind_id, name));
-        let ind_params = self.m.st().apps(ind, &params);
-        // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
-        // each is `∀ params, binders → type`.
-        let mut ctors: Vec<(Name, Expr)> = Vec::new();
-        let cs = match ctors_stx {
-            Ctors::Inductive(cs) => cs.args().to_vec(),
-            Ctors::Structure { block, parents, class } => {
-                ctors.push(self.structure_ctor(block, parents, class, name, ind_params)?);
-                Vec::new()
-            }
-        };
-        for c in cs {
-            let cmods = c.arg(2);
-            if cmods.has_atom("private") || cmods.has_atom("protected") {
-                return err("constructor modifiers not supported yet");
-            }
-            let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st().names.erase_macro_scopes(id);
-            let cname = self.m.st().names.append(name, id);
-            let csig = c.arg(4);
-            let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
-            let cspec = csig.arg(1);
-            let cty_stx = if cspec.kind() == self.k.type_spec {
-                Some(cspec.arg(1))
-            } else if cspec.nargs() > 0 {
-                Some(cspec.arg(0).arg(1))
+        // The headers (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
+        // introduce; those the type introduces are indices. The type is `Sort _` when omitted. The first header's
+        // parameters stay in the context; another header's must agree with them (`checkParamsAndResultType`).
+        let mut params: Vec<Expr> = Vec::new();
+        let mut tys: Vec<Expr> = Vec::new();
+        for (i, v) in views.iter().enumerate() {
+            let sig = v.d.arg(2);
+            let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+            let ty_spec = sig.arg(1);
+            let ty_stx = if ty_spec.kind() == self.k.type_spec {
+                Some(ty_spec.arg(1))
+            } else if ty_spec.nargs() > 0 {
+                Some(ty_spec.arg(0).arg(1))
             } else {
                 None
             };
             let lctx = self.m.lctx();
-            let ((xs, t), cautos) = self.with_auto_bound(|me| {
-                let xs = me.elab_binders(&cbinders)?;
-                let t = match &cty_stx {
+            let ((ps, ty), autos) = self.with_auto_bound(|me| {
+                let ps = me.elab_binders(&binders)?;
+                let ty = match &ty_stx {
                     Some(t) => {
-                        let t = me.elab_type(t)?;
-                        me.synthesize(Postpone::Yes)?;
+                        let lctx = me.m.lctx();
+                        let (t, indices) = me.with_auto_bound(|me| {
+                            let t = me.elab_type(t)?;
+                            me.synthesize(Postpone::No)?;
+                            Ok(t)
+                        })?;
+                        let indices = me.add_auto_bound(indices, Vec::new())?;
+                        let t = me.m.instantiate_mvars(t);
+                        let t = me.m.mk_forall(&indices, t)?;
+                        me.m.set_lctx(lctx);
                         t
                     }
-                    None if nindices > 0 => {
-                        return err(format!(
-                            "Missing resulting type for constructor `{}`: Its resulting type must be specified because it is part of an inductive family declaration",
-                            me.m.st_ref().names.display(cname)
-                        ));
+                    None => {
+                        let u = me.m.new_lmvar();
+                        me.m.st().sort(u)
                     }
-                    None => ind_params,
                 };
-                let t = me.m.instantiate_mvars(t);
-                let t = if cty_stx.is_some() { me.check_param_occs(t, ind, &params)? } else { t };
-                me.synthesize(Postpone::No)?;
-                Ok((xs, t))
+                Ok((ps, ty))
             })?;
-            let xs = self.add_auto_bound(cautos, xs)?;
-            // `extraCtorParams`: the type's unassigned metavariables become the first fields.
-            let mut extra = Vec::new();
-            self.bind_unassigned_mvars(t, &mut extra);
-            let xs: Vec<Expr> = extra.into_iter().chain(xs).collect();
-            let t = self.m.instantiate_mvars(t);
-            let mut r = t;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
-                r = b;
+            let ps = self.add_auto_bound(autos, ps)?;
+            let ty = self.m.instantiate_mvars(ty);
+            if i == 0 {
+                params = ps;
+                tys.push(ty);
+                continue;
             }
-            let (head, _) = self.m.st().app_args(r);
-            if !matches!(self.m.st_ref().get(head), E::FVar(f) if f == ind_id) {
-                return err(format!("unexpected constructor resulting type for '{}'", self.m.st_ref().names.display(cname)));
+            // `checkHeaders`: the same number of parameters, of the first header's types; the type over the first
+            // header's parameters.
+            if ps.len() != params.len() {
+                return err("invalid inductive type, number of parameters mismatch in mutually inductive datatypes");
             }
-            let cty = self.m.mk_forall(&xs, t)?;
-            let cty = self.reorder_ctor_args(cty, ind)?;
+            let mut t = self.m.mk_forall(&ps, ty)?;
             self.m.set_lctx(lctx);
-            ctors.push((cname, cty));
+            for &p in &params {
+                let E::Pi(_, _, dom, b) = self.m.st_ref().get(t) else { unreachable!("a header binds its parameters") };
+                let pt = self.m.fdecl(self.m.fvar_id(p)).ty;
+                if !self.m.is_def_eq(dom, pt)? {
+                    return err("invalid mutually inductive types, parameter types mismatch");
+                }
+                t = self.m.st().instantiate1(b, p);
+            }
+            tys.push(t);
+        }
+        // Lean's `allUserLevelNames`: the universe names once the headers are elaborated, their auto-bound ones
+        // included.
+        let user_univs = self.level_names.clone();
+        let mut nindices_of = Vec::new();
+        let mut headers = Vec::new();
+        for &ty in &tys {
+            let (n, result) = {
+                let (mut n, mut t) = (0u32, ty);
+                while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                    n += 1;
+                    t = b;
+                }
+                (n, t)
+            };
+            let E::Sort(_) = self.m.st_ref().get(result) else {
+                return err("invalid inductive type, resultant type is not a sort");
+            };
+            nindices_of.push(n);
+            headers.push(self.m.mk_forall(&params, ty)?);
+        }
+        // The types as auxiliary declarations under their short names (`withInductiveLocalDecls`), their types over
+        // the parameters.
+        let mut inds = Vec::new();
+        for (v, &header) in views.iter().zip(&headers) {
+            let short = {
+                let last = self.m.st_ref().names.last_str(v.name).unwrap_or_default().to_string();
+                self.m.n(&last)
+            };
+            let ind = self.m.push_local(short, header, None, BI::Default, false);
+            self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
+            inds.push(ind);
+        }
+        let ind_ids: Vec<u32> = inds.iter().map(|&x| self.m.fvar_id(x)).collect();
+        // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
+        // each is `∀ params, binders → type`.
+        let mut ctors_of: Vec<Vec<(Name, Expr)>> = Vec::new();
+        for (vi, v) in views.iter().enumerate() {
+            let (name, ind, nindices) = (v.name, inds[vi], nindices_of[vi]);
+            let ind_id = ind_ids[vi];
+            let ind_params = self.m.st().apps(ind, &params);
+            let mut ctors: Vec<(Name, Expr)> = Vec::new();
+            let cs = match v.ctors {
+                Ctors::Inductive(cs) => cs.args().to_vec(),
+                Ctors::Structure { block, parents, class } => {
+                    if views.len() > 1 {
+                        return err("mutual: structures are not supported yet");
+                    }
+                    ctors.push(self.structure_ctor(block, parents, class, name, ind_params)?);
+                    Vec::new()
+                }
+            };
+            for c in cs {
+                let cmods = c.arg(2);
+                if cmods.has_atom("private") || cmods.has_atom("protected") {
+                    return err("constructor modifiers not supported yet");
+                }
+                let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
+                let id = self.m.st().names.erase_macro_scopes(id);
+                let cname = self.m.st().names.append(name, id);
+                let csig = c.arg(4);
+                let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
+                let cspec = csig.arg(1);
+                let cty_stx = if cspec.kind() == self.k.type_spec {
+                    Some(cspec.arg(1))
+                } else if cspec.nargs() > 0 {
+                    Some(cspec.arg(0).arg(1))
+                } else {
+                    None
+                };
+                let lctx = self.m.lctx();
+                let ((xs, t), cautos) = self.with_auto_bound(|me| {
+                    let xs = me.elab_binders(&cbinders)?;
+                    let t = match &cty_stx {
+                        Some(t) => {
+                            let t = me.elab_type(t)?;
+                            me.synthesize(Postpone::Yes)?;
+                            t
+                        }
+                        None if nindices > 0 => {
+                            return err(format!(
+                                "Missing resulting type for constructor `{}`: Its resulting type must be specified because it is part of an inductive family declaration",
+                                me.m.st_ref().names.display(cname)
+                            ));
+                        }
+                        None => ind_params,
+                    };
+                    let mut t = me.m.instantiate_mvars(t);
+                    if cty_stx.is_some() {
+                        for &other in &inds {
+                            t = me.check_param_occs(t, other, &params)?;
+                        }
+                    }
+                    me.synthesize(Postpone::No)?;
+                    Ok((xs, t))
+                })?;
+                let xs = self.add_auto_bound(cautos, xs)?;
+                // `extraCtorParams`: the type's unassigned metavariables become the first fields.
+                let mut extra = Vec::new();
+                self.bind_unassigned_mvars(t, &mut extra);
+                let xs: Vec<Expr> = extra.into_iter().chain(xs).collect();
+                let t = self.m.instantiate_mvars(t);
+                let mut r = t;
+                while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
+                    r = b;
+                }
+                let (head, _) = self.m.st().app_args(r);
+                if !matches!(self.m.st_ref().get(head), E::FVar(f) if f == ind_id) {
+                    return err(format!("unexpected constructor resulting type for '{}'", self.m.st_ref().names.display(cname)));
+                }
+                let cty = self.m.mk_forall(&xs, t)?;
+                let cty = self.reorder_ctor_args(cty, ind)?;
+                self.m.set_lctx(lctx);
+                ctors.push((cname, cty));
+            }
+            ctors_of.push(ctors);
         }
         self.synthesize(Postpone::No)?;
-        let header = self.m.instantiate_mvars(header);
-        for c in ctors.iter_mut() {
-            c.1 = self.m.instantiate_mvars(c.1);
+        for h in headers.iter_mut() {
+            *h = self.m.instantiate_mvars(*h);
         }
-        // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters.
-        let promoted = self.fixed_indices_to_params(ty, ind, &ctors)?;
-        let nindices = nindices - promoted as u32;
-        self.infer_resulting_universe(ty, header, ind_id, &ctors, promoted)?;
-        self.propagate_universes_to_ctors(ty, &ctors, promoted)?;
-        let header = self.m.instantiate_mvars(header);
-        let header = self.level_mvar_to_param(header, true);
-        let mut ctor_tys = Vec::new();
-        for (_, t) in &ctors {
-            let t = self.m.instantiate_mvars(*t);
-            ctor_tys.push(self.level_mvar_to_param(t, false));
+        for cs in ctors_of.iter_mut() {
+            for c in cs.iter_mut() {
+                c.1 = self.m.instantiate_mvars(c.1);
+            }
         }
-        for &e in std::iter::once(&header).chain(&ctor_tys) {
-            if self.m.st_ref().ex.has_any_mvar(e) {
-                return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(name)));
+        // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters, the
+        // same for every type of the block.
+        let mut promoted = usize::MAX;
+        for vi in 0..views.len() {
+            promoted = promoted.min(self.fixed_indices_to_params(tys[vi], inds[vi], &ctors_of[vi])?);
+        }
+        let all_ctors: Vec<(Name, Expr)> = ctors_of.iter().flatten().cloned().collect();
+        for vi in 0..views.len() {
+            self.infer_resulting_universe(tys[vi], headers[vi], ind_ids[vi], &all_ctors, promoted)?;
+        }
+        for vi in 0..views.len() {
+            self.propagate_universes_to_ctors(tys[vi], &ctors_of[vi], promoted)?;
+        }
+        let headers: Vec<Expr> = headers.iter().map(|&h| {
+            let h = self.m.instantiate_mvars(h);
+            self.level_mvar_to_param(h, true)
+        }).collect();
+        let mut ctor_tys_of: Vec<Vec<Expr>> = Vec::new();
+        for cs in &ctors_of {
+            let mut tys = Vec::new();
+            for (_, t) in cs {
+                let t = self.m.instantiate_mvars(*t);
+                tys.push(self.level_mvar_to_param(t, false));
+            }
+            ctor_tys_of.push(tys);
+        }
+        for (vi, v) in views.iter().enumerate() {
+            for &e in std::iter::once(&headers[vi]).chain(&ctor_tys_of[vi]) {
+                if self.m.st_ref().ex.has_any_mvar(e) {
+                    return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(v.name)));
+                }
             }
         }
         // The section variables the block uses (`withUsed`), before the parameters.
-        let mut es = vec![header];
-        es.extend(&ctor_tys);
+        let mut es = headers.clone();
+        es.extend(ctor_tys_of.iter().flatten());
         let used = self.used_vars(&var_ids, &es);
         let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let lparams = self.sort_level_params(&user_univs, &es);
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        // `replaceIndFVarsWithConsts`: the local becomes the constant applied to the section variables.
+        // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
-        let k = self.m.st().cnst(name, &us);
-        let k = self.m.st().apps(k, &used_fvars);
+        let ks: Vec<Expr> = views.iter().map(|v| {
+            let k = self.m.st().cnst(v.name, &us);
+            self.m.st().apps(k, &used_fvars)
+        }).collect();
         let nparams = (used.len() + params.len() + promoted) as u32;
         let param_ids: Vec<u32> = params.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let ty_full = self.m.mk_binding(false, &used, header, false)?;
-        // The binders' types from the context take the universe assignments too.
-        let ty_full = self.closed_type(ty_full, name)?;
-        let mut out = vec![Const {
-            name,
-            lparams: lparams.clone(),
-            ty: ty_full,
-            kind: Kind::Induct {
-                nparams,
-                nindices,
-                all: vec![name],
-                ctors: ctors.iter().map(|c| c.0).collect(),
-                is_rec: false,
-                reflexive: false,
-                nnested: 0,
-            },
-            unsafe_: false,
-        }];
+        let all: Vec<Name> = views.iter().map(|v| v.name).collect();
+        let mut out = Vec::new();
+        for (vi, v) in views.iter().enumerate() {
+            let ty_full = self.m.mk_binding(false, &used, headers[vi], false)?;
+            // The binders' types from the context take the universe assignments too.
+            let ty_full = self.closed_type(ty_full, v.name)?;
+            out.push(Const {
+                name: v.name,
+                lparams: lparams.clone(),
+                ty: ty_full,
+                kind: Kind::Induct {
+                    nparams,
+                    nindices: nindices_of[vi] - promoted as u32,
+                    all: all.clone(),
+                    ctors: ctors_of[vi].iter().map(|c| c.0).collect(),
+                    is_rec: false,
+                    reflexive: false,
+                    nnested: 0,
+                },
+                unsafe_: false,
+            });
+        }
+        let replace_inds = |me: &mut Self, e: Expr| -> Expr {
+            let ab = me.m.st().abstract_fvars(e, &ind_ids);
+            me.m.st().instantiate_rev(ab, &ks)
+        };
         // `addDefaults`: the parameters implicit, the type's local its constant.
+        let name = views[0].name;
         let mut closed = Vec::new();
         for (field, v) in std::mem::take(&mut self.struct_defaults) {
             let v = self.m.instantiate_mvars(v);
-            let v = self.m.st().abstract_fvars(v, &[ind_id]);
-            let v = self.m.st().instantiate1(v, k);
+            let v = replace_inds(self, v);
             let v = self.m.mk_binding(true, &param_ids, v, false)?;
             let v = self.m.mk_binding(true, &used, v, false)?;
             let v = self.lambda_implicit(v, used.len() + param_ids.len());
@@ -265,8 +366,7 @@ impl<C: Core> Elab<C> {
         let mut closed = Vec::new();
         for (field, from, v) in std::mem::take(&mut self.struct_inherited_defaults) {
             let v = self.m.instantiate_mvars(v);
-            let v = self.m.st().abstract_fvars(v, &[ind_id]);
-            let v = self.m.st().instantiate1(v, k);
+            let v = replace_inds(self, v);
             let v = self.m.mk_binding(true, &param_ids, v, false)?;
             let v = self.m.mk_binding(true, &used, v, false)?;
             let v = self.lambda_implicit(v, used.len() + param_ids.len());
@@ -274,33 +374,34 @@ impl<C: Core> Elab<C> {
             closed.push((field, from, v));
         }
         self.struct_inherited_defaults = closed;
-        for (cidx, ((cname, _), t)) in ctors.iter().zip(ctor_tys).enumerate() {
-            let t = self.m.st().abstract_fvars(t, &[ind_id]);
-            let t = self.m.st().instantiate1(t, k);
-            // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
-            let mut all: Vec<u32> = used.clone();
-            all.extend(&param_ids);
-            let t = self.m.mk_binding(false, &param_ids, t, false)?;
-            let t = self.m.mk_binding(false, &used, t, false)?;
-            let t = self.explicit_to_implicit(t, all.len());
-            let t = self.closed_type(t, *cname)?;
-            let mut nfields = 0;
-            let mut r = t;
-            for _ in 0..nparams {
-                let E::Pi(_, _, _, b) = self.m.st_ref().get(r) else { unreachable!("a constructor binds the parameters") };
-                r = b;
+        for (vi, v) in views.iter().enumerate() {
+            for (cidx, ((cname, _), &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
+                let t = replace_inds(self, t);
+                // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
+                let mut all_bound: Vec<u32> = used.clone();
+                all_bound.extend(&param_ids);
+                let t = self.m.mk_binding(false, &param_ids, t, false)?;
+                let t = self.m.mk_binding(false, &used, t, false)?;
+                let t = self.explicit_to_implicit(t, all_bound.len());
+                let t = self.closed_type(t, *cname)?;
+                let mut nfields = 0;
+                let mut r = t;
+                for _ in 0..nparams {
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(r) else { unreachable!("a constructor binds the parameters") };
+                    r = b;
+                }
+                while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
+                    nfields += 1;
+                    r = b;
+                }
+                out.push(Const {
+                    name: *cname,
+                    lparams: lparams.clone(),
+                    ty: t,
+                    kind: Kind::Ctor { induct: v.name, cidx: cidx as u32, nparams, nfields },
+                    unsafe_: false,
+                });
             }
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
-                nfields += 1;
-                r = b;
-            }
-            out.push(Const {
-                name: *cname,
-                lparams: lparams.clone(),
-                ty: t,
-                kind: Kind::Ctor { induct: name, cidx: cidx as u32, nparams, nfields },
-                unsafe_: false,
-            });
         }
         Ok(out)
     }
@@ -330,15 +431,10 @@ impl<C: Core> Elab<C> {
         let mut taken: Vec<Name> = Vec::new();
         let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
         let mut auto_params: Vec<(usize, Name, Level)> = Vec::new();
-        self.struct_subobjects.clear();
-        self.struct_defaults.clear();
-        self.struct_inherited_defaults.clear();
         // The ancestors reached through subobjects, at their universes and parameters, and the parents' fields that
         // are subobjects.
         let mut ancestors: Vec<Ancestor> = Vec::new();
         let mut subobject_lets: Vec<u32> = Vec::new();
-        self.struct_auto_params.clear();
-        self.struct_protected.clear();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().to_vec() {
                 if p.atom_val().is_some() {

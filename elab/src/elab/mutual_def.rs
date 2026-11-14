@@ -47,16 +47,15 @@ impl<C: Core> Elab<C> {
         }
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let id = self.m.st().names.erase_macro_scopes(id);
-        if !self.m.st().names.prefix(id).is_anon() {
-            return err("mutual: a declaration name with a namespace is not supported yet");
-        }
+        // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
+        // last component under the namespace's last.
         let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
         let short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
             Some(ns) if mods.has_atom("protected") => {
                 let q = self.m.n(&ns);
                 self.m.st().names.str(q, &last)
             }
-            _ => self.m.n(&last),
+            _ => id,
         };
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| a.kind() == me.k.attr_instance && a.arg(1).head_token(&me.m.st_ref().names) == n);
@@ -205,14 +204,42 @@ impl<C: Core> Elab<C> {
                 me.synthesize(Postpone::No)?;
                 Ok(me.m.instantiate_mvars(b))
             }))?;
-            if !self.let_recs_to_lift.is_empty() {
-                return err("mutual: `let rec` and `where` are not supported yet");
-            }
             let value = self.m.mk_lambda(&xs, body)?;
             values.push(self.m.instantiate_mvars(value));
         }
         self.exporting = exporting;
         self.m.set_lctx(funs_lctx);
+        // `let rec`s and `where` declarations: `MutualClosure.main` on all the block's definitions.
+        if !self.let_recs_to_lift.is_empty() {
+            let mut mains = Vec::new();
+            for (i, v) in views.iter().enumerate() {
+                let mut termination = v.termination.clone();
+                termination.extra_params = {
+                    let (mut n, mut e) = (0, values[i]);
+                    while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
+                        n += 1;
+                        e = b;
+                    }
+                    n - headers[i].1
+                };
+                mains.push(super::let_rec::MainDef {
+                    name: v.name,
+                    kind: v.kind,
+                    header: headers[i].0,
+                    value: values[i],
+                    fun_local: Some(fun_locals[i]),
+                    var_ids: var_ids.clone(),
+                    used: None,
+                    user_univs: user_univs.clone(),
+                    modifiers: v.modifiers.clone(),
+                    termination,
+                });
+            }
+            self.decl_name = views[0].name;
+            let r = self.let_rec_closure(mains);
+            self.m.set_lctx(saved);
+            return r;
+        }
         // `MutualClosure`: the section variables the block uses; each function's local is its constant applied to
         // them.
         let mut es = Vec::new();

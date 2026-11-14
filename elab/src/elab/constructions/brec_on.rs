@@ -10,29 +10,42 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
-    /// `mkBelow` and `mkBRecOn`, including their auxiliary constructions for nested inductives.
-    pub(in crate::elab) fn add_recursive_constructions(&mut self, ind: Name, exported: Exported) -> R<()> {
+    /// The recursors of `ind` (its own, then its nested occurrences' `rec_<i>`) with their `below` and `brecOn`
+    /// names, `None` when `ind` has none (not recursive, or a proposition).
+    fn recursive_construction_names(&mut self, ind: Name) -> R<Option<(usize, Vec<Name>, Vec<(Name, Name, Name)>)>> {
         let Some(c) = self.m.env().get(ind).cloned() else { return err("unknown inductive type") };
         let Kind::Induct { nparams, is_rec, all, nnested, .. } = &c.kind else { return err("not an inductive type") };
         if !is_rec {
-            return Ok(());
+            return Ok(None);
         }
         let mut t = c.ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
         if matches!(self.m.st_ref().get(t), E::Sort(LevelStore::ZERO)) {
-            return Ok(());
+            return Ok(None);
         }
-        let np = *nparams as usize;
         let all = all.clone();
         let nested = if all.first() == Some(&ind) { *nnested } else { 0 };
         let mut names = vec![(self.m.st().names.str(ind, "rec"), self.m.st().names.str(ind, "below"), self.m.st().names.str(ind, "brecOn"))];
         for i in 1..=nested {
             names.push((self.m.st().names.str(ind, &format!("rec_{i}")), self.m.st().names.str(ind, &format!("below_{i}")), self.m.st().names.str(ind, &format!("brecOn_{i}"))));
         }
+        Ok(Some((*nparams as usize, all, names)))
+    }
+
+    /// Lean's `mkBelow` for `ind`: the `below` of each of its recursors.
+    pub(in crate::elab) fn add_belows(&mut self, ind: Name, exported: Exported) -> R<()> {
+        let Some((np, _, names)) = self.recursive_construction_names(ind)? else { return Ok(()) };
         for &(rec, below, _) in &names {
             let c = self.below_from_rec(rec, np, below)?;
             self.add_derived(c, exported, &["reducible", "auxRecursor", "protected"])?;
         }
+        Ok(())
+    }
+
+    /// Lean's `mkBRecOn` for `ind`, once every type of its block has its `below`: the `brecOn` of each of its
+    /// recursors.
+    pub(in crate::elab) fn add_brec_ons(&mut self, ind: Name, exported: Exported) -> R<()> {
+        let Some((np, all, names)) = self.recursive_construction_names(ind)? else { return Ok(()) };
         for (rec, _, brec) in names {
             let saved = self.m.lctx();
             let r = self.brec_on_from_rec(rec, np, &all, brec, exported);

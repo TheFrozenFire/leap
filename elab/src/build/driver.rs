@@ -604,7 +604,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
         Ex::Error(s) => s,
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
-        Ex::AutoBound(n) => format!("unknown identifier '{}'", e.m.st.names.display(n)),
+        Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
     }
 }
 

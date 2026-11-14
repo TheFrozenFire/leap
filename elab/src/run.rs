@@ -157,7 +157,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Error(s) => s,
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
-                    Ex::AutoBound(n) => format!("unknown identifier '{}'", e.m.st().names.display(n)),
+                    Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),
                 };
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
