@@ -320,7 +320,7 @@ impl<C: Core> Elab<C> {
                 let b = self.m.st().head_beta(b);
                 names[at] = match self.m.st_ref().get(b) {
                     E::Lam(n, ..) | E::Pi(n, ..) => n,
-                    _ => self.mk_inaccessible_name(names[at]),
+                    _ => self.inaccessible(names[at]),
                 };
             }
             return body;
@@ -359,15 +359,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `mkFreshUserName`: `n` with a macro scope, inaccessible in the source.
-    fn mk_inaccessible_name(&mut self, n: Name) -> Name {
-        let n = self.m.st_ref().names.erase_macro_scopes(n);
-        let names = &mut self.m.st().names;
-        let at = names.str(n, "_@");
-        let at = names.append(at, self.module);
-        let at = names.str(at, "_hyg");
-        names.num(at, 1)
-    }
 
     /// The last step of `WF.preprocess`: leftover `wfParam` applications removed.
     pub(super) fn erase_wf_param(&mut self, e: Expr) -> Expr {

@@ -310,8 +310,13 @@ impl<C: Core> Elab<C> {
     fn file_mutual(&mut self, c: &Syntax) -> R<()> {
         let cmds: Vec<Syntax> = c.arg(1).args().to_vec();
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev];
+        let inductives = [self.k.inductive, self.k.structure];
+        // `elabMutualInductive`, outside a declaration's quotation context.
+        if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
+            return self.file_inductives(&cmds);
+        }
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
-            return err("mutual: only blocks of definitions and theorems are supported");
+            return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
         }
         let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
@@ -467,39 +472,60 @@ impl<C: Core> Elab<C> {
         Ok(name)
     }
 
-    /// Lean's `elabInductives` for one `inductive` command of a file: the block elaborated (`elab_inductive`) and
-    /// declared through the kernel, which adds the type, its constructors and its recursor.
+    /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
     fn file_inductive(&mut self, c: &Syntax) -> R<()> {
-        let mods = c.arg(0);
-        if mods.has_atom("unsafe") || mods.has_atom("partial") {
-            return err("inductive modifiers not supported yet");
+        self.file_inductives(std::slice::from_ref(c))
+    }
+
+    /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
+    /// block's): the block elaborated (`elab_inductives`) and declared through the kernel, which adds the types,
+    /// their constructors and recursors; then the block's constructions, each type's attributes and the deriving
+    /// handlers.
+    fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
+        let mut names = Vec::new();
+        let mut attrs: Vec<Vec<Syntax>> = Vec::new();
+        for c in cmds {
+            let mods = c.arg(0);
+            if mods.has_atom("unsafe") || mods.has_atom("partial") {
+                return err("inductive modifiers not supported yet");
+            }
+            attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
+            let name = self.file_decl_name(c)?;
+            if names.contains(&name) {
+                return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
+            }
+            names.push(name);
         }
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let mods = cmds[0].arg(0);
         let private = self.decl_private(&mods);
-        let name = self.file_decl_name(c)?;
+        let name = names[0];
         self.reset();
-        self.m.set_hidden(&[name]);
+        self.m.set_hidden(&names);
         self.decl_name = name;
         self.exporting = !private;
-        // `elabInductiveViews` under `withDeclName`.
+        // `elabInductiveViews` under `withDeclName` of the first type.
         self.aux_name_base = name;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
-        let d = c.arg(1);
-        let ctors = d.arg(4);
-        let r = if d.kind() == self.k.inductive {
-            self.elab_inductive(&d, super::inductive::Ctors::Inductive(&ctors), name, &vars)
-        } else {
-            let parents = d.arg(3);
-            let class = d.arg(0).has_atom("class");
-            self.elab_inductive(&d, super::inductive::Ctors::Structure { block: &ctors, parents: &parents, class }, name, &vars)
-        };
+        let ds: Vec<Syntax> = cmds.iter().map(|c| c.arg(1)).collect();
+        let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
+        let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
+        let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| {
+            let d = &ds[i];
+            let ctors = if d.kind() == self.k.inductive {
+                super::inductive::Ctors::Inductive(&ctor_stxs[i])
+            } else {
+                super::inductive::Ctors::Structure { block: &ctor_stxs[i], parents: &parent_stxs[i], class: d.arg(0).has_atom("class") }
+            };
+            super::inductive::IndView { d: d.clone(), ctors, name: names[i] }
+        }).collect();
+        let r = self.elab_inductives(&views, &vars);
         self.scope = scope;
         let block = r?;
-        // `addDecl`: the kernel declares the block and adds its types, constructors and recursor.
+        // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
         let exported = if !self.module_file {
             crate::modules::Exported::AsIs
         } else if private {
@@ -512,7 +538,7 @@ impl<C: Core> Elab<C> {
         self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
-        if mods.has_atom("meta") || self.scope.meta {
+        if cmds.iter().any(|c| c.arg(0).has_atom("meta")) || self.scope.meta {
             for k in &block {
                 if matches!(k.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Ctor { .. }) {
                     self.mark_meta(k.name);
@@ -521,47 +547,54 @@ impl<C: Core> Elab<C> {
         }
         let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
         self.compile_later(&types);
-        // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
+        // The types were hidden only while they were elaborated; their constructions and the commands after them
+        // see them.
         self.m.set_hidden(&[]);
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
-        let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
-        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        let mut rec_names: Vec<Name> = block.iter().map(|c| c.name).collect();
         let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
             Some(crate::env::Kind::Induct { nnested, .. }) => *nnested,
             _ => 0,
         };
         for &t in &types {
-            names.push(self.m.st().names.str(t, "rec"));
+            rec_names.push(self.m.st().names.str(t, "rec"));
         }
         for i in 1..=nested {
-            names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
+            rec_names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
         }
-        for n in names {
+        for n in rec_names {
             self.register_name_prefixes(n)?;
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
-        let structure = c.arg(1).kind() == self.k.structure;
-        let class = structure && c.arg(1).arg(0).has_atom("class");
-        self.add_constructions(name, exported)?;
+        let structure = ds[0].kind() == self.k.structure;
+        let class = structure && ds[0].arg(0).has_atom("class");
+        self.add_constructions(&types, exported)?;
         if structure {
             self.add_structure(name, class, exported)?;
         }
         if !class {
             self.add_size_of_instances(name, exported)?;
-            self.add_injective_theorems(name)?;
+            for &t in &types {
+                self.add_injective_theorems(t)?;
+            }
         }
-        // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: the attributes applied after type
-        // checking, the deriving handlers, then the attributes applied after compilation.
-        self.decl_attrs = true;
-        let applied = self.apply_decl_attrs_at(name, &attrs, false);
-        self.decl_attrs = false;
-        applied?;
-        self.derive_clause(c, &[name])?;
-        self.decl_attrs = true;
-        let applied = self.apply_decl_attrs_at(name, &attrs, true);
-        self.decl_attrs = false;
-        applied
+        // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
+        // type checking, the deriving handlers, then the attributes applied after compilation.
+        for (&n, a) in names.iter().zip(&attrs) {
+            self.decl_attrs = true;
+            let applied = self.apply_decl_attrs_at(n, a, false);
+            self.decl_attrs = false;
+            applied?;
+        }
+        self.derive_block(cmds, &names)?;
+        for (&n, a) in names.iter().zip(&attrs) {
+            self.decl_attrs = true;
+            let applied = self.apply_decl_attrs_at(n, a, true);
+            self.decl_attrs = false;
+            applied?;
+        }
+        Ok(())
     }
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
@@ -599,9 +632,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `mkAuxConstructions` for the inductive type `ind`: `casesOn`, `recOn`, `ctorIdx`, and `ctorElimType`,
-    /// `ctorElim` and the constructors' `elim`, `below`/`brecOn` and `noConfusion`, with their records.
-    fn add_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+    /// Lean's `mkAuxConstructions` for the inductive types `types` of a block: for each, `casesOn`, `recOn`,
+    /// `ctorIdx`, `ctorElimType`, `ctorElim` and the constructors' `elim`, `noConfusion` and `below`, with their
+    /// records; then each one's `brecOn`.
+    fn add_constructions(&mut self, types: &[Name], exported: crate::modules::Exported) -> R<()> {
+        for &ind in types {
+            self.add_type_constructions(ind, exported)?;
+            self.add_belows(ind, exported)?;
+        }
+        for &ind in types {
+            self.add_brec_ons(ind, exported)?;
+        }
+        Ok(())
+    }
+
+    /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
+    fn add_type_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
         let c = self.mk_cases_on(ind)?;
         self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
         let c = self.mk_rec_on(ind)?;
@@ -633,7 +679,6 @@ impl<C: Core> Elab<C> {
             self.lean_meta_compile()?;
             self.tag_construction(n, tags);
         }
-        self.add_recursive_constructions(ind, exported)?;
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());

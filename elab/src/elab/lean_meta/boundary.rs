@@ -1029,8 +1029,17 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
+    // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
     match r {
         Ok(()) => ok(bx(0)),
+        Err(crate::meta::Ex::Error(msg)) => {
+            let m = mk_string(&msg);
+            inc(a[0] as O);
+            inc(a[1] as O);
+            inc(a[2] as O);
+            let f = rt.host.fns.log_command_error;
+            rt.call(f, &[a[0], m as u64, a[1], a[2], bx(0) as u64])
+        }
         Err(e) => ex_error(rt, e),
     }
 }

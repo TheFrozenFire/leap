@@ -72,15 +72,7 @@ const BUILTIN_TERM_MACROS: &[&str] = &[
 
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
-    if n.is_anon() {
-        return 1723;
-    }
-    let p = name_hash(names, names.prefix(n));
-    let k = match names.part(n) {
-        Part::Str(s) => lean_rt::name::string_hash(names.sym_str(s).as_bytes()),
-        Part::Num(v) => v,
-    };
-    lean_rt::name::mix_hash(p, k)
+    names.lean_hash(n)
 }
 
 /// Lean's `hash` of an `Array Name`.

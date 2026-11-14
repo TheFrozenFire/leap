@@ -22,16 +22,26 @@ pub(super) struct Induct {
 }
 
 impl<C: Core> Elab<C> {
-    /// A `deriving` clause (hook in `file_inductive`): each class's handler on the types `types`.
-    pub(super) fn derive_clause(&mut self, c: &Syntax, types: &[Name]) -> R<()> {
-        let d = c.arg(1);
-        let slot = if d.kind() == self.k.inductive { d.arg(6) } else { d.arg(5) };
-        if slot.arg(0).nargs() == 0 {
-            return Ok(());
-        }
-        let classes: Vec<Syntax> = slot.arg(0).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
-        for cls in classes {
-            self.derive_class(&cls, types)?;
+    /// Lean's `applyDerivingHandlers` for the inductive block declared by `cmds` (`names`): each class one of them
+    /// derives, once, for every type of the block that derives it.
+    pub(super) fn derive_block(&mut self, cmds: &[Syntax], names: &[Name]) -> R<()> {
+        let classes_of: Vec<Vec<Syntax>> = cmds.iter().map(|c| {
+            let d = c.arg(1);
+            let slot = if d.kind() == self.k.inductive { d.arg(6) } else { d.arg(5) };
+            if slot.arg(0).nargs() == 0 { Vec::new() } else { slot.arg(0).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect() }
+        }).collect();
+        let key = |me: &Self, cls: &Syntax| me.m.st_ref().names.display(cls.arg(1).ident_name().unwrap_or(Name::ANON)).to_string();
+        let mut processed: Vec<String> = Vec::new();
+        for classes in &classes_of {
+            for cls in classes {
+                let k = key(self, cls);
+                if processed.contains(&k) {
+                    continue;
+                }
+                processed.push(k.clone());
+                let types: Vec<Name> = names.iter().zip(&classes_of).filter(|(_, cs)| cs.iter().any(|c| key(self, c) == k)).map(|(&n, _)| n).collect();
+                self.derive_class(cls, &types)?;
+            }
         }
         Ok(())
     }
@@ -534,12 +544,12 @@ impl<C: Core> Elab<C> {
             );
             let (xi, yi) = (self.ds_field(&x, ctor_idx), self.ds_field(&y, ctor_idx));
             let body = self.ds_binop("term_==_", "==", xi, yi);
-            self.ds_def(false, aux, vec![binder], bool_, body, None)
+            self.ds_def(false, false, aux, vec![binder], bool_, body, None)
         } else {
             let h = self.header("BEq", 2, &ind)?;
             if ind.ctors.len() >= 10 {
                 let body = self.beq_match_new(&ind, &h, aux)?;
-                let def = self.ds_def(false, aux, h.binders, bool_, body, None);
+                let def = self.ds_def(false, false, aux, h.binders, bool_, body, None);
                 let def = self.ds_ignore_unused_alts_in(def);
                 self.ds_command(def);
                 let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
@@ -610,7 +620,7 @@ impl<C: Core> Elab<C> {
             pats.push(self.ds_hole());
             alts.push((pats, fls));
             let body = self.ds_match(discrs, alts);
-            let def = self.ds_def(false, aux, h.binders, bool_, body, None);
+            let def = self.ds_def(false, false, aux, h.binders, bool_, body, None);
             self.ds_ignore_unused_alts_in(def)
         };
         self.ds_command(def);
@@ -677,7 +687,7 @@ impl<C: Core> Elab<C> {
         // `deriving.decEq.linear_construction_threshold`.
         if ind.ctors.len() >= 10 {
             let body = self.dec_eq_match_new(&ind, &h, aux)?;
-            let def = self.ds_def(false, aux, h.binders, ty, body, structural);
+            let def = self.ds_def(false, false, aux, h.binders, ty, body, structural);
             self.ds_command(def);
             let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
             self.ds_command(cmd);
@@ -765,7 +775,7 @@ impl<C: Core> Elab<C> {
         let mut discrs = h.args[ind.nparams..].to_vec();
         discrs.extend(h.targets.iter().cloned());
         let body = self.ds_match(discrs, alts);
-        let def = self.ds_def(false, aux, h.binders, ty, body, structural);
+        let def = self.ds_def(false, false, aux, h.binders, ty, body, structural);
         self.ds_command(def);
         let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
         self.ds_command(cmd);
@@ -1101,17 +1111,51 @@ impl<C: Core> Elab<C> {
         self.m.is_type(x) || self.m.is_proof(x)
     }
 
-    /// Lean's `Repr` handler (`mkReprInstanceHandler`): `@[no_expose] def instReprT.repr … (prec : Nat) : Format`,
-    /// a structure's fields in braces (`mkBodyForStruct`) or a constructor application per constructor
-    /// (`mkBodyForInduct`), and the instance.
+    /// Lean's `Repr` handler (`mkReprInstanceHandler`) for `t`: `@[no_expose] def instReprT.repr … (prec : Nat) :
+    /// Format` and the instance. For a type of a mutual block (`mkContext`), one `partial def instReprT.repr_<i>` for
+    /// each type of the block in a `mutual` block, each binding local `Repr` instances of the block's types
+    /// (`mkLocalInstanceLetDecls`); the instance takes `t`'s.
     fn derive_repr(&mut self, t: Name) -> R<()> {
         let ind = self.induct(t)?;
-        self.plain_inductive(&ind, "Repr")?;
+        let Some(crate::env::Kind::Induct { all, nnested, .. }) = self.m.find(t).map(|c| c.kind.clone()) else { return err("not an inductive type") };
+        if nnested > 0 {
+            return err("deriving Repr for a nested inductive type not supported yet");
+        }
         let inst = self.derived_inst_name("Repr", &ind)?;
-        let aux = {
-            let n = self.m.n("repr");
-            self.m.st().names.append(inst, n)
-        };
+        if all.len() == 1 {
+            let aux = {
+                let n = self.m.n("repr");
+                self.m.st().names.append(inst, n)
+            };
+            let def = self.repr_aux_def(&ind, aux, None)?;
+            self.ds_command(def);
+            let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
+            self.ds_command(cmd);
+            return Ok(());
+        }
+        let block: Vec<(Name, Name)> = all.iter().enumerate().map(|(i, &ti)| {
+            let n = self.m.n(&format!("repr_{}", i + 1));
+            (ti, self.m.st().names.append(inst, n))
+        }).collect();
+        let mut defs = Vec::new();
+        for &(ti, aux) in &block {
+            let ind_i = self.induct(ti)?;
+            defs.push(self.repr_aux_def(&ind_i, aux, Some(&block))?);
+        }
+        let mutual = self.ds_mutual(defs);
+        self.ds_command(mutual);
+        let aux = block.iter().find(|(ti, _)| *ti == t).map(|(_, a)| *a).expect("the type in its block");
+        let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
+        self.ds_command(cmd);
+        Ok(())
+    }
+
+    /// `mkAuxFunction` of the `Repr` handler: the definition `aux` of `ind`'s format, a structure's fields in braces
+    /// (`mkBodyForStruct`) or a constructor application per constructor (`mkBodyForInduct`); `partial`, with the
+    /// local instances of `block`'s types, when `ind` is a type of the mutual `block`.
+    fn repr_aux_def(&mut self, ind: &Induct, aux: Name, block: Option<&[(Name, Name)]>) -> R<Syntax> {
+        let t = ind.name;
+        let ind = ind.clone();
         let h = self.header("Repr", 1, &ind)?;
         let prec = self.ds_fresh("prec");
         let root = |me: &mut Self, s: &str| -> R<Syntax> {
@@ -1230,14 +1274,35 @@ impl<C: Core> Elab<C> {
             }
             self.ds_match(discrs, alts)
         };
+        // `mkLocalInstanceLetDecls`: `let localinst {indices} : Repr (@Tⱼ params indices) := ⟨auxⱼ⟩` for each type of
+        // the block, outermost first.
+        let mut body = body;
+        if let Some(block) = block {
+            let repr_cls = root(self, "Repr")?;
+            let mut lets = Vec::new();
+            for &(tj, auxj) in block {
+                let ind_j = self.induct(tj)?;
+                let idx: Vec<Syntax> = (0..ind_j.nindices).map(|_| self.ds_fresh("a")).collect();
+                let binders: Vec<Syntax> = idx.iter().map(|a| self.ds_implicit_binder(a.clone())).collect();
+                let tj_id = self.ds_root(tj)?;
+                let tj_id = self.ds_explicit(tj_id);
+                let mut args: Vec<Syntax> = h.args[..ind.nparams].to_vec();
+                args.extend(idx);
+                let app = self.ds_app(tj_id, args);
+                let app = self.ds_paren(app);
+                let ty = self.ds_app(repr_cls.clone(), vec![app]);
+                let val = self.ds_anon_ctor(Syntax::ident(auxj));
+                let x = self.ds_fresh("localinst");
+                lets.push((x, binders, ty, val));
+            }
+            for (x, binders, ty, val) in lets.into_iter().rev() {
+                body = self.ds_let_typed(x, binders, ty, val, body);
+            }
+        }
         let nat = root(self, "Nat")?;
         let mut binders = h.binders;
         binders.push(self.ds_explicit_binder(prec, nat));
-        let def = self.ds_def(true, aux, binders, fmt, body, None);
-        self.ds_command(def);
-        let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
-        self.ds_command(cmd);
-        Ok(())
+        Ok(self.ds_def(true, block.is_some(), aux, binders, fmt, body, None))
     }
 
     /// Lean's `Hashable` handler (`mkHashableHandler`): `@[no_expose] def instHashableT.hash … : UInt64` mixing each
@@ -1288,7 +1353,7 @@ impl<C: Core> Elab<C> {
         }
         let ty = root(self, "UInt64")?;
         let body = self.ds_match(discrs, alts);
-        let def = self.ds_def(true, aux, h.binders, ty, body, None);
+        let def = self.ds_def(true, false, aux, h.binders, ty, body, None);
         self.ds_command(def);
         let cmd = self.instance_cmd("Hashable", &ind, inst, aux, true)?;
         self.ds_command(cmd);

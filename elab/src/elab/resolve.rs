@@ -296,7 +296,7 @@ impl<C: Core> Elab<C> {
         let cands = self.resolve_name_cands(n, pre, explicit)?;
         if cands.is_empty() {
             let d = self.m.st().names.erase_macro_scopes(n);
-            return err(format!("unknown identifier '{}'", self.m.st().names.display(d)));
+            return err(format!("Unknown identifier `{}`", self.m.st().names.display(d)));
         }
         Ok(cands)
     }

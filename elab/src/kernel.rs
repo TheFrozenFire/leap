@@ -9,7 +9,7 @@ use crate::env::{Const, Hints, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::name::{Name, Part};
-use leap_kernel::declaration::{Constructor, Declaration, Inductive, InductiveBlock, QuotientKind, Safety, Signature};
+use leap_kernel::declaration::{Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, QuotientKind, Safety, Signature};
 use leap_kernel::parse::Input;
 use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
@@ -229,8 +229,10 @@ impl ToKernel {
     }
 
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
-    /// among `cs`; the kernel makes the recursors), where its first type is. A definition's, theorem's or opaque's
-    /// mutual block is not kept and is declared as itself alone.
+    /// among `cs`; the kernel makes the recursors), where its first type is; an unsafe definition with the unsafe
+    /// definitions among `cs` not declared yet that its value reaches through them (Lean's mutual `unsafe` or
+    /// `_unsafe_rec` clique, one `addDecl`) as one mutual block. Other definitions, theorems and opaques are declared
+    /// as themselves alone.
     pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
@@ -241,14 +243,20 @@ impl ToKernel {
             let d = match &c.kind {
                 Kind::Axiom => Declaration::Axiom { signature: self.signature(st, k, c), unsafe_: c.unsafe_ },
                 Kind::Def { value, hints } => {
-                    let signature = self.signature(st, k, c);
-                    let hints = match hints {
-                        Hints::Opaque => leap_kernel::env::Hints::Opaque,
-                        Hints::Abbrev => leap_kernel::env::Hints::Abbrev,
-                        Hints::Regular(h) => leap_kernel::env::Hints::Regular(*h),
-                    };
-                    let safety = if c.unsafe_ { Safety::Unsafe } else { Safety::Safe };
-                    Declaration::Definition { signature, value: self.expr(st, k, *value), hints, safety }
+                    let clique = if c.unsafe_ { unsafe_clique(st, c, &by_name, &done) } else { Vec::new() };
+                    if !clique.is_empty() {
+                        let mut defs = Vec::new();
+                        for m in std::iter::once(*c).chain(clique.iter().copied()) {
+                            done.insert(m.name);
+                            let Kind::Def { value, hints } = &m.kind else { unreachable!("a clique of definitions") };
+                            defs.push(MutualDefinition { signature: self.signature(st, k, m), value: self.expr(st, k, *value), hints: kernel_hints(hints) });
+                        }
+                        Declaration::MutualDefinitions { defs, safety: Safety::Unsafe }
+                    } else {
+                        let signature = self.signature(st, k, c);
+                        let safety = if c.unsafe_ { Safety::Unsafe } else { Safety::Safe };
+                        Declaration::Definition { signature, value: self.expr(st, k, *value), hints: kernel_hints(hints), safety }
+                    }
                 }
                 Kind::Thm { value } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
                 Kind::Opaque { value } => {
@@ -293,6 +301,45 @@ impl ToKernel {
         }
         Ok(())
     }
+}
+
+fn kernel_hints(h: &Hints) -> leap_kernel::env::Hints {
+    match h {
+        Hints::Opaque => leap_kernel::env::Hints::Opaque,
+        Hints::Abbrev => leap_kernel::env::Hints::Abbrev,
+        Hints::Regular(h) => leap_kernel::env::Hints::Regular(*h),
+    }
+}
+
+/// The unsafe definitions among `by_name`, not `done` and other than `c`, that the unsafe definition `c`'s value
+/// reaches through them, in order of discovery: the rest of its mutual clique.
+fn unsafe_clique<'a>(st: &Store, c: &Const, by_name: &FxHashMap<Name, &'a Const>, done: &rustc_hash::FxHashSet<Name>) -> Vec<&'a Const> {
+    let mut out: Vec<&Const> = Vec::new();
+    let mut todo = vec![c];
+    while let Some(x) = todo.pop() {
+        let Kind::Def { value, .. } = &x.kind else { continue };
+        let mut found = Vec::new();
+        st.find_const(*value, &mut |n| {
+            if let Some(&d) = by_name.get(&n)
+                && d.unsafe_
+                && matches!(d.kind, Kind::Def { .. })
+                && n != c.name
+                && !done.contains(&n)
+                && !found.contains(&n)
+            {
+                found.push(n);
+            }
+            false
+        });
+        for n in found {
+            if out.iter().all(|o| o.name != n) {
+                let d = by_name[&n];
+                out.push(d);
+                todo.push(d);
+            }
+        }
+    }
+    out
 }
 
 /// Our names, levels and terms from the kernel's handles: names by their keys, levels and terms by their nodes. The
