@@ -180,6 +180,7 @@ fn whnf_stuck_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
     dec(matcher);
     let stuck = if is_matcher { false }
         else if let Some(info) = super::env::lookup_constant(rt, env, name)? {
+            let info = info.0;
             match unsafe { tag(info) } {
                 0 | 4 | 7 => false,
                 1 => rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0,
@@ -245,7 +246,8 @@ fn whnf_core_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
 fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> R<u64> {
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    if let Some(info) = super::env::lookup_constant(rt, env, a[0] as O)? {
+    if let Some(constant) = super::env::lookup_constant(rt, env, a[0] as O)? {
+        let info = constant.0;
         let kind = unsafe { tag(info) };
         if kind == 1 {
             inc(info);
@@ -870,6 +872,7 @@ pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         let h = expr(&mut rt.host, x);
         inc(p);
+        inc(h);
         if rt.apply(p, &[h])? as usize == bx(1) as usize {
             unsafe {
                 let s = alloc_ctor(1, 1, 0);
@@ -877,6 +880,7 @@ pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 return Ok(s as u64);
             }
         }
+        dec(h);
         match rt.host.elab().m.st_ref().get(x) {
             E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
@@ -903,6 +907,7 @@ pub(super) fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         let h = expr(&mut rt.host, x);
         inc(p);
+        inc(h);
         // `FindStep.found` (0), `visit` (1), `done` (2).
         match unbx(rt.apply(p, &[h])?) {
             0 => unsafe {
@@ -910,9 +915,10 @@ pub(super) fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 ctor_set(s, 0, h);
                 return Ok(s as u64);
             },
-            2 => continue,
+            2 => { dec(h); continue; },
             _ => {}
         }
+        dec(h);
         match rt.host.elab().m.st_ref().get(x) {
             E::App(mut g, y) => {
                 todo.push(y);
@@ -1294,6 +1300,41 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn searches_retain_the_found_handle_after_the_predicate_consumes_its_argument() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            fn yes(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> { dec(args[0] as O); Ok(bx(1) as u64) }
+            fn found(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> { dec(args[0] as O); Ok(bx(0) as u64) }
+            for (name, predicate) in [("search_yes", yes as Prim<H<Native>>), ("search_found", found)] {
+                let function = rt.fun_id(lean_rt::images::mk_name(name));
+                rt.fns[function as usize].kind = lean_rt::interp::Kind::Prim(predicate, Own::Decl);
+            }
+            let term = elab.m.st.prop();
+            let input = expr(&mut rt.host, term);
+            for (name, query) in [("search_yes", find::<Native> as Prim<H<Native>>), ("search_found", find_ext::<Native>)] {
+                let function = rt.fun_id(lean_rt::images::mk_name(name));
+                let predicate = unsafe { alloc_closure(function as usize, 1, 0) };
+                let before = unsafe { (*input).rc };
+                let result = query(rt, &[predicate as u64, input as u64]).unwrap() as O;
+                assert_eq!(unsafe { ctor_get(result, 0) }, input);
+                dec(result);
+                assert_eq!(unsafe { (*input).rc }, before);
+                dec(predicate);
+            }
+            dec(input);
+            rt.host.hs.end_declaration();
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

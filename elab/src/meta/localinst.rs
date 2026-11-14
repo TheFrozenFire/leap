@@ -61,7 +61,7 @@ impl Meta {
         let env = self.local.by_name.get(&n).is_some_and(|is| {
             is.iter().any(|&i| self.info.instances[i as usize].scope.is_none_or(|ns| self.active_ns.contains(&ns)))
         });
-        env || self.info.instances[self.local.base..].iter().any(|e| e.name == n)
+        env || self.info.instances.iter().skip(self.local.base).any(|e| e.name == n)
     }
 
     /// `mkInstanceKey`: the keys of `n`'s type with its binders as fresh metavariables, at reducible transparency.

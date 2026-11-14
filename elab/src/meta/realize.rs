@@ -73,7 +73,7 @@ impl Meta {
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
-        let mut inner = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let mut inner = Meta::with_known(Store::empty(), Env::new(Vec::new()), Info::default(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
         inner.visible = env.visible.clone();
         inner.set_hidden_names(&env.hidden);
@@ -85,7 +85,6 @@ impl Meta {
         inner.active_ns = env.active.clone();
         inner.local_insts = env.local_instances.clone();
         inner.erased_insts = env.erased.clone();
-        inner.k = self.k.clone();
         inner.data_names = self.data_names;
         inner.info = env.info.clone();
         inner.modules = env.modules.clone();

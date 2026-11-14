@@ -150,3 +150,19 @@ fn declaration_reset_releases_only_unretained_extension_versions() {
     unsafe { assert_eq!((*root).rc, 1); }
     dec(root); dec(next);
 }
+
+#[test]
+fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_versions() {
+    let local = mk_string("local constant");
+    let imported = mk_string("imported constant");
+    let mut exts = Exts::default();
+    inc(local);
+    exts.consts.insert(1, local);
+    exts.imported_consts.insert((2, false), imported);
+    exts.forget_terms();
+    assert!(exts.consts.is_empty());
+    assert_eq!(unsafe { (*local).rc }, 1);
+    assert_eq!(exts.imported_consts[&(2, false)], imported);
+    dec(local);
+    dec(imported);
+}

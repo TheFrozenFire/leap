@@ -50,7 +50,8 @@ fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: O, state: O, arguments: boo
     if tag_of(rt, head)? != CONST { return answer(0); }
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let name = field(rt, head, 0)?;
-    let Some(info) = super::super::env::lookup_constant(rt, env, name)? else { return answer(0); };
+    let Some(constant) = super::super::env::lookup_constant(rt, env, name)? else { return answer(0); };
+    let info = constant.0;
     unsafe {
         if tag(info) != 6 { return answer(0); }
         let val = ctor_get(info, 0);

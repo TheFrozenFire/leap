@@ -413,6 +413,10 @@ impl FoundSet {
 impl Meta {
     pub fn new(mut st: Store, env: Env, info: Info) -> Meta {
         let k = crate::known::Known::new(&mut st.names);
+        Self::with_known(st, env, info, k)
+    }
+
+    fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
             st,
             env,

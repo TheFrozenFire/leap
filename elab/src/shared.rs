@@ -43,6 +43,10 @@ pub struct AppendVec<T: Clone> {
     tail: im::Vector<T>,
 }
 
+impl<T: Clone> Default for AppendVec<T> {
+    fn default() -> Self { Vec::new().into() }
+}
+
 impl<T: Clone> From<Vec<T>> for AppendVec<T> {
     fn from(base: Vec<T>) -> Self { Self { base: base.into(), tail: im::Vector::new() } }
 }
@@ -52,6 +56,20 @@ impl<T: Clone> AppendVec<T> {
         if i < self.base.len() { self.base.get(i) } else { self.tail.get(i - self.base.len()) }
     }
     pub fn push(&mut self, value: T) { self.tail.push_back(value); }
+    pub fn iter(&self) -> impl Iterator<Item = &T> { self.base.iter().chain(self.tail.iter()) }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> { self.base.iter_mut().chain(self.tail.iter_mut()) }
+    pub fn pop(&mut self) -> Option<T> {
+        if self.tail.is_empty() { self.base.pop() } else { self.tail.pop_back() }
+    }
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.len() { return; }
+        if len < self.base.len() {
+            self.base.truncate(len);
+            self.tail.clear();
+        } else {
+            self.tail.truncate(len - self.base.len());
+        }
+    }
 }
 impl<T: Clone> std::ops::Index<usize> for AppendVec<T> {
     type Output = T;
@@ -95,5 +113,24 @@ mod tests {
         let restored: AppendVec<u32> = bincode::deserialize(&bytes).unwrap();
         assert_eq!(restored.len(), 5);
         assert_eq!(restored[4], 5);
+    }
+
+    #[test]
+    fn scoped_vector_changes_preserve_saved_environments_and_the_flat_encoding() {
+        let mut current = AppendVec::from((0..4096u32).collect::<Vec<_>>());
+        current.push(4096);
+        current.push(4097);
+        let saved = current.clone();
+        assert_eq!(current.pop(), Some(4097));
+        current.truncate(4096);
+        assert!(Rc::ptr_eq(&current.base.0, &saved.base.0));
+        current.push(99);
+        current.truncate(3);
+        current.push(10);
+        for value in current.iter_mut() { *value += 1; }
+        assert_eq!(current.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 11]);
+        assert_eq!(bincode::serialize(&current).unwrap(), bincode::serialize(&vec![1u32, 2, 3, 11]).unwrap());
+        assert_eq!(saved.len(), 4098);
+        assert_eq!(saved[4097], 4097);
     }
 }
