@@ -2417,6 +2417,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let f = rt.host.fns.run_module_inits;
     let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
     let modules = unsafe { ctor_get(header, 3) };
+    let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
         for (k, (src, _)) in srcs.iter().enumerate() {
@@ -2433,6 +2434,17 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     })();
     rt.initializing -= 1;
     dec(opts);
+    // Extensions the initializers registered (`registerSimpleScopedEnvExtension`, `register_simp_attr`'s simp and
+    // simproc sets) are recorded, decoded and layered as those registered at startup.
+    if registered_extensions(rt)? != registered {
+        rt.host.record_exts = None;
+        rt.host.exts.decoded = None;
+        if let Some(descrs) = rt.host.exts.scoped_descrs.take() {
+            for (_, d) in descrs {
+                dec(d);
+            }
+        }
+    }
     // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
     // `addImportedFn` takes from `attributeMapRef`.
     let attrs = rt.find(lean_rt::images::mk_name("Lean.attributeExtension")).expect("attributeExtension");
@@ -2445,6 +2457,12 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
+fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    Ok(unsafe { array_size(*cell_val(r)) })
 }
 
 /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value as
