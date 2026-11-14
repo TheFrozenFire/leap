@@ -138,6 +138,8 @@ pub struct Exts {
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
     versions: Vec<im::HashMap<usize, State>>,
+    /// Slots whose last environment reference has been released.
+    free_versions: Vec<usize>,
     /// Retired version slots share one empty trie.
     empty_version: im::HashMap<usize, State>,
     checked_extensions: rustc_hash::FxHashSet<usize>,
@@ -241,9 +243,16 @@ impl Exts {
     fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
-        self.versions.push(states);
-        self.version_scopes.push(scope);
-        self.version_object(self.versions.len())
+        let index = if let Some(index) = self.free_versions.pop() {
+            self.versions[index - 1] = states;
+            self.version_scopes[index - 1] = scope;
+            index
+        } else {
+            self.versions.push(states);
+            self.version_scopes.push(scope);
+            self.versions.len()
+        };
+        self.version_object(index)
     }
 
     /// Release state maps after the last environment referencing them dies, including nested environments.
@@ -253,6 +262,7 @@ impl Exts {
             if dead.is_empty() { break; }
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
+                self.free_versions.push(version);
             }
         }
     }
@@ -1381,6 +1391,10 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<State>> {
+    let version = exts_version(env_exts(env)?)?;
+    if version != 0 && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
+        return Ok(Some(State::retain(s)));
+    }
     realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env).map(|s| s.map(State::retain)))
 }
 
@@ -1503,15 +1517,15 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     let scope = realize::extension_scope(rt, version);
+    // Saved state roots are immutable and already own their handles. Reading one needs no fresh meta state.
+    if version != 0 && (version & (1 << 63) == 0 || rt.host.exts.realizations.active() != scope)
+        && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
+        return Ok(State::retain(s));
+    }
     if scope != 0 && (version & (1 << 63) != 0 || version == 0) {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
     let i = ext_idx(ext);
-    if version > 0
-        && let Some(s) = rt.host.exts.versions[version - 1].get(&i)
-    {
-        return Ok(s.clone());
-    }
     if scope != 0 && rt.host.exts.realizations.active() != scope {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
