@@ -304,6 +304,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether field `f` belongs to structure `s` or one of its subobject parents.
+    /// Whether `f` is the subobject field of a parent among `s`'s ancestors.
+    fn is_subobject_field(&self, s: Name, f: Name) -> bool {
+        let Some(si) = self.m.info().structures.get(&s) else { return false };
+        si.fields.iter().any(|fi| fi.subobject.is_some_and(|p| fi.name == f || self.is_subobject_field(p, f)))
+    }
+
     fn struct_has_field(&self, s: Name, f: Name) -> bool {
         let Some(si) = self.m.info().structures.get(&s) else { return false };
         if si.field_names.contains(&f) {
@@ -444,7 +450,7 @@ impl<C: Core> Elab<C> {
                     progress = true;
                     continue;
                 }
-                let mut v = self.default_value(top, s, f, values)?;
+                let mut v = self.default_value(top, s, f, values, holes)?;
                 // `getFieldDefaultValueUsingInhabited`.
                 if v.is_none() && use_inhabited {
                     let t = self.m.mdecl(m).ty;
@@ -477,7 +483,30 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn default_value(&mut self, top: Name, s: Name, f: Name, values: &[(Name, Expr)]) -> R<Option<Expr>> {
+    /// The value of field `x` in Lean's `fieldMap` once it is known: as written, the projection of a parent written
+    /// whole, or a field's assigned default; `None` while it is a hole (the default using it is not ready).
+    fn field_value(&mut self, top: Name, x: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
+        if let Some(&(_, a)) = values.iter().rev().find(|(n, _)| *n == x) {
+            if let Some(&(_, _, mv)) = holes.iter().find(|(_, f, _)| *f == x) {
+                let m = self.mvar_id(mv);
+                if !self.m.is_assigned(m) {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(self.m.instantiate_mvars(a)));
+        }
+        for &(n, v) in values.iter().rev() {
+            if self.is_subobject_field(top, n)
+                && let Some(sn) = self.source_struct(v)
+                && self.struct_has_field(sn, x)
+            {
+                return Ok(Some(self.elab_app_lvals_pub(v, vec![LVal::Field(x, Vec::new())])?));
+            }
+        }
+        Ok(None)
+    }
+
+    fn default_value(&mut self, top: Name, s: Name, f: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
         // Lean's `getDefaultFnForField?` along the resolution order of the structure being built (`P.f._default` of
         // the first structure `P` that has one), then of the field's own structure.
         let mut order = Vec::new();
@@ -513,8 +542,8 @@ impl<C: Core> Elab<C> {
             match self.m.st().get(v) {
                 E::Lam(x, bi, d, b) => {
                     let arg = if bi.is_explicit() {
-                        match values.iter().rev().find(|(n, _)| *n == x) {
-                            Some(&(_, a)) => {
+                        match self.field_value(top, x, values, holes)? {
+                            Some(a) => {
                                 let at = self.m.infer(a)?;
                                 if !self.m.is_def_eq(at, d)? {
                                     return Ok(None);
