@@ -140,8 +140,8 @@ pub struct MetaHost<C: Core> {
     simp_counts: simp::Counts,
     /// The native simp runs whose Lean callbacks are running, innermost last.
     simp_runs: Vec<simp::ActiveRun>,
-    /// What each `Simprocs` state (held) gives native simp runs, by address.
-    simprocs_cache: rustc_hash::FxHashMap<usize, (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
+    simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,

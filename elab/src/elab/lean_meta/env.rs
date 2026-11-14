@@ -1900,7 +1900,6 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         return;
     }
     rt.host.grind_simprocs.clear();
-    super::simp::clear_simprocs_cache(rt);
     rt.host.exts.order = order.to_vec().into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();

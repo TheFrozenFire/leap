@@ -536,7 +536,8 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
     for i in 0..unsafe { array_size(simprocs) } {
-        let s = simprocs_of(rt, unsafe { array_get(simprocs, i) }, &sp_bases, call_env)?;
+        let sp = unsafe { array_get(simprocs, i) };
+        let s = simprocs_of(rt, sp, default_simprocs(sp, &sp_bases), call_env)?;
         add_simprocs(ctx, &s);
     }
     Ok(())
@@ -551,12 +552,17 @@ pub struct SimprocsOf {
     procs: Vec<LeanSimproc>,
 }
 
-/// The `Simprocs` `sp` (borrowed) for a native run, its simprocs called back in `call_env`; `sp_bases` are the
-/// simproc extensions' states.
-fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::State)], call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
+/// Whether `sp` extends the default set in this environment's extension registry.
+fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
     let default_n = lean_rt::images::mk_name("simprocAttr");
     let (base, _) = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
     let default = base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) });
+    dec(default_n);
+    default
+}
+
+/// The `Simprocs` `sp` (borrowed) for a native run, its simprocs called back in `call_env`.
+fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool, call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
     let mut erased = Vec::new();
     unsafe { phm_all(ctor_get(sp, 3), &mut erased) };
     let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name(&mut rt.host, n)).collect();
@@ -957,19 +963,20 @@ impl<C: Core> Elab<C> {
                 return Ok(Err(msg));
             }
             let simprocs = unsafe { ctor_get(ex, 0) };
-            let mut sp_bases = None;
+            let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
             for i in 0..unsafe { array_size(simprocs) } {
                 let sp = unsafe { array_get(simprocs, i) };
                 // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent
                 // one can be reclaimed with its environment, so it is converted on each call.
                 let cached = unsafe { (*sp).rc != 0 };
-                let s = match rt.host.simprocs_cache.get(&(sp as usize)).filter(|_| cached) {
+                // Equal wrappers share their immutable trees. The source reference keeps those trees alive;
+                // the default-set interpretation is recomputed under the current environment's registry.
+                let default = default_simprocs(sp, &sp_bases);
+                let key = (std::array::from_fn(|i| unsafe { ctor_get(sp, i) as usize }), default);
+                let s = match rt.host.simprocs_cache.get(&key).filter(|_| cached) {
                     Some((_, s)) => s.clone(),
                     None => {
-                        if sp_bases.is_none() {
-                            sp_bases = Some(bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?);
-                        }
-                        let s = match simprocs_of(rt, sp, sp_bases.as_ref().unwrap(), &|| CallEnv::Native) {
+                        let s = match simprocs_of(rt, sp, default, &|| CallEnv::Native) {
                             Ok(s) => Rc::new(s),
                             Err(m) => {
                                 dec(out);
@@ -981,7 +988,7 @@ impl<C: Core> Elab<C> {
                             if rt.host.simprocs_cache.len() >= 256 {
                                 clear_simprocs_cache(rt);
                             }
-                            rt.host.simprocs_cache.insert(sp as usize, (sp, s.clone()));
+                            rt.host.simprocs_cache.insert(key, (sp, s.clone()));
                         }
                         s
                     }
@@ -1091,7 +1098,7 @@ fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
 
 use crate::expr::Expr;
 
-/// Forget the simprocs native runs took from Lean's states (each module starts over).
+/// Release the bounded cache of native conversions and the source states it retains.
 pub(super) fn clear_simprocs_cache<C: Core>(rt: &mut Rt<H<C>>) {
     for (_, (o, _)) in rt.host.simprocs_cache.drain() {
         dec(o);
@@ -1249,6 +1256,17 @@ mod tests {
         assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(2), vec![(bx(3), bx(13), None)]));
         assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, &|x, y| x == y), (None, vec![(bx(1), bx(11), None), (bx(2), bx(12), None), (bx(3), bx(13), None)]));
         for o in [a, b, c, t] { dec(o); }
+    }
+
+    #[test]
+    fn equal_simproc_tables_can_have_different_default_interpretations() {
+        let default = state(&[1]);
+        let alias = unsafe { copy_ctor(default) };
+        let names = [lean_rt::images::mk_name("simprocAttr"), lean_rt::images::mk_name("custom_proc")];
+        let bases = [(names[0], env::State::retain(default)), (names[1], env::State::retain(alias))];
+        assert!(default_simprocs(default, &bases));
+        assert!(!default_simprocs(alias, &bases));
+        for o in [default, alias, names[0], names[1]] { dec(o); }
     }
 
     fn key(name: &str) -> O {
