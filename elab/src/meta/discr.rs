@@ -86,7 +86,7 @@ impl Key {
 struct Node {
     vals: Rc<Vec<u32>>,
     star: Option<u32>,
-    children: Rc<Vec<(Key, u32)>>,
+    children: crate::shared::AppendVec<(Key, u32)>,
     /// `children` by key, kept for nodes with many children.
     index: Option<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>,
 }
@@ -372,7 +372,7 @@ impl Trie {
         }
         let c = self.push_node();
         self.edit(n, |node| {
-            Rc::make_mut(&mut node.children).push((k, c));
+            node.children.push((k, c));
             if node.children.len() == INDEX_MIN {
                 node.index = Some(node.children.iter().copied().collect());
             } else if let Some(index) = &mut node.index {
