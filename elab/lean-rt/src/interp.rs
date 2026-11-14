@@ -477,6 +477,9 @@ pub struct Rt<H: Host> {
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
+    /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
+    /// function id), as a compiled program's code references them.
+    pub externs_reached: rustc_hash::FxHashSet<u32>,
     pub trace: bool,
     /// Print every frame of a trap's context to stderr.
     pub trace_frames: bool,
@@ -501,7 +504,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -645,14 +648,23 @@ impl<H: Host> Rt<H> {
         if let Some(c) = self.fns[f as usize].code {
             return c;
         }
-        struct Res<'a, H: Host>(&'a mut Rt<H>);
+        struct Res<'a, H: Host>(&'a mut Rt<H>, Vec<u32>);
         impl<H: Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: O) -> u32 {
-                self.0.fun_id(name)
+                let g = self.0.fun_id(name);
+                self.1.push(g);
+                g
             }
         }
         let head = self.fns[f as usize].head.take().unwrap();
-        let mut tree = unsafe { decode_code(&head, &mut Res(self)) };
+        let mut res = Res(self, Vec::new());
+        let mut tree = unsafe { decode_code(&head, &mut res) };
+        for g in std::mem::take(&mut res.1) {
+            let callee = &self.fns[g as usize];
+            if matches!(callee.kind, Kind::Prim(..)) && callee.head.as_ref().is_some_and(|h| h.ext.is_some()) {
+                self.externs_reached.insert(g);
+            }
+        }
         if !self.trace {
             crate::inline::inline(&mut tree, &mut |g| self.inline_body(f, g));
         }
@@ -1324,6 +1336,9 @@ impl<H: Host> Rt<H> {
                 Op::Ret { y } => {
                     return_value!(unsafe { val(fp, y) });
                 }
+                Op::ValRet { v } => {
+                    return_value!(v);
+                }
                 Op::CtorRet { cidx, size, scalar, a } => {
                     let o = unsafe { alloc_ctor(cidx as u8, size as usize, scalar as usize) };
                     for i in 0..size as usize {
@@ -1578,6 +1593,31 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// A saturated closure's arguments follow its declaration's ownership. Resolved primitives need no IR decoding
+    /// or ownership scan, but retain their frame for native re-entry and trap attribution.
+    fn call_applied(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        #[cfg(not(feature = "rc-check"))]
+        if !self.trace && self.profile.is_none()
+            && let Entry::Prim(p, mut owned) = unsafe { *self.entry.get_unchecked(f as usize) }
+        {
+            self.calls += 1;
+            let base = self.frames.len();
+            self.frames.push(f);
+            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+            let result = p(self, args);
+            self.meter_switch(metered);
+            self.unwind_frames(base, result.is_err());
+            if result.is_ok() {
+                while owned != 0 {
+                    dec(args[owned.trailing_zeros() as usize] as O);
+                    owned &= owned - 1;
+                }
+            }
+            return result;
+        }
+        self.call(f, args)
+    }
+
     /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments.
     pub fn apply(&mut self, c: O, args: &[O]) -> R<O> {
         unsafe {
@@ -1606,7 +1646,7 @@ impl<H: Host> Rt<H> {
             if fixed == 0 {
                 dec(c);
                 let values = std::slice::from_raw_parts(args.as_ptr() as *const u64, take);
-                let r = self.call(fun, values)? as O;
+                let r = self.call_applied(fun, values)? as O;
                 return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
             }
             let mut all = Buf::with_len(arity);
@@ -1620,7 +1660,7 @@ impl<H: Host> Rt<H> {
             for (i, a) in args[..take].iter().enumerate() {
                 v[fixed + i] = *a as u64;
             }
-            let r = self.call(fun, all.get())? as O;
+            let r = self.call_applied(fun, all.get())? as O;
             if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
         }
     }
@@ -1753,6 +1793,43 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn literal_returns_preserve_values_and_caller_continuations() {
+        for trace in [false, true] {
+            for through_join in [false, true] {
+                for (ty, value) in [(Ty::U64, u64::MAX), (Ty::Object, bx(7) as u64),
+                    (Ty::Object, mk_string("literal") as u64)] {
+                    let mut rt = Rt::new(TestHost);
+                    rt.trace = trace;
+                    let leaf = ir(&mut rt, "literal_return", 1, vec![], vec![]);
+                    let literal = if ty == Ty::Object && !is_scalar(value as O) {
+                        mark_persistent(value as O);
+                        Lit::Str(value as O)
+                    } else { Lit::Num(if ty == Ty::Object { value as O } else { crate::prims::num::mk_nat(value.into()) }) };
+                    let code = Code { params: vec![0], nvars: 3,
+                        body: Block { instrs: vec![Instr::VDecl(1, ty.clone(), Expr::Lit(literal))],
+                            term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
+                                else { Term::Ret(Arg::Var(1)) }) },
+                        jps: vec![JoinPoint { params: vec![Param { x: 2, borrow: false, ty: ty.clone() }],
+                            body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) } }] };
+                    let p = Box::leak(Box::new(flatten(leaf, code, &|_| None)));
+                    assert_eq!(p.ops.len(), 1);
+                    assert!(matches!(p.ops[0], Op::ValRet { v } if v == value));
+                    rt.fns[leaf as usize].code = Some(p);
+                    rt.entry[leaf as usize] = Entry::Ir(p);
+                    let caller = ir(&mut rt, "literal_caller", 1, vec![
+                        Op::Fap { x: 1, f: leaf, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
+                    for f in [leaf, caller] { rt.fns[f as usize].head.as_mut().unwrap().ret = ty.clone(); }
+                    for f in [leaf, caller] {
+                        assert_eq!(rt.call_borrowing(f, &[0]).unwrap(), value);
+                        assert!(rt.frames.is_empty());
+                        assert_eq!(rt.stack.top, 0);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1956,6 +2033,67 @@ mod tests {
                         for _ in 0..count { dec(result); }
                         unsafe { assert_eq!((*value).rc, 1); }
                         dec(value);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resolved_native_closures_release_owned_arguments_and_unwind_errors() {
+        fn fields(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            assert_eq!(rt.name_of(rt.current()), "closure_fields");
+            let out = unsafe { alloc_ctor(0, args.len(), 0) };
+            for (i, &value) in args.iter().enumerate() {
+                inc(value as O);
+                unsafe { ctor_set(out, i, value as O); }
+            }
+            Ok(out as u64)
+        }
+        fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("closure failure") }
+        fn clock() -> u64 { 0 }
+        for profiled in [false, true] {
+            for fixed in [0, 2, INLINE + 1] {
+                for shared in [false, true] {
+                    let mut rt = Rt::new(TestHost);
+                    if profiled { rt.profile = Some(Profile::new(1, clock)); }
+                    rt.prim("closure_fields", fields, Own::Borrow);
+                    rt.prim("closure_failure", fail, Own::Borrow);
+                    let f = named(&mut rt, "closure_fields");
+                    let n = fixed + 2;
+                    rt.fns[f as usize].head = Some(DeclHead {
+                        name: rt.fns[f as usize].name,
+                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: Ty::Object }).collect(),
+                        ret: Ty::Object, ext: None, body: bx(0),
+                    });
+                    // Exercise both initial resolution and the cached primitive entry.
+                    for _ in 0..2 {
+                        let values: Vec<_> = (0..n).map(|i| mk_string(&format!("argument {i}"))).collect();
+                        let closure = unsafe { alloc_closure(f as usize, n as u16, fixed as u16) };
+                        for (i, &value) in values[..fixed].iter().enumerate() {
+                            inc(value);
+                            unsafe { *closure_args(closure).add(i) = value; }
+                        }
+                        if shared { inc(closure); }
+                        for &value in &values[fixed..] { inc(value); }
+                        let result = rt.apply(closure, &values[fixed..]).unwrap();
+                        unsafe { for (i, &value) in values.iter().enumerate() { assert_eq!(ctor_get(result, i), value); } }
+                        dec(result);
+                        if shared { dec(closure); }
+                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
+                        assert!(rt.frames.is_empty());
+                    }
+                    let fail = named(&mut rt, "closure_failure");
+                    rt.fns[fail as usize].head = Some(DeclHead {
+                        name: rt.fns[fail as usize].name,
+                        params: vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+                        ret: Ty::Object, ext: None, body: bx(0),
+                    });
+                    for _ in 0..2 {
+                        let closure = unsafe { alloc_closure(fail as usize, 1, 0) };
+                        assert_eq!(rt.apply(closure, &[bx(0)]).unwrap_err().0, "closure failure");
+                        assert!(rt.frames.is_empty());
+                        assert_eq!(rt.trap_frames(), "closure_failure");
                     }
                 }
             }

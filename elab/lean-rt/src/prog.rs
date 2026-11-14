@@ -366,6 +366,8 @@ pub enum Op {
     Unbox { x: u32, y: u32, sc: Sc },
     /// A value known when flattened: a literal, or a constructor without fields.
     Val { x: u32, v: u64 },
+    /// Return a literal or constructor without fields directly.
+    ValRet { v: u64 },
     IsShared { x: u32, y: u32 },
     Set { x: u32, i: u32, y: u32 },
     SetTag { x: u32, c: u32 },
@@ -514,9 +516,13 @@ impl Fl<'_> {
                 Arg::Var(v) => *v,
                 Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
             };
-            if let Some(Op::Ctor { x, cidx, size, scalar, a }) = self.last(start) && x == y {
-                self.replace_last(Op::CtorRet { cidx, size, scalar, a });
-            } else { self.op(Op::Ret { y }); }
+            match self.last(start) {
+                Some(Op::Ctor { x, cidx, size, scalar, a }) if x == y => {
+                    self.replace_last(Op::CtorRet { cidx, size, scalar, a });
+                }
+                Some(Op::Val { x, v }) if x == y => self.replace_last(Op::ValRet { v }),
+                _ => { self.op(Op::Ret { y }); }
+            }
             return start;
         }
         match &*b.term {

@@ -374,9 +374,12 @@ def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
   return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
 
 /-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
-syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
-def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
-  let decls {γ} (attr : KeyedDeclsAttribute γ) := (attr.getEntries env kind).toArray.map (·.declName)
+syntax kind `kind` in `env` with the namespaces `active` open (their scoped entries active), the latest first
+(`KeyedDeclsAttribute.getEntries`). -/
+def keyedDecls (env : Environment) (table : Nat) (kind : Name) (active : Array Name) : IO (Array Name) := do
+  let decls {γ} (attr : KeyedDeclsAttribute γ) :=
+    let env := active.foldl attr.ext.activateScoped env
+    (attr.getEntries env kind).toArray.map (·.declName)
   return match table with
     | 0 => decls macroAttribute
     | 1 => decls Command.commandElabAttribute
@@ -409,12 +412,27 @@ unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
 opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
   Array EnvExtensionEntry
 
+/-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
+imports, which its importers take from those modules). -/
+def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
+  let mut seen : NameSet := {}
+  let mut out := #[]
+  for (_, e) in Compiler.LCNF.postponedCompileDeclsExt.getState env do
+    if !e.declNames.any seen.contains && e.declNames.all (env.getModuleIdxFor? · |>.isNone) then
+      seen := e.declNames.foldl (·.insert ·) seen
+      out := out.push e
+  return out
+
 /-- The entries extension `ext` exports from `env`'s state at the exported and at the private level (its
-`exportEntriesFn`: what `.olean` and `.olean.private` store). -/
+`exportEntriesFn`: what `.olean` and `.olean.private` store). The postponed compilations a module exports are the
+ones still pending, which its importers resume when they need them. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
     Array EnvExtensionEntry × Array EnvExtensionEntry :=
-  let oe := ext.exportEntriesFn env (ext.getState env)
-  (oe.exported, oe.private)
+  if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
+    (#[], (pendingCompilations env).map unsafeCast)
+  else
+    let oe := ext.exportEntriesFn env (ext.getState env)
+    (oe.exported, oe.private)
 
 unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
 
@@ -1101,14 +1119,18 @@ def sourceText : String := include_str "LeapMeta.lean"
 /-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
 `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
 `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
-def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat)) (groups : Array (Array Name × Bool)) (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     for (n, k) in inlines do
       let kind : Compiler.InlineAttributeKind := match k with
         | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
-    for (names, noncomputableSection) in groups do
-      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+    -- With `postpone`, Lean's checks run now and code is generated when something needs it
+    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
+      for (names, noncomputableSection) in groups do
+        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
@@ -1130,6 +1152,16 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
+
+/-- The module's `[init]` declarations and their initializers, which every importer runs, compiled before the module
+ends: their postponed compilations resumed. -/
+def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
+  let opts ← getOptions
+  let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
+  for (decl, initDecl) in inits do
+    for n in [decl, initDecl] do
+      if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
+        Compiler.LCNF.resumeCompilation n opts
 
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers

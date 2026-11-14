@@ -582,14 +582,14 @@ pub struct Info {
     simp_data: crate::shared::Shared<FxHashMap<Name, SimpSet>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
-    pub instances: crate::shared::Shared<Vec<InstEntry>>,
+    pub instances: crate::shared::AppendVec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
-    inst_keys: crate::shared::Shared<Vec<Vec<crate::meta::discr::Key>>>,
+    inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
     /// The priority of each of `instances` as its module declared it (`view` gives a re-registered instance
     /// its last visible priority).
-    inst_prio: crate::shared::Shared<Vec<u32>>,
+    inst_prio: crate::shared::AppendVec<u32>,
     /// The entries modules added, with the module of each, in load order.
-    added: crate::shared::Shared<Vec<(u32, Added)>>,
+    added: crate::shared::AppendVec<(u32, Added)>,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The instance index: the discrimination tree of `instances` by their keys.

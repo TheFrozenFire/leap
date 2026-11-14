@@ -120,3 +120,49 @@ fn check_attribute_declarations() {
     rt.host.hs.end_declaration();
     rt.host.elab = std::ptr::null_mut();
 }
+
+#[test]
+fn declaration_reset_releases_only_unretained_extension_versions() {
+    // Keep a reference outside the environment so the last map release is observable.
+    let root = mk(0, &[lean_rt::prims::array::mk_array(&[bx(7); 64])], 0);
+    inc(root);
+    let mut first = im::HashMap::new();
+    first.insert(3, State(root));
+    let mut exts = Exts::default();
+    exts.versions.push(first.clone());
+    exts.versions.push(first);
+    exts.version_scopes.extend([0, 0]);
+    exts.retained_versions.insert(2);
+    exts.end_declaration();
+    assert!(exts.versions[0].is_empty());
+    assert_eq!(exts.versions[1][&3].0, root);
+    unsafe { assert!(!is_persistent(root)); assert_eq!((*root).rc, 2); }
+    let next = mk(0, &[bx(8)], 0);
+    inc(next);
+    let mut branch = exts.versions[1].clone();
+    branch.insert(3, State(next));
+    exts.versions.push(branch);
+    exts.version_scopes.push(0);
+    exts.end_declaration();
+    assert!(exts.versions[2].is_empty());
+    unsafe { assert_eq!((*next).rc, 1); assert_eq!((*root).rc, 2); }
+    drop(exts);
+    unsafe { assert_eq!((*root).rc, 1); }
+    dec(root); dec(next);
+}
+
+#[test]
+fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_versions() {
+    let local = mk_string("local constant");
+    let imported = mk_string("imported constant");
+    let mut exts = Exts::default();
+    inc(local);
+    exts.consts.insert(1, local);
+    exts.imported_consts.insert((2, false), imported);
+    exts.forget_terms();
+    assert!(exts.consts.is_empty());
+    assert_eq!(unsafe { (*local).rc }, 1);
+    assert_eq!(exts.imported_consts[&(2, false)], imported);
+    dec(local);
+    dec(imported);
+}
