@@ -389,6 +389,10 @@ pub enum Op {
     Decs { a: u32, n: u32 },
     Del { x: u32 },
     Ret { y: u32 },
+    /// Continue at `to` without moving arguments.
+    Jump { to: u32 },
+    /// Assign one join-point parameter, then continue at `to`.
+    MoveJump { to: u32, x: u32, y: u32 },
     /// Assign the jump's `n` destination/source pairs from `args[a..]`, then continue at `to`.
     Jmp { to: u32, a: u32, n: u32 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
@@ -558,10 +562,16 @@ impl Fl<'_> {
             Term::Jmp(j, ys) => {
                 let jp = &self.code.jps[*j as usize];
                 let (a, n) = self.moves(jp.params.iter().zip(ys).map(|(p, y)| (p.x, y)));
-                let at = self.op(Op::Jmp { to: 0, a, n });
-                let to = self.join_point(*j);
-                if let Op::Jmp { to: t, .. } = &mut self.p.ops[at as usize] {
-                    *t = to;
+                if n == 0 && self.jp_at[*j as usize] == NONE {
+                    self.join_point(*j);
+                } else {
+                    let at = self.op(Op::Unreachable);
+                    let to = self.join_point(*j);
+                    self.p.ops[at as usize] = match n {
+                        0 => Op::Jump { to },
+                        1 => Op::MoveJump { to, x: self.p.args[a as usize], y: self.p.args[a as usize + 1] },
+                        _ => Op::Jmp { to, a, n },
+                    };
                 }
             }
             Term::Case(_, x, ty, alts) => {
@@ -589,7 +599,7 @@ impl Fl<'_> {
                     if let Some((_, &s)) = pick {
                         // An alternative that only jumps, without arguments, goes to the join point directly.
                         let s = match self.p.ops[s as usize] {
-                            Op::Jmp { to, n: 0, .. } => to,
+                            Op::Jump { to } => to,
                             _ => s,
                         };
                         self.p.tables[t as usize + tag] = s;

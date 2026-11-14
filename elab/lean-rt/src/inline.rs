@@ -3,6 +3,7 @@
 //! caller's, and its returns jumps to a new join point `(x) := rest` (a call in tail position keeps them returns).
 use crate::ir::*;
 use crate::obj::*;
+use std::rc::Rc;
 
 /// The largest body (instructions and terminators) that calls run inline.
 pub const MAX_OPS: usize = 32;
@@ -61,7 +62,7 @@ pub fn size(code: &Code) -> usize {
 }
 
 /// Inline into `code` the calls `callee` gives a body for (one level: inlined bodies are not inlined into).
-pub fn inline(code: &mut Code, callee: &mut dyn FnMut(u32) -> Option<Code>) {
+pub fn inline(code: &mut Code, callee: &mut dyn FnMut(u32) -> Option<Rc<Code>>) {
     let mut cx = Cx { jps: std::mem::take(&mut code.jps), nvars: code.nvars, callee };
     let body = std::mem::replace(&mut code.body, empty());
     code.body = cx.block(body);
@@ -82,7 +83,7 @@ fn empty() -> Block {
 struct Cx<'a> {
     jps: Vec<JoinPoint>,
     nvars: u32,
-    callee: &'a mut dyn FnMut(u32) -> Option<Code>,
+    callee: &'a mut dyn FnMut(u32) -> Option<Rc<Code>>,
 }
 
 impl Cx<'_> {
@@ -93,7 +94,6 @@ impl Cx<'_> {
         while let Some(i) = it.next() {
             if let Instr::VDecl(x, ty, Expr::Fap(g, ys)) = &i
                 && let Some(c) = (self.callee)(*g)
-                && instantiate(&c, ys, 0, 0, None).is_some()
             {
                 let rest = Block { instrs: it.collect(), term };
                 let tail = rest.instrs.is_empty() && matches!(&*rest.term, Term::Ret(Arg::Var(r)) if r == x);
@@ -101,7 +101,13 @@ impl Cx<'_> {
                 let rest = if tail { rest } else { self.block(rest) };
                 let off = self.jps.len() as u32;
                 let k = off + c.jps.len() as u32;
-                let (body, jps, n) = instantiate(&c, ys, self.nvars, off, (!tail).then_some(k)).expect("checked");
+                let Some((body, jps, n)) = instantiate(&c, ys, self.nvars, off, (!tail).then_some(k)) else {
+                    // An erased argument cannot replace a variable operand. Keep the call and the
+                    // continuation whose calls have already been inlined.
+                    instrs.push(i);
+                    instrs.extend(rest.instrs);
+                    return Block { instrs, term: rest.term };
+                };
                 self.nvars += n;
                 self.jps.extend(jps);
                 if !tail {
@@ -201,5 +207,41 @@ impl Rn {
             Expr::Lit(l) => Expr::Lit(l.clone()),
             Expr::IsShared(y) => Expr::IsShared(self.var(*y)?),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn erased_variable_operands_keep_the_call_and_inline_its_continuation() {
+        let needs_variable = Rc::new(Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
+            instrs: vec![Instr::VDecl(1, Ty::Object, Expr::Proj(0, 0))],
+            term: Box::new(Term::Ret(Arg::Var(1))),
+        }});
+        let identity = Rc::new(Code { params: vec![0], nvars: 1, jps: vec![], body: Block {
+            instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))),
+        }});
+        for tail in [false, true] {
+            let mut caller = Code { params: vec![0], nvars: 4, jps: vec![], body: Block {
+                instrs: vec![
+                    Instr::VDecl(1, Ty::Object, Expr::Fap(0, vec![Arg::Erased])),
+                    Instr::VDecl(2, Ty::Object, Expr::Fap(1, vec![Arg::Var(0)])),
+                ],
+                term: Box::new(Term::Ret(Arg::Var(if tail { 2 } else { 1 }))),
+            }};
+            inline(&mut caller, &mut |f| Some(if f == 0 { needs_variable.clone() } else { identity.clone() }));
+            assert!(matches!(&caller.body.instrs[..], [Instr::VDecl(1, _, Expr::Fap(0, ys))] if matches!(&ys[..], [Arg::Erased])));
+            if tail {
+                assert!(matches!(&*caller.body.term, Term::Ret(Arg::Var(0))));
+                assert!(caller.jps.is_empty());
+            } else {
+                assert!(matches!(&*caller.body.term, Term::Jmp(0, ys) if matches!(&ys[..], [Arg::Var(0)])));
+                assert_eq!(caller.jps.len(), 1);
+                assert_eq!(caller.jps[0].params[0].x, 2);
+                assert!(matches!(&*caller.jps[0].body.term, Term::Ret(Arg::Var(1))));
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ use crate::prog::*;
 use crate::name::{NameKey, name_string};
 use crate::obj::*;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 /// A failure of interpretation itself (a missing function or primitive), as opposed to a Lean exception.
 #[derive(Debug)]
@@ -520,7 +521,7 @@ pub struct Rt<H: Host> {
     pub meter: Option<RunMeter>,
     pub categories: Option<CategoryProfile>,
     /// The bodies calls of a function run inline (`None` for one called normally), on first use.
-    inline_bodies: FxHashMap<u32, Option<Code>>,
+    inline_bodies: FxHashMap<u32, Option<Rc<Code>>>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The live stack at a trap's origin, retained while calls unwind.
@@ -711,14 +712,14 @@ impl<H: Host> Rt<H> {
 
     /// The body that calls of `g` from `f` run inline: a small function run from its IR (not a constant, nor `f`
     /// itself, nor calling itself).
-    fn inline_body(&mut self, f: u32, g: u32) -> Option<Code> {
+    fn inline_body(&mut self, f: u32, g: u32) -> Option<Rc<Code>> {
         if g == f {
             return None;
         }
         if let Some(c) = self.inline_bodies.get(&g) {
             return c.clone();
         }
-        let c = self.inline_body_of(g);
+        let c = self.inline_body_of(g).map(Rc::new);
         self.inline_bodies.insert(g, c.clone());
         c
     }
@@ -1464,6 +1465,11 @@ impl<H: Host> Rt<H> {
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
+                Op::Jump { to } => pc = unsafe { ops.add(to as usize) },
+                Op::MoveJump { to, x, y } => {
+                    wr!(x, unsafe { val(fp, y) });
+                    pc = unsafe { ops.add(to as usize) };
+                }
                 Op::Jmp { to, a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], unsafe { val(fp, pair[1]) });
@@ -1871,6 +1877,42 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn join_transfers_preserve_values_on_every_branch() {
+        for arity in 0..=3 {
+            for branch in 0..=1 {
+                let mut rt = Rt::new(TestHost);
+                let f = ir(&mut rt, "join_transfers", 4, vec![], vec![]);
+                let params = (0..arity).map(|i| Param { x: 4 + i, borrow: true, ty: Ty::U64 }).collect();
+                let alts = (0..=1).map(|tag| (Some(tag), Block {
+                    instrs: vec![],
+                    term: Box::new(Term::Jmp(0, (0..arity).map(|i| Arg::Var(if tag == 0 { i + 1 } else { 3 - i })).collect())),
+                })).collect();
+                let returned = if arity == 0 { 0 } else { 4 };
+                let code = Code { params: vec![0, 1, 2, 3], nvars: 9, jps: vec![JoinPoint {
+                    params, body: Block {
+                        instrs: vec![
+                            Instr::VDecl(7, Ty::Object, Expr::Box(Ty::U64, returned)),
+                            Instr::VDecl(8, Ty::U64, Expr::Unbox(7)),
+                            Instr::Dec(7, 1, false),
+                        ],
+                        term: Box::new(Term::Ret(Arg::Var(8))),
+                    },
+                }], body: Block { instrs: vec![], term: Box::new(Term::Case(bx(0), 0, Ty::U64, alts)) } };
+                let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+                match arity {
+                    0 => assert!(p.ops.iter().any(|op| matches!(op, Op::Jump { .. }))),
+                    1 => assert!(p.ops.iter().any(|op| matches!(op, Op::MoveJump { .. }))),
+                    _ => assert!(p.ops.iter().any(|op| matches!(op, Op::Jmp { .. }))),
+                }
+                rt.fns[f as usize].code = Some(p);
+                rt.entry[f as usize] = Entry::Ir(p);
+                let value = rt.call(f, &[branch, 11, 22, 33]).unwrap();
+                assert_eq!(value, if arity == 0 { branch } else if branch == 0 { 11 } else { 33 });
+            }
+        }
     }
 
     #[test]
