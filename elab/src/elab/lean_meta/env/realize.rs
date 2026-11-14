@@ -482,6 +482,24 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let state = mk_string("retained extension state");
+            inc(state);
+            let mut states = im::HashMap::new();
+            states.insert(0, State(state));
+            let version = rt.host.exts.push_version(states, 0);
+            let index = exts_version(version).unwrap();
+            let root = mk(0, &[version], 0);
+            let retained = owned(rt, root).unwrap();
+            dec(root);
+            rt.host.exts.realizations.end_declaration();
+            rt.host.exts.collect_versions();
+            assert_eq!(unsafe { (*state).rc }, 2);
+            assert_eq!(rt.host.exts.versions[index - 1][&0].0, state);
+            dec(retained);
+            rt.host.exts.collect_versions();
+            assert!(rt.host.exts.versions[index - 1].is_empty());
+            assert_eq!(unsafe { (*state).rc }, 1);
+            dec(state);
             let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
             let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
             dec(est_value(rt, out as O, "promise semantics").unwrap());
@@ -491,6 +509,15 @@ mod tests {
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key);
+            let closed = expr(&mut rt.host, ty);
+            let first = mk(0, &[closed], 0);
+            super::super::super::handles::make_lasting(&mut rt.host, first, bx(0)).unwrap();
+            dec(first);
+            inc(key);
+            let reused = mk(0, &[key], 0);
+            assert_eq!(reused, first);
+            assert!(super::super::super::handles::make_lasting(&mut rt.host, reused, bx(0)).is_err());
+            dec(reused);
             // A local handle beside a reference back to its parent requires a copied cyclic graph.
             unsafe {
                 let reference = alloc_cell(REF, bx(0), bx(0));
