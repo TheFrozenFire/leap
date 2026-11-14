@@ -28,6 +28,7 @@ pub struct LetRecToLift {
 
 /// The declaration a command defines, as `MutualClosure.main` takes it.
 pub(super) struct MainDef {
+    pub name: Name,
     pub kind: DeclKind,
     pub header: Expr,
     pub value: Expr,
@@ -210,9 +211,9 @@ impl<C: Core> Elab<C> {
         Ok(e)
     }
 
-    /// Lean's `MutualClosure.main` for one declaration and the `let rec`s its elaboration registered, then
-    /// `addPreDefinitions` on the definitions it makes, the `let rec`s first.
-    pub(super) fn let_rec_closure(&mut self, main: MainDef) -> R<Elaborated> {
+    /// Lean's `MutualClosure.main` for the declarations `mains` (one, or a `mutual` block's) and the `let rec`s their
+    /// elaboration registered, then `addPreDefinitions` on the definitions it makes, the `let rec`s first.
+    pub(super) fn let_rec_closure(&mut self, mains: Vec<MainDef>) -> R<Elaborated> {
         let saved_lctx = self.m.lctx();
         let mut zeta = FxHashSet::default();
         let mut lrs = self.take_let_recs();
@@ -222,36 +223,43 @@ impl<C: Core> Elab<C> {
             lr.val = self.closure_preprocess(lr.val, &mut zeta)?;
         }
         self.m.set_lctx(saved_lctx);
-        let header = self.m.instantiate_mvars(main.header);
-        let value = self.m.instantiate_mvars(main.value);
-        // `withUsed`: the section variables the declaration and the `let rec`s use (a theorem's: its header's).
-        let used = match main.used.clone() {
+        let main0 = &mains[0];
+        let (kind0, modifiers0, user_univs, var_ids) = (main0.kind, main0.modifiers.clone(), main0.user_univs.clone(), main0.var_ids.clone());
+        let mut headers: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.header)).collect();
+        let mut values: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.value)).collect();
+        let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
+        // `withUsed`: the section variables the declarations and the `let rec`s use (a theorem's: its header's).
+        let used = match main0.used.clone().filter(|_| mains.len() == 1) {
             Some(u) => u,
             None => {
-                let mut es = vec![header, value];
+                let mut es: Vec<Expr> = headers.iter().chain(&values).copied().collect();
                 for lr in &lrs {
                     es.extend([lr.ty, lr.val]);
                 }
-                self.used_vars(&main.var_ids, &es)
+                self.used_vars(&var_ids, &es)
             }
         };
-        let section_vars: Vec<u32> = main.var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        let section_vars: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let mut rec_fvars: Vec<u32> = lrs.iter().map(|l| l.fvar).collect();
-        rec_fvars.extend(main.fun_local);
+        rec_fvars.extend(&fun_locals);
         // `mkLetRecClosures`.
-        let mut free_vars = self.let_rec_free_vars(&section_vars, main.fun_local, &rec_fvars, &lrs);
+        let mut free_vars = self.let_rec_free_vars(&section_vars, &fun_locals, &rec_fvars, &lrs);
         let mut closures = Vec::new();
         for i in 0..lrs.len() {
             if self.m.st_ref().ex.has_any_mvar(lrs[i].val) {
                 lrs[i].val = self.m.instantiate_mvars(lrs[i].val);
-                free_vars = self.let_rec_free_vars(&section_vars, main.fun_local, &rec_fvars, &lrs);
+                free_vars = self.let_rec_free_vars(&section_vars, &fun_locals, &rec_fvars, &lrs);
             }
             let fv = free_vars[&lrs[i].fvar].clone();
             closures.push(self.let_rec_closure_for(lrs[i].clone(), &fv, &mut zeta)?);
         }
         self.m.set_lctx(saved_lctx);
-        let header = self.m.instantiate_mvars(header);
-        let mut value = self.m.instantiate_mvars(value);
+        for h in headers.iter_mut() {
+            *h = self.m.instantiate_mvars(*h);
+        }
+        for v in values.iter_mut() {
+            *v = self.m.instantiate_mvars(*v);
+        }
         for c in closures.iter_mut() {
             c.to_lift.ty = self.m.instantiate_mvars(c.to_lift.ty);
             c.to_lift.val = self.m.instantiate_mvars(c.to_lift.val);
@@ -259,10 +267,12 @@ impl<C: Core> Elab<C> {
         // The replacement of the functions' locals: the declaration's constant applied to the section variables, a
         // `let rec`'s closure.
         let mut repl: Vec<(u32, Expr)> = Vec::new();
-        if let Some(f) = main.fun_local {
-            let c = self.m.st().cnst(self.decl_name, &[]);
-            let args: Vec<Expr> = section_vars.iter().map(|&x| self.m.st().fvar(x)).collect();
-            repl.push((f, self.m.st().apps(c, &args)));
+        let args: Vec<Expr> = section_vars.iter().map(|&x| self.m.st().fvar(x)).collect();
+        for m in &mains {
+            if let Some(f) = m.fun_local {
+                let c = self.m.st().cnst(m.name, &[]);
+                repl.push((f, self.m.st().apps(c, &args)));
+            }
         }
         for c in &closures {
             repl.push((c.to_lift.fvar, c.closed));
@@ -273,14 +283,18 @@ impl<C: Core> Elab<C> {
             }
             e
         };
-        value = apply(self, value);
-        let header = apply(self, header);
+        for v in values.iter_mut() {
+            *v = apply(self, *v);
+        }
+        for h in headers.iter_mut() {
+            *h = apply(self, *h);
+        }
         for c in closures.iter_mut() {
             c.to_lift.ty = apply(self, c.to_lift.ty);
             c.to_lift.val = apply(self, c.to_lift.val);
         }
         // `pushLetRecs`, then `pushMain`.
-        let modifiers = Modifiers { attrs: Vec::new(), ..main.modifiers.clone() };
+        let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
@@ -288,7 +302,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(c.to_lift.lctx);
             let prop = self.m.is_prop(c.to_lift.ty);
             self.m.set_lctx(saved_lctx);
-            let kind = match main.kind {
+            let kind = match kind0 {
                 DeclKind::Def | DeclKind::Instance | DeclKind::Opaque | DeclKind::Abbrev if prop => DeclKind::Theorem,
                 DeclKind::Theorem if !prop => DeclKind::Def,
                 DeclKind::Theorem => DeclKind::Theorem,
@@ -307,21 +321,22 @@ impl<C: Core> Elab<C> {
                 termination: c.to_lift.termination.clone(),
             });
         }
-        let termination = main.termination;
-        let fval = self.m.mk_binding(true, &section_vars, value, false)?;
-        let fty = self.m.mk_binding(false, &section_vars, header, false)?;
-        preds.push(PreDef {
-            ref_: Syntax::missing(),
-            kind: main.kind,
-            lparams: Vec::new(),
-            modifiers: main.modifiers,
-            name: self.decl_name,
-            binders: Syntax::missing(),
-            num_section_vars: section_vars.len(),
-            ty: fty,
-            value: fval,
-            termination,
-        });
+        for (i, m) in mains.into_iter().enumerate() {
+            let fval = self.m.mk_binding(true, &section_vars, values[i], false)?;
+            let fty = self.m.mk_binding(false, &section_vars, headers[i], false)?;
+            preds.push(PreDef {
+                ref_: Syntax::missing(),
+                kind: m.kind,
+                lparams: Vec::new(),
+                modifiers: m.modifiers,
+                name: m.name,
+                binders: Syntax::missing(),
+                num_section_vars: section_vars.len(),
+                ty: fty,
+                value: fval,
+                termination: m.termination,
+            });
+        }
         // `levelMVarToParamTypesPreDecls` and `fixLevelParams`: the level parameters of all the definitions.
         for p in preds.iter_mut() {
             p.ty = self.level_mvar_to_param(p.ty, false);
@@ -332,7 +347,7 @@ impl<C: Core> Elab<C> {
             p.value = self.m.instantiate_mvars(p.value);
         }
         let all: Vec<Expr> = preds.iter().flat_map(|p| [p.ty, p.value]).collect();
-        let lparams = self.sort_level_params(&main.user_univs, &all);
+        let lparams = self.sort_level_params(&user_univs, &all);
         let us: Vec<crate::level::Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         for p in preds.iter_mut() {
@@ -352,10 +367,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value
     /// and type use, directly or through the `let rec`s it calls (to a fixpoint), not the functions being defined.
-    fn let_rec_free_vars(&mut self, section_vars: &[u32], main: Option<u32>, rec_fvars: &[u32], lrs: &[LetRecToLift]) -> FxHashMap<u32, Vec<u32>> {
+    fn let_rec_free_vars(&mut self, section_vars: &[u32], mains: &[u32], rec_fvars: &[u32], lrs: &[LetRecToLift]) -> FxHashMap<u32, Vec<u32>> {
         // `mkInitialUsedFVarsMap`.
         let mut used: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
-        if let Some(f) = main {
+        for &f in mains {
             used.insert(f, section_vars.iter().copied().collect());
         }
         for lr in lrs {
