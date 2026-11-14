@@ -1118,6 +1118,18 @@ impl<'v, 'a> View<'v, 'a> {
     }
 }
 
+// Attach binder diagnostics at the caller so `under` only manages the binder state.
+macro_rules! under {
+    ($engine:expr, $domain:expr, $body:expr) => {{
+        let domain = $domain;
+        let engine = &mut *$engine;
+        match engine.under(domain, $body) {
+            Ok(value) => Ok(value),
+            Err(failure) => Err(engine.binder_failure(failure, domain)),
+        }
+    }};
+}
+
 impl<'a> Engine<'a> {
     /// An engine owning the term storage `t` and the store `s`, checking
     /// under universe parameters `params`, with no locals. `nodes` and `meta`
@@ -1200,7 +1212,7 @@ impl<'a> Engine<'a> {
         let r = f(self, x);
         match r {
             Ok(value) => { self.d -= 1; Ok(value) }
-            Err(failure) => Err(self.binder_failure(failure, dom)),
+            Err(failure) => Err(failure),
         }
     }
 
@@ -2688,7 +2700,7 @@ impl<'a> Engine<'a> {
         if !self.is_prop_type(dom)? {
             return Ok(false);
         }
-        self.under(dom, |en, x| {
+        under!(self, dom, |en, x| {
             let body = en.instantiate(p, x)?;
             en.fields_are_proofs(body)
         })
@@ -2971,7 +2983,7 @@ impl<'a> Engine<'a> {
                 let dt = en.infer(true, env, dom)?;
                 en.source_sort_level(dt, env, dom)?;
                 let dv = en.lam_domain(v)?;
-                en.under(dv, |en, x| {
+                under!(en, dv, |en, x| {
                     let inner = en.extend(env, x);
                     en.infer(true, inner, body)
                 })?;
@@ -2981,7 +2993,7 @@ impl<'a> Engine<'a> {
                 let dt = en.infer(true, env, dom)?;
                 let l1 = en.source_sort_level(dt, env, dom)?;
                 let dv = en.lam_domain(v)?;
-                let l2 = en.under(dv, |en, x| {
+                let l2 = under!(en, dv, |en, x| {
                     let inner = en.extend(env, x);
                     let bt = en.infer(true, inner, body)?;
                     en.source_sort_level(bt, inner, body)
@@ -2992,7 +3004,7 @@ impl<'a> Engine<'a> {
             Val::LamType(dom, ..) => {
                 let dt = en.checked_type(dom)?;
                 let l1 = en.value_sort_level(dt, dom)?;
-                let l2 = en.under(dom, |en, x| {
+                let l2 = under!(en, dom, |en, x| {
                     let body = en.instantiate(v, x)?;
                     let bt = en.checked_type(body)?;
                     en.value_sort_level(bt, body)
@@ -3067,7 +3079,7 @@ impl<'a> Engine<'a> {
                 Val::Pi(..) | Val::LamType(..) => {
                     let dom = en.lam_domain(ty)?;
                     let l1 = en.type_level(dom)?;
-                    let l2 = en.under(dom, |en, x| {
+                    let l2 = under!(en, dom, |en, x| {
                         let body = en.instantiate(ty, x)?;
                         en.type_level(body)
                     })?;
@@ -3092,7 +3104,7 @@ impl<'a> Engine<'a> {
             Val::Sort(_) => Ok(false),
             Val::Pi(..) | Val::LamType(..) => {
                 let dom = en.lam_domain(ty)?;
-                en.under(dom, |en, x| {
+                under!(en, dom, |en, x| {
                     let body = en.instantiate(ty, x)?;
                     en.is_prop_type(body)
                 })
@@ -3344,7 +3356,7 @@ impl<'a> Engine<'a> {
                 }
                 let dv = self.eval(env, dom)?;
                 if check {
-                    self.under(dv, |en, x| {
+                    under!(self, dv, |en, x| {
                         let inner = en.extend(env, x);
                         en.infer(true, inner, body)
                     })?;
@@ -3355,7 +3367,7 @@ impl<'a> Engine<'a> {
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
-                let l2 = self.under(dv, |en, x| {
+                let l2 = under!(self, dv, |en, x| {
                     let inner = en.extend(env, x);
                     let bt = en.infer(check, inner, body)?;
                     en.source_sort_level(bt, inner, body)
@@ -3694,7 +3706,7 @@ impl<'a> Engine<'a> {
                     return Ok(false);
                 }
                 let lambda = matches!(self.view().val(x), Val::Lam(..));
-                self.under(dx, |en, v| {
+                under!(self, dx, |en, v| {
                     let (bx, by) = if lambda {
                         (en.apply(x, v)?, en.apply(y, v)?)
                     } else {
@@ -4036,7 +4048,7 @@ impl<'a> Engine<'a> {
         if self.level_eq(dom_level, 0) {
             sig.argument_props |= 1 << k;
         }
-        let rest = self.under(dom, |en, x| {
+        let rest = under!(self, dom, |en, x| {
             let body = en.instantiate(w, x)?;
             en.telescope_signature(body, k + 1)
         })?;
@@ -4052,7 +4064,7 @@ impl<'a> Engine<'a> {
         if !self.conv(dx, dy)? {
             return Ok(false);
         }
-        self.under(dx, |en, v| {
+        under!(self, dx, |en, v| {
             let bx = en.instantiate(x, v)?;
             let by = en.instantiate(y, v)?;
             en.conv(bx, by)
@@ -4077,7 +4089,7 @@ impl<'a> Engine<'a> {
         if !self.conv(dx, dy)? {
             return Ok(false);
         }
-        self.under(dx, |en, v| {
+        under!(self, dx, |en, v| {
             let bx = en.apply(x, v)?;
             let by = en.apply(y, v)?;
             if !matches!((en.view().val(bx), en.view().val(by)), (Val::Lam(..), Val::Lam(..))) {
@@ -4104,7 +4116,7 @@ impl<'a> Engine<'a> {
         if !self.conv(dl, dt)? {
             return Ok(false);
         }
-        self.under(dl, |en, v| {
+        under!(self, dl, |en, v| {
             let bl = en.apply(lam, v)?;
             let bo = en.apply(other, v)?;
             let tl = en.body_type(lam, v)?;
