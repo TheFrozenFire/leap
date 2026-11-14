@@ -17,7 +17,7 @@ trap 'rm -rf "$work"' EXIT
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$work/profile" cargo build --release -q --target-dir target/pgo-generate
 EXPORT=${EXPORT:-$s/term-elab/mathlib-binders.ndjson}
 "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G target/pgo-generate/release/leap-elab run "$ENV" "$CORPUS" "$EXPORT" "$work/out" \
-  -DmaxSynthPendingDepth=3 -DautoImplicit=false --only "$(seq -s, 5 10 990)" 2>/dev/null
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false --only "$(seq -s, 5 10 990)" > "$work/term.log" 2>&1 || { echo "build.sh: the term training run failed, which loses its profile:" >&2; tail -3 "$work/term.log" >&2; exit 1; }
 # The meta layer's interpreter: Mathlib tactic declarations (none of the boards'), elaborated with the meta layer on
 # Mathlib's IR, whose load runs Lean's initializers from IR too.
 (cd lean-meta && lake build -q)
