@@ -8,7 +8,7 @@ pub(crate) struct Objects {
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: rustc_hash::FxHashSet<usize>,
     generation: usize,
-    images: Vec<(usize, usize)>,
+    images: ImageRanges,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
 }
 
@@ -68,20 +68,14 @@ impl Objects {
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
         if self.generation != rt.host.im.generation {
-            self.images.clear();
-            for module in &rt.host.im.modules {
-                for r in std::iter::once(module.ir).chain(module.olean.into_iter().flatten()) {
-                    self.images.push((r.begin, r.begin + r.size));
-                }
-            }
-            self.images.sort_unstable();
-            self.images.dedup();
+            self.images.reset(rt.host.im.modules.iter().flat_map(|module| {
+                std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
+            }).map(|r| (r.begin, r.begin + r.size)));
             self.generation = rt.host.im.generation;
         }
         if is_scalar(root) || root.is_null() { return Ok(root); }
         let key = root as usize;
-        let image = self.images.partition_point(|r| r.0 <= key);
-        if (image > 0 && key < self.images[image - 1].1) || self.persistent.contains(&key) {
+        if self.images.contains(key) || self.persistent.contains(&key) {
             inc(root);
             return Ok(root);
         }
@@ -106,8 +100,7 @@ impl Objects {
                         values.insert(key, (node.shell, false));
                         continue;
                     }
-                    let image = self.images.partition_point(|r| r.0 <= key);
-                    if image > 0 && key < self.images[image - 1].1 {
+                    if self.images.contains(key) {
                         inc(o); values.insert(key, (o, true)); continue;
                     }
                     if self.persistent.contains(&key) {

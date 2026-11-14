@@ -12,6 +12,8 @@
 //! Handles still referenced when the declaration ends are marked dead, so that a stale use traps.
 use super::MetaHost;
 mod own;
+mod images;
+use images::ImageRanges;
 pub(crate) use own::Objects;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
@@ -49,7 +51,7 @@ pub struct Handles {
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
     image_generation: usize,
-    images: Vec<(usize, usize)>,
+    images: ImageRanges,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
     lasting: FxHashMap<u32, O>,
     local: FxHashMap<u32, O>,
@@ -277,14 +279,9 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
     if h.hs.image_generation != h.im.generation {
-        h.hs.images.clear();
-        for module in &h.im.modules {
-            for r in std::iter::once(module.ir).chain(module.olean.into_iter().flatten()) {
-                h.hs.images.push((r.begin, r.begin + r.size));
-            }
-        }
-        h.hs.images.sort_unstable();
-        h.hs.images.dedup();
+        h.hs.images.reset(h.im.modules.iter().flat_map(|module| {
+            std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
+        }).map(|r| (r.begin, r.begin + r.size)));
         h.hs.image_generation = h.im.generation;
     }
     let mut todo = vec![(root, previous)];
@@ -295,8 +292,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
         }
         // Image subgraphs contain only stock Lean objects, never native context handles.
         let address = o as usize;
-        let image = h.hs.images.partition_point(|r| r.0 <= address);
-        if image > 0 && address < h.hs.images[image - 1].1 { continue; }
+        if h.hs.images.contains(address) { continue; }
         let visited = if unsafe { is_persistent(o) } { &mut h.hs.durable } else { &mut h.hs.local_durable };
         if !visited.insert(address) { continue; }
         unsafe {
