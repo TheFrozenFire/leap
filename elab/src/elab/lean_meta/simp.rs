@@ -246,15 +246,15 @@ unsafe fn hashmap_entries(m: O) -> Vec<(O, O)> {
 
 /// The state `σ` of a `ScopedEnvExtension` in `env`, when built: `PersistentEnvExtensionState.state` is the
 /// `StateStack`, whose first `State` holds it.
-fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<O>> {
+fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::State>> {
     let ext = unsafe { ctor_get(ctor_get(sext, 1), 0) };
     let Some(ps) = env::built_state(rt, ext, env)? else { return Ok(None) };
     unsafe {
-        let stack = ctor_get(ctor_get(ps, 1), 0);
+        let stack = ctor_get(ctor_get(ps.0, 1), 0);
         if is_scalar(stack) {
             return Ok(None);
         }
-        Ok(Some(ctor_get(ctor_get(stack, 0), 0)))
+        Ok(Some(env::State::retain(ctor_get(ctor_get(stack, 0), 0))))
     }
 }
 
@@ -266,7 +266,7 @@ fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<O> {
 }
 
 /// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
-fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, O)>> {
+fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
     let m = ref_const(rt, map)?;
     let mut v = Vec::new();
     for (n, ext) in unsafe { hashmap_entries(m) } {
@@ -279,16 +279,16 @@ fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, O)>> {
 
 /// The base among `bases` that `t` extends with the fewest additions to the persistent map at field `set`:
 /// its index (`None` for none) and the additions.
-fn closest(bases: &[(O, O)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> (Option<usize>, Vec<(O, O, Option<O>)>) {
-    if let Some(i) = bases.iter().position(|&(_, b)| b == t) {
+fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> (Option<usize>, Vec<(O, O, Option<O>)>) {
+    if let Some(i) = bases.iter().position(|(_, b)| b.0 == t) {
         return (Some(i), Vec::new());
     }
     let mut best: (Option<usize>, Vec<(O, O, Option<O>)>) = (None, Vec::new());
     unsafe {
-        for (i, &(_, b)) in bases.iter().enumerate() {
+        for (i, (_, b)) in bases.iter().enumerate() {
             let mut d = Vec::new();
             let mut removed = false;
-            phm_diff(Some(ctor_get(b, set)), ctor_get(t, set), eq, &mut d, &mut removed);
+            phm_diff(Some(ctor_get(b.0, set)), ctor_get(t, set), eq, &mut d, &mut removed);
             if !removed && d.is_empty() {
                 return (Some(i), d);
             }
@@ -423,13 +423,13 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
         let (base, _) = closest(&simp_bases, t, 2, &origin_eq);
-        let b = base.map(|j| simp_bases[j].1);
+        let b = base.map(|j| simp_bases[j].1.0);
         if let Some(j) = base {
             let n = native_name(&mut rt.host, simp_bases[j].0);
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
             if rt.host.elab().m.info().simp_set(n).is_some() {
                 ctx.sets.push(n);
-            } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1, 2)) && phm_empty(ctor_get(simp_bases[j].1, 3)) } {
+            } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1.0, 2)) && phm_empty(ctor_get(simp_bases[j].1.0, 3)) } {
                 return Err(format!("simp set {} with no native index", rt.host.elab().m.st_ref().names.display(n)));
             }
         }
@@ -495,7 +495,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
     // The congruence theorems are the extension's.
     let congr_ext = rt.find(lean_rt::images::mk_name("Lean.Meta.congrExtension")).ok_or("no congrExtension")?;
     let congr_ext = rt.call(congr_ext, &[]).map_err(tr)? as O;
-    if scoped_state(rt, congr_ext, env).map_err(tr)? != Some(unsafe { ctor_get(lctx_ctx, 7) }) {
+    if scoped_state(rt, congr_ext, env).map_err(tr)?.as_ref().map(|s| s.0) != Some(unsafe { ctor_get(lctx_ctx, 7) }) {
         return unmapped("congruence theorems other than the extension's");
     }
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
         let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
-        let bases = [(bx(0), a), (bx(1), b)];
+        let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(b))];
         assert_eq!(closest(&bases, b, 2, &|x, y| x == y), (Some(1), Vec::new()));
         assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(0), Vec::new()));
         for o in [a, b, t] { dec(o); }
@@ -888,9 +888,9 @@ mod tests {
     #[test]
     fn simp_base_minimizes_additions_and_rejects_removed_keys() {
         let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
-        let bases = [(bx(0), a), (bx(1), c), (bx(2), b)];
+        let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(c)), (bx(2), env::State::retain(b))];
         assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(2), vec![(bx(3), bx(13), None)]));
-        assert_eq!(closest(&[(bx(0), c)], t, 2, &|x, y| x == y), (None, vec![(bx(1), bx(11), None), (bx(2), bx(12), None), (bx(3), bx(13), None)]));
+        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, &|x, y| x == y), (None, vec![(bx(1), bx(11), None), (bx(2), bx(12), None), (bx(3), bx(13), None)]));
         for o in [a, b, c, t] { dec(o); }
     }
 

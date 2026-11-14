@@ -95,6 +95,21 @@ pub struct CtxNode {
     pub len: u32,
     /// The latest node at or before this one holding a local instance.
     pub last_inst: Ctx,
+    /// The first node of the increasing free-variable ID run ending here.
+    pub run: Ctx,
+    /// An ancestor link for logarithmic searches within increasing runs.
+    pub jump: Ctx,
+}
+
+impl CtxNode {
+    /// Derive membership-search links from the immutable predecessor.
+    pub(crate) fn index(&mut self, nodes: &[CtxNode], id: Ctx) {
+        let p = nodes[self.prev.0 as usize];
+        self.run = if self.prev.0 != 0 && p.fvar < self.fvar { p.run } else { id };
+        let j = nodes[p.jump.0 as usize];
+        let jj = nodes[j.jump.0 as usize];
+        self.jump = if p.len - j.len == j.len - jj.len { j.jump } else { self.prev };
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -430,7 +445,7 @@ impl Meta {
                 home: Ctx(0),
                 inst: false,
             }],
-            ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0) }],
+            ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
             ctx_names: Default::default(),
             lctx: Ctx(0),
@@ -651,7 +666,9 @@ impl Meta {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
         let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
-        self.ctx_nodes.push(CtxNode { fvar, prev, len: p.len + 1, last_inst });
+        let mut node = CtxNode { fvar, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0) };
+        node.index(&self.ctx_nodes, id);
+        self.ctx_nodes.push(node);
         id
     }
     /// Add a local declaration to the current context; returns the fvar.
@@ -683,9 +700,7 @@ impl Meta {
         if let Some(value) = self.ctx_membership.get(c, x) {
             return value;
         }
-        let value = if self.ctx_len(c) >= 64 {
-            self.ctx_membership.contains(&self.ctx_nodes, c, x)
-        } else { self.ctx_contains_uncached(c, x) };
+        let value = self.ctx_contains_uncached(c, x);
         self.ctx_membership.put(c, x, value);
         value
     }
@@ -696,25 +711,21 @@ impl Meta {
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
-        let home = self.fvars[x as usize].home;
-        let hl = self.ctx_len(home);
         let mut n = c;
-        while self.ctx_len(n) > hl {
-            if self.ctx_nodes[n.0 as usize].fvar == x {
-                return true;
-            }
-            n = self.ctx_nodes[n.0 as usize].prev;
-        }
-        if n == home {
-            return true;
-        }
-        // A context rebuilt by erasing variables shares no nodes with the
-        // variable's home; scan the rest.
         while n.0 != 0 {
-            if self.ctx_nodes[n.0 as usize].fvar == x {
-                return true;
+            let node = self.ctx_nodes[n.0 as usize];
+            let first = self.ctx_nodes[node.run.0 as usize];
+            if first.fvar <= x && x <= node.fvar {
+                let mut at = n;
+                while self.ctx_nodes[at.0 as usize].len >= first.len {
+                    let node = self.ctx_nodes[at.0 as usize];
+                    if node.fvar == x { return true; }
+                    if node.fvar < x { break; }
+                    let jump = self.ctx_nodes[node.jump.0 as usize];
+                    at = if jump.len >= first.len && jump.fvar >= x { node.jump } else { node.prev };
+                }
             }
-            n = self.ctx_nodes[n.0 as usize].prev;
+            n = first.prev;
         }
         false
     }

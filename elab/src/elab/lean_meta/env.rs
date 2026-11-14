@@ -92,10 +92,10 @@ impl RecordDecoder {
 
 /// An owned extension-state root. Persistent map branches retain the versions they share.
 #[derive(PartialEq, Eq)]
-struct State(O);
+pub(super) struct State(pub(super) O);
 
 impl State {
-    fn retain(o: O) -> Self { inc(o); Self(o) }
+    pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
     fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
 }
 
@@ -138,6 +138,8 @@ pub struct Exts {
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
     versions: Vec<im::HashMap<usize, State>>,
+    /// Retired version slots share one empty trie.
+    empty_version: im::HashMap<usize, State>,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
@@ -250,7 +252,7 @@ impl Exts {
             let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
             if dead.is_empty() { break; }
             for version in dead {
-                self.versions[version - 1].clear();
+                self.versions[version - 1] = self.empty_version.clone();
             }
         }
     }
@@ -1378,8 +1380,8 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
 }
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
-pub fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
-    realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env))
+pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<State>> {
+    realize::with_environment(rt, env, |rt| built_state_active(rt, ext, env).map(|s| s.map(State::retain)))
 }
 
 fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {

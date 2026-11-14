@@ -1328,7 +1328,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let prev = Ctx(d.u32());
             let len = d.u32();
             let last_inst = Ctx(d.u32());
-            Some(Change::Ctx(i, CtxNode { fvar, prev, len, last_inst }))
+            Some(Change::Ctx(i, CtxNode { fvar, prev, len, last_inst, run: Ctx(i as u32), jump: Ctx(0) }))
         }
         T_MVAR => {
             let i = d.u() as usize;
@@ -1427,8 +1427,9 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             put(&mut m.fvars, i, x);
             lens.0 = lens.0.max(i + 1);
         }
-        Change::Ctx(i, x) => {
+        Change::Ctx(i, mut x) => {
             m.clear_ctx_membership();
+            x.index(&m.ctx_nodes, Ctx(i as u32));
             put(&mut m.ctx_nodes, i, x);
             lens.1 = lens.1.max(i + 1);
         }

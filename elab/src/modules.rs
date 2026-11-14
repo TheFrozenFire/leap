@@ -13,10 +13,10 @@ use std::path::Path;
 /// The modules a declaration sees, with private access and public re-export reachability tracked separately.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ModuleSet {
-    data: Vec<u64>,
-    private: Vec<u64>,
+    data: crate::shared::Shared<Vec<u64>>,
+    private: crate::shared::Shared<Vec<u64>>,
     /// Modules reached entirely through public imports, including the current module.
-    exported: Vec<u64>,
+    exported: crate::shared::Shared<Vec<u64>>,
 }
 
 #[cfg(test)]
@@ -101,6 +101,14 @@ mod tests {
         let dependency_view = modules.visible(dependency);
         let unrelated_view = modules.visible(unrelated);
         assert!(modules.visible(importer).contains(source));
+        let saved = modules.clone();
+        let saved_view = saved.visible(importer);
+        let shared_view = saved_view.clone();
+        assert_eq!(saved_view.data.as_ptr(), shared_view.data.as_ptr());
+        let mut without_source = shared_view;
+        without_source.remove(source);
+        assert!(saved_view.contains(source));
+        assert!(!without_source.contains(source));
         let replacement = modules.stand_in(source);
         assert_eq!(replacement, 64);
         {
@@ -112,6 +120,8 @@ mod tests {
         let actual = [dependency, importer, unrelated, replacement].map(|m| modules.visible(m));
         assert!(actual[1].contains(replacement));
         assert!(!actual[1].contains(source));
+        assert_eq!(saved.visible(importer), saved_view);
+        assert!(!saved.visible(importer).contains(replacement));
         modules.closures.borrow_mut().clear();
         for (m, actual) in [dependency, importer, unrelated, replacement].into_iter().zip(actual) {
             let rebuilt = modules.visible(m);
@@ -419,7 +429,7 @@ impl Axioms {
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
-    closures: std::rc::Rc<std::cell::RefCell<FxHashMap<(u32, bool, bool), ModuleSet>>>,
+    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, bool, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
     imports: crate::shared::Shared<Vec<Vec<Import>>>,
@@ -803,7 +813,7 @@ impl Modules {
         let key = (m, all, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
         let n = self.imports.len().div_ceil(64);
-        let mut s = ModuleSet { data: vec![0; n], private: vec![0; n], exported: vec![0; n] };
+        let mut s = ModuleSet { data: vec![0; n].into(), private: vec![0; n].into(), exported: vec![0; n].into() };
         set(&mut s.data, m);
         if all { set(&mut s.private, m); }
         if exported { set(&mut s.exported, m); }
