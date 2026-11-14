@@ -6,7 +6,7 @@ use crate::obj::*;
 use std::rc::Rc;
 
 /// The largest body (instructions and terminators) that calls run inline.
-pub const MAX_OPS: usize = 32;
+pub const MAX_OPS: usize = 64;
 
 /// Whether a Lean IR body fits the inlining budget, without decoding types or resolving its callees.
 /// `body` must be a `Lean.IR.FnBody` object.
