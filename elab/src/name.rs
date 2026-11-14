@@ -270,6 +270,10 @@ impl Names {
     pub fn find(&self, pre: Name, p: Part) -> Option<Name> {
         self.base_find(pre, p).or_else(|| self.map.get(&(pre, p)).copied())
     }
+    pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
+        let symbol = self.base_sym(s).or_else(|| self.str_map.get(s).copied())?;
+        self.find(pre, Part::Str(symbol))
+    }
     pub fn str(&mut self, pre: Name, s: &str) -> Name {
         let i = self.sym(s);
         self.mk(pre, Part::Str(i))
