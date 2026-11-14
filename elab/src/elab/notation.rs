@@ -371,6 +371,9 @@ impl<C: Core> Elab<C> {
         if k == kk.decl_name_stx {
             return self.elab_decl_name();
         }
+        if k == kk.term_panic {
+            return self.elab_panic(stx, expected);
+        }
         if k == kk.private_decl {
             return self.elab_private_decl(stx, expected);
         }
