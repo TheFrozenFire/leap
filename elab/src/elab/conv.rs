@@ -11,27 +11,13 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
-    /// `conv (at h)? => cs` (Lean's `evalConv`), and Mathlib's `conv_lhs`/`conv_rhs`, which run
-    /// `lhs`/`rhs` before `cs`.
+    /// `conv (at h)? => cs` (Lean's `evalConv`).
     pub(super) fn tac_conv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let k = stx.kind();
-        let side = if k == self.k.tactic_conv_lhs {
-            Some(-2)
-        } else if k == self.k.tactic_conv_rhs {
-            Some(-1)
-        } else {
-            None
-        };
         if stx.arg(2).nargs() > 0 {
             return err("conv: `in` patterns are not supported");
         }
         let seq = stx.arg(4);
-        let run = |me: &mut Self, gs: &mut Goals| -> R<()> {
-            if let Some(i) = side {
-                me.conv_arg(i, false, gs)?;
-            }
-            me.eval_conv(&seq, gs)
-        };
+        let run = |me: &mut Self, gs: &mut Goals| -> R<()> { me.eval_conv(&seq, gs) };
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         if stx.arg(1).nargs() > 0 {

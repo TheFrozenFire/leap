@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_trivial {
             return self.tac_trivial(goals);
         }
-        if k == kk.tactic_conv || k == kk.tactic_conv_lhs || k == kk.tactic_conv_rhs {
+        if k == kk.tactic_conv {
             return self.tac_conv(stx, goals);
         }
         if k == kk.tactic_rwa || k == kk.tactic_rwa_at {

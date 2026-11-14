@@ -257,8 +257,6 @@ kinds! {
     tactic_norm_cast = "Lean.Parser.Tactic.tacticNorm_cast__",
     tactic_push_cast = "Lean.Parser.Tactic.pushCast",
     tactic_trivial = "Lean.Parser.Tactic.tacticTrivial",
-    tactic_conv_lhs = "Mathlib.Tactic.Conv.convLHS",
-    tactic_conv_rhs = "Mathlib.Tactic.Conv.convRHS",
     conv_seq = "Lean.Parser.Tactic.Conv.convSeq",
     conv_seq1_indented = "Lean.Parser.Tactic.Conv.convSeq1Indented",
     conv_seq_bracketed = "Lean.Parser.Tactic.Conv.convSeqBracketed",
