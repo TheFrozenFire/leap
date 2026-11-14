@@ -46,7 +46,7 @@ mod tags {
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
     durable: rustc_hash::FxHashSet<usize>,
-    /// Nonpersistent objects stay alive through the declaration's extension versions.
+    /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
     image_generation: usize,
     images: Vec<(usize, usize)>,
@@ -261,6 +261,8 @@ fn persistent(o: O) -> O {
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
 /// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
+    // Only this traversal keeps transient addresses live; later states may reuse them.
+    h.hs.local_durable.clear();
     if h.hs.image_generation != h.im.generation {
         h.hs.images.clear();
         for module in &h.im.modules {

@@ -509,6 +509,15 @@ mod tests {
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key);
+            let closed = expr(&mut rt.host, ty);
+            let first = mk(0, &[closed], 0);
+            super::super::super::handles::make_lasting(&mut rt.host, first, bx(0)).unwrap();
+            dec(first);
+            inc(key);
+            let reused = mk(0, &[key], 0);
+            assert_eq!(reused, first);
+            assert!(super::super::super::handles::make_lasting(&mut rt.host, reused, bx(0)).is_err());
+            dec(reused);
             // A local handle beside a reference back to its parent requires a copied cyclic graph.
             unsafe {
                 let reference = alloc_cell(REF, bx(0), bx(0));
