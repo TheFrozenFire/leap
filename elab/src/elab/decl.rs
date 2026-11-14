@@ -165,7 +165,12 @@ impl<C: Core> Elab<C> {
         let fresh = self.realizes(key);
         // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
         let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
+        // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
+        let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        self.module_matchers.truncate(matchers);
+        self.module_aux_lemmas.truncate(aux_lemmas);
         self.tactic_hygienic = hygienic;
         if fresh {
             self.note_realized(key);
