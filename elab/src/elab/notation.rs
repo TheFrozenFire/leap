@@ -107,8 +107,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => self.m.new_type_mvar(),
             };
-            let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            return Ok(self.m.new_mvar(ty, kind));
+            return Ok(self.m.new_mvar(ty, MKind::Natural));
         }
         if k == kk.synthetic_hole {
             if !self.in_pattern

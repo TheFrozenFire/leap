@@ -245,8 +245,6 @@ pub struct Elab<C: Core> {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
-    /// Lean's `Term.Context.holesAsSyntheticOpaque`: a `_` hole is a synthetic opaque metavariable (`refine'`).
-    pub holes_as_synthetic_opaque: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
@@ -413,7 +411,6 @@ impl<C: Core> Elab<C> {
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
-            holes_as_synthetic_opaque: false,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
