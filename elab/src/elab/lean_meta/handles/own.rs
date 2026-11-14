@@ -5,6 +5,8 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Objects {
     stable: FxHashMap<usize, (O, O)>,
+    /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
+    persistent: rustc_hash::FxHashSet<usize>,
     generation: usize,
     images: Vec<(usize, usize)>,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
@@ -50,7 +52,13 @@ fn shell(o: O, shape: &Shape) -> O {
 
 impl Objects {
     fn clear_memo(&mut self) {
-        for (_, (input, output)) in self.stable.drain() { dec(input); dec(output); }
+        for (_, (input, output)) in self.stable.drain() {
+            if !is_scalar(output) && !output.is_null() && unsafe { (*output).rc } == 0 {
+                self.persistent.insert(output as usize);
+            }
+            dec(input);
+            dec(output);
+        }
     }
 
     pub(crate) fn end_declaration(&mut self) { self.clear_memo(); }
@@ -90,6 +98,10 @@ impl Objects {
                     let image = self.images.partition_point(|r| r.0 <= key);
                     if image > 0 && key < self.images[image - 1].1 {
                         inc(o); values.insert(key, (o, true)); continue;
+                    }
+                    if self.persistent.contains(&key) {
+                        values.insert(key, (o, true));
+                        continue;
                     }
                     if let Some(&(_, output)) = self.stable.get(&key) {
                         inc(output);
@@ -251,4 +263,59 @@ mod tests {
         assert!(objects.versions.contains(&7));
         dec(input); dec(output);
     }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn lasting_roots_reuse_immutable_graphs_and_revisit_mutable_cells() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let mut objects = Objects::default();
+            unsafe {
+                let immutable = alloc_ctor(0, 1, 0);
+                ctor_set(immutable, 0, mk_string("immutable imported state"));
+                let converted = objects.copy(rt, immutable).unwrap();
+                assert_eq!(converted, immutable);
+                mark_persistent(converted);
+                objects.end_declaration();
+                assert!(objects.persistent.contains(&(converted as usize)));
+                assert_eq!(objects.copy(rt, immutable).unwrap(), immutable);
+                assert!(objects.stable.is_empty());
+
+                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO);
+                let owned_zero = objects.copy(rt, zero).unwrap();
+                objects.end_declaration();
+                dec(owned_zero); dec(zero);
+
+                let cell = alloc_cell(REF, bx(0), bx(0));
+                let graph = alloc_ctor(0, 2, 0);
+                inc(immutable);
+                ctor_set(graph, 0, immutable);
+                ctor_set(graph, 1, cell);
+                let first = objects.copy(rt, graph).unwrap();
+                mark_persistent(first);
+                objects.end_declaration();
+                assert!(!objects.persistent.contains(&(first as usize)));
+                let ty = rt.host.elab().m.st().prop();
+                let term = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                *cell_val(cell) = expr(&mut rt.host, term);
+                set_cell_context(cell, 17);
+                let second = objects.copy(rt, first).unwrap();
+                assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
+                let value = *cell_val(ctor_get(second, 1));
+                assert_eq!(tag(value), tags::MVAR as u8);
+                objects.end_declaration();
+                rt.host.hs.end_declaration();
+                assert_eq!(tag(value), tags::MVAR as u8);
+                dec(second);
+                dec(graph);
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
 }
