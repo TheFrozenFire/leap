@@ -1061,7 +1061,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // The messages other than errors the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
     let start = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
+    let epoch0 = rt.host.exts.epoch;
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    // What the command added stays, whatever environment the Lean code around it ends with.
+    super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
@@ -1079,9 +1082,6 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             st = c;
         }
         ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
-        // `Command.State.env`: what the command added (its declarations, what Lean code under it added).
-        let env = ctor_get(st, 0);
-        ctor_set(st, 0, super::env::at_current_epoch(rt, env));
         *cell_val(s_ref) = st;
     }
     let st = unsafe { *cell_val(s_ref) };

@@ -317,6 +317,10 @@ impl Core for Meta {
         Meta::add_const(self, c, export)
     }
     fn forget_const(&mut self, n: Name) -> Result<(), String> {
+        // A constant of a realization branch or of another module's environment: not this one's.
+        if self.env.get(n).is_none() {
+            return Ok(());
+        }
         if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
             return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
         }

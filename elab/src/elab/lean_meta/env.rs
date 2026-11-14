@@ -156,6 +156,9 @@ pub struct Exts {
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
+    /// The constants a command Lean code elaborated natively added (they and what Lean code under it added): they
+    /// stay with the module, whatever environment the enclosing Lean command ends with.
+    pub kept: rustc_hash::FxHashSet<u32>,
     /// The epoch at which Lean code added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     /// `ConstantInfo`s by constant name.
@@ -793,18 +796,6 @@ pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
     rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > env_epoch(env))
 }
 
-/// `env` (consumed) at the current constants epoch: it sees every constant added so far, as the environment a
-/// nested `elabCommand` leaves does.
-pub(super) fn at_current_epoch<C: Core>(rt: &Rt<H<C>>, env: O) -> O {
-    let epoch = rt.host.exts.epoch;
-    if env_epoch(env) == epoch {
-        return env;
-    }
-    let e = with_epoch(env, epoch);
-    dec(env);
-    e
-}
-
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
 fn with_epoch(env: O, epoch: usize) -> O {
     unsafe {
@@ -840,6 +831,7 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     let epoch = rt.host.exts.epoch;
     for n in names {
         rt.host.exts.added_at.insert(n.0, epoch);
+        rt.host.exts.kept.remove(&n.0);
     }
     rt.host.exts.envs.clear();
     unsafe {
@@ -864,7 +856,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
         return Vec::new();
     }
     let seen = env_epoch(env);
-    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0 && e > seen).map(|(&n, _)| n).collect();
+    let kept = &rt.host.exts.kept;
+    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(n, &e)| e > epoch0 && e > seen && !kept.contains(n)).map(|(&n, _)| n).collect();
     for &n in &dropped {
         rt.host.exts.added_at.remove(&n);
         if let Some(o) = rt.host.exts.consts.remove(&n) {
@@ -880,6 +873,12 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
         }
     }
     dropped.into_iter().map(Name).collect()
+}
+
+/// Keep the constants Lean code added after epoch `epoch0`, during a command it elaborated natively.
+pub fn keep_constants_since<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize) {
+    let added: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0).map(|(&n, _)| n).collect();
+    rt.host.exts.kept.extend(added);
 }
 
 fn some(o: O) -> O {
