@@ -2792,6 +2792,22 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r?
             }
+            // `Meta.transform`'s `let`: its type, value and body visited (the body with the variable as a `let`),
+            // rebuilt keeping it only if used (`usedLetOnly`); `zeta` in `post` then substitutes the visited value.
+            E::Let(n, t, v, b, nd) => {
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let t2 = self.dsimp_go(ctx, t, depth + 1, cache)?;
+                    let v2 = self.dsimp_go(ctx, v, depth + 1, cache)?;
+                    let x = self.m.push_local(n, t2, Some(v2), BI::Default, nd);
+                    let body = self.m.st().instantiate1(b, x);
+                    let body = self.dsimp_go(ctx, body, depth + 1, cache)?;
+                    let id = self.m.fvar_id(x);
+                    self.m.mk_let_fvars(&[id], body, !ctx.cfg.neutral)
+                })();
+                self.m.set_lctx(saved);
+                r?
+            }
             E::Proj(sn, i, x) => {
                 let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
                 if x2 == x { e } else { self.m.st().mk(E::Proj(sn, i, x2)) }
@@ -3332,8 +3348,10 @@ impl<C: Core> Elab<C> {
                         for t in thms {
                             self.add_local_thm(ctx, t, false, !post, Some(c), DEFAULT_PRIO)?;
                         }
+                        // `unfoldEvenWithEqns`: a definition with smart unfolding, or a non-recursive one, is unfolded
+                        // too, where its equation theorems do not apply.
                         let sunfold = self.m.st().names.str(c, "_sunfold");
-                        if self.m.find(sunfold).is_some() {
+                        if self.m.find(sunfold).is_some() || !self.is_recursive_definition(c) {
                             ctx.unfold.insert(c);
                         }
                     }

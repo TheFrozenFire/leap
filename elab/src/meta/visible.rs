@@ -111,7 +111,8 @@ impl Meta {
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when another
     /// module added an identical one (Lean merges such realizations on import), exported as `export`: whether it
-    /// did. Identical: the same universe parameters, type and kind, and value but for a theorem's.
+    /// did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types alpha-equivalent,
+    /// and the same value but for a theorem's.
     pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
         let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
         let k = k.clone();
@@ -123,7 +124,9 @@ impl Meta {
             (Kind::Opaque { value: a }, Kind::Opaque { value: b }) => persist(*a) == *b,
             _ => false,
         };
-        if !same_value || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ || persist(c.ty) != k.ty {
+        // `subsumesInfo`: the types `==`, which is alpha equivalence (binder names aside).
+        let ty = persist(c.ty);
+        if !same_value || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ || !alpha_eq(&self.st, ty, k.ty, &mut rustc_hash::FxHashSet::default()) {
             return false;
         }
         let Some(modules) = &mut self.modules else { return false };

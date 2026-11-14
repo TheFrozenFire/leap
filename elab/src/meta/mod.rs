@@ -683,7 +683,9 @@ impl Meta {
         if let Some(value) = self.ctx_membership.get(c, x) {
             return value;
         }
-        let value = self.ctx_contains_uncached(c, x);
+        let value = if self.ctx_len(c) >= 64 {
+            self.ctx_membership.contains(&self.ctx_nodes, c, x)
+        } else { self.ctx_contains_uncached(c, x) };
         self.ctx_membership.put(c, x, value);
         value
     }

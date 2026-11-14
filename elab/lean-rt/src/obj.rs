@@ -435,6 +435,21 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
         o
     }
 }
+
+const EXTERNAL_OWNED: u8 = 1;
+static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
+
+/// An external payload owned by its object. A kind has one finalizer, which must not release Lean objects.
+pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn(usize)) -> O {
+    use std::sync::atomic::Ordering::Relaxed;
+    let slot = &EXTERNAL_FINALIZERS[kind];
+    let old = slot.compare_exchange(0, finalize as usize, Relaxed, Relaxed).unwrap_or_else(|old| old);
+    assert!(old == 0 || old == finalize as usize, "external kind finalizer");
+    let o = unsafe { alloc_external(kind, data) };
+    unsafe { (*o).other = EXTERNAL_OWNED; }
+    o
+}
 #[inline(always)]
 pub unsafe fn external_kind(o: O) -> usize {
     unsafe { *((o as *mut u8).add(8) as *const usize) }
@@ -665,6 +680,11 @@ pub unsafe fn free_cell(o: O) {
     unsafe {
         if (*o).tag == MPZ {
             ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
+        } else if (*o).tag == EXTERNAL && (*o).other == EXTERNAL_OWNED {
+            let finalize = EXTERNAL_FINALIZERS[external_kind(o)].load(std::sync::atomic::Ordering::Relaxed);
+            assert_ne!(finalize, 0, "owned external finalizer");
+            let finalize: unsafe fn(usize) = std::mem::transmute(finalize);
+            finalize(external_data(o));
         }
         let sz = byte_size(o);
         raw_free(o, sz);

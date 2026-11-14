@@ -94,11 +94,28 @@ impl RecordDecoder {
 #[derive(PartialEq, Eq)]
 struct State(O);
 
+impl State {
+    fn retain(o: O) -> Self { inc(o); Self(o) }
+    fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+}
+
 impl Clone for State {
     fn clone(&self) -> Self { inc(self.0); Self(self.0) }
 }
 impl Drop for State {
     fn drop(&mut self) { dec(self.0); }
+}
+
+struct Version {
+    index: usize,
+    dead: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+}
+
+unsafe fn drop_version(data: usize) {
+    let version = unsafe { Box::from_raw(data as *mut Version) };
+    if version.index > 0 && version.index & (1 << 63) == 0 {
+        version.dead.borrow_mut().push(version.index);
+    }
 }
 
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
@@ -109,8 +126,7 @@ pub struct Exts {
     pub base: FxHashMap<usize, O>,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
-    retained_versions: rustc_hash::FxHashSet<usize>,
-    declaration_versions: usize,
+    dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     /// The imports of each module's environment, with its header.
     headers: FxHashMap<u32, Imported>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
@@ -215,18 +231,39 @@ pub struct Exts {
 }
 
 impl Exts {
+    fn version_object(&self, index: usize) -> O {
+        let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone() }));
+        unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
+    }
+
+    fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
+        let collect = self.dead_versions.borrow().len() >= 64;
+        if collect { self.collect_versions(); }
+        self.versions.push(states);
+        self.version_scopes.push(scope);
+        self.version_object(self.versions.len())
+    }
+
+    /// Release state maps after the last environment referencing them dies, including nested environments.
+    fn collect_versions(&mut self) {
+        loop {
+            let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
+            if dead.is_empty() { break; }
+            for version in dead {
+                self.versions[version - 1].clear();
+            }
+        }
+    }
+
     pub fn forget_terms(&mut self) {
         for (_, o) in self.consts.drain() { dec(o); }
+        self.collect_versions();
     }
 
     pub fn end_declaration(&mut self) {
         self.forget_terms();
         self.realizations.end_declaration();
-        // Only versions reachable from retained realization objects cross a declaration reset.
-        for v in self.declaration_versions..self.versions.len() {
-            if !self.retained_versions.contains(&(v + 1)) { self.versions[v].clear(); }
-        }
-        self.declaration_versions = self.versions.len();
+        self.collect_versions();
         for i in self.replay_local.drain() {
             if let Some(s) = self.base.remove(&i) { dec(s); }
         }
@@ -265,7 +302,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
         return Ok(o);
     }
     let consts = unsafe { alloc_external(K_CONSTS, rt.host.exts.epoch) };
-    let exts = unsafe { alloc_external(K_EXTS, 0) };
+    let exts = rt.host.exts.version_object(0);
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
     let header = header(rt, module)?;
@@ -674,10 +711,9 @@ pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O)
         }
     }
     if !changed { inc(env); return Ok(CompletedEnvironment(env)); }
-    rt.host.exts.versions.push(states);
-    rt.host.exts.version_scopes.push(realize::extension_scope(rt, v));
+    let scope = realize::extension_scope(rt, v);
+    let exts = rt.host.exts.push_version(states, scope);
     unsafe {
-        let exts = alloc_external(K_EXTS, rt.host.exts.versions.len());
         let base = ctor_get(env, 0);
         let kernel = copy_ctor(ctor_get(base, 0));
         dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, exts);
@@ -1297,7 +1333,7 @@ fn exts_version(exts: O) -> R<usize> {
         if is_scalar(exts) || tag(exts) != EXTERNAL || external_kind(exts) != K_EXTS {
             return trap("extension states that are not the engine's");
         }
-        Ok(external_data(exts))
+        Ok((*(external_data(exts) as *const Version)).index)
     }
 }
 
@@ -1463,7 +1499,7 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     Ok(rt.host.exts.decoded.as_ref().unwrap().contains_key(name))
 }
 
-fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
+fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     let scope = realize::extension_scope(rt, version);
     if scope != 0 && (version & (1 << 63) != 0 || version == 0) {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
@@ -1472,23 +1508,23 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     if version > 0
         && let Some(s) = rt.host.exts.versions[version - 1].get(&i)
     {
-        return Ok(s.0);
+        return Ok(s.clone());
     }
     if scope != 0 && rt.host.exts.realizations.active() != scope {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
     if let Some(&s) = rt.host.exts.base.get(&i) {
-        if !pending_records(rt, i) { return Ok(s); }
+        if !pending_records(rt, i) { return Ok(State::retain(s)); }
         let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
         rt.host.exts.excluded += d;
-        return r;
+        return r.map(State::retain);
     }
     let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
     rt.host.exts.excluded += d;
     // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
     let s = r?;
     rt.host.exts.base.insert(i, s);
-    Ok(s)
+    Ok(State::retain(s))
 }
 
 /// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
@@ -2061,20 +2097,17 @@ fn get_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let v = exts_version(exts)?;
     let s = state(rt, a[2] as O, v)?;
-    inc(s);
-    Ok(s as u64)
+    Ok(s.into_object() as u64)
 }
 
 /// Materialize handles in an extension version retained by a realization result.
 pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut super::handles::Objects, ext: O) -> R<()> {
     let version = exts_version(ext)?;
     if version == 0 || version & (1 << 63) != 0 || !objects.versions.insert(version) { return Ok(()); }
-    rt.host.exts.retained_versions.insert(version);
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
             let state = objects.copy(rt, state.0)?;
-            mark_persistent(state);
             states.insert(index, State(state));
         }
         rt.host.exts.versions[version - 1] = states;
@@ -2092,11 +2125,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     let scope = realize::extension_scope(rt, v);
     let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
     m.insert(ext_idx(ext), State(s));
-    rt.host.exts.versions.push(m);
-    rt.host.exts.version_scopes.push(scope);
-    let o = unsafe { alloc_external(K_EXTS, rt.host.exts.versions.len()) };
-    mark_persistent(o);
-    Ok(o)
+    Ok(rt.host.exts.push_version(m, scope))
 }
 
 // `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
@@ -2109,8 +2138,7 @@ fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let v = exts_version(exts)?;
     if checked { dec(exts); }
     let s = state(rt, a[2] as O, v)?;
-    inc(s);
-    Ok(s as u64)
+    Ok(s.into_object() as u64)
 }
 
 /// `PersistentEnvExtension.getState._redArg`: the persistent state's payload, at this environment version.
@@ -2122,7 +2150,7 @@ fn persistent_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let v = exts_version(exts)?;
     if checked { dec(exts); }
     let s = state(rt, ext, v)?;
-    let value = unsafe { ctor_get(s, 1) };
+    let value = unsafe { ctor_get(s.0, 1) };
     inc(value);
     Ok(value as u64)
 }
@@ -2137,12 +2165,12 @@ fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// Imported declaration extensions search the declaring module's immutable, sorted entries.
-fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<O>>> {
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, pair: bool) -> R<Option<Option<Constant>>> {
     check_env(env)?;
     let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
     let s = state(rt, unsafe { ctor_get(ext, 0) }, exts_version(exts)?)?;
-    let modules = unsafe { ctor_get(s, 0) };
+    let modules = unsafe { ctor_get(s.0, 0) };
     if i >= unsafe { array_size(modules) } { return Ok(None); }
     let entries = unsafe { array_get(modules, i) };
     let n = unsafe { array_size(entries) };
@@ -2162,7 +2190,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
                 if mid == lo { return Ok(Some(None)); }
                 hi = mid - 1;
             }
-            std::cmp::Ordering::Equal => return Ok(Some(Some(entry))),
+            std::cmp::Ordering::Equal => return Ok(Some(Some(Constant::retain(entry)))),
         }
     }
 }
@@ -2182,7 +2210,7 @@ fn map_declaration_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, a[5], true)? {
         Some(Some(entry)) => {
-            let value = unsafe { ctor_get(entry, 1) };
+            let value = unsafe { ctor_get(entry.0, 1) };
             inc(value);
             Ok(some(value) as u64)
         }
@@ -2229,9 +2257,8 @@ fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
     let s = state(rt, ext, exts_version(exts)?)?;
-    inc(s);
     inc(f);
-    let s2 = rt.apply(f, &[s])?;
+    let s2 = rt.apply(f, &[s.into_object()])?;
     Ok(set_version(rt, exts, ext, s2)? as u64)
 }
 // `setStateImpl (σ) (ext : @&) (exts) (s)`.

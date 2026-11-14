@@ -6,6 +6,39 @@ use crate::info::Info;
 use crate::modules::Exported;
 
 #[test]
+fn extension_versions_live_with_their_environments_and_release_nested_branches() {
+    let mut exts = Exts::default();
+    let state = mk_string("shared extension state");
+    inc(state);
+    let mut states = im::HashMap::new();
+    states.insert(0, State(state));
+    let first = exts.push_version(states.clone(), 0);
+    let first_index = exts_version(first).unwrap();
+    let second = exts.push_version(states, 0);
+    let second_index = exts_version(second).unwrap();
+    inc(first);
+    dec(first);
+    exts.end_declaration();
+    assert_eq!(exts.versions[first_index - 1][&0].0, state);
+    dec(first);
+    exts.collect_versions();
+    assert!(exts.versions[first_index - 1].is_empty());
+    assert_eq!(exts.versions[second_index - 1][&0].0, state);
+    let mut nested = im::HashMap::new();
+    nested.insert(1, State(mk(0, &[second], 0)));
+    let outer = exts.push_version(nested, 0);
+    let outer_index = exts_version(outer).unwrap();
+    exts.collect_versions();
+    assert!(!exts.versions[second_index - 1].is_empty());
+    dec(outer);
+    exts.collect_versions();
+    assert!(exts.versions[outer_index - 1].is_empty());
+    assert!(exts.versions[second_index - 1].is_empty());
+    assert_eq!(unsafe { (*state).rc }, 1);
+    dec(state);
+}
+
+#[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn tag_attributes_match_lean_for_present_absent_and_local_names() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
@@ -26,7 +59,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
             let s = state(rt, ext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
-            let entries = unsafe { ctor_get(s, 0) };
+            let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {
                 let Src::Image(image) = src else { continue };
@@ -122,17 +155,16 @@ fn check_attribute_declarations() {
 }
 
 #[test]
-fn declaration_reset_releases_only_unretained_extension_versions() {
+fn declaration_reset_releases_only_dead_extension_versions() {
     // Keep a reference outside the environment so the last map release is observable.
     let root = mk(0, &[lean_rt::prims::array::mk_array(&[bx(7); 64])], 0);
     inc(root);
     let mut first = im::HashMap::new();
     first.insert(3, State(root));
     let mut exts = Exts::default();
-    exts.versions.push(first.clone());
-    exts.versions.push(first);
-    exts.version_scopes.extend([0, 0]);
-    exts.retained_versions.insert(2);
+    let dead = exts.push_version(first.clone(), 0);
+    let live = exts.push_version(first, 0);
+    dec(dead);
     exts.end_declaration();
     assert!(exts.versions[0].is_empty());
     assert_eq!(exts.versions[1][&3].0, root);
@@ -141,12 +173,13 @@ fn declaration_reset_releases_only_unretained_extension_versions() {
     inc(next);
     let mut branch = exts.versions[1].clone();
     branch.insert(3, State(next));
-    exts.versions.push(branch);
-    exts.version_scopes.push(0);
+    let dead = exts.push_version(branch, 0);
+    dec(dead);
     exts.end_declaration();
     assert!(exts.versions[2].is_empty());
     unsafe { assert_eq!((*next).rc, 1); assert_eq!((*root).rc, 2); }
-    drop(exts);
+    dec(live);
+    exts.end_declaration();
     unsafe { assert_eq!((*root).rc, 1); }
     dec(root); dec(next);
 }

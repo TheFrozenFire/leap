@@ -53,7 +53,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
                 inc(entry); return Ok(some(entry) as u64);
             }
             let imported = state(rt, ext, exported)?;
-            if let Some(entry) = module_entry(rt, imported, module, name, sig) {
+            if let Some(entry) = module_entry(rt, imported.0, module, name, sig) {
                 inc(entry); return Ok(some(entry) as u64);
             }
         }
@@ -66,7 +66,8 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
             dec(checked);
             version
         } else { exported };
-        let local = unsafe { ctor_get(state(rt, ext, version)?, 1) };
+        let state = state(rt, ext, version)?;
+        let local = unsafe { ctor_get(state.0, 1) };
         let entry = unsafe { super::super::phm::phm_find(local, lean_rt::name::name_hash(name), |other| {
             Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
         })? };
@@ -101,7 +102,7 @@ mod tests {
                 let ir = ir_state(rt, envext).unwrap();
                 let exported = state(rt, envext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
                 let mut names = Vec::new();
-                for s in [ir, exported] {
+                for s in [ir, exported.0] {
                     let modules = unsafe { ctor_get(s, 0) };
                     for (i, (src, _)) in sources.iter().enumerate() {
                         let Src::Image(image) = src else { continue };
@@ -135,7 +136,7 @@ mod tests {
                 // Add a local entry into a new environment branch; the original stays absent.
                 let entry = names[0].1.unwrap();
                 // The payload is a PHashMap. Build the local binding directly using Lean's insertion.
-                let local_state = unsafe { ctor_get(exported, 1) };
+                let local_state = unsafe { ctor_get(exported.0, 1) };
                 struct Names;
                 impl super::super::super::phm::Keys for Names {
                     type Error = lean_rt::interp::Trap;
@@ -145,7 +146,7 @@ mod tests {
                 inc(local_state); inc(local); inc(entry);
                 let map = unsafe { super::super::super::phm::phm_insert(&mut Names, local_state,
                     lean_rt::name::name_hash(local), 1, local, entry) }.unwrap();
-                let modules = unsafe { ctor_get(exported, 0) }; inc(modules);
+                let modules = unsafe { ctor_get(exported.0, 0) }; inc(modules);
                 let next = mk(0, &[modules, map], 0);
                 let version = set_version(rt, env_exts(env).unwrap(), envext, next).unwrap();
                 let branch = unsafe {

@@ -186,7 +186,7 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, alloc_external(K_MODULES, id));
         dec(ctor_get(kcopy, 3));
-        let exts = alloc_external(K_EXTS, FROZEN | id);
+        let exts = rt.host.exts.version_object(FROZEN | id);
         ctor_set(kcopy, 3, exts);
         inc(kcopy);
         inc(kcopy);
@@ -218,6 +218,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     elab.module_file = ctx.module_file;
     let outer = std::mem::replace(&mut rt.host.elab, &mut elab);
     let mut view = ctx.view.clone();
+    for &s in view.base.values() { inc(s); }
+    for &(p, _) in view.applied.values() { inc(p); }
     view.swap(&mut rt.host.exts);
     let records = super::super::RECORDS.with(|r| r.replace(ctx.records.clone()));
     let active = std::mem::replace(&mut rt.host.exts.realizations.active, id);
@@ -255,6 +257,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.exts.realizations.invocation = invocation;
     super::super::RECORDS.with(|r| r.replace(records));
     rt.host.exts.forget_terms();
+    for (_, s) in rt.host.exts.base.drain() { dec(s); }
+    for (_, (p, _)) in rt.host.exts.applied.drain() { dec(p); }
     view.swap(&mut rt.host.exts);
     rt.host.elab = outer;
     rt.host.elab().m.restore_realization(elab.m);
@@ -478,6 +482,24 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let state = mk_string("retained extension state");
+            inc(state);
+            let mut states = im::HashMap::new();
+            states.insert(0, State(state));
+            let version = rt.host.exts.push_version(states, 0);
+            let index = exts_version(version).unwrap();
+            let root = mk(0, &[version], 0);
+            let retained = owned(rt, root).unwrap();
+            dec(root);
+            rt.host.exts.realizations.end_declaration();
+            rt.host.exts.collect_versions();
+            assert_eq!(unsafe { (*state).rc }, 2);
+            assert_eq!(rt.host.exts.versions[index - 1][&0].0, state);
+            dec(retained);
+            rt.host.exts.collect_versions();
+            assert!(rt.host.exts.versions[index - 1].is_empty());
+            assert_eq!(unsafe { (*state).rc }, 1);
+            dec(state);
             let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
             let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
             dec(est_value(rt, out as O, "promise semantics").unwrap());
@@ -523,6 +545,30 @@ mod tests {
             }).unwrap();
             assert_eq!(unsafe { (*temporary).rc }, 1);
             dec(temporary);
+            let state = mk_string("isolated extension state");
+            let descriptor = mk_string("isolated extension descriptor");
+            inc(state);
+            inc(descriptor);
+            let retained = with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.base.insert(usize::MAX, state).is_none());
+                assert!(rt.host.exts.applied.insert(usize::MAX, (descriptor, 0)).is_none());
+                Ok(State::retain(state))
+            }).unwrap();
+            assert_eq!(unsafe { (*state).rc }, 2);
+            assert_eq!(unsafe { (*descriptor).rc }, 1);
+            drop(retained);
+            assert_eq!(unsafe { (*state).rc }, 1);
+            dec(state);
+            dec(descriptor);
+            let discarded = mk_string("failed realization extension state");
+            inc(discarded);
+            let result: R<()> = with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.base.insert(usize::MAX, discarded).is_none());
+                trap("realization fixture failure")
+            });
+            assert!(result.is_err());
+            assert_eq!(unsafe { (*discarded).rc }, 1);
+            dec(discarded);
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.asyncExtensions")).unwrap();
             let branch = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap() as O;
             let completed = completed_environment(rt, env, branch).unwrap();

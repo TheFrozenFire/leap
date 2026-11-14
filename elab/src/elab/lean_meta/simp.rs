@@ -430,6 +430,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
+    // The native simprocs run only as the simprocs array has them: all with the default set, else the ones listed.
+    ctx.simprocs = false;
     ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
@@ -538,10 +540,11 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env
 }
 
 /// What one `Simprocs` of a `SimprocsArray` gives a native run: whether it is the default set (the native default
-/// simprocs run), the simprocs it erases, and its simprocs the native simp does not run itself.
+/// simprocs run), the simprocs it erases, its simprocs the native simp runs itself, and the others.
 pub struct SimprocsOf {
     default: bool,
     erased: Vec<Name>,
+    natives: Vec<Name>,
     procs: Vec<LeanSimproc>,
 }
 
@@ -559,12 +562,13 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, O)], call_env:
         trie_entries(ctor_get(sp, 0), &mut entries);
         trie_entries(ctor_get(sp, 1), &mut entries);
     }
-    let mut procs = Vec::new();
+    let (mut natives, mut procs) = (Vec::new(), Vec::new());
     for e in entries {
         let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
         let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
         let display = rt.host.elab().m.st_ref().names.display(name);
         if native_simproc(&display) {
+            natives.push(name);
             continue;
         }
         let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
@@ -578,13 +582,19 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, O)], call_env:
         let h = Rc::new(LeanFn { f, env: call_env() });
         procs.push(LeanSimproc { name, post, dsimp, keys, h });
     }
-    Ok(SimprocsOf { default, erased, procs })
+    Ok(SimprocsOf { default, erased, natives, procs })
 }
 
-/// Add the simprocs `s` gives to `ctx`, those erased so far left out (`SimprocsArray.erase` erases from every set).
+/// Add the simprocs `s` gives to `ctx`, those erased so far left out (`SimprocsArray.erase` erases from every set):
+/// the native ones run only as the simprocs array has them, all with the default set, else the ones listed.
 fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
     ctx.simprocs |= s.default;
     ctx.erased_simprocs.extend(s.erased.iter().copied());
+    for &n in &s.natives {
+        if !ctx.erased_simprocs.contains(&n) {
+            ctx.listed_simprocs.insert(n);
+        }
+    }
     for sp in &s.procs {
         if !ctx.erased_simprocs.contains(&sp.name) {
             ctx.add_lean_simproc(sp.clone());
@@ -618,11 +628,22 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(a[2] as O);
         alloc_cell(REF, a[2] as O, bx(0))
     };
-    let objs = [a[3] as O, a[1] as O, sref, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
+    let meta_ctx = unsafe {
+        let cfg = ctor_get(a[4] as O, 0);
+        inc(cfg);
+        let f = rt.host.fns.config_set_transparency;
+        let cfg2 = rt.call(f, &[2, cfg as u64])? as O;
+        let m = copy_ctor(a[4] as O);
+        dec(ctor_get(m, 0));
+        ctor_set(m, 0, cfg2);
+        m
+    };
+    let objs = [a[3] as O, a[1] as O, sref, meta_ctx, a[5] as O, a[6] as O, a[7] as O];
     for &o in &objs[..2] {
         inc(o);
     }
-    for &o in &objs[3..] {
+    for &o in &objs[4..] {
         inc(o);
     }
     let old = boundary::enter(rt, a[4] as O, a[5] as O)?;

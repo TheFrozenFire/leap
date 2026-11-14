@@ -83,6 +83,34 @@ initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 def setFile (fileName input : String) : IO Unit :=
   fileRef.set (fileName, FileMap.ofString input)
 
+/-- How many commands Lean code (`elabCommand`) has the native elaborator running, and the messages other than
+errors the runs on their behalf logged, which their Lean caller's message log takes (`#guard_msgs` reads it). -/
+initialize forwardDepth : IO.Ref Nat ← IO.mkRef 0
+initialize forwarded : IO.Ref (Array Message) ← IO.mkRef #[]
+
+/-- A run's options: terms in messages printed raw (`pp.raw`), as only the build reports them, unless the messages
+go to a Lean caller's log. -/
+def runOptions (opts : Options) : BaseIO Options := do
+  return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
+
+/-- The messages other than errors `s` logged, kept for the Lean caller when a command runs on its behalf. -/
+def forwardMessages (s : Core.State) : BaseIO Unit := do
+  if (← forwardDepth.get) > 0 then
+    let msgs := s.messages.toList.filter (·.severity != .error)
+    forwarded.modify (· ++ msgs.toArray)
+
+/-- Start running a command for Lean code: the forwarded log's size, from which `endForward` takes. -/
+def beginForward (_ : Unit) : BaseIO Nat := do
+  forwardDepth.modify (· + 1)
+  return (← forwarded.get).size
+
+/-- End running a command for Lean code: the messages forwarded since `start` logged in `s`. -/
+def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
+  forwardDepth.modify (· - 1)
+  let all ← forwarded.get
+  forwarded.set (all.extract 0 start)
+  return { s with messages := (all.extract start all.size).foldl (·.add ·) s.messages }
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -91,7 +119,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
     (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
     IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
-  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions opts)
   let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
     fileName, fileMap, options := opts, currNamespace, openDecls,
@@ -120,6 +148,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
       | .error ex =>
         let msg ← runError s opts ex
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
+    forwardMessages s
     -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
     -- anything else).
     unless s.env.contains ``Nat do
@@ -157,7 +186,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
     (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name)
     (levelNames : List Name) :
     IO (Except String TermResult) := do
-  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions opts)
   let (fileName, fileMap) ← fileRef.get
   let coreCtx : Core.Context := {
     fileName, fileMap, options := opts, currNamespace, openDecls,
@@ -189,6 +218,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
+    forwardMessages s
     return .ok <| match e? with
       | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames
           (ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
@@ -371,6 +401,8 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
+    if (← forwardDepth.get) > 0 then
+      forwarded.modify (· ++ (s.messages.toList.filter (·.severity != .error)).toArray)
     return .ok (some (s.env, s.nextMacroScope))
   | .error e =>
     if let .internal id _ := e then
