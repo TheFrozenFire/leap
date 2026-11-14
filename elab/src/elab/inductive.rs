@@ -426,10 +426,7 @@ impl<C: Core> Elab<C> {
                 xs.push(x);
             }
         }
-        if !defaults.is_empty() && !lets.is_empty() {
-            return err("structure field defaults with parents not supported yet");
-        }
-        self.struct_defaults = self.elab_field_defaults(&xs, &defaults)?;
+        self.struct_defaults = self.elab_field_defaults(&xs, &defaults, &lets, &subobject_lets, &ancestors)?;
         self.struct_inherited_defaults = self.inherited_field_defaults(&xs, &lets, &subobject_lets, &ancestors)?;
         let t = self.m.mk_forall(&xs, result)?;
         let t = self.wrap_auto_params(t, 0, &auto_params);
@@ -456,7 +453,14 @@ impl<C: Core> Elab<C> {
     /// elaborated against its field's type under the field's binders, with every field in scope but the field and
     /// those depending on it, then `id v` (the marker) under a binder for each field it mentions, in field order;
     /// the parameters stay free.
-    fn elab_field_defaults(&mut self, fields: &[Expr], defaults: &[(u32, Name, usize, Syntax)]) -> R<Vec<(Name, Expr)>> {
+    fn elab_field_defaults(
+        &mut self,
+        xs: &[Expr],
+        defaults: &[(u32, Name, usize, Syntax)],
+        lets: &[(u32, Expr)],
+        subobject_lets: &[u32],
+        ancestors: &[Ancestor],
+    ) -> R<Vec<(Name, Expr)>> {
         let mut values = Vec::new();
         for (x, n, nbinders, stx) in defaults {
             let saved = self.m.lctx();
@@ -481,12 +485,41 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             values.push((*n, r?));
         }
-        let typed: Vec<(Expr, Expr)> = fields.iter().map(|&x| (x, self.m.fdecl(self.m.fvar_id(x)).ty)).collect();
+        let (_, fields, _) = self.default_fn_fields(xs, lets, subobject_lets);
+        let typed: Vec<(Expr, Expr)> = fields.iter().map(|&x| {
+            let t = self.m.fdecl(self.m.fvar_id(x)).ty;
+            (x, self.parents_as_ctors(t, ancestors))
+        }).collect();
         let mut out = Vec::new();
         for (n, v) in values {
+            let v = self.parents_as_ctors(v, ancestors);
             out.push((n, self.default_fn_body(v, &typed)?));
         }
         Ok(out)
+    }
+
+    /// The locals a default value function can take, by name (the parents' fields and subobjects, then the
+    /// structure's own); the fields among them it binds, in order (subobjects excluded); the parents' fields.
+    fn default_fn_fields(&mut self, xs: &[Expr], lets: &[(u32, Expr)], subobject_lets: &[u32]) -> (Vec<(Name, Expr)>, Vec<Expr>, Vec<Expr>) {
+        let mut locals: Vec<(Name, Expr)> = Vec::new();
+        let mut fields: Vec<Expr> = Vec::new();
+        for &(id, _) in lets {
+            let y = self.m.st().fvar(id);
+            locals.push((self.m.fdecl(id).name, y));
+            if !subobject_lets.contains(&id) {
+                fields.push(y);
+            }
+        }
+        let parent_fields = fields.clone();
+        let subobjects: Vec<Name> = self.struct_subobjects.iter().map(|&(p, _)| p).collect();
+        for &x in xs {
+            let n = self.m.fdecl(self.m.fvar_id(x)).name;
+            locals.push((n, x));
+            if !subobjects.contains(&n) {
+                fields.push(x);
+            }
+        }
+        (locals, fields, parent_fields)
     }
 
     /// `addDefault`'s value: `id v` (the marker) under a binder for each of the `fields` it mentions, in order, of
@@ -541,24 +574,7 @@ impl<C: Core> Elab<C> {
         subobject_lets: &[u32],
         ancestors: &[Ancestor],
     ) -> R<Vec<(Name, Name, Expr)>> {
-        let mut locals: Vec<(Name, Expr)> = Vec::new();
-        let mut fields: Vec<Expr> = Vec::new();
-        for &(id, _) in lets {
-            let y = self.m.st().fvar(id);
-            locals.push((self.m.fdecl(id).name, y));
-            if !subobject_lets.contains(&id) {
-                fields.push(y);
-            }
-        }
-        let parent_fields = fields.clone();
-        let subobjects: Vec<Name> = self.struct_subobjects.iter().map(|&(p, _)| p).collect();
-        for &x in xs {
-            let n = self.m.fdecl(self.m.fvar_id(x)).name;
-            locals.push((n, x));
-            if !subobjects.contains(&n) {
-                fields.push(x);
-            }
-        }
+        let (locals, fields, parent_fields) = self.default_fn_fields(xs, lets, subobject_lets);
         let mut out = Vec::new();
         for &y in &parent_fields {
             let f = self.m.fdecl(self.m.fvar_id(y)).name;
