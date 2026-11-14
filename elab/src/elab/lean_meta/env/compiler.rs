@@ -84,6 +84,69 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn never_extract_matches_lean_for_internal_prefixes_and_local_tags() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let env = State(environment(rt, Name::ANON).unwrap());
+            let attribute = State(rt.call(rt.host.fns.never_extract[0], &[]).unwrap() as O);
+            let ext = unsafe { ctor_get(ctor_get(attribute.0, 1), 0) };
+            let s = state(rt, ext, exts_version(env_exts(env.0).unwrap()).unwrap()).unwrap();
+            let tagged = State(lean_rt::images::mk_name("NeverExtractFixture.tagged"));
+            let mut set = unsafe { ctor_get(s.0, 1) };
+            inc(set); inc(tagged.0);
+            let insert = super::super::super::fun(rt, "Lean.NameSet.insert");
+            set = rt.call(insert, &[set as u64, tagged.0 as u64]).unwrap() as O;
+            let imported = unsafe { ctor_get(s.0, 0) }; inc(imported);
+            let next = mk(0, &[imported, set], 0);
+            let version = set_version(rt, env_exts(env.0).unwrap(), ext, next).unwrap();
+            let branch = State(unsafe {
+                let kernel = copy_ctor(ctor_get(ctor_get(env.0, 0), 0));
+                dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                inc(kernel);
+                let checked = alloc_cell(TASK, kernel, bx(0));
+                let base = copy_ctor(ctor_get(env.0, 0));
+                dec(ctor_get(base, 0)); ctor_set(base, 0, kernel);
+                let branch = copy_ctor(env.0);
+                dec(ctor_get(branch, 0)); ctor_set(branch, 0, base);
+                dec(ctor_get(branch, 2)); ctor_set(branch, 2, checked);
+                branch
+            });
+            let visit = super::super::super::fun(rt, "_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit");
+            for (text, inherits) in [
+                ("NeverExtractFixture.tagged", true),
+                ("NeverExtractFixture.tagged._aux", true),
+                ("NeverExtractFixture.tagged._aux.child.17", true),
+                ("NeverExtractFixture.tagged.child", false),
+                ("NeverExtractFixture.tagged.child._aux", false),
+                ("NeverExtractFixture._private.tagged._aux", false),
+                ("_private.NeverExtractFixture.tagged", false),
+                ("NeverExtractFixture", false),
+                ("", false),
+            ] {
+                let name = State(lean_rt::images::mk_name(text));
+                for (env, tagged) in [(env.0, false), (branch.0, true)] {
+                    let args = [env as u64, name.0 as u64];
+                    for (p, &arg) in rt.fns[visit as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                    }
+                    let expected = rt.call_ir(visit, &args).unwrap();
+                    let actual = never_extract(rt, &args).unwrap();
+                    assert_eq!(actual, expected, "{text}");
+                    assert_eq!(actual != 0, tagged && inherits, "{text}");
+                }
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn compiled_lookups_match_lean_imported_local_and_environment_versions() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -174,7 +237,31 @@ mod tests {
 fn declaration<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, false) }
 fn signature<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, true) }
 
+/// `hasNeverExtractAttribute` checks the name, then its prefixes while the name is internal.
+/// The first internal component bounds that walk, including its parent as the last candidate.
+fn never_extract<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (env, mut name) = (a[0] as O, a[1] as O);
+    let mut stop = name;
+    let mut prefix = name;
+    unsafe {
+        while !is_scalar(prefix) {
+            let parent = ctor_get(prefix, 0);
+            if tag(prefix) == 1 && str_bytes(ctor_get(prefix, 1)).first() == Some(&b'_') { stop = parent; }
+            prefix = parent;
+        }
+    }
+    let [attribute, has_tag] = rt.host.fns.never_extract;
+    let attribute = State(rt.call(attribute, &[])? as O);
+    loop {
+        if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(1); }
+        if name == stop { return Ok(0); }
+        name = unsafe { ctor_get(name, 0) };
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.hasNeverExtractAttribute", never_extract, Own::Borrow);
+    rt.over("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract, Own::Borrow);
     for (name, f) in [("Lean.Compiler.LCNF.getDeclCore?", declaration as Prim<H<C>>),
         ("Lean.Compiler.LCNF.getSigCore?", signature)] {
         rt.over(name, f, Own::Borrow);
