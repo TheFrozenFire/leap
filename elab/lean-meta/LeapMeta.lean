@@ -875,7 +875,8 @@ def decodedExtensions : IO (Array (Name × String)) := do
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
 in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
-annotations on private declarations, whose constants are only in the module's private part. -/
+annotations on private declarations, whose constants are only in the module's private part; tag extensions
+(`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
 unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate : Bool)
     (recs : Array String) : IO (Array EnvExtensionEntry) := do
   let mut out := #[]
@@ -920,32 +921,26 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
           out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
     else if let some n := attr "meta" then
       if ext == metaExtName then
-        if ← exported ["meta"] then
-          out := out.push (unsafeCast n)
+        out := out.push (unsafeCast n)
     else if let some n := attr "noncomputable" then
       if ext == noncomputableExt.name then
-        if ← exported ["noncomputable"] then
-          out := out.push (unsafeCast n)
+        out := out.push (unsafeCast n)
     else if let some n := attr "auxRecursor" then
       if ext == auxRecExt.name then
-        if ← exported ["auxRecursor"] then
-          out := out.push (unsafeCast n)
+        out := out.push (unsafeCast n)
     else if let some n := attr "ctorElim" then
       if ext == sparseCasesOnExtName then
-        if ← exported ["ctorElim"] then
-          out := out.push (unsafeCast n)
+        out := out.push (unsafeCast n)
     else if let some n := attr "matcherLike" then
       if ext == Meta.matcherLikeExt.name then
-        if ← exported ["matcherLike"] then
-          out := out.push (unsafeCast n)
+        out := out.push (unsafeCast n)
     else if let some n := attr "noConfusion" then
       if ext == noConfusionExt.name then
-        if ← exported ["noConfusion"] then
-          let arity ← IO.ofExcept (j.getObjValAs? Nat "arity")
-          let info : NoConfusionInfo ← match j.getObjValAs? Nat "fields" with
-            | .ok fields => pure (.perCtor arity fields)
-            | .error _ => pure (.regular arity (← IO.ofExcept (j.getObjValAs? Nat "lhs")) (← IO.ofExcept (j.getObjValAs? Nat "rhs")))
-          out := out.push (unsafeCast (n, info))
+        let arity ← IO.ofExcept (j.getObjValAs? Nat "arity")
+        let info : NoConfusionInfo ← match j.getObjValAs? Nat "fields" with
+          | .ok fields => pure (.perCtor arity fields)
+          | .error _ => pure (.regular arity (← IO.ofExcept (j.getObjValAs? Nat "lhs")) (← IO.ofExcept (j.getObjValAs? Nat "rhs")))
+        out := out.push (unsafeCast (n, info))
     else if let some n := attr "sparseCasesOn" then
       if ← exported ["sparseCasesOn"] then
         if ext == sparseCasesOnExtName then
