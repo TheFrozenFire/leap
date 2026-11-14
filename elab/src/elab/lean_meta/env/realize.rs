@@ -305,13 +305,13 @@ pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: O, f: imp
 }
 
 fn context_lookup<C: Core>(rt: &mut Rt<H<C>>, map: O, name: O) -> R<O> {
-    let f = rt.find(lean_rt::images::mk_name("Leap.realizationContext?")).expect("realization contexts");
+    let f = rt.host.fns.realization_helpers[0];
     inc(map); inc(name);
     helper(rt, f, &[map, name])
 }
 
 pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: O) -> R<O> {
-    let f = rt.find(lean_rt::images::mk_name("Leap.emptyRealizationContexts")).expect("empty realization context map");
+    let f = rt.host.fns.realization_helpers[1];
     let map = helper(rt, f, &[bx(0)])?;
     let env = unsafe { let copy = copy_ctor(env); dec(ctor_get(copy, 6)); ctor_set(copy, 6, map); copy };
     // Imported contexts are shared by every branch of this module's environment.
@@ -341,7 +341,7 @@ pub(super) fn enabled<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn enable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (env, name) = (a[0] as O, a[2] as O);
     // Lean checks the declaration and async branch, and constructs the context and its map reference.
-    let f = rt.find(lean_rt::images::mk_name("Lean.Environment.enableRealizationsForConst")).expect("enabling realizations");
+    let f = rt.host.fns.realization_helpers[2];
     for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("realization signature").params.iter().zip(a) {
         if p.ty.is_obj() && !p.borrow { inc(arg as O); }
     }
@@ -357,7 +357,7 @@ pub(super) fn enable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         c
     };
     dec(out);
-    let f = rt.find(lean_rt::images::mk_name("Leap.insertRealizationContext")).expect("inserting a realization context");
+    let f = rt.host.fns.realization_helpers[3];
     for x in [after, name] { inc(x); }
     let map = helper(rt, f, &[after, name, context])?;
     let copy = unsafe { let c = copy_ctor(result); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
@@ -386,7 +386,7 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let action_index = a.len() - 2;
     let key = owned(rt, a[key_index] as O)?;
     let action = a[action_index] as O;
-    let f = rt.find(lean_rt::images::mk_name("Leap.realizeValueIsolated")).expect("isolated realizations");
+    let f = rt.host.fns.realization_helpers[4];
     let closure = unsafe { alloc_closure(f as usize, 4, 1) };
     inc(action);
     unsafe { *closure_args(closure) = action; }
@@ -428,7 +428,7 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     if let Some(cached) = &rt.host.exts.realizations.native_options && cached.source == opts {
         return Ok(cached.value);
     }
-    let f = rt.find(lean_rt::images::mk_name("Leap.realizationNativeOptions")).expect("native realization options");
+    let f = rt.host.fns.realization_helpers[5];
     let values = rt.call_borrowing(f, &[opts as u64])? as O;
     let mut value = crate::meta::Opts::default();
     for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",

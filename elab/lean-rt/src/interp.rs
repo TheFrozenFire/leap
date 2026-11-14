@@ -614,6 +614,7 @@ impl<H: Host> Rt<H> {
             if !matches!(self.fns[f].kind, Kind::Prim(..)) || self.fns[f].head.is_none() {
                 continue;
             }
+            inc(self.fns[f].name);
             let red = crate::name::mk_name_str(self.fns[f].name, "_redArg");
             if let Some(r) = self.find(red)
                 && self.fns[r as usize].head.is_some()
@@ -623,6 +624,7 @@ impl<H: Host> Rt<H> {
                 self.entry[r as usize] = Entry::Slow;
                 self.reduced_original.insert(f as u32, r);
             }
+            dec(red);
         }
     }
 
@@ -682,6 +684,14 @@ impl<H: Host> Rt<H> {
 
     pub fn find(&self, name: O) -> Option<u32> {
         self.by_name.get(&NameKey(name)).copied()
+    }
+
+    /// Find a function by dot-separated string components, releasing the temporary lookup name.
+    pub fn find_str(&self, name: &str) -> Option<u32> {
+        let name = crate::images::mk_name(name);
+        let result = self.find(name);
+        dec(name);
+        result
     }
 
     pub fn name_of(&self, f: u32) -> String {
