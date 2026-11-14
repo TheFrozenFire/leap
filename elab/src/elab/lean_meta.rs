@@ -35,8 +35,6 @@ use rustc_hash::FxHashMap;
 
 /// IR functions the host calls.
 /// Lean core's command elaborators the native elaborator leaves to Lean's code.
-const LEAN_CORE_COMMANDS: &[&str] = &["Lean.guardMsgsCmd"];
-
 #[derive(Default, Clone, Copy)]
 pub struct HostFns {
     run_tactic: u32,
@@ -549,9 +547,13 @@ impl<C: Core> Meta<C> {
                 eprintln!("[init] failed: {f}");
             }
         }
-        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1)] {
+        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
-            let t = if table == 0 { &mut rt.host.macros } else { &mut rt.host.tactics };
+            let t = match table {
+                0 => &mut rt.host.macros,
+                1 => &mut rt.host.tactics,
+                _ => &mut rt.host.commands,
+            };
             // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
             for (k, f) in es {
                 let v = t.entry(k).or_default();
@@ -718,14 +720,6 @@ impl<C: Core> Meta<C> {
         fs
     }
 
-    /// Every command elaborator of `kind`, Lean core's included.
-    fn core_commands(&mut self, kind: &str) -> Vec<u32> {
-        let t = std::mem::take(&mut self.rt.host.commands);
-        let fs = self.applicable(Table::Commands, &t, kind);
-        self.rt.host.commands = t;
-        fs
-    }
-
     /// Whether `f`, an entry of `kind` in `table`, is Lean's own: builtin or of its toolchain's modules.
     fn is_core(&self, table: &FxHashMap<String, Vec<Entry>>, kind: &str, f: u32) -> bool {
         table.get(kind).into_iter().flatten().any(|e| e.0 == f && (e.2 == usize::MAX || self.rt.host.core_modules.contains(&e.2)))
@@ -745,6 +739,25 @@ impl<C: Core> Meta<C> {
             self.rt.host.core_tactics.push((kind.to_string(), crate::instr::count() - t));
         }
         r
+    }
+
+    /// Lean's own entries of `kind` in `table` (builtin, or of its toolchain's modules) that apply in the current scope,
+    /// the latest first: they run on the meta layer when the native elaborator has none for the kind.
+    fn core_imported(&mut self, which: Table, kind: &str) -> Vec<u32> {
+        let t = std::mem::take(match which {
+            Table::Macros => &mut self.rt.host.macros,
+            Table::Commands => &mut self.rt.host.commands,
+            Table::Terms => &mut self.rt.host.terms,
+            Table::Tactics => &mut self.rt.host.tactics,
+        });
+        let fs: Vec<u32> = self.applicable(which, &t, kind).into_iter().filter(|&f| self.is_core(&t, kind, f)).collect();
+        match which {
+            Table::Macros => self.rt.host.macros = t,
+            Table::Commands => self.rt.host.commands = t,
+            Table::Terms => self.rt.host.terms = t,
+            Table::Tactics => self.rt.host.tactics = t,
+        }
+        fs
     }
 
     /// The macros of `kind` that apply in the current scope, the latest first.
@@ -1529,31 +1542,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare
-    /// (the builtin ones are the native elaborator's): the latest macro that does not reject the command expands
-    /// it (a native expansion when there is one), and the expansion is elaborated; `None` when the kind has neither.
+    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare, else
+    /// Lean's own for a kind the native elaborator does not elaborate (Lean core's code, run from its IR): the latest
+    /// macro that does not reject the command expands it (a native expansion when there is one), and the expansion is
+    /// elaborated; `None` when the kind has neither.
     pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
         let k = stx.node_kind()?;
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(k);
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let ms = meta.imported(Table::Macros, &kind);
-        // Lean core's command elaborators that run as stock's Lean code: `#guard_msgs`, its inner command elaborated
-        // natively (`elabCommand`), with the messages of that command.
-        let es = if LEAN_CORE_COMMANDS.contains(&kind.as_str()) { meta.core_commands(&kind) } else { meta.imported(Table::Commands, &kind) };
+        let (ms, es) = (meta.imported(Table::Macros, &kind), meta.imported(Table::Commands, &kind));
+        let core = ms.is_empty() && es.is_empty();
+        let (ms, es) = if core { (meta.core_imported(Table::Macros, &kind), meta.core_imported(Table::Commands, &kind)) } else { (ms, es) };
         let out = if ms.is_empty() && es.is_empty() {
             None
         } else if let Some(e) = &meta.rt.host.exts.module_error {
             Some(err(e.clone()))
         } else {
-            Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es))
+            Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es, core))
         };
         meta.rt.host.elab = saved;
         out
     }
 
-    fn lean_meta_command_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32]) -> R<()> {
+    fn lean_meta_command_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32], core: bool) -> R<()> {
         use crate::parse::stx::Stx as PStx;
         for &f in ms {
             let decl = meta.rt.name_of(f);
@@ -1567,7 +1580,7 @@ impl<C: Core> Elab<C> {
                     let inp = mk_string("");
                     let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
                     dec(inp);
-                    match meta.expand_one(f, l) {
+                    match meta.core_run(core, kind, |meta| meta.expand_one(f, l)) {
                         Ok(Some(e)) => {
                             let s = parser::decode_stx(&mut meta.rt.host, e).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")));
                             dec(e);
@@ -1587,7 +1600,7 @@ impl<C: Core> Elab<C> {
             let inp = mk_string("");
             let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
             dec(inp);
-            match meta.run_command(f, l) {
+            match meta.core_run(core, kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => return self.take_records(recs),
                 Ok(None) => continue,
                 Err(msg) => return err(msg),
@@ -1734,7 +1747,7 @@ impl<C: Core> Elab<C> {
             _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
         };
-        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: false };
+        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
         let name = c.name;
         self.m.add_const(c, export);
         self.register_name_prefixes(name)?;

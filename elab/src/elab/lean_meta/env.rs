@@ -2354,7 +2354,7 @@ pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 
 // `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
 // declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems and axioms are supported; inductive types, quotients and unsafe or partial definitions are not.
+// theorems, axioms and unsafe definitions are supported; inductive types, quotients and partial definitions are not.
 fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
@@ -2391,18 +2391,20 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(cv, 2) })?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })? };
+        let mut unsafe_ = false;
         let kind = match t {
             0 => {
-                if unsafe { *ctor_scalar(v, 1, 0) } != 0 {
-                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe axiom");
-                }
+                unsafe_ = unsafe { *ctor_scalar(v, 1, 0) } != 0;
                 crate::elab::decl::AuxKind::Axiom
             }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
-                if unsafe { *ctor_scalar(v, 4, 0) } != 1 {
-                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe or partial definition");
+                // `DefinitionSafety`: unsafe, safe, partial.
+                let safety = unsafe { *ctor_scalar(v, 4, 0) };
+                if safety == 2 {
+                    return super::boundary::meta_error(rt, "addDecl from Lean code: a partial definition");
                 }
+                unsafe_ = safety == 0;
                 let h = unsafe { ctor_get(v, 2) };
                 let hints = if is_scalar(h) {
                     if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
@@ -2414,14 +2416,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             2 => crate::elab::decl::AuxKind::Thm,
             // `OpaqueVal`: objects toConstantVal, value, all; scalar isUnsafe.
             _ => {
-                if unsafe { *ctor_scalar(v, 3, 0) } != 0 {
-                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe opaque constant");
-                }
+                unsafe_ = unsafe { *ctor_scalar(v, 3, 0) } != 0;
                 crate::elab::decl::AuxKind::Opaque
             }
         };
         let exported = rt.host.elab().aux_export(name, kind);
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_: false });
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_ });
     }
     // Attributes use the native declaration's equations, while realizations for an already visible
     // declaration run in the attribute's context and keep their original proofs and export metadata.
@@ -2460,7 +2460,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
                 crate::elab::decl::AuxKind::Axiom => Kind::Axiom,
             };
-            if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false }) {
+            if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ }) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {
