@@ -46,6 +46,10 @@ impl Drop for Reducibility {
 const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
 const MCTX_LOCAL_INSTANCES: usize = 3;
+/// `Meta.Config.assignSyntheticOpaque`'s byte among the configuration's `Bool`s.
+const MCFG_ASSIGN_SYNTHETIC_OPAQUE: usize = 7;
+/// `Term.Context.holesAsSyntheticOpaque`'s byte among the context's `Bool`s.
+const TCTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 
 fn transparency(cfg_with_key: O) -> R<Transparency> {
     let cfg = unsafe { ctor_get(cfg_with_key, 0) };
@@ -1109,9 +1113,16 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
     // `Term.Context.mayPostpone` (its first `Bool`): the caller's, as Lean's `elabTerm` runs under it.
     let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
+    // `Term.Context.holesAsSyntheticOpaque` and `Meta.Config.assignSyntheticOpaque` (as `refine'` sets them).
+    let holes_opaque = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), TCTX_HOLES_AS_SYNTHETIC_OPAQUE) != 0 };
+    let assign_opaque = unsafe { *ctor_scalar(ctor_get(ctor_get(meta_ctx, MCTX_CONFIG), 0), 0, MCFG_ASSIGN_SYNTHETIC_OPAQUE) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_assign = std::mem::replace(&mut rt.host.elab().m.cfg_mut().assign_synthetic_opaque, assign_opaque);
     let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
     rt.host.elab().may_postpone = outer;
+    rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().m.cfg_mut().assign_synthetic_opaque = outer_assign;
     let r = r?;
     if rt.trace_frames {
         let e = rt.host.elab();
