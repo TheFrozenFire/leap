@@ -1785,7 +1785,7 @@ impl Nested {
     fn source_binder(&self, binder: Option<Expr>) -> Option<Expr> {
         let binder = binder?;
         let mut source = None;
-        for (&original, &replaced) in &self.replaced {
+        for (&original, &replaced) in self.replaced.iter() {
             if replaced == binder {
                 match source {
                     None => source = Some(original),
@@ -1799,11 +1799,13 @@ impl Nested {
     #[cold]
     fn source_error(&self, mut error: Error) -> Error {
         if let Some(context) = error.local_context_mut() {
-            for local in &mut context.locals {
-                local.binder = self.source_binder(local.binder);
+            for index in 0..context.locals.len() {
+                let binder = self.source_binder(context.locals[index].binder);
+                context.locals[index].binder = binder;
             }
-            for local in &mut context.bound {
-                local.binder = self.source_binder(local.binder);
+            for index in 0..context.bound.len() {
+                let binder = self.source_binder(context.bound[index].binder);
+                context.bound[index].binder = binder;
             }
         }
         error

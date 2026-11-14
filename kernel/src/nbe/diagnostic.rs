@@ -58,9 +58,13 @@ impl Engine<'_> {
     pub(crate) fn diagnostic_context(&self) -> LocalContext {
         let locals = self.locals.iter().enumerate().map(|(i, &(ty, value))| {
             let index = i as u32;
-            let binder = self.local_binders.iter().find_map(|&(local, binder)| {
-                if local == index { Some(binder) } else { None }
-            });
+            let mut binder = None;
+            for &(local, source) in &self.local_binders {
+                if local == index {
+                    binder = Some(source);
+                    break;
+                }
+            }
             LocalDeclaration { index, ty, value, binder }
         }).collect();
         LocalContext { locals, bound: Vec::new() }
@@ -112,8 +116,9 @@ impl Engine<'_> {
 pub(super) fn source_binder(failure: Failure, binder: Expr) -> Failure {
     match failure {
         Failure::Diagnostic(mut diagnostic) => {
-            if let Some((_, _, origin)) = diagnostic.binders.last_mut() {
-                *origin = Some(binder);
+            let len = diagnostic.binders.len();
+            if len > 0 {
+                diagnostic.binders[len - 1].2 = Some(binder);
             }
             Failure::Diagnostic(diagnostic)
         }
