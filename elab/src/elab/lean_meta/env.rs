@@ -138,6 +138,8 @@ pub struct Exts {
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
     versions: Vec<im::HashMap<usize, State>>,
+    /// Retired version slots share one empty trie.
+    empty_version: im::HashMap<usize, State>,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
@@ -250,7 +252,7 @@ impl Exts {
             let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
             if dead.is_empty() { break; }
             for version in dead {
-                self.versions[version - 1].clear();
+                self.versions[version - 1] = self.empty_version.clone();
             }
         }
     }

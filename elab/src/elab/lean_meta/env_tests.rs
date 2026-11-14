@@ -34,6 +34,7 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     exts.collect_versions();
     assert!(exts.versions[outer_index - 1].is_empty());
     assert!(exts.versions[second_index - 1].is_empty());
+    assert!(exts.versions.iter().all(|v| v.ptr_eq(&exts.empty_version)));
     assert_eq!(unsafe { (*state).rc }, 1);
     dec(state);
 }
