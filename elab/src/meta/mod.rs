@@ -276,6 +276,8 @@ pub struct Postponed {
 
 pub struct Meta {
     pub st: Store,
+    /// Empty stores used while a realization borrows the active term store, one per nesting depth.
+    realization_stores: Vec<Store>,
     pub env: Env,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
@@ -438,6 +440,7 @@ impl Meta {
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
             st,
+            realization_stores: Vec::new(),
             env,
             info,
             fvars: vec![FVarDecl {
