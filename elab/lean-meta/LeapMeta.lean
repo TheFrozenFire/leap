@@ -948,6 +948,7 @@ def sparseCasesOnInfoExtName : Name :=
 /-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
 def decodedExtensions : IO (Array (Name × String)) := do
   return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
+    (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name, "simproc") ++
     #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
@@ -956,14 +957,16 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike"), (classExtension.name, "class")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
-in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
-annotations on private declarations, whose constants are only in the module's private part; tag extensions
-(`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
-unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate : Bool)
+in `env` (where their proofs' constants are), as the module exports them, or as it adds them when `adding` (a simproc
+extension's entries then carry the simproc, `toSimprocEntry`). At the exported level, simp and grind's
+`exportEntry?` omit annotations on private declarations, whose constants are only in the module's private part; tag
+extensions (`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
+unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate adding : Bool)
     (recs : Array String) : IO (Array EnvExtensionEntry) := do
   let mut out := #[]
   let sets ← simpSets
   let grinds ← grindExtensions
+  let procs ← Simp.simprocExtensionMapRef.get
   for r in recs do
     let j ← IO.ofExcept (Json.parse r)
     let attr (k : String) := (j.getObjVal? k).toOption.bind (nameOfJson · |>.toOption)
@@ -981,6 +984,16 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
         if ← exported ["ematch", "inj", "cases", "ext", "funCC"] then
           out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
+    else if let some n := attr "simproc" then
+      if procs.toArray.any (fun (a, e) => some a == attr "set" && e.ext.name == ext) then
+        if ← exported ["simproc"] then
+          let keys ← IO.ofExcept do
+            (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
+          let e : Simp.SimprocOLeanEntry := { declName := n, post := ← IO.ofExcept (j.getObjValAs? Bool "post"), keys }
+          if adding then
+            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (← (Simp.toSimprocEntry e).run { env, opts := {} }))))
+          else
+            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
     else if let some n := attr "ext" then
       if ext == Ext.extExtension.ext.name then
         if ← exported ["ext"] then
