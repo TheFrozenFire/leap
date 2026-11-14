@@ -70,6 +70,11 @@ struct RegistryArray {
     output: O,
 }
 
+struct PersistentRegistry {
+    input: State,
+    extensions: FxHashMap<usize, O>,
+}
+
 /// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
 /// their attribute first, so unrelated sets need not decode each other's theorem expressions.
 struct RecordDecoder {
@@ -123,6 +128,7 @@ unsafe fn drop_version(data: usize) {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
+    persistent_registry: Option<PersistentRegistry>,
     pub base: FxHashMap<usize, O>,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
@@ -239,6 +245,19 @@ pub struct Exts {
 }
 
 impl Exts {
+    fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
+        if self.persistent_registry.as_ref().is_none_or(|r| r.input.0 != input) {
+            let mut extensions = FxHashMap::default();
+            for k in 0..unsafe { array_size(input) } {
+                let p = unsafe { array_get(input, k) };
+                extensions.entry(ext_idx(unsafe { ctor_get(p, 0) })).or_insert(p);
+            }
+            // Retaining the source makes any registry mutation copy its array before changing entries.
+            self.persistent_registry = Some(PersistentRegistry { input: State::retain(input), extensions });
+        }
+        self.persistent_registry.as_ref().expect("persistent extension registry").extensions.get(&index).copied()
+    }
+
     /// Empty imported entry arrays are immutable and shared by every extension and module view.
     fn empty_entries(&mut self) -> O {
         *self.empty.get_or_insert_with(|| {
@@ -2081,13 +2100,7 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
 fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
-    for k in 0..unsafe { array_size(pexts) } {
-        let p = unsafe { array_get(pexts, k) };
-        if ext_idx(unsafe { ctor_get(p, 0) }) == i {
-            return Ok(Some(p));
-        }
-    }
-    Ok(None)
+    Ok(rt.host.exts.persistent_descriptor(pexts, i))
 }
 
 /// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with its entries in
