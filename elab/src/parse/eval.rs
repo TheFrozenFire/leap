@@ -941,7 +941,10 @@ impl<'a> Eval<'a> {
                 let n = self.name(&a[0])?;
                 return self.add(P::IdentEq(n));
             }
-            HygieneInfoNoAntiquot => return self.add(P::HygieneInfoNoAntiquot),
+            HygieneInfoNoAntiquot => {
+                let k = self.names.str(Name::ANON, "hygieneInfo");
+                return self.add(P::HygieneInfoNoAntiquot(k));
+            }
             CheckWsBefore | CheckNoWsBefore | CheckLinebreakBefore | CheckColEq | CheckColGe | CheckColGt | CheckLineEq => {
                 let m = self.str(&a[0])?;
                 return self.add(match p {

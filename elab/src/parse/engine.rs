@@ -61,7 +61,8 @@ pub enum P {
     IdentNoAntiquot,
     RawIdentNoAntiquot,
     IdentEq(Name),
-    HygieneInfoNoAntiquot,
+    /// `hygieneInfoNoAntiquot`, its node kind (`hygieneInfo`) given for its info.
+    HygieneInfoNoAntiquot(Name),
     FieldIdxFn,
     CommentBody,
     CheckWsBefore(Rc<str>),
@@ -384,7 +385,9 @@ impl Graph {
                 let (a, b) = (same(self, p), same(self, sep));
                 PInfo { first: if one { a.first } else { First::Unknown }, tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
-            P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip | P::HygieneInfoNoAntiquot => PInfo::eps(),
+            P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip => PInfo::eps(),
+            // `nodeInfo hygieneInfoKind epsilonInfo`.
+            P::HygieneInfoNoAntiquot(k) => PInfo::eps().node(k),
             P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![s.clone()]), vec![s]),
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
                 PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
@@ -936,7 +939,7 @@ impl<'a> Engine<'a> {
                     _ => s.mk_unexpected_token(vec!["identifier".into()], 0),
                 }
             }
-            P::HygieneInfoNoAntiquot => {
+            P::HygieneInfoNoAntiquot(_) => {
                 let (pos, trailing_stop) = if s.size() > 0
                     && let prev = s.back()
                     && let Some(Info::Orig { lead, pos, trail, end }) = prev.tail_info()
