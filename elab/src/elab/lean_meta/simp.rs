@@ -553,7 +553,7 @@ pub struct SimprocsOf {
 
 /// The `Simprocs` `sp` (borrowed) for a native run, its simprocs called back in `call_env`; `sp_bases` are the
 /// simproc extensions' states.
-fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, O)], call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
+fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::State)], call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
     let default_n = lean_rt::images::mk_name("simprocAttr");
     let (base, _) = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
     let default = base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) });
@@ -819,7 +819,9 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         }
         dec(out);
-        let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len() });
+        let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
+        inc(entry);
+        let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
         inc(f);
         let h = LeanFn { f, env: CallEnv::Main(senv) };
         callback(rt, &h, ctx, root)
@@ -1105,13 +1107,14 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
     let n = rt.host.sync.versions.len();
+    // The entry checkpoint, pinned while the run adds versions after it.
+    let v0 = rt.host.sync.versions[n - 1].obj;
+    inc(v0);
     let r = match to_expr(&mut rt.host, a[0] as O) {
         Ok(e) => f(rt.host.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0))),
     };
     state::truncate(rt, n);
-    let v0 = rt.host.sync.versions[n - 1].obj;
-    inc(v0);
     let rs = r.as_ref().map(&roots).unwrap_or_default();
     let mctx = state::write_back(rt, v0, &rs)?;
     set_mctx(a[5] as O, mctx);
