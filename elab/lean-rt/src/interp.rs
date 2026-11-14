@@ -475,7 +475,7 @@ pub struct Rt<H: Host> {
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
     pub host: H,
-    /// Calls made, for the trace of what ran.
+    /// Dispatched calls, excluding inlined operations.
     pub calls: u64,
     /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
     /// function id), as a compiled program's code references them.
@@ -1438,7 +1438,6 @@ impl<H: Host> Rt<H> {
                         let cell = unsafe { cell_val(rd!(reference)) };
                         let value = unsafe { *cell };
                         if take { unsafe { *cell = bx(0); } } else { inc(value); }
-                        self.calls += 1;
                         wr!(x, value as u64);
                         continue;
                     }
@@ -1454,7 +1453,6 @@ impl<H: Host> Rt<H> {
                         let index = if usize { index as usize } else { unbx(index as O) };
                         let value = unsafe { array_get(rd!(array), index) };
                         if owned { inc(value); }
-                        self.calls += 1;
                         wr!(x, value as u64);
                         continue;
                     }
@@ -1473,7 +1471,6 @@ impl<H: Host> Rt<H> {
                             *d = unsafe { val(fp, y) };
                         }
                         if let Some(r) = eval_bi_obj(bi, &v) {
-                            self.calls += 1;
                             wr!(x, r);
                             continue;
                         }
@@ -1497,7 +1494,6 @@ impl<H: Host> Rt<H> {
                         Bi::ExprAppNumArgs { mdata } => Some(self.expr_app_num_args(rd!(y), mdata)? as u64),
                         _ => eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] }),
                     } {
-                        self.calls += 1;
                         wr!(x, r);
                         continue;
                     }
@@ -1518,7 +1514,7 @@ impl<H: Host> Rt<H> {
                         };
                     }
                     let value = match value {
-                        Some(value) => { self.calls += 1; value }
+                        Some(value) => value,
                         None => {
                             let ys = [y, z];
                             self.invoke(g, fp, &ys[..bi.bool_args().expect("Boolean operation")])?
