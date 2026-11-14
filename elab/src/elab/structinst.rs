@@ -18,6 +18,8 @@ struct Field {
 enum FieldVal {
     Term(Syntax),
     Proj(usize),
+    /// A field a parent class's instance gives (`addParentInstanceFields`), taken as it is.
+    Inferred(Expr),
 }
 
 /// A parent given whole (`toP := e`): its term, elaborated once at the parent's type into `local`, `e` itself when a
@@ -121,8 +123,7 @@ impl<C: Core> Elab<C> {
         fields = fields_expanded;
         // `addParentInstanceFields`: missing fields from instances of parent classes.
         for (n, e) in self.parent_instance_fields(sname, wt, &fields, srcs, use_inhabited)? {
-            let val = self.expr_syntax(e);
-            fields.push(Field { name: n, val: FieldVal::Term(val) });
+            fields.push(Field { name: n, val: FieldVal::Inferred(e) });
         }
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
@@ -512,6 +513,15 @@ impl<C: Core> Elab<C> {
                         let stx = stx.clone();
                         let v = self.elab(&stx, Some(d))?;
                         self.ensure_has_type(Some(d), v)?
+                    }
+                    // `loop`'s inferred field: its type defeq to the field's.
+                    FieldVal::Inferred(v) => {
+                        let vt = self.m.infer(v)?;
+                        if !self.m.is_def_eq(d, vt)? {
+                            let names = &self.m.st_ref().names;
+                            return err(format!("field `{}` inferred from a parent class has a type other than the field's", names.display(fname)));
+                        }
+                        v
                     }
                     FieldVal::Proj(i) => {
                         let x = self.lifted_local(top, lifted, i)?;
