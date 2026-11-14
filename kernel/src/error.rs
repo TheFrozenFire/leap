@@ -320,12 +320,12 @@ impl Error {
     pub fn context(mut self, prefix: &str) -> Self {
         let details = &mut self.diagnostic_mut().0;
         if let KernelException::Other(message) = &mut details.exception {
-            *message = format!("{prefix}: {message}");
+            *message = format!("{prefix}: {}", message.as_str());
         }
         if let Some(storage) = &mut details.storage
             && let KernelException::Other(message) = &mut storage.exception
         {
-            *message = format!("{prefix}: {message}");
+            *message = format!("{prefix}: {}", message.as_str());
         }
         details.contexts.push(prefix.to_owned());
         self
