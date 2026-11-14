@@ -67,15 +67,15 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        let r = self.elab_command_core(stx);
+        // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
+        let r = self.elab_command_core(stx).and_then(|()| self.finish_command());
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
         }
-        r?;
-        self.finish_command()
+        r
     }
 
     /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
@@ -333,7 +333,7 @@ impl<C: Core> Elab<C> {
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
             }
-            me.exporting = !privates[0];
+            me.exporting = privates.iter().any(|p| !p);
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
             me.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -372,7 +372,7 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting || el.as_is));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {

@@ -170,21 +170,23 @@ impl<C: Core> Elab<C> {
         }
         let funs_lctx = self.m.lctx();
         // The bodies (`elabFunValues`), each against its header with the parameters introduced again from it.
-        let exporting = self.exporting;
+        // Lean's `finishElab`: the bodies and the additions run outside the exporting context unless some
+        // definition of the block is exposed (an `abbrev`, `@[expose]`, or a definition in an `@[expose] section`,
+        // an explicit `meta def` only in a `meta section`).
+        let exposed = views.iter().any(|v| match v.attr_expose {
+            Some(e) => e,
+            None => match v.kind {
+                DeclKind::Abbrev => true,
+                DeclKind::Def => self.scope.expose && (!v.modifiers.meta || self.scope.meta),
+                _ => false,
+            },
+        });
+        self.exporting = self.exporting && exposed;
         let mut values = Vec::new();
         for (v, &(header, nb)) in views.iter().zip(&headers) {
             self.m.set_lctx(funs_lctx);
             self.decl_name = v.name;
             self.decl_short = v.short;
-            let exposed = match v.attr_expose {
-                Some(e) => e,
-                None => match v.kind {
-                    DeclKind::Abbrev => true,
-                    DeclKind::Def => self.scope.expose && (!v.modifiers.meta || self.scope.meta),
-                    _ => false,
-                },
-            };
-            self.exporting = !v.private && exposed;
             let t = self.m.instantiate_mvars(header);
             let mut xs = Vec::with_capacity(nb);
             let mut rest = t;
@@ -207,7 +209,6 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&xs, body)?;
             values.push(self.m.instantiate_mvars(value));
         }
-        self.exporting = exporting;
         self.m.set_lctx(funs_lctx);
         // `let rec`s and `where` declarations: `MutualClosure.main` on all the block's definitions.
         if !self.let_recs_to_lift.is_empty() {

@@ -147,6 +147,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `hygiene`
     pub hygiene: bool,
+    /// `cleanup.letToHave`
+    pub cleanup_let_to_have: bool,
 }
 
 impl Default for Opts {
@@ -162,6 +164,7 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             hygiene: true,
+            cleanup_let_to_have: true,
         }
     }
 }
@@ -179,6 +182,7 @@ impl Opts {
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             _ => {}

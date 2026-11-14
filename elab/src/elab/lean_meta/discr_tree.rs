@@ -205,7 +205,7 @@ mod tests {
             let tree = Held(node(&keys, 3, 1));
             dec(lit_key); dec(const_key);
             for term in terms {
-                let input = super::super::handles::expr(&mut rt.host, term);
+                let input = Held(super::super::handles::expr(&mut rt.host, term));
                 let mut results = Vec::new();
                 let mut matches = Vec::new();
                 for native in [false, true] {
@@ -228,7 +228,7 @@ mod tests {
                         inc(env); ctor_set(s, 0, env); ctor_set(s, 2, generator); ctor_set(s, 5, cache);
                         alloc_cell(REF, s, bx(0))
                     };
-                    let args = [input as u64, context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0];
+                    let args = [input.0 as u64, context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0];
                     let output = if native { reduce_step(rt, &args) } else {
                         for (p, &arg) in rt.fns[step as usize].head.as_ref().unwrap().params.iter().zip(&args) {
                             if p.ty.is_obj() && !p.borrow { inc(arg as O); }
@@ -236,7 +236,8 @@ mod tests {
                         rt.call_ir(step, &args)
                     }.unwrap() as O;
                     unsafe { assert_eq!(tag(output), 0); let value = ctor_get(output, 0); inc(value); results.push(value); }
-                    let todo = Held(lean_rt::prims::array::mk_array(&[input]));
+                    inc(input.0);
+                    let todo = Held(lean_rt::prims::array::mk_array(&[input.0]));
                     let initial = Held(lean_rt::prims::array::mk_array(&[bx(100)]));
                     let mut args = vec![bx(0) as u64; rt.fns[matching as usize].head.as_ref().unwrap().params.len()];
                     let start = args.len() - 8;

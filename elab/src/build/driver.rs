@@ -402,10 +402,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            let outer_meta = e.scope.meta;
-            e.scope.meta |= meta;
-            let r = e.elab_command(&stx);
-            e.scope.meta = outer_meta;
+            // A deriving handler's command in a `meta` scope; any other command keeps the scope it leaves (`meta section`).
+            let r = if meta && !e.scope.meta {
+                e.scope.meta = true;
+                let r = e.elab_command(&stx);
+                e.scope.meta = false;
+                r
+            } else {
+                e.elab_command(&stx)
+            };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {

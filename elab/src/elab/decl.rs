@@ -52,6 +52,8 @@ pub struct Elaborated {
     /// The reducibility hints `addDecl` gives a definition, when not its regular ones (a recursive `unsafe`
     /// definition's are opaque).
     pub hints: Option<crate::env::Hints>,
+    /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
+    pub as_is: bool,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -100,6 +102,19 @@ impl<C: Core> Elab<C> {
             Exported::AsIs
         } else if kind == AuxKind::Thm || (!self.exporting && kind != AuxKind::ExposedThm) {
             Exported::Axiom
+        } else {
+            Exported::AsIs
+        }
+    }
+
+    /// How the definitions of an `addDecl` of `n` mutual definitions export `name`: a single one as `aux_export`
+    /// gives, several as they are (`addDeclCore` has no export rule for them), a private one not at all.
+    pub(crate) fn clique_export(&self, name: Name, kind: AuxKind, n: usize) -> crate::modules::Exported {
+        use crate::modules::Exported;
+        if n == 1 || !self.module_file {
+            self.aux_export(name, kind)
+        } else if self.m.st_ref().names.is_private(name) {
+            Exported::Absent
         } else {
             Exported::AsIs
         }

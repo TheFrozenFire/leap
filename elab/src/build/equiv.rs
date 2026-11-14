@@ -518,8 +518,14 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     };
     let lps = |c: &Const| c.lparams.iter().map(|&l| st.names.display(l)).collect::<Vec<_>>().join(", ");
     let hints = |c: &Const| match &c.kind {
-        Kind::Def { hints, .. } => format!(" [{hints:?}]"),
-        _ => String::new(),
+        Kind::Def { hints, .. } => format!(" def [{hints:?}]"),
+        Kind::Axiom => " axiom".into(),
+        Kind::Thm { .. } => " theorem".into(),
+        Kind::Opaque { .. } => " opaque".into(),
+        Kind::Quot(_) => " quot".into(),
+        Kind::Induct { .. } => " inductive".into(),
+        Kind::Ctor { .. } => " constructor".into(),
+        Kind::Rec { .. } => " recursor".into(),
     };
     let head = format!("stock {{{}}}{} : {}\nours  {{{}}}{} : {}\n", lps(a), hints(a), show_expr(&st, a.ty, depth), lps(b), hints(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
