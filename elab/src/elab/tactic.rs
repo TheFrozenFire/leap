@@ -199,9 +199,6 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_ext {
             return self.tac_ext(stx, goals);
         }
-        if k == kk.tactic_set {
-            return self.tac_set(stx, goals);
-        }
         if k == kk.tactic_if || k == kk.tactic_dep_if {
             return self.tac_if(stx, k == kk.tactic_dep_if, goals);
         }
@@ -494,9 +491,6 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_split {
             return self.tac_split(stx, goals);
-        }
-        if k == kk.tactic_by_contra {
-            return self.tac_by_contra(stx, goals);
         }
         if k == kk.tactic_funext {
             return self.tac_funext(&stx.arg(1), goals);

@@ -2,7 +2,7 @@
 //! `by_cases`, `exfalso`, `left`/`right` and `funext` macros).
 use super::Elab;
 use super::goal::FVarSubst;
-use super::tactic::{Goals, Rule};
+use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{MKind, R, Transparency as T, err};
@@ -541,67 +541,6 @@ impl<C: Core> Elab<C> {
             }
         }
         goals.splice(0..1, out);
-        Ok(())
-    }
-
-    /// Mathlib's `set a (: ty)? := val (with ←? h)?`: the let variable `a := val`; unless `set!`,
-    /// `try rewrite [show val = a from rfl] at *`; and `h : a = val` (`val = a` with `←`) by `rfl`.
-    pub(super) fn tac_set(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let rest = stx.arg(2);
-        let a = rest.arg(0).arg(0).ident_name().unwrap_or_else(|| self.m.n("a"));
-        let g = self.main_goal_pub(goals)?;
-        let target = self.goal_type(g);
-        let (ty, val) = if rest.arg(1).nargs() > 0 {
-            let ty = self.with_synthesize(|el| el.elab_type(&rest.arg(1).arg(1)))?;
-            let v = self.with_synthesize(|el| el.elab_ensuring(&rest.arg(3), Some(ty)))?;
-            (ty, v)
-        } else {
-            let v = self.with_synthesize(|el| el.elab_term(&rest.arg(3), None, true, true))?;
-            (self.m.infer(v)?, v)
-        };
-        let (ty, val) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(val));
-        // `define` and `intro1P`.
-        let let_ty = self.m.st().mk(E::Let(a, ty, val, target, false));
-        let ng = self.m.new_mvar(let_ty, MKind::SyntheticOpaque);
-        self.m.assign(g, ng);
-        let ng = self.mvar_id(ng);
-        let (x, g) = self.intro_n(ng, 1, &[a], false, true)?;
-        let xe = self.m.st().fvar(x[0]);
-        goals[0] = g;
-        if stx.arg(1).nargs() == 0 {
-            let eq = self.mk_eq(val, xe)?;
-            let refl = self.mk_eq_refl(val)?;
-            let this = self.m.n("this");
-            let b = self.m.st().bvar(0);
-            let rule = self.m.st().mk(E::Let(this, eq, refl, b, true));
-            // `withLocation` at `*`: the target, then the hypotheses from the newest.
-            let _ = self.backtracking(goals, |me, gs| me.rewrite_target(Rule::Term(rule), false, gs));
-            let g = self.main_goal_pub(goals)?;
-            self.goal_type(g);
-            let lctx = self.m.lctx();
-            for y in self.m.ctx_fvars(lctx).into_iter().rev() {
-                if y != x[0] {
-                    let _ = self.backtracking(goals, |me, gs| {
-                        let g = me.main_goal_pub(gs)?;
-                        me.goal_type(g);
-                        me.rewrite_hyp(Rule::Term(rule), false, y, gs)
-                    });
-                }
-            }
-        }
-        let with = rest.arg(4);
-        if with.nargs() > 0 {
-            let h = with.arg(2).arg(0).ident_name().unwrap_or_else(|| self.m.n("h"));
-            let (hty, prf) = if with.arg(1).nargs() > 0 {
-                (self.mk_eq(val, xe)?, self.mk_eq_refl(val)?)
-            } else {
-                (self.mk_eq(xe, val)?, self.mk_eq_refl(xe)?)
-            };
-            let g = self.main_goal_pub(goals)?;
-            self.goal_type(g);
-            let g = self.assert_hyp(g, h, hty, prf)?;
-            goals[0] = self.intro_n(g, 1, &[h], false, true)?.1;
-        }
         Ok(())
     }
 
