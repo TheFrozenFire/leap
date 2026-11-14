@@ -1,0 +1,319 @@
+//! Immutable diagnostic codes are read back after a checking call unwinds.
+use super::*;
+
+pub(super) enum DiagnosticExpr {
+    Value(V),
+    Source(EnvId, Expr),
+    Application(V, V),
+    Projection(V, Name, u32),
+}
+
+pub(super) enum DiagnosticKind {
+    Mismatch(Mismatch),
+    FunExpected {
+        expr: DiagnosticExpr,
+        error: Error,
+    },
+    TypeExpected {
+        expr: DiagnosticExpr,
+    },
+    InvalidProj {
+        expr: DiagnosticExpr,
+        error: Error,
+    },
+    ExprTypeMismatch {
+        expr: V,
+        expected_type: V,
+    },
+    LetTypeMismatch {
+        given_type: V,
+        expected_type: V,
+    },
+    AppTypeMismatch {
+        app: DiagnosticExpr,
+        fn_type: Ty,
+        arg_type: V,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct DiagnosticState {
+    d: u32,
+    depth: u32,
+    eager: bool,
+    probe: Option<u32>,
+    exhausted: bool,
+    aborted: bool,
+}
+
+/// Value handles and their immutable binder context, independent of unwind depth.
+pub struct PendingDiagnostic {
+    pub(super) kind: DiagnosticKind,
+    state: DiagnosticState,
+    binders: Vec<(DiagnosticState, V)>,
+}
+
+impl Engine<'_> {
+    fn diagnostic_state(&self) -> DiagnosticState {
+        DiagnosticState {
+            d: self.d,
+            depth: self.depth,
+            eager: self.eager,
+            probe: self.probe,
+            exhausted: self.exhausted,
+            aborted: self.aborted,
+        }
+    }
+
+    fn restore_diagnostic_state(&mut self, state: DiagnosticState) {
+        self.d = state.d;
+        self.depth = state.depth;
+        self.eager = state.eager;
+        self.probe = state.probe;
+        self.exhausted = state.exhausted;
+        self.aborted = state.aborted;
+    }
+
+    #[cold]
+    pub(super) fn diagnostic(&self, kind: DiagnosticKind) -> Failure {
+        Failure::Diagnostic(Box::new(PendingDiagnostic {
+            kind,
+            state: self.diagnostic_state(),
+            binders: Vec::new(),
+        }))
+    }
+
+    /// Record a binder after its depth has been unwound, without touching syntax.
+    #[cold]
+    pub(super) fn binder_failure(&self, failure: Failure, dom: V) -> Failure {
+        let mut diagnostic = match failure {
+            Failure::Diagnostic(diagnostic) => diagnostic,
+            Failure::Error(error) => return Failure::Error(error),
+        };
+        diagnostic.binders.push((self.diagnostic_state(), dom));
+        Failure::Diagnostic(diagnostic)
+    }
+}
+
+/// Instantiate source syntax for a diagnostic without normalizing the
+/// application whose typing failed. Missing pruned cells are unmentioned.
+#[cold]
+pub(super) fn diagnostic_expr(engine: &mut Engine<'_>, env: EnvId, e: Expr) -> Result<Expr> {
+    let len = engine.s.envs[env.0 as usize].len;
+    engine.exact_vars(e);
+    let variables = engine.s.exact_vars[&e].clone();
+    if variables.last().is_some_and(|&i| i >= len) {
+        return Err("loose bound variable".into());
+    }
+    let mut mentioned = variables.len();
+    let mut values = Vec::with_capacity(len as usize);
+    for i in (0..len).rev() {
+        let term = if mentioned > 0 && variables[mentioned - 1] == i {
+            mentioned -= 1;
+            let value = engine.view().lookup(env, i)?;
+            engine.quote(value)?
+        } else {
+            // This slot is absent from the source expression, including
+            // below binders. Its replacement is never inspected.
+            engine.t.node(Node::Sort(0))
+        };
+        values.push(term);
+    }
+    let subst = engine.s.envs[env.0 as usize].subst;
+    let e = if subst == NONE {
+        e
+    } else {
+        let params = engine.s.substs[subst as usize].params.clone();
+        let mut levels = engine
+            .view()
+            .levels(engine.s.substs[subst as usize].levels)
+            .to_vec();
+        for level in &mut levels {
+            *level = engine.export_level(*level);
+        }
+        engine.t.instantiate_levels(e, &params, &levels)
+    };
+    Ok(engine.t.subst_many(e, &values))
+}
+
+fn diagnostic_term(engine: &mut Engine<'_>, expr: DiagnosticExpr) -> Result<Expr> {
+    match expr {
+        DiagnosticExpr::Value(value) => engine.quote(value),
+        DiagnosticExpr::Source(env, expr) => diagnostic_expr(engine, env, expr),
+        DiagnosticExpr::Application(function, arg) => {
+            let function = engine.quote(function)?;
+            let arg = engine.quote(arg)?;
+            Ok(engine.t.app(function, arg))
+        }
+        DiagnosticExpr::Projection(value, name, index) => {
+            let value = engine.quote(value)?;
+            Ok(engine.t.node(Node::Proj(name, index, value)))
+        }
+    }
+}
+
+fn build_diagnostic(engine: &mut Engine<'_>, kind: DiagnosticKind) -> Result<Error> {
+    let lctx = LocalContext::default();
+    Ok(match kind {
+        DiagnosticKind::Mismatch(m) => {
+            let domain = engine.quote(m.dom)?;
+            let arg_type = engine.quote(m.at)?;
+            let ft = engine.ty_value(m.fn_type)?;
+            let fn_type = engine.quote(ft)?;
+            let mut prefix = m.e;
+            for _ in 0..m.remaining {
+                if let Node::App(function, _) = *engine.view().node(prefix) {
+                    prefix = function;
+                }
+            }
+            let app = diagnostic_expr(engine, m.env, prefix)?;
+            Error::with_presentation(
+                KernelException::AppTypeMismatch {
+                    lctx,
+                    app,
+                    fn_type,
+                    arg_type,
+                },
+                Presentation::Application {
+                    app: m.e,
+                    arg: m.a,
+                    domain,
+                    arg_type,
+                    depth: engine.d,
+                },
+            )
+        }
+        DiagnosticKind::FunExpected { expr, error } => {
+            let expr = diagnostic_term(engine, expr)?;
+            error.replace_exception(KernelException::FunExpected { lctx, expr })
+        }
+        DiagnosticKind::TypeExpected { expr } => {
+            let expr = diagnostic_term(engine, expr)?;
+            Error::structured(
+                KernelException::TypeExpected { lctx, expr },
+                "type expected",
+            )
+        }
+        DiagnosticKind::InvalidProj { expr, error } => {
+            let proj = diagnostic_term(engine, expr)?;
+            error.replace_exception(KernelException::InvalidProj { lctx, proj })
+        }
+        DiagnosticKind::ExprTypeMismatch {
+            expr,
+            expected_type,
+        } => {
+            let expr = engine.quote(expr)?;
+            let expected_type = engine.quote(expected_type)?;
+            Error::structured(
+                KernelException::ExprTypeMismatch {
+                    lctx,
+                    expr,
+                    expected_type,
+                },
+                "String literal constructor form does not have type String",
+            )
+        }
+        DiagnosticKind::LetTypeMismatch {
+            given_type,
+            expected_type,
+        } => {
+            let given_type = engine.quote(given_type)?;
+            let expected_type = engine.quote(expected_type)?;
+            Error::structured(
+                KernelException::LetTypeMismatch {
+                    lctx,
+                    name: 0,
+                    given_type,
+                    expected_type,
+                },
+                "let value type mismatch",
+            )
+        }
+        DiagnosticKind::AppTypeMismatch {
+            app,
+            fn_type,
+            arg_type,
+        } => {
+            let app = diagnostic_term(engine, app)?;
+            let ft = engine.ty_value(fn_type)?;
+            let fn_type = engine.quote(ft)?;
+            let arg_type = engine.quote(arg_type)?;
+            Error::structured(
+                KernelException::AppTypeMismatch {
+                    lctx,
+                    app,
+                    fn_type,
+                    arg_type,
+                },
+                "application type mismatch",
+            )
+        }
+    })
+}
+
+/// Read back only at the public checking boundary, with the captured context.
+fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
+    loop {
+        let pending = match failure {
+            Failure::Error(error) => return error,
+            Failure::Diagnostic(pending) => pending,
+        };
+        let saved = engine.diagnostic_state();
+        engine.restore_diagnostic_state(pending.state);
+        let mut result = build_diagnostic(engine, pending.kind);
+        for (state, domain) in pending.binders {
+            engine.restore_diagnostic_state(state);
+            result = match result {
+                Err(failure) => Err(engine.binder_failure(failure, domain)),
+                Ok(mut error) => {
+                    if error.local_context_mut().is_some() {
+                        match engine.quote(domain) {
+                            Ok(ty) => {
+                                error.local_context_mut().unwrap().bound.insert(
+                                    0,
+                                    LocalDeclaration {
+                                        index: state.d,
+                                        ty,
+                                        value: None,
+                                    },
+                                );
+                                Ok(error)
+                            }
+                            Err(failure) => Err(failure),
+                        }
+                    } else {
+                        Ok(error)
+                    }
+                }
+            };
+        }
+        engine.restore_diagnostic_state(saved);
+        match result {
+            Ok(error) => return error,
+            Err(next) => failure = next,
+        }
+    }
+}
+
+pub(super) fn verdict<T>(engine: &mut Engine<'_>, result: Result<T>) -> crate::check::Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(failure) => {
+            let mut error = exception(engine, failure);
+            if let Some(lctx) = error.local_context_mut() {
+                lctx.locals = engine
+                    .locals
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(ty, value))| LocalDeclaration {
+                        index: i as u32,
+                        ty,
+                        value,
+                    })
+                    .collect();
+            }
+            error.attach(&mut engine.t, engine.env);
+            Err(error)
+        }
+    }
+}

@@ -2,7 +2,7 @@
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::elab::Elab;
-use lean_rt::interp::{R, Rt};
+use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
 use std::cell::Cell;
 
@@ -10,6 +10,32 @@ thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
     // outside the borrowed runtime so its installation remains observable across native calls.
     static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
+}
+
+/// `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every query.
+fn declaration<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
+    let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[args[1]])? as O);
+    unsafe {
+        if tag(registry.0) != 0 { inc(registry.0); return Ok(registry.0 as u64); }
+        let mut tree = ctor_get(registry.0, 0);
+        while !is_scalar(tree) {
+            match lean_rt::name::name_quick_cmp(args[0] as O, ctor_get(tree, 1)) {
+                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
+                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
+                std::cmp::Ordering::Equal => {
+                    let value = ctor_get(tree, 2);
+                    inc(value);
+                    return Ok(lean_rt::prims::sys::io_ok(value) as u64);
+                }
+            }
+        }
+        let name = env::State(rt.call_borrowing(rt.host.fns.option_registry[1], &[args[0], 1])? as O);
+        Ok(lean_rt::prims::sys::io_error_msg(&format!("Unknown option `{}`", str_ref(name.0))) as u64)
+    }
+}
+
+pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over("Lean.getOptionDecl", declaration, Own::Borrow);
 }
 
 /// Options used when importing the module, before any source command changes them.
@@ -72,6 +98,47 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn option_declarations_match_lean_for_registered_and_unknown_names() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[0]).unwrap() as O);
+            let mut pending = vec![unsafe { ctor_get(registry.0, 0) }];
+            let mut names = Vec::new();
+            while let Some(tree) = pending.pop() {
+                if is_scalar(tree) { continue; }
+                unsafe {
+                    names.push(env::State::retain(ctor_get(tree, 1)));
+                    pending.extend([ctor_get(tree, 3), ctor_get(tree, 4)]);
+                }
+            }
+            assert!(names.len() > 100);
+            names.extend(["", "unknown option.with spaces", "unregistered.λ", "unregistered.0"].map(|n| env::State(lean_rt::images::mk_name(n))));
+            let function = super::super::fun(rt, "Lean.getOptionDecl");
+            for name in names {
+                let args = [name.0 as u64, 0];
+                for (p, &arg) in rt.fns[function as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                    if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                }
+                let expected = env::State(rt.call_ir(function, &args).unwrap() as O);
+                let actual = env::State(declaration(rt, &args).unwrap() as O);
+                unsafe {
+                    assert_eq!(tag(expected.0), tag(actual.0));
+                    let (a, b) = (ctor_get(expected.0, 0), ctor_get(actual.0, 0));
+                    if tag(expected.0) == 0 { assert_eq!(a, b); }
+                    else {
+                        assert_eq!(tag(a), tag(b));
+                        assert_eq!(str_bytes(ctor_get(a, 0)), str_bytes(ctor_get(b, 0)));
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     fn nested_native_entries_restore_options_after_error() {
