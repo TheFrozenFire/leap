@@ -130,20 +130,43 @@ pub unsafe fn components<'a>(mut n: O) -> Vec<Comp<'a>> {
 
 /// The name as Lean prints it without escaping: components joined by dots.
 pub fn name_string(n: O) -> String {
-    let mut s = String::new();
-    for (i, c) in unsafe { components(n) }.iter().enumerate() {
-        if i > 0 {
-            s.push('.');
-        }
-        match c {
-            Comp::Str(x) => s.push_str(x),
-            Comp::Num(k) => s.push_str(&k.to_string()),
+    let mut size = 0;
+    let mut node = n;
+    unsafe {
+        while !is_scalar(node) {
+            let c = ctor_get(node, 1);
+            size += 1 + if tag(node) == 1 { str_bytes(c).len() }
+                else { (if is_scalar(c) { unbx(c) as u64 } else { u64::MAX }).max(1).ilog10() as usize + 1 };
+            node = ctor_get(node, 0);
         }
     }
-    if s.is_empty() {
-        s.push_str("[anonymous]");
+    if size <= 1 { return "[anonymous]".into(); }
+    // Names link from the last component to the first. Fill one allocation in that order.
+    let mut bytes = vec![0; size - 1];
+    let mut end = bytes.len();
+    node = n;
+    unsafe {
+        while !is_scalar(node) {
+            let c = ctor_get(node, 1);
+            if tag(node) == 1 {
+                let part = str_bytes(c);
+                end -= part.len();
+                bytes[end..end + part.len()].copy_from_slice(part);
+            } else {
+                let mut k = if is_scalar(c) { unbx(c) as u64 } else { u64::MAX };
+                loop {
+                    end -= 1;
+                    bytes[end] = b'0' + (k % 10) as u8;
+                    k /= 10;
+                    if k == 0 { break; }
+                }
+            }
+            node = ctor_get(node, 0);
+            if !is_scalar(node) { end -= 1; bytes[end] = b'.'; }
+        }
     }
-    s
+    // Components are UTF-8 strings or decimal numerals, separated by ASCII dots.
+    unsafe { String::from_utf8_unchecked(bytes) }
 }
 
 /// A name as a hash-map key, compared structurally.
@@ -237,6 +260,32 @@ pub fn mk_name_num(p: O, k: usize) -> O {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_text_matches_component_formatting() {
+        fn reference(n: O) -> String {
+            let parts: Vec<String> = unsafe { components(n) }.iter().map(|part| match part {
+                Comp::Str(s) => (*s).into(), Comp::Num(n) => n.to_string(),
+            }).collect();
+            let text = parts.join(".");
+            if text.is_empty() { "[anonymous]".into() } else { text }
+        }
+        let mut n = bx(0);
+        assert_eq!(name_string(n), reference(n));
+        for k in 0..256 {
+            n = match k % 5 {
+                0 => mk_name_str(n, ""),
+                1 => mk_name_str(n, "α.日本語"),
+                2 => mk_name_num(n, 0),
+                3 => mk_name_num(n, usize::MAX >> 1),
+                _ => mk_name_str(n, "component"),
+            };
+            assert_eq!(name_string(n), reference(n));
+        }
+        n = name_node(n, crate::prims::num::mk_nat(num_bigint::BigInt::from(1u64) << 96), 2);
+        assert_eq!(name_string(n), reference(n));
+        dec(n);
+    }
 
     #[test]
     fn equality_checks_components_after_hash_collisions() {

@@ -226,6 +226,35 @@ fn always_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
     })
 }
 
+/// `isProp` uses the approximate classifier first, then infers and reduces the type only for `undef`.
+fn is_prop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    use super::super::env::State;
+    let quick = State(rt.call_borrowing(rt.host.fns.grind_classify[3], a)? as O);
+    unsafe {
+        if tag(quick.0) != 0 { inc(quick.0); return Ok(quick.0 as u64); }
+        match unbx(ctor_get(quick.0, 0)) {
+            0 => return answer(0),
+            1 => return answer(1),
+            _ => {}
+        }
+    }
+    let ty = State(rt.call_borrowing(rt.host.fns.grind_proof[0], a)? as O);
+    unsafe {
+        if tag(ty.0) != 0 { inc(ty.0); return Ok(ty.0 as u64); }
+        let mut args = [0; 6]; args.copy_from_slice(a);
+        args[0] = ctor_get(ty.0, 0) as u64;
+        let normalized = State(rt.call_borrowing(rt.host.fns.proposition_whnf, &args)? as O);
+        if tag(normalized.0) != 0 { inc(normalized.0); return Ok(normalized.0 as u64); }
+        let ty = ctor_get(normalized.0, 0);
+        if tag_of(rt, ty)? != SORT { return answer(0); }
+        // On a sort, `isArrowProp type 0` performs the same universe instantiation and zero test.
+        let mut sort_args = [0; 7];
+        sort_args[0] = ty as u64; sort_args[1] = bx(0) as u64;
+        sort_args[2..].copy_from_slice(&a[1..]);
+        rt.call_borrowing(rt.host.fns.classify[4], &sort_args)
+    }
+}
+
 fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
     if !is_scalar(args[1] as O) { return original(rt, f, args); }
@@ -441,6 +470,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.isConstructorApp'?", constructor_prime::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?._redArg", is_constructor_app_core, Own::Borrow);
+    rt.over("Lean.Meta.isProp", is_prop, Own::Borrow);
     rt.over("Lean.Meta.isPropQuick", quick::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isProofQuick", quick::<C, true>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isPropQuickApp", quick_app::<C, false>, Own::Borrow);
@@ -491,6 +521,19 @@ mod tests {
             for (text, ty) in [("Decidable", decidable_type), ("ClassifierTest.proof", proposition), ("ClassifierTest.decision", decision_type)] {
                 let name = elab.m.st.names.of(text);
                 elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+                proof_terms.push(elab.m.st.cnst(name, &[]));
+            }
+            for (suffix, value) in [("Prop", prop), ("Type", type_)] {
+                let alias = elab.m.st.names.of(&format!("ClassifierTest.alias{suffix}"));
+                let two = elab.m.st.lv.mk(crate::level::LNode::Succ(one));
+                let sort_two = elab.m.st.sort(two);
+                let alias_type = if suffix == "Prop" { type_ } else { sort_two };
+                elab.m.add_const(crate::env::Const { name: alias, lparams: vec![], ty: alias_type,
+                    kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false }, crate::modules::Exported::AsIs);
+                let ty = elab.m.st.cnst(alias, &[]);
+                let name = elab.m.st.names.of(&format!("ClassifierTest.typedBy{suffix}"));
+                elab.m.add_const(crate::env::Const { name, lparams: vec![], ty,
+                    kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
                 proof_terms.push(elab.m.st.cnst(name, &[]));
             }
             let consume_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, proposition, type_);
@@ -601,6 +644,19 @@ mod tests {
                 *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
                 ctx
             };
+            let prop_fn = super::super::super::fun(rt, "Lean.Meta.isProp");
+            for &e in &proof_terms {
+                let e = super::super::super::handles::expr(&mut rt.host, e);
+                let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                let expected = original(rt, prop_fn, &args).unwrap() as O;
+                let actual = is_prop(rt, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(expected), 0);
+                    assert_eq!(tag(actual), 0);
+                    assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0));
+                }
+                dec(expected); dec(actual); dec(e);
+            }
             let proof_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable");
             for &e in &proof_terms {
                 let e = super::super::super::handles::expr(&mut rt.host, e);

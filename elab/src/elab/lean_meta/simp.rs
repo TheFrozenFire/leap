@@ -5,7 +5,7 @@
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
-use super::phm::{phm_all, phm_diff, phm_empty};
+use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
 use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -308,14 +308,12 @@ fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bo
     unsafe {
         for (i, (_, b)) in bases.iter().enumerate() {
             let mut d = Vec::new();
-            let mut removed = false;
-            phm_diff(Some(ctor_get(b.0, set)), ctor_get(t, set), eq, &mut d, &mut removed);
-            if !removed && d.is_empty() {
+            let limit = if best.0.is_some() { best.1.len() } else { usize::MAX };
+            if !phm_extension(ctor_get(b.0, set), ctor_get(t, set), eq, limit, &mut d) { continue; }
+            if d.is_empty() {
                 return (Some(i), d);
             }
-            if !removed && (best.0.is_none() || d.len() < best.1.len()) {
-                best = (Some(i), d);
-            }
+            best = (Some(i), d);
         }
         if best.0.is_none() {
             let mut removed = false;
