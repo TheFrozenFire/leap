@@ -174,11 +174,10 @@ impl<C: Core> Elab<C> {
             }
         }
         match self.m.st_ref().get(e) {
-            E::App(..) => {
+            // `Expr.find?`: the function's partial applications too (an `if` applied to further arguments).
+            E::App(f, a) => {
                 self.find_split_go(f, found, seen);
-                for a in args {
-                    self.find_split_go(a, found, seen);
-                }
+                self.find_split_go(a, found, seen);
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
                 self.find_split_go(t, found, seen);

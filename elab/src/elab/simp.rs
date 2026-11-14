@@ -2021,6 +2021,36 @@ impl<C: Core> Elab<C> {
         if !self.m.is_prop(e) {
             return Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None });
         }
+        // A proposition's domain that simplifies: `forall_prop_domain_congr`, the body taking the new binder through
+        // `h₁.substr`.
+        if self.m.is_prop(d) {
+            let rd = self.simp(ctx, d)?;
+            if let Some(h1) = rd.proof {
+                let (p1, p2) = (d, rd.expr);
+                let q1 = self.m.st().lam(x, bi, p1, b);
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let a = self.m.push_local(x, p2, None, bi, false);
+                    let prop = self.m.st().prop();
+                    let one = self.m.st().lv.one();
+                    let v = self.m.st().bvar(0);
+                    let xn = self.m.n("x");
+                    let motive = self.m.st().lam(xn, BI::Default, prop, v);
+                    let substr = self.mk_const_app("Eq.substr", &[one], &[prop, motive, p2, p1, h1, a]);
+                    let q = self.m.st().instantiate1(b, substr);
+                    let rb = self.with_new_lemmas(ctx, &[a], |me, ctx| me.simp(ctx, q))?;
+                    let rb_expr = rb.expr;
+                    let hb = self.get_proof(rb)?;
+                    let h2 = self.m.mk_lambda(&[a], hb)?;
+                    let q2 = self.m.mk_lambda(&[a], rb_expr)?;
+                    let result = self.m.mk_forall(&[a], rb_expr)?;
+                    let proof = self.mk_const_app("forall_prop_domain_congr", &[], &[p1, p2, q1, q2, h1, h2]);
+                    Ok(SRes { expr: result, proof: Some(proof) })
+                })();
+                self.m.set_lctx(saved);
+                return r;
+            }
+        }
         let d = self.dsimp(ctx, d)?;
         let saved = self.m.lctx();
         let r = (|| {

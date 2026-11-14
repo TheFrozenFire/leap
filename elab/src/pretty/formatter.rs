@@ -315,7 +315,7 @@ impl<'a, 'b> Formatter<'a, 'b> {
             P::CommentBody => self.visit_atom(None),
             P::IdentNoAntiquot => self.ident(false),
             P::RawIdentNoAntiquot | P::IdentEq(_) => self.ident(true),
-            P::HygieneInfoNoAntiquot | P::PushNone => {
+            P::HygieneInfoNoAntiquot(_) | P::PushNone => {
                 self.st.trav.left();
                 Ok(())
             }
