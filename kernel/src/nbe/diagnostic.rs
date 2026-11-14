@@ -50,10 +50,22 @@ struct DiagnosticState {
 pub struct PendingDiagnostic {
     pub(super) kind: DiagnosticKind,
     state: DiagnosticState,
-    binders: Vec<(DiagnosticState, V)>,
+    binders: Vec<(DiagnosticState, V, Option<Expr>)>,
 }
 
 impl Engine<'_> {
+    #[cold]
+    pub(crate) fn diagnostic_context(&self) -> LocalContext {
+        let locals = self.locals.iter().enumerate().map(|(i, &(ty, value))| {
+            let index = i as u32;
+            let binder = self.local_binders.iter().find_map(|&(local, binder)| {
+                if local == index { Some(binder) } else { None }
+            });
+            LocalDeclaration { index, ty, value, binder }
+        }).collect();
+        LocalContext { locals, bound: Vec::new() }
+    }
+
     fn diagnostic_state(&self) -> DiagnosticState {
         DiagnosticState {
             d: self.d,
@@ -90,8 +102,22 @@ impl Engine<'_> {
             Failure::Diagnostic(diagnostic) => diagnostic,
             Failure::Error(error) => return Failure::Error(error),
         };
-        diagnostic.binders.push((self.diagnostic_state(), dom));
+        diagnostic.binders.push((self.diagnostic_state(), dom, None));
         Failure::Diagnostic(diagnostic)
+    }
+}
+
+/// Attach the exact source node to the binder just unwound by `under`.
+#[cold]
+pub(super) fn source_binder(failure: Failure, binder: Expr) -> Failure {
+    match failure {
+        Failure::Diagnostic(mut diagnostic) => {
+            if let Some((_, _, origin)) = diagnostic.binders.last_mut() {
+                *origin = Some(binder);
+            }
+            Failure::Diagnostic(diagnostic)
+        }
+        Failure::Error(error) => Failure::Error(error),
     }
 }
 
@@ -261,10 +287,16 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
         let saved = engine.diagnostic_state();
         engine.restore_diagnostic_state(pending.state);
         let mut result = build_diagnostic(engine, pending.kind);
-        for (state, domain) in pending.binders {
+        for (state, domain, binder) in pending.binders {
             engine.restore_diagnostic_state(state);
             result = match result {
-                Err(failure) => Err(engine.binder_failure(failure, domain)),
+                Err(failure) => {
+                    let failure = engine.binder_failure(failure, domain);
+                    Err(match binder {
+                        Some(binder) => source_binder(failure, binder),
+                        None => failure,
+                    })
+                }
                 Ok(mut error) => {
                     if error.local_context_mut().is_some() {
                         match engine.quote(domain) {
@@ -275,6 +307,7 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
                                         index: state.d,
                                         ty,
                                         value: None,
+                                        binder,
                                     },
                                 );
                                 Ok(error)
@@ -301,16 +334,7 @@ pub(super) fn verdict<T>(engine: &mut Engine<'_>, result: Result<T>) -> crate::c
         Err(failure) => {
             let mut error = exception(engine, failure);
             if let Some(lctx) = error.local_context_mut() {
-                lctx.locals = engine
-                    .locals
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &(ty, value))| LocalDeclaration {
-                        index: i as u32,
-                        ty,
-                        value,
-                    })
-                    .collect();
+                lctx.locals = engine.diagnostic_context().locals;
             }
             error.attach(&mut engine.t, engine.env);
             Err(error)

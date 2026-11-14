@@ -183,15 +183,15 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
         "Nat.zero" => ck.named_const("Nat", &[])?,
         "Nat.succ" => {
             let nat = ck.named_const("Nat", &[])?;
-            let x = ck.local(nat, None);
+            let x = ck.local(nat, None, None);
             ck.bind(&[x], nat, false)
         }
         "Bool.false" | "Bool.true" => ck.named_const("Bool", &[])?,
         "Eq" | "Eq.refl" => {
-            let a = ck.local(sort_u, None);
-            let x = ck.local(a, None);
+            let a = ck.local(sort_u, None, None);
+            let x = ck.local(a, None, None);
             if name == "Eq" {
-                let y = ck.local(a, None);
+                let y = ck.local(a, None, None);
                 ck.bind(&[a, x, y], prop, false)
             } else {
                 let eq = ck.named_const("Eq", &[u])?;
@@ -200,39 +200,39 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
             }
         }
         "Nonempty" | "Nonempty.intro" | "Classical.choice" => {
-            let a = ck.local(sort_u, None);
+            let a = ck.local(sort_u, None, None);
             if name == "Nonempty" {
                 ck.bind(&[a], prop, false)
             } else {
                 let ne = ck.named_const("Nonempty", &[u])?;
                 let ne = ck.en.t.app(ne, a);
                 if name == "Nonempty.intro" {
-                    let x = ck.local(a, None);
+                    let x = ck.local(a, None, None);
                     ck.bind(&[a, x], ne, false)
                 } else {
-                    let h = ck.local(ne, None);
+                    let h = ck.local(ne, None, None);
                     ck.bind(&[a, h], a, false)
                 }
             }
         }
         "Iff" | "Iff.intro" | "propext" => {
-            let a = ck.local(prop, None);
-            let b = ck.local(prop, None);
+            let a = ck.local(prop, None, None);
+            let b = ck.local(prop, None, None);
             if name == "Iff" {
                 ck.bind(&[a, b], prop, false)
             } else {
                 let iff = ck.named_const("Iff", &[])?;
                 let iff = ck.en.t.apps(iff, &[a, b]);
                 if name == "Iff.intro" {
-                    let x = ck.local(a, None);
+                    let x = ck.local(a, None, None);
                     let ab = ck.bind(&[x], b, false);
-                    let y = ck.local(b, None);
+                    let y = ck.local(b, None, None);
                     let ba = ck.bind(&[y], a, false);
-                    let h = ck.local(ab, None);
-                    let k = ck.local(ba, None);
+                    let h = ck.local(ab, None, None);
+                    let k = ck.local(ba, None, None);
                     ck.bind(&[a, b, h, k], iff, false)
                 } else {
-                    let h = ck.local(iff, None);
+                    let h = ck.local(iff, None, None);
                     let eq = ck.named_const("Eq", &[one])?;
                     let eq = ck.en.t.apps(eq, &[prop, a, b]);
                     ck.bind(&[a, b, h], eq, false)
@@ -240,13 +240,13 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
             }
         }
         "Quot.sound" => {
-            let a = ck.local(sort_u, None);
-            let x = ck.local(a, None);
-            let y = ck.local(a, None);
+            let a = ck.local(sort_u, None, None);
+            let x = ck.local(a, None, None);
+            let y = ck.local(a, None, None);
             let relation_type = ck.bind(&[x, y], prop, false);
-            let relation = ck.local(relation_type, None);
+            let relation = ck.local(relation_type, None, None);
             let rxy = ck.en.t.apps(relation, &[x, y]);
-            let h = ck.local(rxy, None);
+            let h = ck.local(rxy, None, None);
             let q = ck.named_const("Quot", &[u])?;
             let q = ck.en.t.apps(q, &[a, relation]);
             let mk = ck.named_const("Quot.mk", &[u])?;
