@@ -56,6 +56,8 @@ pub enum Bi {
     NameCmp,
     NameLexCmp,
     NameLexLt,
+    /// Lean's JSON string-body parser, consuming its accumulator and input cursor.
+    JsonString,
     /// Lean's name constructors, consuming their parent and string or numeral.
     NameStr,
     NameNum,
@@ -114,7 +116,7 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
@@ -244,6 +246,7 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
             std::cmp::Ordering::Greater => 2,
         }),
         Bi::NameLexLt => Some(u64::from(unsafe { crate::name::name_cmp(a[0] as O, a[1] as O) }.is_lt())),
+        Bi::JsonString => Some(crate::prims::json::string_body(a[0] as O, a[1] as O) as u64),
         Bi::NameLexCmp => Some(match unsafe { crate::name::name_cmp(a[0] as O, a[1] as O) } {
             std::cmp::Ordering::Less => 0,
             std::cmp::Ordering::Equal => 1,

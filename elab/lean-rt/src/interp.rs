@@ -447,6 +447,7 @@ fn core_builtin(mut n: O) -> Option<Bi> {
             return (n == bx(0)).then_some(Bi::ArrayInsert);
         }
         let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
+            b"strCore" => (Bi::JsonString, &["Parser", "Json", "Lean"]),
             b"cmp" => (Bi::NameLexCmp, &["Name", "Lean"]),
             b"lt" => (Bi::NameLexLt, &["Name", "Lean"]),
             b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
@@ -785,6 +786,7 @@ impl<H: Host> Rt<H> {
             let abi = match bi {
                 Bi::ExprHash | Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic | Bi::ExprAppFn { .. } | Bi::ExprAppNumArgs { .. } => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
                 Bi::ExprIsAppOf | Bi::NameLexCmp | Bi::NameLexLt => h.params.len() == 2 && h.params.iter().all(|p| p.ty.is_obj() && p.borrow),
+                Bi::JsonString => h.params.len() == 2 && h.params.iter().all(|p| p.ty.is_obj() && !p.borrow),
                 Bi::ArrayInsert => h.params.len() == 3 && h.params.iter().all(|p| p.ty.is_obj())
                     && h.params[0].borrow && !h.params[1].borrow && !h.params[2].borrow,
                 _ => h.params.len() == if bi == Bi::ExprApp { 2 } else { 1 }
