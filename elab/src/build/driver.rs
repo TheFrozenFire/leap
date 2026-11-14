@@ -238,6 +238,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
+        cx.e.m.st.ex.release_unused_pages();
     }
     status.flush().expect("write status");
     // A compiled program's report: the unverified externs the build's interpreted code reached.
