@@ -100,12 +100,12 @@ def forwardMessages (s : Core.State) : BaseIO Unit := do
     forwarded.modify (· ++ msgs.toArray)
 
 /-- Start running a command for Lean code: the forwarded log's size, from which `endForward` takes. -/
-def beginForward (_ : Unit) : BaseIO Nat := do
+def beginForward (_ : Unit) : IO Nat := do
   forwardDepth.modify (· + 1)
   return (← forwarded.get).size
 
 /-- End running a command for Lean code: the messages forwarded since `start` logged in `s`. -/
-def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
+def endForward (s : Command.State) (start : Nat) : IO Command.State := do
   forwardDepth.modify (· - 1)
   let all ← forwarded.get
   forwarded.set (all.extract 0 start)
