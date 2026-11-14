@@ -1,6 +1,5 @@
-use super::{Ctx, CtxNode};
-use std::cell::{Cell, RefCell};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use super::Ctx;
+use std::cell::Cell;
 
 const BITS: u32 = 14;
 
@@ -8,19 +7,11 @@ const BITS: u32 = 14;
 pub(super) struct Membership {
     entries: Box<[Cell<(u64, u32)>; 1 << BITS]>,
     epoch: u32,
-    indexes: RefCell<Indexes>,
-}
-
-#[derive(Default)]
-struct Indexes {
-    sets: FxHashMap<Ctx, im::HashSet<u32, FxBuildHasher>>,
-    order: std::collections::VecDeque<Ctx>,
 }
 
 impl Default for Membership {
     fn default() -> Self {
-        Self { entries: vec![Cell::new((0, 0)); 1 << BITS].into_boxed_slice().try_into().unwrap(), epoch: 2,
-            indexes: RefCell::default() }
+        Self { entries: vec![Cell::new((0, 0)); 1 << BITS].into_boxed_slice().try_into().unwrap(), epoch: 2 }
     }
 }
 
@@ -44,31 +35,7 @@ impl Membership {
         self.entries[Self::slot(key)].set((key, self.epoch | value as u32));
     }
 
-    /// Index queried contexts, sharing the immutable membership sets of their cached prefixes.
-    pub(super) fn contains(&self, nodes: &[CtxNode], c: Ctx, x: u32) -> bool {
-        let mut indexes = self.indexes.borrow_mut();
-        if let Some(set) = indexes.sets.get(&c) { return set.contains(&x); }
-        let mut suffix = Vec::new();
-        let mut prefix = c;
-        while prefix.0 != 0 && !indexes.sets.contains_key(&prefix) {
-            let node = nodes[prefix.0 as usize];
-            suffix.push(node.fvar);
-            prefix = node.prev;
-        }
-        let mut set = indexes.sets.get(&prefix).cloned().unwrap_or_default();
-        for x in suffix.into_iter().rev() { set.insert(x); }
-        let result = set.contains(&x);
-        if indexes.order.len() == 64 {
-            let old = indexes.order.pop_front().unwrap();
-            indexes.sets.remove(&old);
-        }
-        indexes.order.push_back(c);
-        indexes.sets.insert(c, set);
-        result
-    }
-
     pub(super) fn clear(&mut self) {
-        *self.indexes.get_mut() = Indexes::default();
         self.epoch = self.epoch.wrapping_add(2);
         if self.epoch == 0 {
             self.entries.fill(Cell::new((0, 0)));
@@ -128,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_membership_preserves_long_shared_erased_and_reordered_contexts() {
+    fn membership_preserves_long_shared_erased_and_reordered_contexts() {
         let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
         let prop = m.st.prop();
         let mut xs = Vec::new();
@@ -154,7 +121,6 @@ mod tests {
         }
         m.clear_ctx_membership();
         for &x in &xs { assert!(m.ctx_contains(reversed, x)); }
-        assert!(m.ctx_membership.indexes.borrow().sets.len() <= 64);
     }
     #[test]
     fn name_index_preserves_shadowing_erasure_branches_and_reset() {
