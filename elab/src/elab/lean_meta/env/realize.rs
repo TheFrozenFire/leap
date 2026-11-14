@@ -186,7 +186,7 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, alloc_external(K_MODULES, id));
         dec(ctor_get(kcopy, 3));
-        let exts = alloc_external(K_EXTS, FROZEN | id);
+        let exts = rt.host.exts.version_object(FROZEN | id);
         ctor_set(kcopy, 3, exts);
         inc(kcopy);
         inc(kcopy);
