@@ -163,14 +163,17 @@ impl<C: Core> Elab<C> {
                 _ if preserve => bn,
                 _ => self.fresh_binder_name_for_tactic(bn),
             };
+            // `introN`: the local's type head-beta reduced.
             let x = match self.m.st_ref().get(t) {
                 E::Pi(_, bi, d, b) => {
+                    let d = self.m.st().head_beta(d);
                     let x = self.m.push_local(name, d, None, bi, false);
                     t = self.m.st().instantiate1(b, x);
                     x
                 }
                 E::Let(_, ty, v, b, _) => {
                     // `introN` makes `have` binders transparent local definitions too.
+                    let ty = self.m.st().head_beta(ty);
                     let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
                     t = self.m.st().instantiate1(b, x);
                     x
@@ -179,6 +182,7 @@ impl<C: Core> Elab<C> {
             };
             xs.push(x);
         }
+        let t = self.m.st().head_beta(t);
         let ng = self.new_goal_of(g, t);
         let v = self.m.mk_lambda(&xs, ng)?;
         self.m.set_lctx(lctx);
