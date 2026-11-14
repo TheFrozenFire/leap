@@ -380,7 +380,11 @@ impl<C: Core> Elab<C> {
             stx.arg(8).arg(0)
         } else {
             let unit = self.do_global("PUnit.unit");
-            let p = self.do_global("pure");
+            // `pure`, as the quotation preresolves it: the export alias of `Pure.pure`.
+            let p = {
+                let (alias, decl) = (self.m.n("pure"), self.m.n("Pure.pure"));
+                Syntax::of_node(crate::syntax::Node::Ident(alias, vec![crate::syntax::Pre::Decl(decl, Vec::new())]))
+            };
             let app = Syntax::node(self.k.app, vec![p, self.null(vec![unit])]);
             self.do_seq(vec![Syntax::node(self.k.do_expr, vec![app])])
         };
