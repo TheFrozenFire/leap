@@ -433,6 +433,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                     }
                     ParserEffect::PushScope => fe.push_scope(),
                     ParserEffect::PopScope => fe.pop_scope(),
+                    ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
                     ParserEffect::Activate(ns) => fe.activate(ns),
                 }
             }

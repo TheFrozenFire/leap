@@ -13,6 +13,8 @@ pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind),
     PushScope,
     PopScope,
+    /// `end_local_scope depth`: the innermost `depth` scopes let local entries through (`setDelimitsLocal`).
+    EndLocalScope(usize),
     /// The scoped entries of a namespace activated (Lean's `activateScoped`).
     Activate(Name),
 }
@@ -171,6 +173,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
+                self.effects.parser.push(ParserEffect::EndLocalScope(1));
                 let before = self.scope.local_attrs_len();
                 self.elab_command_core(&stx.args()[2])?;
                 // Lean compiles the command's definitions with the scope's options (`set_option … in`).

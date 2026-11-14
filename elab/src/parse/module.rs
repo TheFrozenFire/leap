@@ -149,11 +149,14 @@ pub enum Kind {
 /// A file's frontend as a driver runs it: the header, then the next command each time, with the parser
 /// state the elaborated commands leave. The parser state is a stack, as Lean's `ScopedEnvExtension` keeps
 /// it: [`Frontend::push_scope`] and [`Frontend::pop_scope`] at `namespace`, `section` and `end`; global
-/// entries reach every level, scoped ones every level where their namespace is active, local ones the top.
+/// entries reach every level, scoped ones every level where their namespace is active, local ones the top and the
+/// levels below it up to the first that delimits them.
 pub struct Frontend {
     pub file: File,
     /// The parser state, innermost scope last.
     pub scopes: Vec<Rc<Scope>>,
+    /// Whether each scope delimits local entries (`ScopedEnvExtension.State.delimitsLocal`), innermost last.
+    pub delimits_local: Vec<bool>,
     /// The modules the header imports.
     pub imports: Vec<String>,
 }
@@ -167,12 +170,13 @@ impl Frontend {
             file.header(ps, &mut rt)
         };
         let imports = header_imports(src.names, &header);
-        (Frontend { file, scopes: Vec::new(), imports }, header)
+        (Frontend { file, scopes: Vec::new(), delimits_local: Vec::new(), imports }, header)
     }
 
     /// The parser state the file starts from: what its imports declare.
     pub fn start(&mut self, ps: &mut Parsers, src: &mut Src, export: &Export) {
         self.scopes = vec![Rc::new(ps.scope(src, export, &self.imports))];
+        self.delimits_local = vec![true];
     }
 
     /// The parser state in force.
@@ -230,7 +234,8 @@ impl Frontend {
         for (en, kind) in &entries {
             let kind = *kind;
             let x = ps.read(src, &cats, en)?;
-            let n = self.scopes.len();
+            // Lean's `stateStackModify`: the top, and each level below a top that does not delimit local entries.
+            let local_from = self.delimits_local.iter().rposition(|&d| d).unwrap_or(0);
             for (i, s) in self.scopes.iter_mut().enumerate() {
                 let s = Rc::make_mut(s);
                 match kind {
@@ -242,7 +247,7 @@ impl Frontend {
                         }
                     }
                     Kind::Local => {
-                        if i + 1 == n {
+                        if i >= local_from {
                             s.apply(&x);
                         }
                     }
@@ -259,10 +264,19 @@ impl Frontend {
     pub fn push_scope(&mut self) {
         let top = self.scope().clone();
         self.scopes.push(top);
+        self.delimits_local.push(true);
     }
     pub fn pop_scope(&mut self) {
         if self.scopes.len() > 1 {
             self.scopes.pop();
+            self.delimits_local.pop();
+        }
+    }
+    /// `end_local_scope depth` (`setDelimitsLocal`): the innermost `depth` scopes no longer delimit local entries.
+    pub fn end_local_scope(&mut self, depth: usize) {
+        let n = self.delimits_local.len();
+        for d in &mut self.delimits_local[n.saturating_sub(depth)..] {
+            *d = false;
         }
     }
 }

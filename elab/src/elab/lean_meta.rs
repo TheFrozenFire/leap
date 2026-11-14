@@ -290,6 +290,15 @@ pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     }
 }
 
+/// The Lean name of a syntax kind as `name_string` displays it: a component of digits is a number (a private
+/// kind's `_private.M.0.k`).
+fn kind_name(kind: &str) -> O {
+    kind.split('.').fold(bx(0), |n, c| match c.parse::<usize>() {
+        Ok(k) if !c.is_empty() => lean_rt::name::mk_name_num(n, k),
+        _ => lean_rt::name::mk_name_str(n, c),
+    })
+}
+
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
@@ -671,7 +680,7 @@ impl<C: Core> Meta<C> {
         let active: Vec<O> = active.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
         let active = lean_rt::prims::array::mk_array(&active);
         let decls = env::environment(rt, module).and_then(|env| {
-            let k = lean_rt::images::mk_name(kind);
+            let k = kind_name(kind);
             rt.call(rt.host.fns.keyed_decls, &[env as u64, bx(which as usize) as u64, k as u64, active as u64, bx(0) as u64])
                 .and_then(|out| env::est_value(rt, out as O, "an attribute's entries"))
         }).unwrap_or_else(|Trap(t)| panic!("meta layer: keyedDecls: {t}"));
