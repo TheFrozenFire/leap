@@ -3126,7 +3126,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabSimpConfig`: the `optConfig` items `+x`, `-x`, `(x := v)` and `(config := { … })` set on the
     /// default configuration. A field the native simp does not implement is accepted at its default value only.
     pub(super) fn simp_config(&mut self, opt: &Syntax) -> R<SimpCfg> {
-        let mut cfg = SimpCfg::default();
+        self.simp_config_from(opt, SimpCfg::default())
+    }
+
+    /// The configuration items `opt` over `cfg`.
+    fn simp_config_from(&mut self, opt: &Syntax, mut cfg: SimpCfg) -> R<SimpCfg> {
         for item in opt.arg(0).args() {
             let it = item.arg(0);
             let k = it.kind();
@@ -3210,6 +3214,11 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
         let cfg = self.simp_config(config)?;
+        self.simp_ctx_with(cfg, only, args, goal, dsimp)
+    }
+
+    /// `simp_ctx` with the configuration `cfg`.
+    fn simp_ctx_with(&mut self, cfg: SimpCfg, only: bool, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
         ctx.simprocs = !only;
         for set in ctx.sets.clone() {
@@ -3934,7 +3943,9 @@ impl<C: Core> Elab<C> {
         }
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
+        // `Simp.ConfigCtx`: `contextual` unless the configuration says otherwise.
+        let cfg = self.simp_config_from(&stx.arg(1), SimpCfg { contextual: true, ..SimpCfg::default() })?;
+        let mut ctx = self.simp_ctx_with(cfg, only, &stx.arg(4), g, false)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
