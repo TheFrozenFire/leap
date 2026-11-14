@@ -255,6 +255,27 @@ fn is_prop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// `isProof` asks its approximate classifier before inferring the type and testing whether it is a proposition.
+fn is_proof<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    use super::super::env::State;
+    let quick = State(rt.call_borrowing(rt.host.fns.grind_classify[4], a)? as O);
+    unsafe {
+        if tag(quick.0) != 0 { inc(quick.0); return Ok(quick.0 as u64); }
+        match unbx(ctor_get(quick.0, 0)) {
+            0 => return answer(0),
+            1 => return answer(1),
+            _ => {}
+        }
+    }
+    let ty = State(rt.call_borrowing(rt.host.fns.grind_proof[0], a)? as O);
+    unsafe {
+        if tag(ty.0) != 0 { inc(ty.0); return Ok(ty.0 as u64); }
+        let mut args = [0; 6]; args.copy_from_slice(a);
+        args[0] = ctor_get(ty.0, 0) as u64;
+        rt.call_borrowing(rt.host.fns.grind_proof[1], &args)
+    }
+}
+
 fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
     if !is_scalar(args[1] as O) { return original(rt, f, args); }
@@ -471,6 +492,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.isConstructorAppCore?", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?._redArg", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isProp", is_prop, Own::Borrow);
+    rt.over("Lean.Meta.isProof", is_proof, Own::Borrow);
     rt.over("Lean.Meta.isPropQuick", quick::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isProofQuick", quick::<C, true>, Own::Borrow);
     rt.over("_private.Lean.Meta.InferType.0.Lean.Meta.isPropQuickApp", quick_app::<C, false>, Own::Borrow);
@@ -644,18 +666,21 @@ mod tests {
                 *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
                 ctx
             };
-            let prop_fn = super::super::super::fun(rt, "Lean.Meta.isProp");
-            for &e in &proof_terms {
-                let e = super::super::super::handles::expr(&mut rt.host, e);
-                let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
-                let expected = original(rt, prop_fn, &args).unwrap() as O;
-                let actual = is_prop(rt, &args).unwrap() as O;
-                unsafe {
-                    assert_eq!(tag(expected), 0);
-                    assert_eq!(tag(actual), 0);
-                    assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0));
+            for (name, native) in [("Lean.Meta.isProp", is_prop::<Native> as lean_rt::interp::Prim<H<Native>>),
+                ("Lean.Meta.isProof", is_proof::<Native>)] {
+                let prop_fn = super::super::super::fun(rt, name);
+                for &e in &proof_terms {
+                    let e = super::super::super::handles::expr(&mut rt.host, e);
+                    let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                    let expected = original(rt, prop_fn, &args).unwrap() as O;
+                    let actual = native(rt, &args).unwrap() as O;
+                    unsafe {
+                        assert_eq!(tag(expected), 0);
+                        assert_eq!(tag(actual), 0);
+                        assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0));
+                    }
+                    dec(expected); dec(actual); dec(e);
                 }
-                dec(expected); dec(actual); dec(e);
             }
             let proof_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable");
             for &e in &proof_terms {
