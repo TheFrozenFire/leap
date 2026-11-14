@@ -286,6 +286,12 @@ it; the body uses every argument so that the compiler keeps them all. -/
 def nativeMethods : Simp.Methods :=
   { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
 
+/-- The local instances of `env`'s instance extension (`addInstance … .local`, as Lean's `classical` adds
+`Classical.propDecidable`), with their priorities. -/
+def localInstances (env : Environment) : Array (Name × Nat) :=
+  (Meta.instanceExtension.getState env).instanceNames.foldl (init := #[]) fun acc n e =>
+    if e.attrKind == .local then acc.push (n, e.priority) else acc
+
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the Meta and Core contexts
 and states `runTerm` makes, the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
