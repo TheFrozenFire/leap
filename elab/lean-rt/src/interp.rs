@@ -3102,4 +3102,38 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn sparse_variables_keep_join_point_arguments_in_compact_frames() {
+        fn sum(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            assert!(rt.stack.top < 12, "unused IR variable numbers must not reserve stack slots");
+            assert_eq!(a[2], bx(0) as u64);
+            Ok(a[0] + a[1])
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("sparse_sum", sum, Own::Borrow);
+        let add = ir(&mut rt, "sparse_sum", 3, vec![], vec![]);
+        rt.fns[add as usize].kind = Kind::Prim(sum, Own::Borrow);
+        rt.entry[add as usize] = Entry::Slow;
+        let f = ir(&mut rt, "sparse_arguments", 2, vec![], vec![]);
+        let code = Code {
+            params: vec![100_000, 400_000], nvars: 1_000_000,
+            body: Block { instrs: vec![], term: Box::new(Term::Jmp(0,
+                vec![Arg::Var(400_000), Arg::Var(100_000), Arg::Erased])) },
+            jps: vec![JoinPoint {
+                params: [250_000, 900_000, 42].map(|x| Param { x, borrow: true, ty: Ty::U64 }).to_vec(),
+                body: Block {
+                    instrs: vec![Instr::VDecl(700_000, Ty::U64, Expr::Fap(add,
+                        vec![Arg::Var(250_000), Arg::Var(900_000), Arg::Var(42)]))],
+                    term: Box::new(Term::Ret(Arg::Var(700_000))),
+                },
+            }],
+        };
+        let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+        rt.fns[f as usize].code = Some(p);
+        rt.entry[f as usize] = Entry::Ir(p);
+        assert_eq!(rt.call(f, &[17, 25]).unwrap(), 42);
+        assert_eq!(rt.stack.top, 0);
+    }
+
 }
