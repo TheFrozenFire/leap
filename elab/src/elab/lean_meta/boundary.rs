@@ -416,7 +416,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
     let module = rt.host.elab().module;
     let env0 = super::env::environment(rt, module)?;
-    if env == env0 || !super::env::changed_extensions(rt, env0, env)?.iter().any(|c| c.0 == "Lean.Meta.instanceExtension") {
+    if !super::instances::changed(rt, env0, env)? {
         return Ok(Vec::new());
     }
     inc(env);
