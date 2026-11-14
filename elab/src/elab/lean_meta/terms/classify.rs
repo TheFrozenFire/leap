@@ -88,6 +88,60 @@ fn constructor_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     out
 }
 
+/// `constructorApp'?` and `isConstructorApp'?` try offsets before literals and WHNF. Every reduction and
+/// instance comparison uses the caller's MetaM callbacks, including the exception boundary around WHNF.
+fn constructor_prime<C: Core, const ARGUMENTS: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    use super::super::env::State;
+    let [offset_fn, whnf, mk_nat_lit, mk_nat_add] = rt.host.fns.constructor_prime;
+    let keep = |o: O| { inc(o); Ok(o as u64) };
+    let offset = State(rt.call_borrowing(offset_fn, a)? as O);
+    unsafe {
+        if tag(offset.0) != 0 { return keep(offset.0); }
+        let option = ctor_get(offset.0, 0);
+        if !is_scalar(option) {
+            let pair = ctor_get(option, 0);
+            let (base, k) = (ctor_get(pair, 0), ctor_get(pair, 1));
+            if k == bx(0) { return answer(0); }
+            let name = State(lean_rt::images::mk_name("Nat.succ"));
+            let mut query = [0; 6]; query.copy_from_slice(a); query[0] = name.0 as u64;
+            let get_const = rt.host.fns.grind_classify[0];
+            let info = State(rt.call_borrowing(get_const, &query)? as O);
+            if tag(info.0) != 0 { return keep(info.0); }
+            let info = ctor_get(info.0, 0);
+            if tag(info) != 6 { return answer(0); }
+            let value = ctor_get(info, 0);
+            let result = if ARGUMENTS {
+                let argument = if k == bx(1) { inc(base); base } else {
+                    let previous = State(if is_scalar(k) { bx(unbx(k) - 1) }
+                        else { lean_rt::prims::num::mk_nat(lean_rt::prims::num::big(k) - 1) });
+                    let literal = State(rt.call_borrowing(mk_nat_lit, &[previous.0 as u64])? as O);
+                    rt.call_borrowing(mk_nat_add, &[base as u64, literal.0 as u64])? as O
+                };
+                let pair = alloc_ctor(0, 2, 0);
+                inc(value); ctor_set(pair, 0, value);
+                ctor_set(pair, 1, lean_rt::prims::array::mk_array(&[argument]));
+                pair
+            } else { inc(value); value };
+            let some = alloc_ctor(1, 1, 0);
+            ctor_set(some, 0, result);
+            return Ok(lean_rt::prims::sys::io_ok(some) as u64);
+        }
+    }
+    let converted = State(rt.call_borrowing(rt.host.fns.lit_to_ctor, a)? as O);
+    if unsafe { tag(converted.0) } != 0 { return keep(converted.0); }
+    let direct = State(constructor_result(rt, unsafe { ctor_get(converted.0, 0) }, a[4] as O, ARGUMENTS)? as O);
+    unsafe {
+        if tag(direct.0) != 0 || !is_scalar(ctor_get(direct.0, 0)) { return keep(direct.0); }
+    }
+    let normalized = State(rt.call_borrowing(whnf, a)? as O);
+    if unsafe { tag(normalized.0) } != 0 { return answer(0); }
+    let mut query = [0; 6]; query.copy_from_slice(a);
+    query[0] = unsafe { ctor_get(normalized.0, 0) } as u64;
+    let converted = State(rt.call_borrowing(rt.host.fns.lit_to_ctor, &query)? as O);
+    if unsafe { tag(converted.0) } != 0 { return answer(0); }
+    constructor_result(rt, unsafe { ctor_get(converted.0, 0) }, a[4] as O, ARGUMENTS)
+}
+
 fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: O, n: O, ctx: &[u64]) -> R<u64> {
     let t = tag_of(rt, e)?;
     let mut a = [0; 7];
@@ -383,6 +437,8 @@ fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.litToCtor", lit_to_ctor, Own::Borrow);
     rt.over("Lean.Meta.constructorApp?", constructor_app, Own::Borrow);
+    rt.over("Lean.Meta.constructorApp'?", constructor_prime::<C, true>, Own::Borrow);
+    rt.over("Lean.Meta.isConstructorApp'?", constructor_prime::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?._redArg", is_constructor_app_core, Own::Borrow);
     rt.over("Lean.Meta.isPropQuick", quick::<C, false>, Own::Borrow);
@@ -444,6 +500,18 @@ mod tests {
             let consume = elab.m.st.cnst(consume, &[]);
             let repeated_proof = *proof_terms.iter().nth(3).unwrap();
             let repeated_proof = elab.m.st.apps(consume, &[repeated_proof, repeated_proof]);
+            let nat = elab.m.st.names.of("Nat");
+            let zero = elab.m.st.names.of("Nat.zero");
+            let succ = elab.m.st.names.of("Nat.succ");
+            elab.m.add_const(crate::env::Const { name: nat, lparams: vec![], ty: type_, unsafe_: false,
+                kind: crate::env::Kind::Induct { nparams: 0, nindices: 0, all: vec![nat], ctors: vec![zero, succ],
+                    is_rec: true, reflexive: false, nnested: 0 } }, crate::modules::Exported::AsIs);
+            let nat_type = elab.m.st.cnst(nat, &[]);
+            elab.m.add_const(crate::env::Const { name: zero, lparams: vec![], ty: nat_type, unsafe_: false,
+                kind: crate::env::Kind::Ctor { induct: nat, cidx: 0, nparams: 0, nfields: 0 } }, crate::modules::Exported::AsIs);
+            let succ_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, nat_type, nat_type);
+            elab.m.add_const(crate::env::Const { name: succ, lparams: vec![], ty: succ_type, unsafe_: false,
+                kind: crate::env::Kind::Ctor { induct: nat, cidx: 1, nparams: 0, nfields: 1 } }, crate::modules::Exported::AsIs);
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let natives: &[(&str, Prim<H<Native>>, usize)] = &[
@@ -642,7 +710,7 @@ mod tests {
                 unsafe { ctor_set(literal, 0, value); }
                 literals.push(build(rt, 9, &[literal as u64]).unwrap());
             }
-            for text in ["Nat", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
+            for text in ["Nat", "Nat.zero", "Nat.succ", "Nat.add", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
                 let n = lean_rt::images::mk_name(text);
                 let mut e = build(rt, CONST, &[n as u64, bx(0) as u64]).unwrap();
                 literals.push(e);
@@ -675,7 +743,8 @@ mod tests {
                 }
                 dec(expected); dec(actual);
             }
-            for (name, with_args) in [("Lean.Meta.isConstructorAppCore?", false), ("Lean.Meta.isConstructorAppCore?._redArg", false), ("Lean.Meta.constructorApp?", true)] {
+            for (name, with_args) in [("Lean.Meta.isConstructorAppCore?", false), ("Lean.Meta.isConstructorAppCore?._redArg", false), ("Lean.Meta.constructorApp?", true),
+                ("Lean.Meta.constructorApp'?", true), ("Lean.Meta.isConstructorApp'?", false)] {
                 let f = super::super::super::fun(rt, name);
                 let Kind::Prim(native, ownership) = rt.fns[f as usize].kind else { panic!("native constructor recognition"); };
                 for &e in pool.iter().chain(&literals) {
@@ -683,13 +752,18 @@ mod tests {
                         else { vec![e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0] };
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].host = false;
-                    let expected = rt.call_borrowing(f, &args).unwrap() as O;
+                    let expected = rt.call_borrowing(f, &args);
                     rt.fns[f as usize].kind = Kind::Prim(native, ownership);
                     rt.fns[f as usize].host = true;
-                    let actual = rt.call_borrowing(f, &args).unwrap() as O;
+                    let actual = rt.call_borrowing(f, &args);
+                    let (expected, actual) = match (expected, actual) {
+                        (Ok(expected), Ok(actual)) => (expected as O, actual as O),
+                        (Err(expected), Err(actual)) => { assert_eq!(expected.0, actual.0, "{name}"); continue; }
+                        (expected, actual) => panic!("{name}: expected {expected:?}, actual {actual:?}"),
+                    };
                     unsafe {
-                        assert_eq!(tag(actual), 0);
-                        assert_eq!(tag(expected), 0);
+                        assert_eq!(tag(actual), tag(expected), "{name}");
+                        if tag(actual) != 0 { dec(actual); dec(expected); continue; }
                         let (a, b) = (ctor_get(actual, 0), ctor_get(expected, 0));
                         assert_eq!(is_scalar(a), is_scalar(b));
                         if !is_scalar(a) {
