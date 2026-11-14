@@ -205,6 +205,8 @@ impl Drop for Stack {
 /// Every `every` calls, the clock's advance since the last sample is charged to each function on the stack
 /// (inclusive) and to the innermost one (self).
 pub struct Profile {
+    /// Dispatched calls while profiling, excluding inlined operations.
+    pub calls: u64,
     pub every: u64,
     pub clock: fn() -> u64,
     last: u64,
@@ -215,7 +217,11 @@ pub struct Profile {
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default(), seen: Default::default() }
+        Profile { calls: 0, every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default(), seen: Default::default() }
+    }
+    fn call(&mut self, frames: &[u32]) {
+        self.calls += 1;
+        if self.calls % self.every == 0 { self.sample(frames); }
     }
     fn sample(&mut self, frames: &[u32]) {
         let now = (self.clock)();
@@ -511,8 +517,6 @@ pub struct Rt<H: Host> {
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
     pub host: H,
-    /// Dispatched calls, excluding inlined operations.
-    pub calls: u64,
     /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
     /// function id), as a compiled program's code references them.
     pub externs_reached: rustc_hash::FxHashSet<u32>,
@@ -540,7 +544,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -818,7 +822,6 @@ impl<H: Host> Rt<H> {
             && let Kind::Prim(p, Own::Borrow) = self.fns[f as usize].kind
         {
             // The primitive borrows every argument. No owned IR argument crosses this boundary.
-            self.calls += 1;
             let base = self.frames.len();
             self.frames.push(f);
             let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
@@ -875,12 +878,7 @@ impl<H: Host> Rt<H> {
     }
 
     fn call_checked(&mut self, f: u32, args: &[u64]) -> R<u64> {
-        self.calls += 1;
-        if let Some(p) = &mut self.profile
-            && self.calls % p.every == 0
-        {
-            p.sample(&self.frames);
-        }
+        if let Some(p) = &mut self.profile { p.call(&self.frames); }
         let fun = &self.fns[f as usize];
         match fun.kind {
             Kind::Prim(p, own) => {
@@ -1102,12 +1100,7 @@ impl<H: Host> Rt<H> {
         #[cfg(not(feature = "rc-check"))]
         match unsafe { *self.entry.get_unchecked(g as usize) } {
             Entry::Ir(p) if !self.trace => {
-                self.calls += 1;
-                if let Some(pr) = &mut self.profile
-                    && self.calls % pr.every == 0
-                {
-                    pr.sample(&self.frames);
-                }
+                if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                 let nfp = self.stack.frame(p, 0)?;
                 for (i, &y) in a.iter().enumerate() {
                     unsafe { *nfp.add(i) = val(fp, y) };
@@ -1120,7 +1113,6 @@ impl<H: Host> Rt<H> {
                 return r;
             }
             Entry::Prim(pf, owned) if !self.trace && self.profile.is_none() => {
-                self.calls += 1;
                 return unsafe {
                     with_vals(fp, a, |vs| {
                         self.frames.push(g);
@@ -1286,12 +1278,7 @@ impl<H: Host> Rt<H> {
                         if fixed + n as usize == arity
                             && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         {
-                            self.calls += 1;
-                            if let Some(pr) = &mut self.profile
-                                && self.calls % pr.every == 0
-                            {
-                                pr.sample(&self.frames);
-                            }
+                            if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
                                 unsafe { with_vals(fp, sl!(a, n), |values| {
@@ -1354,8 +1341,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
-                        self.calls += 1;
-                        if let Some(pr) = &mut self.profile && self.calls % pr.every == 0 { pr.sample(&self.frames); }
+                        if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         // Arguments can overlap the replacement frame. Its return words remain below fp.
                         let nfp = unsafe { with_vals(fp, sl!(a, n), |values| {
                             self.stack.pop(fp);
@@ -1377,12 +1363,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
-                        self.calls += 1;
-                        if let Some(pr) = &mut self.profile
-                            && self.calls % pr.every == 0
-                        {
-                            pr.sample(&self.frames);
-                        }
+                        if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         let nfp = self.stack.frame(q, RET)?;
                         unsafe { copy_args(nfp, fp, sl!(a, n)) };
                         self.frames.push(g);
@@ -1702,14 +1683,12 @@ impl<H: Host> Rt<H> {
         if !self.trace && self.profile.is_none() {
             match unsafe { *self.entry.get_unchecked(f as usize) } {
                 Entry::Ir(code) => {
-                    self.calls += 1;
                     let metered = self.meter_switch(1);
                     let result = self.enter(f, code, args);
                     self.meter_switch(metered);
                     return result;
                 }
                 Entry::Prim(p, mut owned) => {
-                    self.calls += 1;
                     let base = self.frames.len();
                     self.frames.push(f);
                     let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });

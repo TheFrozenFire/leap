@@ -507,10 +507,12 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let opts = super::super::super::options::caller(rt).unwrap() as O;
+            let profile = rt.profile.replace(lean_rt::interp::Profile::new(u64::MAX, || 0));
             let original = native_options(rt, opts).unwrap();
-            let calls = rt.calls;
+            let calls = rt.profile.as_ref().unwrap().calls;
             assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
-            assert_eq!(rt.calls, calls);
+            assert_eq!(rt.profile.as_ref().unwrap().calls, calls);
+            rt.profile = profile;
             rt.host.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
             let changed = super::super::super::options::caller(rt).unwrap() as O;
             rt.host.elab().scope.options.pop();

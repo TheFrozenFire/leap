@@ -670,12 +670,11 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             let f = rt.current();
             let t = crate::instr::count();
-            let calls = rt.calls;
             let r = rt.call_ir(f, a);
             let d = crate::instr::count() - t;
 
             if std::env::var_os("LEAP_TRACE_META").is_some() {
-                eprintln!("[simp] IR {why}: {:.1} M, {} calls", d as f64 / 1e6, rt.calls - calls);
+                eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
             }
             let c = rt.host.simp_counts.fallback.entry(why).or_default();
             c.0 += 1;
