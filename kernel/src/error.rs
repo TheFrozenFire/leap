@@ -1,17 +1,339 @@
-use std::fmt;
+//! Structured kernel failures. Expression handles belong to the returning input;
+//! rollback invalidates them just like any other handles allocated in a transaction.
+use crate::{
+    declaration::Declaration,
+    env::Environment,
+    term::{Expr, Name, Node, Terms, Univ},
+};
+use rustc_hash::FxHashMap;
+use std::{fmt, sync::Arc};
 
-pub use crate::error_ast::Error;
-impl Error {
-    pub fn context(self, prefix: &str) -> Self {
+pub type Error = crate::error_ast::Error<Diagnostic>;
+
+/// A local's identity is its `Node::Free` index. Bound declarations are ordered
+/// outermost first; their types use de Bruijn indices in the preceding context.
+#[derive(Clone, Debug, Default)]
+pub struct LocalContext {
+    pub locals: Vec<LocalDeclaration>,
+    pub bound: Vec<LocalDeclaration>,
+}
+#[derive(Clone, Debug)]
+pub struct LocalDeclaration {
+    pub index: u32,
+    pub ty: Expr,
+    pub value: Option<Expr>,
+}
+
+/// Lean 4.35's `Lean.Kernel.Exception`. The returning `Input` supplies the
+/// environment; expressions and names use that input's public storage handles.
+/// Binder names erased by the kernel are anonymous (name 0).
+#[derive(Clone, Debug)]
+pub enum KernelException {
+    UnknownConstant {
+        name: Name,
+    },
+    AlreadyDeclared {
+        name: Name,
+    },
+    DeclTypeMismatch {
+        declaration: Declaration,
+        given_type: Expr,
+    },
+    DeclHasMVars {
+        name: Name,
+        expr: Expr,
+    },
+    DeclHasFVars {
+        name: Name,
+        expr: Expr,
+    },
+    FunExpected {
+        lctx: LocalContext,
+        expr: Expr,
+    },
+    TypeExpected {
+        lctx: LocalContext,
+        expr: Expr,
+    },
+    LetTypeMismatch {
+        lctx: LocalContext,
+        name: Name,
+        given_type: Expr,
+        expected_type: Expr,
+    },
+    ExprTypeMismatch {
+        lctx: LocalContext,
+        expr: Expr,
+        expected_type: Expr,
+    },
+    AppTypeMismatch {
+        lctx: LocalContext,
+        app: Expr,
+        fn_type: Expr,
+        arg_type: Expr,
+    },
+    InvalidProj {
+        lctx: LocalContext,
+        proj: Expr,
+    },
+    ThmTypeIsNotProp {
+        name: Name,
+        ty: Expr,
+    },
+    Other(String),
+    DeterministicTimeout,
+    ExcessiveMemory,
+    DeepRecursion,
+    Interrupted,
+}
+impl KernelException {
+    pub(crate) fn lctx_mut(&mut self) -> Option<&mut LocalContext> {
         match self {
-            Self::Invalid(message) => Self::Invalid(format!("{prefix}: {message}")),
-            Self::Unsupported(message) => Self::Unsupported(format!("{prefix}: {message}")),
+            Self::FunExpected { lctx, .. }
+            | Self::TypeExpected { lctx, .. }
+            | Self::LetTypeMismatch { lctx, .. }
+            | Self::ExprTypeMismatch { lctx, .. }
+            | Self::AppTypeMismatch { lctx, .. }
+            | Self::InvalidProj { lctx, .. } => Some(lctx),
+            _ => None,
+        }
+    }
+    fn map_exprs(&mut self, mut f: impl FnMut(Expr) -> Expr) {
+        if let Some(lctx) = self.lctx_mut() {
+            for local in lctx.locals.iter_mut().chain(&mut lctx.bound) {
+                local.ty = f(local.ty);
+                local.value = local.value.map(&mut f);
+            }
+        }
+        match self {
+            Self::DeclTypeMismatch {
+                declaration,
+                given_type,
+            } => {
+                // This exception is emitted only for plain typed declarations.
+                match declaration {
+                    Declaration::Definition {
+                        signature, value, ..
+                    }
+                    | Declaration::Theorem { signature, value }
+                    | Declaration::Opaque {
+                        signature, value, ..
+                    } => {
+                        signature.ty = f(signature.ty);
+                        *value = f(*value);
+                    }
+                    _ => unreachable!("type mismatch of a declaration without a value"),
+                }
+                *given_type = f(*given_type);
+            }
+            Self::DeclHasMVars { expr, .. }
+            | Self::DeclHasFVars { expr, .. }
+            | Self::FunExpected { expr, .. }
+            | Self::TypeExpected { expr, .. } => *expr = f(*expr),
+            Self::LetTypeMismatch {
+                given_type,
+                expected_type,
+                ..
+            } => {
+                *given_type = f(*given_type);
+                *expected_type = f(*expected_type);
+            }
+            Self::ExprTypeMismatch {
+                expr,
+                expected_type,
+                ..
+            } => {
+                *expr = f(*expr);
+                *expected_type = f(*expected_type);
+            }
+            Self::AppTypeMismatch {
+                app,
+                fn_type,
+                arg_type,
+                ..
+            } => {
+                *app = f(*app);
+                *fn_type = f(*fn_type);
+                *arg_type = f(*arg_type);
+            }
+            Self::InvalidProj { proj, .. } => *proj = f(*proj),
+            Self::ThmTypeIsNotProp { ty, .. } => *ty = f(*ty),
+            _ => {}
+        }
+    }
+}
+
+/// The legacy command-line presentation, formatted only by `Display`.
+pub(crate) enum Presentation {
+    Text(String),
+    Application {
+        app: Expr,
+        arg: Expr,
+        domain: Expr,
+        arg_type: Expr,
+        depth: u32,
+    },
+}
+struct Storage {
+    terms: Terms,
+    names: Vec<Arc<str>>,
+    exception: KernelException,
+    legacy_nodes: FxHashMap<Expr, Node>,
+}
+struct Details {
+    exception: KernelException,
+    presentation: Presentation,
+    contexts: Vec<String>,
+    storage: Option<Storage>,
+}
+/// A structured exception and its deferred CLI presentation.
+pub struct Diagnostic(Box<Details>);
+impl fmt::Debug for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.exception.fmt(f)
+    }
+}
+impl From<String> for Diagnostic {
+    fn from(message: String) -> Self {
+        Self::new(
+            KernelException::Other(message.clone()),
+            Presentation::Text(message),
+        )
+    }
+}
+impl From<&str> for Diagnostic {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+impl Diagnostic {
+    #[cold]
+    fn new(exception: KernelException, presentation: Presentation) -> Self {
+        Self(Box::new(Details {
+            exception,
+            presentation,
+            contexts: Vec::new(),
+            storage: None,
+        }))
+    }
+    pub(crate) fn resource(exception: KernelException, message: &str) -> Self {
+        Self::new(exception, Presentation::Text(message.to_owned()))
+    }
+    #[cold]
+    fn attach(&mut self, terms: &Terms, env: &Environment) {
+        if self.0.storage.is_some() {
+            return;
+        }
+        // Own only reachable diagnostic syntax. Sharing a newly frozen input
+        // suffix would prevent rollback while the caller still holds the error.
+        let mut copied = Terms::new();
+        let mut importer = Importer {
+            source: terms,
+            target: &mut copied,
+            exprs: FxHashMap::default(),
+            levels: FxHashMap::default(),
+        };
+        let mut exception = self.0.exception.clone();
+        exception.map_exprs(|e| importer.expr(e));
+        let mut legacy_nodes = FxHashMap::default();
+        if let Presentation::Application {
+            app,
+            arg,
+            domain,
+            arg_type,
+            ..
+        } = self.0.presentation
+        {
+            let mut todo = vec![app, arg, domain, arg_type];
+            while let Some(e) = todo.pop() {
+                if legacy_nodes.contains_key(&e) {
+                    continue;
+                }
+                let node = terms.nodes[e as usize].clone();
+                match node {
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        todo.push(a);
+                        todo.push(b);
+                    }
+                    Node::Let(a, b, c) => {
+                        todo.push(a);
+                        todo.push(b);
+                        todo.push(c);
+                    }
+                    Node::Proj(_, _, a) => todo.push(a),
+                    _ => {}
+                }
+                legacy_nodes.insert(e, node);
+            }
+        }
+        self.0.storage = Some(Storage {
+            terms: copied,
+            names: (0..env.names.len()).map(|i| env.names[i].clone()).collect(),
+            exception,
+            legacy_nodes,
+        });
+    }
+}
+impl Error {
+    pub fn exception(&self) -> &KernelException {
+        &self.diagnostic().0.exception
+    }
+    fn diagnostic(&self) -> &Diagnostic {
+        match self {
+            Self::Invalid(d) | Self::Unsupported(d) => d,
+        }
+    }
+    pub(crate) fn diagnostic_mut(&mut self) -> &mut Diagnostic {
+        match self {
+            Self::Invalid(d) | Self::Unsupported(d) => d,
+        }
+    }
+    #[cold]
+    pub(crate) fn structured(exception: KernelException, message: impl Into<String>) -> Self {
+        Self::with_presentation(exception, Presentation::Text(message.into()))
+    }
+    #[cold]
+    pub(crate) fn with_presentation(
+        exception: KernelException,
+        presentation: Presentation,
+    ) -> Self {
+        Self::Invalid(Diagnostic::new(exception, presentation))
+    }
+    pub(crate) fn attach(&mut self, terms: &Terms, env: &Environment) {
+        self.diagnostic_mut().attach(terms, env);
+    }
+    pub(crate) fn local_context_mut(&mut self) -> Option<&mut LocalContext> {
+        self.diagnostic_mut().0.exception.lctx_mut()
+    }
+    pub(crate) fn replace_exception(mut self, exception: KernelException) -> Self {
+        self.diagnostic_mut().0.exception = exception;
+        self.diagnostic_mut().0.storage = None;
+        self
+    }
+    pub fn context(mut self, prefix: &str) -> Self {
+        self.diagnostic_mut().0.contexts.push(prefix.to_owned());
+        self
+    }
+    /// Copy worker read-back syntax into the caller's arena. Worker suffix ids
+    /// can overlap parser ids, so even equal numeric ids must be re-interned.
+    #[cold]
+    pub(crate) fn import(&mut self, terms: &mut Terms) {
+        let details = &mut self.diagnostic_mut().0;
+        if let Some(storage) = &details.storage {
+            let mut importer = Importer {
+                source: &storage.terms,
+                target: terms,
+                exprs: FxHashMap::default(),
+                levels: FxHashMap::default(),
+            };
+            details.exception = storage.exception.clone();
+            details.exception.map_exprs(|e| importer.expr(e));
         }
     }
 }
 impl From<String> for Error {
     fn from(message: String) -> Self {
-        Self::Invalid(message)
+        Self::Invalid(message.into())
     }
 }
 impl From<&str> for Error {
@@ -21,8 +343,210 @@ impl From<&str> for Error {
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(message) | Self::Unsupported(message) => message.fmt(f),
+        let details = &self.diagnostic().0;
+        for context in details.contexts.iter().rev() {
+            write!(f, "{context}: ")?;
         }
+        match &details.presentation {
+            Presentation::Text(message) => message.fmt(f),
+            Presentation::Application {
+                app,
+                arg,
+                domain,
+                arg_type,
+                depth,
+            } => {
+                let storage = details
+                    .storage
+                    .as_ref()
+                    .expect("application diagnostic storage");
+                let dom: Result<String, String> = Ok(storage.show(*domain, 12));
+                let at: Result<String, String> = Ok(storage.show(*arg_type, 12));
+                write!(
+                    f,
+                    "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
+                    storage.show(*app, 6),
+                    storage.show(*arg, 6),
+                    dom,
+                    at,
+                    depth
+                )
+            }
+        }
+    }
+}
+impl Storage {
+    fn show(&self, e: Expr, depth: usize) -> String {
+        if depth == 0 {
+            return format!("#{e}");
+        }
+        let sub = |e| self.show(e, depth - 1);
+        match &self.legacy_nodes[&e] {
+            Node::Bound(i) => format!("b{i}"),
+            Node::Free(i) => format!("x{i}"),
+            Node::Sort(l) => format!("Sort({l})"),
+            Node::Const(n, _) => self.names[*n as usize].to_string(),
+            Node::App(a, b) => format!("({} {})", sub(*a), sub(*b)),
+            Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
+            Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
+            Node::Let(a, b, c) => format!("(let {} := {}; {})", sub(*a), sub(*b), sub(*c)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.names[*n as usize], i, sub(*a)),
+            Node::Nat(n) => n.to_string(),
+            Node::Str(s) => format!("{s:?}"),
+        }
+    }
+}
+
+struct Importer<'a> {
+    source: &'a Terms,
+    target: &'a mut Terms,
+    exprs: FxHashMap<Expr, Expr>,
+    levels: FxHashMap<u32, u32>,
+}
+impl Importer<'_> {
+    fn level(&mut self, root: u32) -> u32 {
+        let mut todo = vec![(root, false)];
+        while let Some((l, ready)) = todo.pop() {
+            if self.levels.contains_key(&l) {
+                continue;
+            }
+            let node = self.source.u.levels[l as usize];
+            if !ready {
+                todo.push((l, true));
+                match node {
+                    Univ::Succ(a) => todo.push((a, false)),
+                    Univ::Max(a, b) | Univ::IMax(a, b) => {
+                        todo.push((a, false));
+                        todo.push((b, false));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let node = match node {
+                Univ::Succ(a) => Univ::Succ(self.levels[&a]),
+                Univ::Max(a, b) => Univ::Max(self.levels[&a], self.levels[&b]),
+                Univ::IMax(a, b) => Univ::IMax(self.levels[&a], self.levels[&b]),
+                n => n,
+            };
+            let out = self.target.u.level(node);
+            self.levels.insert(l, out);
+        }
+        self.levels[&root]
+    }
+    fn expr(&mut self, root: Expr) -> Expr {
+        let mut todo = vec![(root, false)];
+        while let Some((e, ready)) = todo.pop() {
+            if self.exprs.contains_key(&e) {
+                continue;
+            }
+            let node = &self.source.nodes[e as usize];
+            if !ready {
+                todo.push((e, true));
+                match *node {
+                    Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                        todo.push((a, false));
+                        todo.push((b, false));
+                    }
+                    Node::Let(a, b, c) => {
+                        todo.push((a, false));
+                        todo.push((b, false));
+                        todo.push((c, false));
+                    }
+                    Node::Proj(_, _, a) => todo.push((a, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            let node = match node.clone() {
+                Node::Sort(l) => Node::Sort(self.level(l)),
+                Node::Const(n, us) => {
+                    let us: Vec<_> = us.iter().map(|l| self.level(*l)).collect();
+                    let out = self.target.constant(n, &us);
+                    self.exprs.insert(e, out);
+                    continue;
+                }
+                Node::App(a, b) => Node::App(self.exprs[&a], self.exprs[&b]),
+                Node::Lam(a, b) => Node::Lam(self.exprs[&a], self.exprs[&b]),
+                Node::Pi(a, b) => Node::Pi(self.exprs[&a], self.exprs[&b]),
+                Node::Let(a, b, c) => Node::Let(self.exprs[&a], self.exprs[&b], self.exprs[&c]),
+                Node::Proj(n, i, a) => Node::Proj(n, i, self.exprs[&a]),
+                n => n,
+            };
+            let out = self.target.node(node);
+            self.exprs.insert(e, out);
+        }
+        self.exprs[&root]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_diagnostics_reintern_expression_and_universe_suffixes() {
+        let mut env = Environment::new();
+        let name = env.name("f");
+        let mut input = Terms::new();
+        let prop = input.node(Node::Sort(0));
+        input.freeze();
+        let mut worker = input.fork();
+        let one = worker.succ(0);
+        let ty = worker.node(Node::Sort(one));
+        let function = worker.constant(name, &[one]);
+        let app = worker.app(function, prop);
+        let fn_type = worker.node(Node::Pi(ty, ty));
+        // The parser reuses both kinds of worker-private ids for other syntax.
+        let parameter = env.name("u");
+        let parameter = input.level(Univ::Param(parameter));
+        assert_eq!(parameter, one);
+        let collision = input.node(Node::Free(77));
+        assert_eq!(collision, ty);
+        let mut error = Error::structured(
+            KernelException::AppTypeMismatch {
+                lctx: LocalContext {
+                    locals: vec![LocalDeclaration {
+                        index: 0,
+                        ty,
+                        value: Some(prop),
+                    }],
+                    bound: vec![],
+                },
+                app,
+                fn_type,
+                arg_type: ty,
+            },
+            "application type mismatch",
+        );
+        error.attach(&mut worker, &env);
+        error.import(&mut input);
+        let KernelException::AppTypeMismatch {
+            lctx,
+            app,
+            fn_type,
+            arg_type,
+        } = error.exception()
+        else {
+            unreachable!()
+        };
+        assert_ne!(*arg_type, collision);
+        assert_eq!(input.nodes[collision as usize], Node::Free(77));
+        let Node::Sort(level) = input.nodes[*arg_type as usize] else {
+            panic!("read-back type")
+        };
+        assert_eq!(input.u.levels[level as usize], Univ::Succ(0));
+        assert_eq!(lctx.locals[0].ty, *arg_type);
+        assert_eq!(
+            input.nodes[*fn_type as usize],
+            Node::Pi(*arg_type, *arg_type)
+        );
+        let Node::App(function, arg) = input.nodes[*app as usize] else {
+            panic!("application")
+        };
+        assert_eq!(arg, prop);
+        assert!(
+            matches!(&input.nodes[function as usize], Node::Const(n, us) if *n == name && us.as_ref() == [level])
+        );
     }
 }

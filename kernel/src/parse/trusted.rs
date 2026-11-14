@@ -59,7 +59,7 @@ impl Input {
     fn trusted_entry(&mut self, d: Decl) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
-                format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
             );
         }
         self.env.insert(d)?;

@@ -194,7 +194,7 @@ impl Input {
         if same {
             Ok(true)
         } else {
-            Err("conflicting duplicate declaration".into())
+            Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: signature.name }, "conflicting duplicate declaration"))
         }
     }
     /// A block is new when none of its names is occupied, identical when every
