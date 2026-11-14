@@ -412,6 +412,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
+    // The native simprocs run only as the simprocs array has them: all with the default set, else the ones listed.
+    ctx.simprocs = false;
     ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
@@ -523,7 +525,11 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
             let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
             let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
             let display = rt.host.elab().m.st_ref().names.display(name);
-            if native_simproc(&display) || ctx.erased_simprocs.contains(&name) {
+            if ctx.erased_simprocs.contains(&name) {
+                continue;
+            }
+            if native_simproc(&display) {
+                ctx.listed_simprocs.insert(name);
                 continue;
             }
             let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
