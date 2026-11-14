@@ -308,6 +308,17 @@ fn kind_name(kind: &str) -> O {
     })
 }
 
+/// Forget the records module `module` took up: a stand-in takes stock's in place of those its failed build made.
+pub fn drop_records(module: &str) {
+    RECORDS.with(|r| {
+        if let Some(log) = r.borrow_mut().get_mut(module) {
+            let revision = RECORD_REVISION.get() + 1;
+            RECORD_REVISION.set(revision);
+            *log = RecordLog { key: RecordKey { count: 0, revision }, entries: im::Vector::new() };
+        }
+    });
+}
+
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {

@@ -505,6 +505,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 /// extension entries of stock's `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
+    // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
+    crate::elab::lean_meta::drop_records(m);
     let meta = &mut cx.e.m;
     let partial: Vec<crate::env::Const> = meta.env.since(start).to_vec();
     let mut kept = Vec::new();
