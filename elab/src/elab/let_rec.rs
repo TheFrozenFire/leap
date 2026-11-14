@@ -67,10 +67,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandWhereDecls`: `body where decls` as `let rec decls; body`.
     pub(super) fn expand_where_decls(&mut self, where_decls: &Syntax, body: Syntax) -> Syntax {
         let mut decls = Vec::new();
-        for d in where_decls.arg(1).args() {
-            if d.atom_val().is_some() {
-                continue;
-            }
+        // `getSepArgs`: the declarations, every other child (a separator is `;` or an empty node).
+        for d in where_decls.arg(1).args().iter().step_by(2) {
             if !decls.is_empty() {
                 decls.push(Syntax::atom(","));
             }
