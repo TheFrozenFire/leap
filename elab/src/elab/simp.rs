@@ -904,7 +904,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `c` names a simproc (Lean's `Simp.isSimproc`/`isBuiltinSimproc`).
-    fn is_simproc(&self, c: Name) -> bool {
+    pub(super) fn is_simproc(&self, c: Name) -> bool {
         self.m.info().simprocs.iter().any(|s| s.name == c && self.m.visible_module(s.module))
     }
 
