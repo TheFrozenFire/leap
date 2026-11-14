@@ -333,7 +333,7 @@ impl<C: Core> Elab<C> {
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
             }
-            me.exporting = !privates[0];
+            me.exporting = privates.iter().any(|p| !p);
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
             me.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -372,7 +372,7 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting || el.as_is));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
