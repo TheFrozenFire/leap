@@ -1,4 +1,4 @@
-//! The file build's kernel process. Requests carry the same self-contained declaration bytes as module outputs.
+//! The file build's kernel process. Requests carry self-contained declarations, retaining metadata for readback.
 //! The kernel environment survives requests; decoded elaborator terms live only for one request. Inductive
 //! readback obtains container signatures from the caller, preserving its environment and binder names.
 use super::Kernel;
@@ -142,7 +142,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                send(&mut w.input, &Request::Inductive(Writer::module(st, &block.iter().collect::<Vec<_>>())))?;
+                send(&mut w.input, &Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())))?;
                 let bytes = loop {
                     match receive(&mut w.output)? {
                         Response::Done { result, instructions } => { crate::instr::set_background(instructions); break result?; }
@@ -168,7 +168,7 @@ impl BuildKernel {
                             }
                             let mut cs: Vec<_> = cs.values().collect();
                             cs.sort_unstable_by_key(|c| c.name);
-                            send(&mut w.input, &Request::Containers(Writer::module(st, &cs)))?;
+                            send(&mut w.input, &Request::Containers(Writer::transport(st, &cs)))?;
                         }
                     }
                 };
@@ -198,7 +198,7 @@ impl BuildKernel {
                 let query = Const { name: Name::ANON, lparams: params.to_vec(), ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
                 let mut cs: Vec<_> = aux.iter().collect();
                 cs.push(&query);
-                send(&mut w.input, &Request::Query(Writer::module(st, &cs)))?;
+                send(&mut w.input, &Request::Query(Writer::transport(st, &cs)))?;
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -222,7 +222,7 @@ impl Worker {
         let cs: Vec<_> = cs.iter().copied().filter(|c| !self.confirmed.contains(&c.name)
             || matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })).collect();
         if cs.is_empty() { return Ok(()) }
-        send(&mut self.input, &Request::Check(Writer::module(st, &cs)))?;
+        send(&mut self.input, &Request::Check(Writer::transport(st, &cs)))?;
         self.pending = Some(cs.iter().map(|c| c.name).collect());
         Ok(())
     }
@@ -300,7 +300,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                             None => { missing.borrow_mut().insert(n); None }
                         })?;
                         let missing = missing.into_inner();
-                        if missing.is_empty() { return Ok(Writer::module(st, &out.iter().collect::<Vec<_>>())) }
+                        if missing.is_empty() { return Ok(Writer::transport(st, &out.iter().collect::<Vec<_>>())) }
                         send(output, &Response::Containers(missing.iter().map(|&n| name(st, n)).collect()))?;
                         let Request::Containers(bytes) = receive(input)? else { return Err("expected kernel containers".into()) };
                         for n in missing { containers.insert(n, None); }
@@ -340,10 +340,10 @@ mod tests {
         let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop }, ..good.clone() };
         let other = Const { name: st.names.of("other"), ty: prop, kind: Kind::Axiom, ..good.clone() };
         let mut input = Vec::new();
-        for c in [&good, &good, &bad, &other] { send(&mut input, &Request::Check(Writer::module(&st, &[c]))).unwrap(); }
+        for c in [&good, &good, &bad, &other] { send(&mut input, &Request::Check(Writer::transport(&st, &[c]))).unwrap(); }
         for value in [value, prop] {
             let query = Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque }, ..good.clone() };
-            send(&mut input, &Request::Query(Writer::module(&st, &[&query]))).unwrap();
+            send(&mut input, &Request::Query(Writer::transport(&st, &[&query]))).unwrap();
         }
         send(&mut input, &Request::Declared(name(&st, good.name))).unwrap();
         send(&mut input, &Request::Declared(name(&st, bad.name))).unwrap();
