@@ -10,7 +10,31 @@ use crate::syntax::Syntax;
 
 struct Field {
     name: Name,
-    val: Syntax,
+    val: FieldVal,
+}
+
+/// A field's value: a term, or (Lean's `ExpandedFieldVal.proj`) the field of the parent value given whole as the
+/// `i`-th lifted parent.
+enum FieldVal {
+    Term(Syntax),
+    Proj(usize),
+}
+
+/// A parent given whole (`toP := e`): its term, elaborated once at the parent's type into `local`, `e` itself when a
+/// local, else Lean's lifted implementation-detail local `__P` (`bound`).
+struct Lifted {
+    stx: Syntax,
+    parent: Name,
+    local: Option<Expr>,
+    bound: bool,
+}
+
+/// The structure an instance is built of, its type, and its resolution order (Lean's `structNameSet`: the structures
+/// whose projections of constructors field types reduce).
+struct Top {
+    name: Name,
+    ty: Expr,
+    order: Vec<Name>,
 }
 
 impl<C: Core> Elab<C> {
@@ -44,7 +68,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.expand_struct_inst_field(&rest)?
             };
-            fields.push(Field { name: n, val });
+            fields.push(Field { name: n, val: FieldVal::Term(val) });
         }
         // `{ … : T }` (`expandStructInstExpectedType`'s `({ … } : T)`): the instance of type `T`.
         let ascr = stx.arg(4);
@@ -93,19 +117,112 @@ impl<C: Core> Elab<C> {
             return err("invalid structure instance: not a structure");
         }
         let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
+        let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
+        fields = fields_expanded;
         // `addParentInstanceFields`: missing fields from instances of parent classes.
         for (n, e) in self.parent_instance_fields(sname, wt, &fields, srcs, use_inhabited)? {
             let val = self.expr_syntax(e);
-            fields.push(Field { name: n, val });
+            fields.push(Field { name: n, val: FieldVal::Term(val) });
         }
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
-        let e = self.build_struct(sname, &us, &params, &fields, srcs, &mut values, &mut holes)?;
-        self.resolve_defaults(sname, &values, &holes, use_inhabited)?;
-        // `finalize`: the constructors compacted, for the structure and its parents.
-        let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
-        let e = self.eta_struct_reduce(e, &structs)?;
-        self.ensure_has_type(Some(ty), e)
+        let lctx = self.m.lctx();
+        let r = (|| {
+            let order = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
+            let top = Top { name: sname, ty: wt, order };
+            let e = self.build_struct(&top, sname, &us, &params, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
+            self.resolve_defaults(sname, &values, &holes, use_inhabited)?;
+            // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
+            // (substituted in a pattern).
+            let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
+            let e = self.eta_struct_reduce(e, &structs)?;
+            let e = self.m.instantiate_mvars(e);
+            let ids: Vec<u32> = lifted.iter().filter(|l| l.bound).filter_map(|l| l.local).map(|x| self.m.fvar_id(x)).collect();
+            let e = if self.in_pattern {
+                let vals: Vec<Expr> = ids.iter().map(|&id| self.m.fdecl(id).val.expect("a lifted parent's value")).collect();
+                let ab = self.m.st().abstract_fvars(e, &ids);
+                self.m.st().instantiate_rev(ab, &vals)
+            } else {
+                self.m.mk_let_fvars(&ids, e, true)?
+            };
+            self.ensure_has_type(Some(ty), e)
+        })();
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// Lean's `normalizeExpr` of a field's type: the projections of constructors of the instance's structures
+    /// reduced, then their constructors compacted.
+    fn normalize_field_type(&mut self, d: Expr, top: &Top) -> R<Expr> {
+        let d = self.m.instantiate_mvars(d);
+        let d = self.reduce_field_projs(d, &top.order);
+        self.eta_struct_reduce(d, &top.order)
+    }
+
+    /// Lean's `findParentProjStruct?`: the parent whose projection `name` ends, of `s` or else of its ancestors in
+    /// order.
+    fn find_parent_proj_struct(&self, s: Name, name: Name, seen: &mut Vec<Name>) -> Option<Name> {
+        if seen.contains(&s) {
+            return None;
+        }
+        let parents = self.m.info().structures.get(&s).map(|si| si.parents.clone()).unwrap_or_default();
+        let names = &self.m.st_ref().names;
+        if let Some(pi) = parents.iter().find(|pi| names.last_str(pi.proj_fn).is_some() && names.last_str(pi.proj_fn) == names.last_str(name)) {
+            return Some(pi.struct_name);
+        }
+        seen.push(s);
+        parents.iter().find_map(|pi| self.find_parent_proj_struct(pi.struct_name, name, seen))
+    }
+
+    /// Lean's `expandParentFields`: a parent field `toP := e` as each of `P`'s flattened fields, the projection of
+    /// `e` elaborated once; a field given twice is an error.
+    fn expand_parent_fields(&mut self, sname: Name, fields: Vec<Field>) -> R<(Vec<Field>, Vec<Lifted>)> {
+        let mut out: Vec<Field> = Vec::new();
+        let mut lifted = Vec::new();
+        for f in fields {
+            let parent = self.find_parent_proj_struct(sname, f.name, &mut Vec::new());
+            let (Some(parent), FieldVal::Term(stx)) = (parent, &f.val) else {
+                out.push(f);
+                continue;
+            };
+            let i = lifted.len();
+            lifted.push(Lifted { stx: stx.clone(), parent, local: None, bound: false });
+            for pf in self.flat_fields(parent) {
+                if out.iter().any(|g| g.name == pf) {
+                    let names = &self.m.st_ref().names;
+                    return err(format!("field `{}` from structure `{}` has already been specified", names.display(f.name), names.display(parent)));
+                }
+                out.push(Field { name: pf, val: FieldVal::Proj(i) });
+            }
+        }
+        Ok((out, lifted))
+    }
+
+    /// The lifted parent `i`'s local, elaborating its term at the parent's type (Lean's `getParentStructType`) the
+    /// first time.
+    fn lifted_local(&mut self, top: &Top, lifted: &mut [Lifted], i: usize) -> R<Expr> {
+        if let Some(x) = lifted[i].local {
+            return Ok(x);
+        }
+        let parent = lifted[i].parent;
+        let Some(pt) = self.parent_struct_type(top.name, parent, top.ty)? else {
+            let names = &self.m.st_ref().names;
+            return err(format!("cannot compute the type of parent `{}` of `{}`", names.display(parent), names.display(top.name)));
+        };
+        let stx = lifted[i].stx.clone();
+        let v = self.elab(&stx, Some(pt))?;
+        let v = self.ensure_has_type(Some(pt), v)?;
+        let v = self.m.instantiate_mvars(v);
+        let x = if matches!(self.m.st_ref().get(v), E::FVar(_)) {
+            v
+        } else {
+            let last = self.m.st_ref().names.last_str(self.m.st_ref().names.erase_macro_scopes(parent)).map(|s| s.to_string());
+            let n = self.macro_scoped(&match last { Some(s) => format!("__{s}"), None => "__psrc".to_string() });
+            lifted[i].bound = true;
+            self.m.push_local(n, pt, Some(v), BI::Default, false)
+        };
+        lifted[i].local = Some(x);
+        Ok(x)
     }
 
     /// The instance of a class parent subobject of type `d`: synthesized now, or an instance metavariable when the
@@ -278,9 +395,11 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let mut got = Vec::new();
                 for &f in &pfields {
-                    let v = self.elab_app_lvals_pub(inst, vec![LVal::Field(f, Vec::new())])?;
+                    // `mkProjection` and `normalizeExpr`.
+                    let v = self.mk_projection(inst, f)?;
                     let v = self.m.instantiate_mvars(v);
-                    let v = self.m.st().head_beta(v);
+                    let v = self.reduce_field_projs(v, &si.resolution_order);
+                    let v = self.eta_struct_reduce(v, &si.resolution_order)?;
                     match out.iter().find(|(n, _)| *n == f).map(|(_, e)| *e) {
                         Some(prev) => {
                             if !self.m.is_def_eq(v, prev)? {
@@ -304,12 +423,6 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether field `f` belongs to structure `s` or one of its subobject parents.
-    /// Whether `f` is the subobject field of a parent among `s`'s ancestors.
-    fn is_subobject_field(&self, s: Name, f: Name) -> bool {
-        let Some(si) = self.m.info().structures.get(&s) else { return false };
-        si.fields.iter().any(|fi| fi.subobject.is_some_and(|p| fi.name == f || self.is_subobject_field(p, f)))
-    }
-
     fn struct_has_field(&self, s: Name, f: Name) -> bool {
         let Some(si) = self.m.info().structures.get(&s) else { return false };
         if si.field_names.contains(&f) {
@@ -321,6 +434,7 @@ impl<C: Core> Elab<C> {
     #[allow(clippy::too_many_arguments)]
     fn build_struct(
         &mut self,
+        top: &Top,
         sname: Name,
         us: &[Level],
         params: &[Expr],
@@ -328,6 +442,7 @@ impl<C: Core> Elab<C> {
         srcs: &[Expr],
         values: &mut Vec<(Name, Expr)>,
         holes: &mut Vec<(Name, Name, Expr)>,
+        lifted: &mut Vec<Lifted>,
     ) -> R<Expr> {
         let si = self.m.info().structures[&sname].clone();
         let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
@@ -340,12 +455,24 @@ impl<C: Core> Elab<C> {
             let d = self.m.consume_type_annotations(raw);
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
-                let d = self.m.instantiate_mvars(d);
-                // `elabStructField`'s `normalizeExpr`.
-                let d = self.reduce_field_projs(d, &si.resolution_order);
-                let d = self.eta_struct_reduce(d, &si.resolution_order)?;
-                let v = self.elab(&f.val, Some(d))?;
-                self.ensure_has_type(Some(d), v)?
+                let d = self.normalize_field_type(d, top)?;
+                match f.val {
+                    FieldVal::Term(ref stx) => {
+                        let stx = stx.clone();
+                        let v = self.elab(&stx, Some(d))?;
+                        self.ensure_has_type(Some(d), v)?
+                    }
+                    FieldVal::Proj(i) => {
+                        let x = self.lifted_local(top, lifted, i)?;
+                        let e = self.mk_projection(x, fname)?;
+                        let et = self.m.infer(e)?;
+                        if !self.m.is_def_eq(et, d)? {
+                            let names = &self.m.st_ref().names;
+                            return err(format!("type of field `{}` from structure `{}` does not match", names.display(fname), names.display(lifted[i].parent)));
+                        }
+                        e
+                    }
+                }
             } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {
                 let wanted = fields.iter().any(|f| self.struct_has_field(parent, f.name));
                 // The whole parent from a source of its type, when that source is the first to provide each of its
@@ -381,7 +508,7 @@ impl<C: Core> Elab<C> {
                     for pf in self.flat_fields(parent) {
                         if values.iter().all(|(n, _)| *n != pf) {
                             let proj = self.mk_projection(v, pf)?;
-                            let proj = self.reduce_field_projs(proj, &si.resolution_order);
+                            let proj = self.reduce_field_projs(proj, &top.order);
                             values.push((pf, proj));
                         }
                     }
@@ -391,18 +518,21 @@ impl<C: Core> Elab<C> {
                     let (ph, pparams) = self.m.st().app_args(dt);
                     let E::Const(_, pus) = self.m.st().get(ph) else { return err("parent structure expected") };
                     let pus: Vec<Level> = self.m.st().lv.list_get(pus).to_vec();
-                    self.build_struct(parent, &pus, &pparams, fields, srcs, values, holes)?
+                    self.build_struct(top, parent, &pus, &pparams, fields, srcs, values, holes, lifted)?
                 }
             } else if let Some(v) = self.field_from_sources(srcs, fname)? {
                 self.ensure_has_type(Some(d), v)?
             } else if fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
+                let d = self.normalize_field_type(d, top)?;
                 self.mk_inst_mvar(d)?
             } else if let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
+                let d = self.normalize_field_type(d, top)?;
                 self.elab_by(&by, Some(d))?
             } else {
+                let d = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(d, MKind::Natural);
                 holes.push((sname, fname, mv));
                 mv
@@ -483,9 +613,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The value of field `x` in Lean's `fieldMap` once it is known: as written, the projection of a parent written
-    /// whole, or a field's assigned default; `None` while it is a hole (the default using it is not ready).
-    fn field_value(&mut self, top: Name, x: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
+    /// The value of field `x` in Lean's `fieldMap` once it is known; `None` while it is a hole (the default using it
+    /// is not ready).
+    fn field_value(&mut self, x: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
         if let Some(&(_, a)) = values.iter().rev().find(|(n, _)| *n == x) {
             if let Some(&(_, _, mv)) = holes.iter().find(|(_, f, _)| *f == x) {
                 let m = self.mvar_id(mv);
@@ -494,14 +624,6 @@ impl<C: Core> Elab<C> {
                 }
             }
             return Ok(Some(self.m.instantiate_mvars(a)));
-        }
-        for &(n, v) in values.iter().rev() {
-            if self.is_subobject_field(top, n)
-                && let Some(sn) = self.source_struct(v)
-                && self.struct_has_field(sn, x)
-            {
-                return Ok(Some(self.elab_app_lvals_pub(v, vec![LVal::Field(x, Vec::new())])?));
-            }
         }
         Ok(None)
     }
@@ -542,7 +664,7 @@ impl<C: Core> Elab<C> {
             match self.m.st().get(v) {
                 E::Lam(x, bi, d, b) => {
                     let arg = if bi.is_explicit() {
-                        match self.field_value(top, x, values, holes)? {
+                        match self.field_value(x, values, holes)? {
                             Some(a) => {
                                 let at = self.m.infer(a)?;
                                 if !self.m.is_def_eq(at, d)? {
