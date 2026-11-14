@@ -52,6 +52,7 @@ impl<T: Clone> From<Vec<T>> for AppendVec<T> {
 }
 impl<T: Clone> AppendVec<T> {
     pub fn len(&self) -> usize { self.base.len() + self.tail.len() }
+    pub fn is_empty(&self) -> bool { self.base.is_empty() && self.tail.is_empty() }
     pub fn get(&self, i: usize) -> Option<&T> {
         if i < self.base.len() { self.base.get(i) } else { self.tail.get(i - self.base.len()) }
     }
