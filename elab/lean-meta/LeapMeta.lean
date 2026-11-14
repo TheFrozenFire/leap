@@ -1253,6 +1253,11 @@ def sourceText : String := include_str "LeapMeta.lean"
 
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
 
+/-- Lean's deriving handlers for class `className` on the types `typeNames` (`applyDerivingHandlers`), as a command:
+those of a class without a native port, a project's own among them. -/
+def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
+  Lean.Elab.applyDerivingHandlers className typeNames
+
 /-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
 `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
 `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
