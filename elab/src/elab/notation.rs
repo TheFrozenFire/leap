@@ -717,10 +717,54 @@ impl<C: Core> Elab<C> {
                     std::mem::swap(&mut lhs, &mut rhs);
                 }
                 let hexp = self.m.st().instantiate1(abst, lhs);
-                let h = self.elab(&stx.arg(2), Some(hexp))?;
-                let h = self.ensure_has_type(Some(hexp), h)?;
+                let hs = stx.arg(2);
+                let h0 = self.elab(&hs, Some(hexp))?;
+                let (h, bad_motive) = match self.ensure_has_type(Some(hexp), h0) {
+                    Ok(h) => (h, false),
+                    // `rhs` in `h`'s own type: `heq` applied to `h` too.
+                    Err(ex @ crate::meta::Ex::Error(_)) => {
+                        let hty = self.m.infer(h0)?;
+                        let hta = self.m.kabstract(hty, rhs)?;
+                        if self.m.st().ex.lbr(hta) == 0 {
+                            return Err(ex);
+                        }
+                        let htn = self.m.st().instantiate1(hta, lhs);
+                        if !self.m.is_def_eq(hexp, htn)? {
+                            return Err(ex);
+                        }
+                        let motive = self.mk_subst_motive(alpha, rhs, hta)?;
+                        if !self.m.is_type_correct(motive) {
+                            (h0, true)
+                        } else {
+                            let hs_symm = self.mk_eq_symm(heq)?;
+                            (self.mk_eq_rec(motive, h0, hs_symm, alpha, rhs, lhs)?, false)
+                        }
+                    }
+                    Err(ex) => return Err(ex),
+                };
                 let motive = self.mk_subst_motive(alpha, lhs, abst)?;
-                if !self.m.is_type_correct(motive) {
+                if bad_motive || !self.m.is_type_correct(motive) {
+                    // Before failing, `subst`: `by subst heq; exact h`.
+                    if self.is_subst_candidate(lhs, rhs) || self.is_subst_candidate(rhs, lhs) {
+                        let heq_stx = stx.arg(0);
+                        return self.with_local_ident_for(&heq_stx, heq, |me, heq_stx| {
+                            let h = me.m.instantiate_mvars(h);
+                            let by_subst = |me: &mut Self, h_stx: Syntax| {
+                                let sub = me.ds_tac_subst(heq_stx.clone());
+                                let ex = me.ds_tac_exact(h_stx);
+                                me.ds_by(vec![sub, ex])
+                            };
+                            if me.m.st().ex.has_any_mvar(h) {
+                                let b = by_subst(me, hs.clone());
+                                me.elab(&b, Some(et))
+                            } else {
+                                me.with_local_ident_for(&hs, h, |me, h_stx| {
+                                    let b = by_subst(me, h_stx);
+                                    me.elab(&b, Some(et))
+                                })
+                            }
+                        });
+                    }
                     return err("invalid `▸` notation, failed to compute motive for the substitution");
                 }
                 self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
@@ -744,6 +788,31 @@ impl<C: Core> Elab<C> {
                 self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
             }
         }
+    }
+
+    /// `isSubstCandidate`: `lhs` a local that `rhs` does not depend on.
+    fn is_subst_candidate(&mut self, lhs: Expr, rhs: Expr) -> bool {
+        match self.m.st_ref().get(lhs) {
+            E::FVar(x) => !self.depends_on(rhs, x),
+            _ => false,
+        }
+    }
+
+    /// `withLocalIdentFor`: `k` of `stx` when `e` is a local, else `(fun h => k h) e`.
+    fn with_local_ident_for(&mut self, stx: &Syntax, e: Expr, k: impl FnOnce(&mut Self, Syntax) -> R<Expr>) -> R<Expr> {
+        if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+            return k(self, stx.clone());
+        }
+        let ty = self.m.infer(e)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let id = self.macro_scoped("h");
+            let x = self.m.push_local(id, ty, None, crate::expr::BI::Default, false);
+            let body = k(self, Syntax::ident(id))?;
+            self.m.mk_lambda(&[x], body)
+        })();
+        self.m.set_lctx(saved);
+        Ok(self.m.st().app(r?, e))
     }
 
     pub(super) fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
