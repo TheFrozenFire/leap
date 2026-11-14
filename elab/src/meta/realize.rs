@@ -73,7 +73,8 @@ impl Meta {
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
-        let mut inner = Meta::with_known(Store::empty(), Env::new(Vec::new()), Info::default(), self.k.clone());
+        let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
+        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), Info::default(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
         inner.visible = env.visible.clone();
         inner.set_hidden_names(&env.hidden);
@@ -111,13 +112,14 @@ impl Meta {
         Self::swap_realization_data(self, &mut inner);
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.local_len();
+        self.realization_stores.push(inner.st);
     }
 
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign);
+        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
     }
 }
@@ -179,11 +181,28 @@ mod tests {
         assert_eq!(&*m.import_rank, &[2, 1, 3]);
         assert_eq!(m.lctx, lctx);
         assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
-        let inner = m.fork_realization(&saved);
+        assert_eq!(m.realization_stores.len(), 1);
+        let mut inner = m.fork_realization(&saved);
         assert!(inner.find(n).is_some());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.env.wf[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
+        assert!(inner.realization_stores.is_empty());
+        let nested = inner.fork_realization(&saved);
+        inner.restore_realization(nested);
+        assert_eq!(inner.realization_stores.len(), 1);
         m.restore_realization(inner);
+        assert_eq!(m.realization_stores.len(), 2);
+        for empty in &m.realization_stores {
+            assert_eq!(empty.ex.local_len(), 0);
+            assert!(empty.fvar_alias.is_empty());
+        }
+        for _ in 0..3 {
+            let mut inner = m.fork_realization(&saved);
+            let nested = inner.fork_realization(&saved);
+            inner.restore_realization(nested);
+            m.restore_realization(inner);
+            assert_eq!(m.realization_stores.len(), 2);
+        }
     }
 }

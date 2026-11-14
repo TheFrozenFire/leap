@@ -5,75 +5,79 @@ use std::cmp::Ordering;
 
 fn size(t: O) -> usize { if is_scalar(t) { 0 } else { unsafe { unbx(ctor_get(t, 0)) } } }
 
-/// Construct a node from borrowed fields.
-fn node(k: O, v: O, l: O, r: O) -> O {
+/// Split an owned node, retaining shared fields and transferring exclusive ones.
+fn split(t: O) -> (O, O, O, O, O) {
     unsafe {
-        let out = alloc_ctor(0, 5, 0);
-        ctor_set(out, 0, bx(1 + size(l) + size(r)));
-        for (i, value) in [k, v, l, r].into_iter().enumerate() {
-            inc(value); ctor_set(out, i + 1, value);
+        let fields = (ctor_get(t, 1), ctor_get(t, 2), ctor_get(t, 3), ctor_get(t, 4));
+        if is_exclusive(t) { (t, fields.0, fields.1, fields.2, fields.3) }
+        else {
+            for field in [fields.0, fields.1, fields.2, fields.3] { inc(field); }
+            dec(t);
+            (bx(0), fields.0, fields.1, fields.2, fields.3)
         }
+    }
+}
+
+/// Construct a node from owned fields, reusing its exclusive cell.
+fn node(cell: O, k: O, v: O, l: O, r: O) -> O {
+    unsafe {
+        let out = if is_scalar(cell) { alloc_ctor(0, 5, 0) } else { cell };
+        ctor_set(out, 0, bx(1 + size(l) + size(r)));
+        for (i, value) in [k, v, l, r].into_iter().enumerate() { ctor_set(out, i + 1, value); }
         out
     }
 }
 
 /// `balanceL`/`balanceR`: delta is 3, ratio is 2; each call grows at most one child by one.
-fn balance(k: O, v: O, l: O, r: O) -> O {
+fn balance(cell: O, k: O, v: O, l: O, r: O) -> O {
     let (ls, rs) = (size(l), size(r));
-    unsafe {
-        if ls + rs <= 1 { return node(k, v, l, r); }
-        if ls > 3 * rs {
-            let (lk, lv, ll, lr) = (ctor_get(l, 1), ctor_get(l, 2), ctor_get(l, 3), ctor_get(l, 4));
-            if size(lr) < 2 * size(ll) {
-                let right = node(k, v, lr, r);
-                let result = node(lk, lv, ll, right);
-                dec(right); result
-            } else {
-                let (lrk, lrv, lrl, lrr) = (ctor_get(lr, 1), ctor_get(lr, 2), ctor_get(lr, 3), ctor_get(lr, 4));
-                let left = node(lk, lv, ll, lrl);
-                let right = node(k, v, lrr, r);
-                let result = node(lrk, lrv, left, right);
-                dec(left); dec(right); result
-            }
-        } else if rs > 3 * ls {
-            let (rk, rv, rl, rr) = (ctor_get(r, 1), ctor_get(r, 2), ctor_get(r, 3), ctor_get(r, 4));
-            if size(rl) < 2 * size(rr) {
-                let left = node(k, v, l, rl);
-                let result = node(rk, rv, left, rr);
-                dec(left); result
-            } else {
-                let (rlk, rlv, rll, rlr) = (ctor_get(rl, 1), ctor_get(rl, 2), ctor_get(rl, 3), ctor_get(rl, 4));
-                let left = node(k, v, l, rll);
-                let right = node(rk, rv, rlr, rr);
-                let result = node(rlk, rlv, left, right);
-                dec(left); dec(right); result
-            }
-        } else { node(k, v, l, r) }
+    if ls + rs <= 1 { return node(cell, k, v, l, r); }
+    if ls > 3 * rs {
+        let (lc, lk, lv, ll, lr) = split(l);
+        if size(lr) < 2 * size(ll) {
+            let right = node(cell, k, v, lr, r);
+            node(lc, lk, lv, ll, right)
+        } else {
+            let (lrc, lrk, lrv, lrl, lrr) = split(lr);
+            let left = node(lc, lk, lv, ll, lrl);
+            let right = node(cell, k, v, lrr, r);
+            node(lrc, lrk, lrv, left, right)
+        }
+    } else if rs > 3 * ls {
+        let (rc, rk, rv, rl, rr) = split(r);
+        if size(rl) < 2 * size(rr) {
+            let left = node(cell, k, v, l, rl);
+            node(rc, rk, rv, left, rr)
+        } else {
+            let (rlc, rlk, rlv, rll, rlr) = split(rl);
+            let left = node(cell, k, v, l, rll);
+            let right = node(rc, rk, rv, rlr, rr);
+            node(rlc, rlk, rlv, left, right)
+        }
+    } else { node(cell, k, v, l, r) }
+}
+
+fn insert_new(t: O, key: O, value: O) -> O {
+    if is_scalar(t) { return node(bx(0), key, value, bx(1), bx(1)); }
+    let (cell, k, v, l, r) = split(t);
+    match unsafe { lean_rt::name::name_quick_cmp(key, k) } {
+        Ordering::Less => balance(cell, k, v, insert_new(l, key, value), r),
+        Ordering::Greater => balance(cell, k, v, l, insert_new(r, key, value)),
+        Ordering::Equal => { dec(k); dec(v); node(cell, key, value, l, r) }
     }
 }
 
-fn insert(mut t: O, key: O, value: O, replace: bool) -> O {
-    let root = t;
-    let mut path = Vec::new();
-    unsafe {
-        while !is_scalar(t) {
-            let order = lean_rt::name::name_quick_cmp(key, ctor_get(t, 1));
-            if order == Ordering::Equal {
-                if !replace { inc(root); return root; }
-                break;
-            }
-            path.push((t, order));
-            t = ctor_get(t, if order == Ordering::Less { 3 } else { 4 });
+/// Consume the tree, key and value with Lean's exclusive-node reuse.
+fn insert(t: O, key: O, value: O, replace: bool) -> O {
+    if !replace {
+        let mut current = t;
+        while !is_scalar(current) {
+            let order = unsafe { lean_rt::name::name_quick_cmp(key, ctor_get(current, 1)) };
+            if order == Ordering::Equal { dec(key); dec(value); return t; }
+            current = unsafe { ctor_get(current, if order == Ordering::Less { 3 } else { 4 }) };
         }
-        let mut out = if is_scalar(t) { node(key, value, bx(1), bx(1)) }
-            else { node(key, value, ctor_get(t, 3), ctor_get(t, 4)) };
-        for (parent, order) in path.into_iter().rev() {
-            let (l, r) = if order == Ordering::Less { (out, ctor_get(parent, 4)) } else { (ctor_get(parent, 3), out) };
-            let next = balance(ctor_get(parent, 1), ctor_get(parent, 2), l, r);
-            dec(out); out = next;
-        }
-        out
     }
+    insert_new(t, key, value)
 }
 
 fn map_insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -89,10 +93,10 @@ fn impl_insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.NameMap.insert", map_insert, Own::Borrow);
-    rt.over("Lean.NameSet.insert", set_insert, Own::Borrow);
-    rt.over("Lean.FVarIdSet.insert", set_insert, Own::Borrow);
-    rt.over("Std.DTreeMap.Internal.Impl.insert._at_.Lean.instSingletonFVarIdFVarIdSet.spec_1._redArg", impl_insert, Own::Borrow);
+    rt.over("Lean.NameMap.insert", map_insert, Own::Decl);
+    rt.over("Lean.NameSet.insert", set_insert, Own::Decl);
+    rt.over("Lean.FVarIdSet.insert", set_insert, Own::Decl);
+    rt.over("Std.DTreeMap.Internal.Impl.insert._at_.Lean.instSingletonFVarIdFVarIdSet.spec_1._redArg", impl_insert, Own::Decl);
 }
 
 #[cfg(test)]
@@ -129,10 +133,11 @@ mod tests {
                     let name = lean_rt::name::mk_name_num(parent, j);
                     let value = bx(i);
                     let next = rt.call_borrowing(functions[0], &[bx(0) as u64, expected as u64, name as u64, value as u64]).unwrap() as O;
+                    if i % 19 == 0 { inc(expected); inc(actual); retained.push((expected, actual)); }
+                    inc(name);
                     let native = insert(actual, name, value, true);
                     assert!(unsafe { equal(next, native) }, "order {order}, insertion {i}");
-                    if i % 19 == 0 { inc(expected); inc(actual); retained.push((expected, actual)); }
-                    dec(expected); dec(actual); dec(name);
+                    dec(expected); dec(name);
                     (expected, actual) = (next, native);
                 }
                 for (old, native) in retained { assert!(unsafe { equal(old, native) }); dec(old); dec(native); }
@@ -143,10 +148,11 @@ mod tests {
                 for i in 0..512 {
                     let name = lean_rt::images::mk_name(&format!("set{}", (i * 113) % 257));
                     let next = rt.call_borrowing(f, &[expected as u64, name as u64]).unwrap() as O;
+                    inc(name);
                     let native = insert(actual, name, bx(0), false);
                     assert!(unsafe { equal(next, native) });
                     if i >= 257 { assert_eq!(native, actual); }
-                    dec(expected); dec(actual); dec(name);
+                    dec(expected); dec(name);
                     (expected, actual) = (next, native);
                 }
                 dec(expected); dec(actual);
@@ -160,9 +166,10 @@ mod tests {
                 let name = lean_rt::images::mk_name(&format!("core{}", (i * 113) % 257));
                 let args = [name as u64, bx(0) as u64, expected as u64];
                 let next = rt.call_borrowing(f, &args).unwrap() as O;
+                inc(name);
                 let native = impl_insert(rt, &[name as u64, bx(0) as u64, actual as u64]).unwrap() as O;
                 assert!(unsafe { equal(next, native) });
-                dec(expected); dec(actual); dec(name);
+                dec(expected); dec(name);
                 (expected, actual) = (next, native);
             }
             dec(expected); dec(actual);

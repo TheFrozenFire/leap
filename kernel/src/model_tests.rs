@@ -409,7 +409,7 @@ fn reused_locals_stay_fresh_for_open_terms_and_nested_binders() {
     checker.infer(impossible, true).unwrap();
     checker.infer(value, true).unwrap();
     assert!(!checker.check_type(value, impossible).unwrap_or(false));
-    let outer = checker.local(prop, None);
+    let outer = checker.local(prop, None, None);
     let constant = checker.en.t.node(Node::Lam(prop, outer));
     let identity = checker.en.t.node(Node::Lam(prop, zero));
     checker.infer(constant, true).unwrap();

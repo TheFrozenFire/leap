@@ -73,6 +73,8 @@ pub trait Core: 'static {
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
+    /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
+    fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
@@ -325,6 +327,9 @@ impl Core for Meta {
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
+    }
+    fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
+        (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
     fn opts(&self) -> &Opts {
         &self.opts

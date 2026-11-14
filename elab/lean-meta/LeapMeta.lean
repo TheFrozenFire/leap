@@ -286,6 +286,16 @@ it; the body uses every argument so that the compiler keeps them all. -/
 def nativeMethods : Simp.Methods :=
   { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
 
+/-- The local instances Lean code added in a scope it pushed on `env`'s instance extension (`classical`: `pushScope`,
+then `addInstance Classical.propDecidable .local 10`), with their priorities: those of the innermost level of its
+state stack that the level below lacks. -/
+def addedLocalInstances (env : Environment) : Array (Name × Nat) :=
+  match (Meta.instanceExtension.ext.getState env).stateStack with
+  | top :: below :: _ =>
+    top.state.instanceNames.foldl (init := #[]) fun acc n e =>
+      if e.attrKind == .local && !below.state.instanceNames.contains n then acc.push (n, e.priority) else acc
+  | _ => #[]
+
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the Meta and Core contexts
 and states `runTerm` makes, the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
@@ -1309,6 +1319,12 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n
+
+/-- The functions the IR declaration `n` of `env` calls (`IR.collectUsedDecls`), none without one. -/
+def irUses (env : Environment) (n : Name) : Array Name :=
+  match IR.findEnvDecl env n with
+  | some d => IR.collectUsedDecls env [d]
+  | none => #[]
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 

@@ -76,7 +76,7 @@ fn match_loop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut e = Held::borrowed(a[0] as O);
-    let [whnf, unfold, _] = rt.host.fns.discr_tree;
+    let [whnf, unfold, _, _] = rt.host.fns.discr_tree;
     let mut args = [0; 7];
     args[2..].copy_from_slice(&a[1..]);
     loop {
@@ -110,7 +110,25 @@ fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+fn reduce_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut e = Held::borrowed(a[0] as O);
+    let mut args = a.to_vec();
+    loop {
+        args[0] = e.0 as u64;
+        let reduced = Held(reduce_step(rt, &args)? as O);
+        unsafe {
+            if tag(reduced.0) != 0 { return Ok(reduced.result()); }
+            let value = ctor_get(reduced.0, 0);
+            if terms::tag_of(rt, value)? != 6 { return Ok(reduced.result()); }
+            let eta = Held(rt.call_borrowing(rt.host.fns.discr_tree[3], &[value as u64])? as O);
+            if is_scalar(eta.0) { return Ok(reduced.result()); }
+            e = Held::borrowed(ctor_get(eta.0, 0));
+        }
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey", reduce_root, Own::Borrow);
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step", reduce_step, Own::Borrow);
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop", match_loop, Own::Borrow);
 }
@@ -140,7 +158,9 @@ mod tests {
             let lit = elab.m.st.nat_lit(7);
             let beta = elab.m.st.app(lambda, lit);
             let sort = elab.m.st.sort(LevelStore::ZERO);
-            let mut terms = vec![atom, lambda, forall, lit, beta, sort];
+            let app = elab.m.st.app(atom, var);
+            let eta = elab.m.st.lam(binder, BI::Default, prop, app);
+            let mut terms = vec![atom, lambda, forall, lit, beta, sort, eta];
             for (i, body) in [atom, lambda, forall, beta, sort].into_iter().enumerate() {
                 let name = elab.m.st.names.of(&format!("RootReduction.alias{i}"));
                 let value = elab.m.st.persist(body).unwrap();
@@ -150,7 +170,10 @@ mod tests {
             }
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let step = super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step");
+            let reductions = [
+                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step"), reduce_step::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
+                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"), reduce_root::<Native>),
+            ];
             let context = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
             let context = Held(rt.call(context, &[]).unwrap() as O);
             let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
@@ -206,55 +229,57 @@ mod tests {
             dec(lit_key); dec(const_key);
             for term in terms {
                 let input = Held(super::super::handles::expr(&mut rt.host, term));
-                let mut results = Vec::new();
-                let mut matches = Vec::new();
-                for native in [false, true] {
-                    let mctx = super::super::state::initial(rt, &[term]).unwrap();
-                    let state = unsafe {
-                        let s = alloc_ctor(0, 5, 0);
-                        for i in 0..5 { ctor_set(s, i, bx(0)); }
-                        ctor_set(s, 0, mctx);
-                        alloc_cell(REF, s, bx(0))
-                    };
-                    let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-                    let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
-                    let core = unsafe {
-                        let cache = alloc_ctor(0, 2, 0);
-                        inc(empty); ctor_set(cache, 0, empty); ctor_set(cache, 1, empty);
-                        let s = alloc_ctor(0, 9, 0);
-                        for i in 0..9 { ctor_set(s, i, bx(0)); }
-                        let generator = alloc_ctor(0, 2, 0);
-                        ctor_set(generator, 0, lean_rt::images::mk_name("_uniq")); ctor_set(generator, 1, bx(1));
-                        inc(env); ctor_set(s, 0, env); ctor_set(s, 2, generator); ctor_set(s, 5, cache);
-                        alloc_cell(REF, s, bx(0))
-                    };
-                    let args = [input.0 as u64, context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0];
-                    let output = if native { reduce_step(rt, &args) } else {
-                        for (p, &arg) in rt.fns[step as usize].head.as_ref().unwrap().params.iter().zip(&args) {
-                            if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                for (step, reduce) in reductions {
+                    let mut results = Vec::new();
+                    let mut matches = Vec::new();
+                    for native in [false, true] {
+                        let mctx = super::super::state::initial(rt, &[term]).unwrap();
+                        let state = unsafe {
+                            let s = alloc_ctor(0, 5, 0);
+                            for i in 0..5 { ctor_set(s, i, bx(0)); }
+                            ctor_set(s, 0, mctx);
+                            alloc_cell(REF, s, bx(0))
+                        };
+                        let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+                        let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
+                        let core = unsafe {
+                            let cache = alloc_ctor(0, 2, 0);
+                            inc(empty); ctor_set(cache, 0, empty); ctor_set(cache, 1, empty);
+                            let s = alloc_ctor(0, 9, 0);
+                            for i in 0..9 { ctor_set(s, i, bx(0)); }
+                            let generator = alloc_ctor(0, 2, 0);
+                            ctor_set(generator, 0, lean_rt::images::mk_name("_uniq")); ctor_set(generator, 1, bx(1));
+                            inc(env); ctor_set(s, 0, env); ctor_set(s, 2, generator); ctor_set(s, 5, cache);
+                            alloc_cell(REF, s, bx(0))
+                        };
+                        let args = [input.0 as u64, context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0];
+                        let output = if native { reduce(rt, &args) } else {
+                            for (p, &arg) in rt.fns[step as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                                if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                            }
+                            rt.call_ir(step, &args)
+                        }.unwrap() as O;
+                        unsafe { assert_eq!(tag(output), 0); let value = ctor_get(output, 0); inc(value); results.push(value); }
+                        inc(input.0);
+                        let todo = Held(lean_rt::prims::array::mk_array(&[input.0]));
+                        let initial = Held(lean_rt::prims::array::mk_array(&[bx(100)]));
+                        let mut args = vec![bx(0) as u64; rt.fns[matching as usize].head.as_ref().unwrap().params.len()];
+                        let start = args.len() - 8;
+                        args[start..].copy_from_slice(&[todo.0 as u64, tree.0 as u64, initial.0 as u64,
+                            context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
+                        let found = Held(if native { match_loop(rt, &args) }
+                            else { rt.call_borrowing(matching, &args) }.unwrap() as O);
+                        unsafe {
+                            assert_eq!(tag(found.0), 0);
+                            let values = ctor_get(found.0, 0);
+                            matches.push((0..array_size(values)).map(|i| unbx(array_get(values, i))).collect::<Vec<_>>());
                         }
-                        rt.call_ir(step, &args)
-                    }.unwrap() as O;
-                    unsafe { assert_eq!(tag(output), 0); let value = ctor_get(output, 0); inc(value); results.push(value); }
-                    inc(input.0);
-                    let todo = Held(lean_rt::prims::array::mk_array(&[input.0]));
-                    let initial = Held(lean_rt::prims::array::mk_array(&[bx(100)]));
-                    let mut args = vec![bx(0) as u64; rt.fns[matching as usize].head.as_ref().unwrap().params.len()];
-                    let start = args.len() - 8;
-                    args[start..].copy_from_slice(&[todo.0 as u64, tree.0 as u64, initial.0 as u64,
-                        context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
-                    let found = Held(if native { match_loop(rt, &args) }
-                        else { rt.call_borrowing(matching, &args) }.unwrap() as O);
-                    unsafe {
-                        assert_eq!(tag(found.0), 0);
-                        let values = ctor_get(found.0, 0);
-                        matches.push((0..array_size(values)).map(|i| unbx(array_get(values, i))).collect::<Vec<_>>());
+                        dec(output); dec(state); dec(core);
                     }
-                    dec(output); dec(state); dec(core);
+                    assert!(terms::eq(rt, results[0], results[1], false).unwrap());
+                    assert_eq!(matches[0], matches[1]);
+                    for value in results { dec(value); }
                 }
-                assert!(terms::eq(rt, results[0], results[1], false).unwrap());
-                assert_eq!(matches[0], matches[1]);
-                for value in results { dec(value); }
             }
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();

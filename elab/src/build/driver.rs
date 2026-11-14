@@ -238,6 +238,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
+        cx.e.m.st.ex.release_unused_pages();
     }
     status.flush().expect("write status");
     // A compiled program's report: the unverified externs the build's interpreted code reached.
@@ -440,6 +441,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                     }
                     ParserEffect::PushScope => fe.push_scope(),
                     ParserEffect::PopScope => fe.pop_scope(),
+                    ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
                     ParserEffect::Activate(ns) => fe.activate(ns),
                 }
             }
@@ -504,6 +506,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 /// extension entries of stock's `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
+    // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
+    crate::elab::lean_meta::drop_records(m);
     let meta = &mut cx.e.m;
     let partial: Vec<crate::env::Const> = meta.env.since(start).to_vec();
     let mut kept = Vec::new();

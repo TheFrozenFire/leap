@@ -718,6 +718,7 @@ pub struct Engine<'a> {
     params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
     pub locals: Vec<(Expr, Option<Expr>)>,
+    pub(crate) local_binders: Vec<(u32, Expr)>,
     scope: u32,
     known: Known,
     /// Conversion may compute Nat arithmetic on terms with variables
@@ -1140,6 +1141,7 @@ impl<'a> Engine<'a> {
             s,
             params,
             locals: Vec::new(),
+            local_binders: Vec::new(),
             scope,
             known: Known::new(env),
             eager: false,
@@ -3254,10 +3256,11 @@ impl<'a> Engine<'a> {
                 }
                 let dv = self.eval(env, dom)?;
                 if check {
-                    self.under(dv, |en, x| {
+                    let result = self.under(dv, |en, x| {
                         let inner = en.extend(env, x);
                         en.infer(true, inner, body)
-                    })?;
+                    });
+                    result.map_err(|failure| diagnostic::source_binder(failure, e))?;
                 }
                 Ok(self.push(Val::LamType(dv, env, body)))
             }
@@ -3265,11 +3268,12 @@ impl<'a> Engine<'a> {
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
-                let l2 = self.under(dv, |en, x| {
+                let result = self.under(dv, |en, x| {
                     let inner = en.extend(env, x);
                     let bt = en.infer(check, inner, body)?;
                     en.source_sort_level(bt, inner, body)
-                })?;
+                });
+                let l2 = result.map_err(|failure| diagnostic::source_binder(failure, e))?;
                 let l = self.s.u.imax(l1, l2);
                 Ok(self.sort(l))
             }
@@ -4170,19 +4174,7 @@ impl<'a> Engine<'a> {
         if !matches!(error.exception(), KernelException::Other(text) if text == "type expected") {
             return error;
         }
-        let lctx = LocalContext {
-            locals: self
-                .locals
-                .iter()
-                .enumerate()
-                .map(|(i, &(ty, value))| LocalDeclaration {
-                    index: i as u32,
-                    ty,
-                    value,
-                })
-                .collect(),
-            bound: Vec::new(),
-        };
+        let lctx = self.diagnostic_context();
         Error::structured(KernelException::TypeExpected { lctx, expr }, message)
     }
 
