@@ -2108,7 +2108,6 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
             let state = objects.copy(rt, state.0)?;
-            mark_persistent(state);
             states.insert(index, State(state));
         }
         rt.host.exts.versions[version - 1] = states;
