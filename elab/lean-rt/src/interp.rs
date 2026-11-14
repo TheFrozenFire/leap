@@ -84,28 +84,28 @@ const RET: u32 = 4;
 
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
-enum Buf {
-    Inline([u64; INLINE], usize),
-    Heap(Vec<u64>),
-}
-impl Buf {
-    #[inline(always)]
-    fn with_len(n: usize) -> Buf {
-        if n <= INLINE { Buf::Inline([0; INLINE], n) } else { Buf::Heap(vec![0; n]) }
-    }
-    #[inline(always)]
-    fn slice_mut(&mut self) -> &mut [u64] {
-        match self {
-            Buf::Inline(a, n) => &mut a[..*n],
-            Buf::Heap(v) => v,
+/// Supply a saturated closure's captures and new arguments, transferring its owned captures.
+#[inline(always)]
+unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) -> T {
+    unsafe {
+        let (arity, fixed) = (closure_arity(c), closure_fixed(c));
+        let mut local = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
+        let mut heap = Vec::<std::mem::MaybeUninit<u64>>::new();
+        let values = if arity <= INLINE { local.as_mut_ptr() } else {
+            heap.reserve_exact(arity);
+            heap.as_mut_ptr()
+        };
+        let unique = is_exclusive(c);
+        for i in 0..fixed {
+            let value = *closure_args(c).add(i);
+            if !unique { inc(value); }
+            values.add(i).write(std::mem::MaybeUninit::new(value as u64));
         }
-    }
-    #[inline(always)]
-    fn get(&self) -> &[u64] {
-        match self {
-            Buf::Inline(a, n) => &a[..*n],
-            Buf::Heap(v) => v,
+        for (i, &value) in args[..arity - fixed].iter().enumerate() {
+            values.add(fixed + i).write(std::mem::MaybeUninit::new(value as u64));
         }
+        if unique { free_cell(c); } else { dec(c); }
+        k(std::slice::from_raw_parts(values.cast::<u64>(), arity))
     }
 }
 /// `k` of the values of arguments `a`, variables of the frame at `fp`.
@@ -1747,18 +1747,7 @@ impl<H: Host> Rt<H> {
                 let r = self.call_applied(fun, values)? as O;
                 return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
             }
-            let mut all = Buf::with_len(arity);
-            let v = all.slice_mut();
-            for i in 0..fixed {
-                let a = *closure_args(c).add(i);
-                if !unique { inc(a); }
-                v[i] = a as u64;
-            }
-            if unique { free_cell(c); } else { dec(c); }
-            for (i, a) in args[..take].iter().enumerate() {
-                v[fixed + i] = *a as u64;
-            }
-            let r = self.call_applied(fun, all.get())? as O;
+            let r = with_closure_args(c, args, |values| self.call_applied(fun, values))? as O;
             if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
         }
     }
