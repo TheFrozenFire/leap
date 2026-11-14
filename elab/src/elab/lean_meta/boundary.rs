@@ -1079,6 +1079,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             st = c;
         }
         ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
+        // `Command.State.env`: what the command added (its declarations, what Lean code under it added).
+        let env = ctor_get(st, 0);
+        ctor_set(st, 0, super::env::at_current_epoch(rt, env));
         *cell_val(s_ref) = st;
     }
     let st = unsafe { *cell_val(s_ref) };

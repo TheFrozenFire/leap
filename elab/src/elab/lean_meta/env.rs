@@ -793,6 +793,18 @@ pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
     rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > env_epoch(env))
 }
 
+/// `env` (consumed) at the current constants epoch: it sees every constant added so far, as the environment a
+/// nested `elabCommand` leaves does.
+pub(super) fn at_current_epoch<C: Core>(rt: &Rt<H<C>>, env: O) -> O {
+    let epoch = rt.host.exts.epoch;
+    if env_epoch(env) == epoch {
+        return env;
+    }
+    let e = with_epoch(env, epoch);
+    dec(env);
+    e
+}
+
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
 fn with_epoch(env: O, epoch: usize) -> O {
     unsafe {
@@ -861,6 +873,11 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
     }
     if !dropped.is_empty() {
         rt.host.exts.envs.clear();
+        if std::env::var_os("LEAP_TRACE_META").is_some() {
+            let epoch = rt.host.exts.epoch;
+            let names = &rt.host.elab().m.st_ref().names;
+            eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
+        }
     }
     dropped.into_iter().map(Name).collect()
 }

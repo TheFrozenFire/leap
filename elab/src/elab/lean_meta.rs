@@ -907,27 +907,42 @@ impl<C: Core> Meta<C> {
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        let r = r? as O;
+        // The constants Lean code added that the command's environment does not keep: the environment a command
+        // that fails or declines leaves is discarded (the one it started from is kept), and one that succeeds drops
+        // what it restored away (`withoutModifyingEnv`).
+        let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
+            for n in env::dropped_constants(rt, epoch0, env) {
+                let e = rt.host.elab();
+                e.m.forget_const(n)?;
+                e.effects.consts.retain(|c| c.name != n);
+            }
+            Ok(())
+        };
+        let r = match r {
+            Ok(r) => r as O,
+            Err(m) => {
+                drop(rt, env0)?;
+                return Err(m);
+            }
+        };
         unsafe {
             // `EST.Out.ok (Except String (Option (Environment × Nat)))`, `none` when the elaborator rejects the syntax.
             let ex = ctor_get(r, 0);
             if tag(ex) == 0 {
                 let msg = str_ref(ctor_get(ex, 0)).to_string();
                 dec(r);
+                drop(rt, env0)?;
                 return Err(msg);
             }
             let o = ctor_get(ex, 0);
             if is_scalar(o) {
                 dec(r);
+                drop(rt, env0)?;
                 return Ok(None);
             }
             let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
-            for n in env::dropped_constants(rt, epoch0, env1) {
-                let e = rt.host.elab();
-                e.m.forget_const(n)?;
-                e.effects.consts.retain(|c| c.name != n);
-            }
+            drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
             crate::elab::hygiene::set_next_scope(unbx(next) as u64);
