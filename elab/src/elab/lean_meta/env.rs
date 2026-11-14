@@ -188,6 +188,8 @@ pub struct Exts {
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<(usize, usize), usize>,
     entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
+    /// Each entry key's parent, immutable entry array and non-empty source depth.
+    entry_sources: Vec<(usize, O, usize)>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
@@ -235,6 +237,14 @@ pub struct Exts {
 }
 
 impl Exts {
+    /// Empty imported entry arrays are immutable and shared by every extension and module view.
+    fn empty_entries(&mut self) -> O {
+        *self.empty.get_or_insert_with(|| {
+            let o = lean_rt::prims::array::mk_array(&[]);
+            mark_persistent(o);
+            o
+        })
+    }
     fn version_object(&self, index: usize) -> O {
         let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone() }));
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
@@ -527,7 +537,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image:
                 inc(es);
                 es
             }
-            None => lean_rt::prims::array::mk_array(&[]),
+            None => rt.host.exts.empty_entries(),
         });
     }
     Ok(lean_rt::prims::array::mk_array(&out))
@@ -1253,11 +1263,7 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, private: bool, name:
     if let Some(&es) = rt.host.exts.module_entries.get(module).and_then(|parts| parts[private as usize].get(name)) {
         return es;
     }
-    *rt.host.exts.empty.get_or_insert_with(|| {
-        let o = lean_rt::prims::array::mk_array(&[]);
-        mark_persistent(o);
-        o
-    })
+    rt.host.exts.empty_entries()
 }
 
 /// The entries of an extension without records that the build modules the current module imports export, in import
@@ -1625,38 +1631,57 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
             }
         };
         if unsafe { array_size(entries) } > 0 {
-            let next = rt.host.exts.entry_key_ids.len() + 1;
+            let next = rt.host.exts.entry_sources.len() + 1;
             let nk = *rt.host.exts.entry_key_ids.entry((i, key, entries as usize)).or_insert(next);
-            if !rt.host.exts.scoped_imports[&i].states.contains_key(&nk) {
-                let imports = &rt.host.exts.scoped_imports[&i];
-                let (mut state, mut scoped) = imports.states[&key];
-                let (descr, insert) = (imports.descr, imports.insert);
-                inc(state);
-                inc(scoped);
-                for k in 0..unsafe { array_size(entries) } {
-                    let entry = unsafe { array_get(entries, k) };
-                    let global = unsafe { tag(entry) == 0 };
-                    let alpha = unsafe { ctor_get(entry, if global { 0 } else { 1 }) };
-                    let decode = unsafe { ctor_get(descr, 2) };
-                    for o in [decode, state, alpha, ctx] { inc(o); }
-                    let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
-                    let beta = est_value(rt, out, "scoped imported entry")?;
-                    if global {
-                        let add = unsafe { ctor_get(descr, 4) };
-                        inc(add);
-                        state = rt.apply(add, &[state, beta])?;
-                    } else {
-                        let ns = unsafe { ctor_get(entry, 0) };
-                        inc(ns);
-                        scoped = helper(rt, insert, &[scoped, ns, beta])?;
-                    }
-                }
-                rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(nk, (state, scoped));
+            if nk == next {
+                let depth = if key == 0 { 1 } else { rt.host.exts.entry_sources[key - 1].2 + 1 };
+                rt.host.exts.entry_sources.push((key, entries, depth));
             }
             key = nk;
         }
         rt.host.exts.entry_keys.insert((i, layer), key);
     }
+    // Retain every 32nd non-empty source and completed view. Intermediate folds can update exclusive
+    // accumulators as Lean's addImportedFn does; a branch replays at most 31 sources from its checkpoint.
+    let mut pending = Vec::new();
+    let mut prefix = key;
+    while !rt.host.exts.scoped_imports[&i].states.contains_key(&prefix) {
+        pending.push(prefix);
+        prefix = rt.host.exts.entry_sources[prefix - 1].0;
+    }
+    let imports = &rt.host.exts.scoped_imports[&i];
+    let (mut state, mut scoped) = imports.states[&prefix];
+    let (descr, insert) = (imports.descr, imports.insert);
+    inc(state);
+    inc(scoped);
+    for next in pending.into_iter().rev() {
+        let (_, entries, depth) = rt.host.exts.entry_sources[next - 1];
+        for k in 0..unsafe { array_size(entries) } {
+            let entry = unsafe { array_get(entries, k) };
+            let global = unsafe { tag(entry) == 0 };
+            let alpha = unsafe { ctor_get(entry, if global { 0 } else { 1 }) };
+            let decode = unsafe { ctor_get(descr, 2) };
+            for o in [decode, state, alpha, ctx] { inc(o); }
+            let out = rt.apply(decode, &[state, alpha, ctx, bx(0)])?;
+            let beta = est_value(rt, out, "scoped imported entry")?;
+            if global {
+                let add = unsafe { ctor_get(descr, 4) };
+                inc(add);
+                state = rt.apply(add, &[state, beta])?;
+            } else {
+                let ns = unsafe { ctor_get(entry, 0) };
+                inc(ns);
+                scoped = helper(rt, insert, &[scoped, ns, beta])?;
+            }
+        }
+        if next == key || depth % 32 == 0 {
+            inc(state);
+            inc(scoped);
+            rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
+        }
+    }
+    dec(state);
+    dec(scoped);
     if let Some(&state) = rt.host.exts.scoped_imports[&i].finalized.get(&key) {
         inc(state);
         rt.host.exts.dependency_states.insert((target, i), state);
@@ -1728,14 +1753,13 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             } else { None };
             per_module.push(match entries {
                 Some(es) => { inc(es); es },
-                None => lean_rt::prims::array::mk_array(&[]),
+                None => rt.host.exts.empty_entries(),
             });
         }
         let entries = lean_rt::prims::array::mk_array(&per_module);
         rt.host.exts.dependency_entries.insert(key, entries);
         entries
     };
-    let mut source_arrays = Vec::new();
     // Each build module's entries, by name.
     let mut build: FxHashMap<String, O> = FxHashMap::default();
     if from_records {
@@ -1746,7 +1770,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             if m == current { held = count.count; }
             let es = source_entries(rt, p, env, &m, private, count)?;
             build.insert(m, es);
-            source_arrays.push(es);
         }
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) { dec(old); }
@@ -1754,20 +1777,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     for ((m, _), &es) in imported_project(rt).iter().zip(&module_arrays) {
         build.insert(m.clone(), es);
     }
-    source_arrays.extend(module_arrays.iter().copied().filter(|_| !module_arrays_empty));
-    let entries = if source_arrays.is_empty() {
-        inc(imported);
-        imported
-    } else {
-        let mut per_module = Vec::with_capacity(unsafe { array_size(imported) } + source_arrays.len());
-        for k in 0..unsafe { array_size(imported) } {
-            let es = unsafe { array_get(imported, k) };
-            inc(es);
-            per_module.push(es);
-        }
-        for &es in &source_arrays { inc(es); per_module.push(es); }
-        lean_rt::prims::array::mk_array(&per_module)
-    };
     let mut st = if let Some(descr) = scoped_descr(rt, i)? {
         let target = if from_records {
             rt.host.exts.scoped_import_layer
@@ -1863,7 +1872,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
-    dec(entries);
     let lean = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
     Ok(mk(0, &[lean, st], 0))
 }
@@ -2901,8 +2909,29 @@ mod import_tests {
                     dec(got);
                     dec(expected);
                 }
-                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 5);
+                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 4);
                 assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 3);
+                let mut prefixes = vec![0];
+                for k in 0..128 {
+                    let next = rt.host.exts.imports.extend(*prefixes.last().unwrap(), ImportSource::Image(k % 2, false));
+                    prefixes.push(next);
+                }
+                let branch = rt.host.exts.imports.extend(prefixes[99], ImportSource::Image(0, true));
+                for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
+                    let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
+                    if extra { arrays.push(a); }
+                    for &es in &arrays { inc(es); }
+                    let expected_entries = lean_rt::prims::array::mk_array(&arrays);
+                    let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, target).unwrap();
+                    let add = unsafe { ctor_get(p, 2) };
+                    for o in [add, ctx] { inc(o); }
+                    let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
+                    let expected = est_value(rt, out, "reference long import").unwrap();
+                    assert!(same(got, expected));
+                    dec(got);
+                    dec(expected);
+                }
+                assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
                 dec(dependency_entries);
                 dec(entries);
             }

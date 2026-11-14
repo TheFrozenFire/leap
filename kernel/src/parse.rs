@@ -677,14 +677,15 @@ impl Input {
         }
         let uninterpreted = d.unsafe_ || d.partial;
         if uninterpreted {
-            self.check_uninterpreted_expr(d.ty, &d.params, None)?;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[])?;
             if let Some(value) = value {
-                let recursive = if matches!(d.kind, Kind::Definition { .. }) {
-                    Some(d.name)
+                let recursive = [(d.name, d.params.len())];
+                let scope: &[(Name, usize)] = if matches!(d.kind, Kind::Definition { .. }) {
+                    &recursive
                 } else {
-                    None
+                    &[]
                 };
-                self.check_uninterpreted_expr(value, &d.params, recursive)?;
+                self.check_uninterpreted_expr(value, &d.params, scope)?;
             }
         } else {
             self.check_dependencies(d.ty)?;
@@ -715,14 +716,40 @@ impl Input {
         self.count += 1;
         Ok(())
     }
+    /// Install an unsafe or partial mutual definition block, all or none.
+    /// Members are validated like single uninterpreted definitions, except
+    /// that every member's value has the whole block in scope.
+    pub(crate) fn mutual_definitions(&mut self, decls: Vec<(Decl, Expr)>) -> Result<()> {
+        let names: Vec<Name> = decls.iter().map(|(d, _)| d.name).collect();
+        if has_duplicates(&names) {
+            return Err("duplicate names in mutual definition block".into());
+        }
+        let scope: Vec<(Name, usize)> =
+            decls.iter().map(|(d, _)| (d.name, d.params.len())).collect();
+        for (d, value) in &decls {
+            if self.env.decls.contains_key(&d.name) {
+                return Err(
+                    format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+                );
+            }
+            self.check_uninterpreted_expr(d.ty, &d.params, &[])?;
+            self.check_uninterpreted_expr(*value, &d.params, &scope)?;
+        }
+        for (d, _) in decls {
+            self.env.insert(d)?;
+            self.count += 1;
+        }
+        Ok(())
+    }
     /// Validate closed syntax, universe arguments and declared dependencies
-    /// without inferring types or evaluating terms. A recursive definition's
-    /// own name is in scope only in its body, at its declared universe arity.
+    /// without inferring types or evaluating terms. The names in `scope`, a
+    /// recursive definition's own name or its mutual block's, are in scope only
+    /// in bodies, each at its declared universe arity.
     fn check_uninterpreted_expr(
         &self,
         root: Expr,
         params: &[Name],
-        recursive: Option<Name>,
+        scope: &[(Name, usize)],
     ) -> Result<()> {
         let meta = self.t.meta[root as usize];
         if meta.loose != 0 || meta.free != 0 {
@@ -744,10 +771,9 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    let arity = if recursive == Some(*name) {
-                        params.len()
-                    } else {
-                        self.env.get(*name)?.params.len()
+                    let arity = match scope.iter().find(|(n, _)| n == name) {
+                        Some(&(_, arity)) => arity,
+                        None => self.env.get(*name)?.params.len(),
                     };
                     if arity != levels.len() {
                         return Err("universe arity mismatch".into());

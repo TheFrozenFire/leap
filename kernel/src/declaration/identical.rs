@@ -115,13 +115,16 @@ impl Input {
         if let Declaration::Inductive(block) = new {
             return self.identical_block(block);
         }
+        if let Declaration::MutualDefinitions { defs, safety } = new {
+            return self.identical_mutual_definitions(defs, *safety);
+        }
         let signature = match new {
             Declaration::Axiom { signature, .. }
             | Declaration::Definition { signature, .. }
             | Declaration::Theorem { signature, .. }
             | Declaration::Opaque { signature, .. }
             | Declaration::Quotient { signature, .. } => signature,
-            Declaration::Inductive(_) => unreachable!(),
+            Declaration::Inductive(_) | Declaration::MutualDefinitions { .. } => unreachable!(),
         };
         let Some(old) = self.env.decls.get(&signature.name) else {
             return Ok(false);
@@ -186,13 +189,41 @@ impl Input {
                             _ => false,
                         }
                 }
-                Declaration::Inductive(_) => false,
+                Declaration::Inductive(_) | Declaration::MutualDefinitions { .. } => false,
             };
         if same {
             Ok(true)
         } else {
             Err("conflicting duplicate declaration".into())
         }
+    }
+    /// A block is new when none of its names is occupied, identical when every
+    /// member matches an existing definition of the same safety, and an error
+    /// otherwise.
+    fn identical_mutual_definitions(&self, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
+        let names: Vec<Name> = defs.iter().map(|d| d.signature.name).collect();
+        if crate::parse::has_duplicates(&names) {
+            return Err("duplicate names in mutual definition block".into());
+        }
+        let occupied = defs
+            .iter()
+            .filter(|d| self.env.decls.contains_key(&d.signature.name))
+            .count();
+        if occupied == 0 {
+            return Ok(false);
+        }
+        if occupied < defs.len() {
+            return Err("partially present mutual definition block".into());
+        }
+        for d in defs {
+            self.identical_redeclaration(&Declaration::Definition {
+                signature: d.signature.clone(),
+                value: d.value,
+                hints: d.hints,
+                safety,
+            })?;
+        }
+        Ok(true)
     }
     fn identical_block(&self, block: &InductiveBlock) -> Result<bool> {
         let mut names = Vec::new();

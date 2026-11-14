@@ -94,6 +94,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
+    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
+        (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");

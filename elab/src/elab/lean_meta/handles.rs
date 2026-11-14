@@ -70,6 +70,9 @@ pub struct Handles {
     free_slots: Vec<usize>,
     /// Handle allocations before the next cache sweep.
     until_collection: usize,
+    /// Immutable generated names shared across declarations and isolated realization contexts.
+    generated_names: [FxHashMap<u32, O>; 3],
+    generated_prefixes: [O; 3],
     /// Lean names of the engine's free variables, metavariables and universe metavariables, and back.
     pub fvar_name: FxHashMap<u32, O>,
     pub fvar_of: FxHashMap<NameKey, u32>,
@@ -375,26 +378,29 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> O {
 }
 
 /// The Lean name of an engine free variable, metavariable or universe metavariable.
-fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, prefix: &str, i: u32) -> O {
+fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, generated: &mut FxHashMap<u32, O>, prefix_obj: &mut O, prefix: &str, i: u32) -> O {
     if let Some(&o) = map.get(&i) {
         return o;
     }
-    let o = persistent(mk_name_num(mk_name_str(bx(0), prefix), i as usize));
+    let o = *generated.entry(i).or_insert_with(|| {
+        if prefix_obj.is_null() { *prefix_obj = persistent(mk_name_str(bx(0), prefix)); }
+        persistent(mk_name_num(*prefix_obj, i as usize))
+    });
     map.insert(i, o);
     back.insert(NameKey(o), i);
     o
 }
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
-    var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, "_leap_fvar", i)
+    var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0], &mut h.hs.generated_prefixes[0], "_leap_fvar", i)
 }
 pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
-    var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, "_leap_mvar", i)
+    var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i)
 }
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
     if !h.hs.lmvar_name.contains_key(&i) {
         h.hs.lmvar_log.push(i);
     }
-    var_name(&mut h.hs.lmvar_name, &mut h.hs.lmvar_of, "_leap_lmvar", i)
+    var_name(&mut h.hs.lmvar_name, &mut h.hs.lmvar_of, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i)
 }
 
 fn nat_obj(k: u64) -> O {
@@ -882,6 +888,29 @@ mod tests {
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
+    }
+
+    #[test]
+    fn generated_variable_names_share_storage_across_declarations_and_realizations() {
+        let mut h = Handles::default();
+        let get = |h: &mut Handles, i| var_name(&mut h.mvar_name, &mut h.mvar_of,
+            &mut h.generated_names[1], &mut h.generated_prefixes[1], "_leap_mvar", i);
+        let name = get(&mut h, 42);
+        assert_eq!(lean_rt::name::name_string(name), "_leap_mvar.42");
+        let prefix = h.generated_prefixes[1];
+        assert!(!prefix.is_null());
+        h.end_declaration();
+        assert_eq!(get(&mut h, 42), name);
+        let mut context = Handles::default();
+        h.swap_context(&mut context);
+        assert_eq!(get(&mut h, 42), name);
+        let next = get(&mut h, 43);
+        assert_eq!(unsafe { ctor_get(next, 0) }, prefix);
+        h.swap_context(&mut context);
+        assert_eq!(h.mvar_of[&NameKey(name)], 42);
+        assert_eq!(h.generated_names[1].len(), 2);
+        h.end_declaration();
+        context.end_declaration();
     }
 
     #[test]

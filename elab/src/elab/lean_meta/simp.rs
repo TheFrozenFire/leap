@@ -34,10 +34,13 @@ pub struct LeanFn {
 struct SimpEnv {
     objs: [O; 7],
     versions: usize,
+    /// Pin the entry checkpoint while callbacks refer to its version index.
+    mctx: O,
 }
 
 impl Drop for SimpEnv {
     fn drop(&mut self) {
+        dec(self.mctx);
         for &o in &self.objs {
             dec(o);
         }
@@ -597,7 +600,9 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(o);
     }
     let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
-    let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len() });
+    let mctx = rt.host.sync.versions.last().expect("simp's entry state").obj;
+    inc(mctx);
+    let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx });
     let t0 = crate::instr::count();
     let mapped = map(rt, a, &senv);
     rt.host.simp_counts.mapping += crate::instr::count() - t0;

@@ -1068,3 +1068,123 @@ fn typed_metadata_is_computed_and_export_metadata_is_validated() {
             Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
     }
 }
+
+fn mutual(i: &mut Input, names: &[&str], refs: &[&str], safety: Safety) -> Declaration {
+    let sort = i.t.node(Node::Sort(0));
+    let defs = names
+        .iter()
+        .zip(refs)
+        .map(|(&name, &target)| {
+            let name = i.env.name(name);
+            let target = i.env.name(target);
+            MutualDefinition {
+                signature: sig(name, &[], sort),
+                value: i.t.constant(target, &[]),
+                hints: Hints::Opaque,
+            }
+        })
+        .collect();
+    Declaration::MutualDefinitions { defs, safety }
+}
+
+#[test]
+fn unsafe_and_partial_mutual_blocks_install_with_siblings_in_scope() {
+    for safety in [Safety::Unsafe, Safety::Partial] {
+        let mut i = input();
+        // `A` refers to the later member `B`: a single definition could not.
+        { let d = mutual(&mut i, &["A", "B"], &["B", "A"], safety); i.declare(d) }.unwrap();
+        i.flush().unwrap();
+        assert_eq!(i.count, 2);
+        for name in ["A", "B"] {
+            let d = i.env.get(i.env.name_map[name]).unwrap();
+            assert_eq!(
+                (d.unsafe_, d.partial),
+                (matches!(safety, Safety::Unsafe), matches!(safety, Safety::Partial))
+            );
+        }
+        { let d = mutual(&mut i, &["A", "B"], &["B", "A"], safety); i.declare(d) }.unwrap();
+        assert_eq!(i.count, 2, "identical blocks are no-ops");
+        let error = { let d = mutual(&mut i, &["A", "B"], &["A", "A"], safety); i.declare(d) }
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("conflicting duplicate declaration"), "{error}");
+    }
+}
+
+#[test]
+fn mutual_blocks_reject_safe_partial_presence_duplicates_and_outside_names() {
+    let mut i = input();
+    let error = { let d = mutual(&mut i, &["A", "B"], &["B", "A"], Safety::Safe); i.declare(d) }
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("safe mutual definitions"), "{error}");
+
+    let mut i = input();
+    let error = i
+        .declare(Declaration::MutualDefinitions { defs: vec![], safety: Safety::Unsafe })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("empty mutual definition block"), "{error}");
+
+    let mut i = input();
+    let error = { let d = mutual(&mut i, &["A", "A"], &["A", "A"], Safety::Unsafe); i.declare(d) }
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("duplicate names"), "{error}");
+
+    let mut i = input();
+    let error = { let d = mutual(&mut i, &["A", "B"], &["B", "C"], Safety::Unsafe); i.declare(d) }
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown constant"), "{error}");
+    assert_eq!((i.count, i.env.decls.len()), (0, 0), "nothing is installed");
+
+    let mut i = input();
+    { let d = mutual(&mut i, &["A"], &["A"], Safety::Unsafe); i.declare(d) }.unwrap();
+    let error = { let d = mutual(&mut i, &["A", "B"], &["B", "A"], Safety::Unsafe); i.declare(d) }
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("partially present mutual definition block"), "{error}");
+}
+
+#[test]
+fn mutual_block_types_do_not_see_siblings_and_values_use_their_arity() {
+    let mut i = input();
+    let a = i.env.name("A");
+    let b = i.env.name("B");
+    let u = i.env.name("u");
+    let sort = i.t.node(Node::Sort(0));
+    let b_const = i.t.constant(b, &[]);
+    // A type mentioning a sibling is out of scope.
+    let error = i
+        .declare(Declaration::MutualDefinitions {
+            defs: vec![
+                MutualDefinition { signature: sig(a, &[], b_const), value: sort, hints: Hints::Opaque },
+                MutualDefinition { signature: sig(b, &[], sort), value: sort, hints: Hints::Opaque },
+            ],
+            safety: Safety::Partial,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown constant"), "{error}");
+    // A failed declaration poisons the input until rollback; start afresh.
+    let mut i = input();
+    let a = i.env.name("A");
+    let b = i.env.name("B");
+    let u = i.env.name("u");
+    let sort = i.t.node(Node::Sort(0));
+    let b_const = i.t.constant(b, &[]);
+    // `B` has one universe parameter, so `A`'s reference to `B` needs one argument.
+    let error = i
+        .declare(Declaration::MutualDefinitions {
+            defs: vec![
+                MutualDefinition { signature: sig(a, &[], sort), value: b_const, hints: Hints::Opaque },
+                MutualDefinition { signature: sig(b, &[u], sort), value: sort, hints: Hints::Opaque },
+            ],
+            safety: Safety::Partial,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("universe arity mismatch"), "{error}");
+    assert_eq!((i.count, i.env.decls.len()), (0, 0));
+}

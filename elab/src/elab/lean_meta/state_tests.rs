@@ -300,3 +300,44 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         rt.host.elab = std::ptr::null_mut();
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        let pinned = rt.host.sync.versions.len() - 1;
+        inc(base);
+        // Retain the base checkpoint just as a callback holding a version index does.
+        let pin = base;
+        elab.m.assign(id, prop);
+        let assigned = write_back(rt, base, &[root]).unwrap();
+        let released = rt.host.sync.versions.len() - 1;
+        let other = elab.m.new_mvar(ty, MKind::Natural);
+        let mut current = hand_over(rt, assigned, &[other]).unwrap();
+        // Cross the periodic collection boundary while Lean retains a rollback checkpoint.
+        for _ in 0..4096 { current = hand_over(rt, current, &[]).unwrap(); }
+        assert!(rt.host.sync.versions[pinned].saved.is_some());
+        assert!(rt.host.sync.versions[released].saved.is_none());
+        assert!(is_scalar(rt.host.sync.versions[released].obj));
+        assert!(rt.host.sync.versions.last().unwrap().saved.is_some());
+        restore_version(rt, pinned);
+        assert!(elab.m.assignment(id).is_none());
+        dec(current);
+        dec(pin);
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}
