@@ -359,6 +359,8 @@ pub enum Op {
     Reset { x: u32, n: u32, y: u32 },
     Reuse { x: u32, y: u32, cidx: u32, size: u32, scalar: u32, upd: bool, a: u32 },
     Proj { x: u32, i: u32, y: u32 },
+    /// Two consecutive borrowed projections, evaluated in order.
+    ProjPair { first: [u32; 3], second: [u32; 3] },
     UProj { x: u32, i: u32, y: u32 },
     SProj { x: u32, n: u32, off: u32, y: u32, sc: Sc },
     Fap { x: u32, f: u32, a: u32, n: u32 },
@@ -489,7 +491,15 @@ impl Fl<'_> {
                         return start;
                     }
                     let tail = k + 1 == n && matches!(returned, Some(Arg::Var(r)) if r == x);
-                    self.vdecl(*x, ty, e, tail);
+                    // Leave a projection followed by an increment to `inc`'s ownership fusion.
+                    if let Expr::Proj(i, y) = e
+                        && !matches!(b.instrs.get(k + 1), Some(Instr::Inc(v, ..)) if v == x)
+                        && let Some(Op::Proj { x: prior, i: field, y: source }) = self.last(start)
+                    {
+                        self.replace_last(Op::ProjPair { first: [prior, field, source], second: [*x, *i, *y] });
+                    } else {
+                        self.vdecl(*x, ty, e, tail);
+                    }
                 }
                 Instr::Set(x, i, y) => {
                     let y = match y {

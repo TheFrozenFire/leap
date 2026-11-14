@@ -1383,6 +1383,14 @@ impl<H: Host> Rt<H> {
                     let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
                     wr!(x, v as u64);
                 }
+                Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
+                    let o = rd!(y);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    wr!(x, value as u64);
+                    let o = rd!(z);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, j as usize)? } else { ctor_get(o, j as usize) } };
+                    wr!(next, value as u64);
+                }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
                 Op::Dec { x } => dec(rd!(x)),
                 Op::Incs { a, n } => {
@@ -2272,6 +2280,67 @@ mod tests {
                         if shared { dec(closure); }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn projection_pairs_preserve_dependencies_external_views_and_ownership_fusion() {
+        struct ProjectionHost(Vec<usize>);
+        impl Host for ProjectionHost {
+            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+            fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O> {
+                rt.host.0.push(i);
+                unsafe { Ok(ctor_get(external_data(o) as O, i)) }
+            }
+            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        for dependent in [false, true] {
+            for incremented in [false, true] {
+                let mut rt = Rt::new(ProjectionHost(Vec::new()));
+                let child = unsafe { alloc_ctor(0, 2, 0) };
+                let root = unsafe { alloc_ctor(0, 2, 0) };
+                unsafe {
+                    ctor_set(child, 0, bx(5)); ctor_set(child, 1, bx(7));
+                    ctor_set(root, 0, child); ctor_set(root, 1, bx(9));
+                }
+                let external = unsafe { alloc_external(73, root as usize) };
+                let mut instrs = vec![
+                    Instr::VDecl(1, Ty::TObject, Expr::Proj(0, 0)),
+                    Instr::VDecl(2, Ty::TObject, Expr::Proj(1, if dependent { 1 } else { 0 })),
+                ];
+                if incremented { instrs.push(Instr::Inc(2, 1, false)); }
+                instrs.push(Instr::VDecl(3, Ty::U32, Expr::Unbox(2)));
+                let code = Code { params: vec![0], nvars: 4, jps: vec![],
+                    body: Block { instrs, term: Box::new(Term::Ret(Arg::Var(3))) } };
+                for fused in [false, true] {
+                    let f = rt.fun_id(crate::images::mk_name(if fused { "paired" } else { "separate" }));
+                    let mut p = flatten(f, code.clone(), &|_| None);
+                    assert_eq!(matches!(p.ops[0], Op::ProjPair { .. }), !incremented);
+                    if incremented { assert!(matches!(p.ops[1], Op::ProjInc { .. })); }
+                    if !fused {
+                        p.ops = p.ops.into_iter().flat_map(|op| match op {
+                            Op::ProjPair { first: [x, i, y], second: [next, j, z] } => vec![
+                                Op::Proj { x, i, y }, Op::Proj { x: next, i: j, y: z }],
+                            op => vec![op],
+                        }).collect();
+                    }
+                    let p = Box::leak(Box::new(p));
+                    rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
+                        params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
+                        ret: Ty::U32, ext: None, body: bx(0) });
+                    rt.fns[f as usize].kind = Kind::Ir;
+                    rt.fns[f as usize].code = Some(p);
+                    rt.entry[f as usize] = Entry::Ir(p);
+                    for input in [root, external] {
+                        rt.host.0.clear();
+                        assert_eq!(rt.call_borrowing(f, &[input as u64]).unwrap(), if dependent { 7 } else { 9 });
+                        if input == external { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
+                        else { assert!(rt.host.0.is_empty()); }
+                        unsafe { assert_eq!((*root).rc, 1); assert_eq!((*child).rc, 1); }
+                    }
+                }
+                dec(external); dec(root);
             }
         }
     }
