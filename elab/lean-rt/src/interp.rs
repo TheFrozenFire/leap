@@ -1360,6 +1360,21 @@ impl<H: Host> Rt<H> {
                     }
                     pc = unsafe { ops.add(to as usize) };
                 }
+                Op::RefRead { x, reference, take, a, n, f: g } => {
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline {
+                        let cell = unsafe { cell_val(rd!(reference)) };
+                        let value = unsafe { *cell };
+                        if take { unsafe { *cell = bx(0); } } else { inc(value); }
+                        self.calls += 1;
+                        wr!(x, value as u64);
+                        continue;
+                    }
+                    #[cfg(feature = "rc-check")]
+                    let _ = (reference, take);
+                    let value = self.invoke(g, fp, sl!(a, n))?;
+                    wr!(x, value);
+                }
                 Op::ArrayGet { x, erased, array, index, owned, usize, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
@@ -1793,6 +1808,42 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn reference_reads_and_takes_preserve_cell_ownership() {
+        for trace in [false, true] {
+            for take in [false, true] {
+                let mut rt = Rt::new(TestHost);
+                rt.trace = trace;
+                let name = if take { "ST.Prim.Ref.take" } else { "ST.Prim.Ref.get" };
+                rt.prim(name, if take { crate::prims::sys::ref_take } else { crate::prims::sys::ref_get }, Own::Decl);
+                let g = named(&mut rt, name);
+                rt.fns[g as usize].head = Some(DeclHead {
+                    name: rt.fns[g as usize].name,
+                    params: (0..4).map(|x| Param { x, borrow: true, ty: if x == 2 { Ty::Object } else { Ty::Erased } }).collect(),
+                    ret: Ty::Object, ext: None, body: bx(0),
+                });
+                let f = ir(&mut rt, "read_reference", 1, vec![], vec![]);
+                let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
+                    instrs: vec![Instr::VDecl(1, Ty::Object, Expr::Fap(g, vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Erased]))],
+                    term: Box::new(Term::Ret(Arg::Var(1))),
+                }};
+                let p = Box::leak(Box::new(flatten(f, code, &|g| rt.builtin(g))));
+                assert!(matches!(p.ops[0], Op::RefRead { .. }));
+                rt.fns[f as usize].code = Some(p);
+                rt.entry[f as usize] = Entry::Ir(p);
+                let value = mk_string("cell value");
+                let cell = unsafe { alloc_cell(REF, value, bx(0)) };
+                let result = rt.call(f, &[cell as u64]).unwrap() as O;
+                assert_eq!(result, value);
+                unsafe {
+                    assert_eq!(*cell_val(cell), if take { bx(0) } else { value });
+                    assert_eq!((*value).rc, if take { 1 } else { 2 });
+                }
+                dec(result); dec(cell);
+            }
+        }
     }
 
     #[test]
