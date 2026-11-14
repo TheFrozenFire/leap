@@ -258,7 +258,8 @@ def nativeMethods : Simp.Methods :=
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the Meta and Core contexts
-and states `runTerm` makes. -/
+and states `runTerm` makes, the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
+`etaStruct`). -/
 def simpCallbackEnv (config : Simp.Config) (env : Environment) (opts : Options) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
     (nextMacroScope : Nat) (namePrefix : Name) :
@@ -271,11 +272,13 @@ def simpCallbackEnv (config : Simp.Config) (env : Environment) (opts : Options) 
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   let coreRef ← IO.mkRef coreState
-  let metaCtx : Meta.Context := { lctx, localInstances }
   let metaRef ← IO.mkRef ({ mctx } : Meta.State)
-  let mk : MetaM Simp.Context := do Simp.mkContext config #[] (← getSimpCongrTheorems)
-  match ← ((mk metaCtx metaRef) coreCtx coreRef).toBaseIO with
-  | .ok sctx =>
+  let mk : MetaM (Simp.Context × Meta.Context) := do
+    let sctx ← (← Simp.mkContext config #[] (← getSimpCongrTheorems)).setLctxInitIndices
+    withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
+      return (sctx, ← read)
+  match ← ((mk { lctx, localInstances } metaRef) coreCtx coreRef).toBaseIO with
+  | .ok (sctx, metaCtx) =>
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef)
   | .error e => return .error (← e.toMessageData.toString)
 
