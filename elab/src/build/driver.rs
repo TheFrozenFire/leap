@@ -400,10 +400,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let meta0 = meta_instructions();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            let outer_meta = e.scope.meta;
-            e.scope.meta |= meta;
+            // A deriving handler's command runs in its `meta` scope; a command's own scope changes (`meta section`) stay.
+            let forced = meta && !e.scope.meta;
+            e.scope.meta |= forced;
             let r = e.elab_command(&stx);
-            e.scope.meta = outer_meta;
+            if forced {
+                e.scope.meta = false;
+            }
             stages.elaborated(i0, meta0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
