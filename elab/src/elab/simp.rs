@@ -512,7 +512,7 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
-    fn simp_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+    pub(crate) fn simp_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
         if ctx.norm_cast.is_some() {
             return Ok(Step::Continue(None));
         }
@@ -716,7 +716,7 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    fn simp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+    pub(crate) fn simp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
         if let Some(step) = ctx.norm_cast {
             return self.norm_cast_post(ctx, step, e);
         }
@@ -2457,8 +2457,17 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `discharge?'` with the default discharger: simplify the hypothesis to `True`.
     fn discharge(&mut self, ctx: &mut SimpCtx, x: Expr, ty: Expr) -> R<bool> {
+        match self.discharge_proof(ctx, ty)? {
+            Some(p) => self.m.is_def_eq(x, p),
+            None => Ok(false),
+        }
+    }
+
+    /// The run's discharger (`Simp.Methods.discharge?`) on the hypothesis `ty`: a proof, found within the discharge
+    /// depth with caches of its own.
+    pub(crate) fn discharge_proof(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
         if ctx.discharge_depth >= ctx.cfg.max_discharge_depth {
-            return Ok(false);
+            return Ok(None);
         }
         ctx.discharge_depth += 1;
         let cache = std::mem::take(&mut ctx.cache);
@@ -2467,14 +2476,11 @@ impl<C: Core> Elab<C> {
         ctx.cache = cache;
         ctx.dsimp_cache = dsimp_cache;
         ctx.discharge_depth -= 1;
-        match r? {
-            Some(p) => self.m.is_def_eq(x, p),
-            None => Ok(false),
-        }
+        r
     }
     fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
         if let Some(h) = ctx.lean_disch.clone() {
-            return self.lean_meta_discharge(&h, ctx.discharge_depth, ty);
+            return self.lean_meta_discharge(&h, ctx, ty);
         }
         if let Some((hs, true_)) = ctx.split_disch.clone() {
             // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True` for `split_ifs`.
@@ -2852,7 +2858,7 @@ impl<C: Core> Elab<C> {
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             let (p, rest) = self.peel(e, extra);
-            let s = self.lean_meta_simproc(&h, ctx.discharge_depth, p)?;
+            let s = self.lean_meta_simproc(&h, ctx, p)?;
             let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res(r, a)) };
             match s {
                 Step::Continue(None) => {}
@@ -2886,7 +2892,7 @@ impl<C: Core> Elab<C> {
             }
             let (p, rest) = self.peel(e, extra);
             let add = |me: &mut Self, r: SRes| SRes::same(me.m.st().apps(r.expr, &rest));
-            match self.lean_meta_dsimproc(&h, ctx.discharge_depth, p)? {
+            match self.lean_meta_dsimproc(&h, ctx, p)? {
                 Step::Continue(None) => {}
                 Step::Done(r) => return Ok(Some(Step::Done(add(self, r)))),
                 Step::Visit(r) => return Ok(Some(Step::Visit(add(self, r)))),
@@ -3175,7 +3181,11 @@ impl<C: Core> Elab<C> {
             ctx.unfold.remove(&n);
             ctx.erased_simprocs.insert(n);
         }
+        // The Lean simprocs of the call (`mkSimpContext`, `elabSimpArgs`): the simp sets and simprocs among the
+        // arguments, and the erased ones.
+        let (mut lean_sets, mut lean_listed, mut lean_erased) = (Vec::new(), Vec::new(), self.scope.erased_simp.clone());
         if args.nargs() == 0 {
+            self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed, &lean_erased)?;
             return Ok(ctx);
         }
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
@@ -3217,11 +3227,13 @@ impl<C: Core> Elab<C> {
                         if let E::Const(c, _) = self.m.st_ref().get(cs[0].0) {
                             ctx.erased.insert(c);
                             ctx.unfold.remove(&c);
+                            lean_erased.push(c);
                         }
                     }
                     _ => {
                         // A simproc.
                         ctx.erased_simprocs.insert(n);
+                        lean_erased.push(n);
                     }
                 }
                 continue;
@@ -3255,6 +3267,7 @@ impl<C: Core> Elab<C> {
                 if self.m.info().simp_set(n_plain).is_some() {
                     ctx.sets.push(n_plain);
                     self.add_set_unfolds(&mut ctx, n_plain);
+                    lean_sets.push(n_plain);
                     continue;
                 }
                 // Lean's `resolveSimpIdTheorem?`: a constant that is a simproc, else a builtin
@@ -3263,11 +3276,12 @@ impl<C: Core> Elab<C> {
                 let c = cs.filter(|cs| cs.len() == 1 && cs[0].1.is_empty()).and_then(|cs| self.m.st_ref().const_name(cs[0].0));
                 let builtin = |me: &Self, c: Name| super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&me.m.st_ref().names.display(c).to_string().as_str());
                 let simproc = match c {
-                    Some(c) => (self.is_simproc(c) || builtin(self, c)).then_some(c),
-                    None => (self.is_simproc(n_plain) || builtin(self, n_plain)).then_some(n_plain),
+                    Some(c) => (self.is_simproc(c) || builtin(self, c) || self.lean_meta_is_simproc(c)).then_some(c),
+                    None => (self.is_simproc(n_plain) || builtin(self, n_plain) || self.lean_meta_is_simproc(n_plain)).then_some(n_plain),
                 };
                 if let Some(sp) = simproc {
                     ctx.listed_simprocs.insert(sp);
+                    lean_listed.push((sp, post));
                     continue;
                 }
                 if let Some(c) = c
@@ -3289,6 +3303,7 @@ impl<C: Core> Elab<C> {
             self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
         }
         let _ = goal;
+        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed, &lean_erased)?;
         Ok(ctx)
     }
 

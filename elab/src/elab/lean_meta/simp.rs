@@ -23,13 +23,23 @@ type H<C> = MetaHost<C>;
 
 pub(super) mod trie;
 
-/// A Lean function of a `mainCore` call (a closure, one reference held) with the call's `SimpM` and `MetaM`
-/// context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State` reference,
-/// `Core.Context`, `Core.State` reference (references held), and the number of synchronized versions at entry.
+/// A Lean function a native simp run calls (a closure, one reference held) and where it runs.
 pub struct LeanFn {
     f: O,
-    env: Rc<SimpEnv>,
+    env: CallEnv,
 }
+
+/// Where a Lean function a native simp run calls runs: in the `SimpM` and `MetaM` context of the `mainCore` call
+/// that brought it, or, for a simproc a native simp tactic uses, in a context made for each call with the run's
+/// configuration.
+enum CallEnv {
+    Main(Rc<SimpEnv>),
+    Native,
+}
+
+/// A `SimpM` and `MetaM` context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State`
+/// reference, `Core.Context`, `Core.State` reference (references held), and the number of synchronized versions
+/// at entry.
 
 struct SimpEnv {
     objs: [O; 7],
@@ -48,6 +58,14 @@ impl Drop for LeanFn {
     fn drop(&mut self) {
         dec(self.f);
     }
+}
+
+/// A native simp run whose Lean callback runs: the `Simp.Methods` the callback receives (borrowed) and the run's
+/// context. A callback that simplifies or discharges with those methods (`Simp.simp`, `Simp.dsimp`,
+/// `Simp.Methods.pre`/`post`/`discharge?`) continues this run.
+pub struct ActiveRun {
+    methods: O,
+    ctx: *mut SimpCtx,
 }
 
 /// A discharger written in Lean.
@@ -498,52 +516,80 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
     }
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
-    let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
-    let default_n = lean_rt::images::mk_name("simprocAttr");
-    for i in 0..unsafe { array_size(simprocs) } {
-        let sp = unsafe { array_get(simprocs, i) };
-        let (base, _) = closest(&sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
-        if base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) }) {
-            ctx.simprocs = true;
-        }
-        let mut erased = Vec::new();
-        let mut removed = false;
-        unsafe { phm_all(ctor_get(sp, 3), &mut erased) };
-        for (n, _) in erased {
-            let n = native_name(&mut rt.host, n);
-            ctx.erased_simprocs.insert(n);
-        }
-        let mut entries = Vec::new();
-        unsafe {
-            trie_entries(ctor_get(sp, 0), &mut entries);
-            trie_entries(ctor_get(sp, 1), &mut entries);
-        }
-        let _ = &mut removed;
-        for e in entries {
-            let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
-            let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
-            let display = rt.host.elab().m.st_ref().names.display(name);
-            if native_simproc(&display) || ctx.erased_simprocs.contains(&name) {
-                continue;
-            }
-            let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
-            let ks = unsafe { ctor_get(ole, 1) };
-            let mut keys = Vec::new();
-            for j in 0..unsafe { array_size(ks) } {
-                keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
-            }
-            let (dsimp, f) = unsafe { (tag(proc_) == 1, ctor_get(proc_, 0)) };
-            inc(f);
-            let h = Rc::new(LeanFn { f, env: senv.clone() });
-            ctx.add_lean_simproc(LeanSimproc { name, post, dsimp, keys, h });
-        }
-    }
+    take_simprocs(rt, &mut ctx, simprocs, env, &|| CallEnv::Main(senv.clone()))?;
     let disch = unsafe { ctor_get(methods, 4) };
     if closure_of(rt, disch, 0).as_deref() != Some("Lean.Meta.Simp.dischargeDefault?._boxed") {
         inc(disch);
-        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch, env: senv.clone() })));
+        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch, env: CallEnv::Main(senv.clone()) })));
     }
     Ok(Mapped { ctx, decls, terms })
+}
+
+/// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
+/// each running in `call_env()`: their erasures too, and the native ones on when the array has the default set.
+fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env: O, call_env: &dyn Fn() -> CallEnv) -> Result<(), String> {
+    let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
+    let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
+    for i in 0..unsafe { array_size(simprocs) } {
+        let s = simprocs_of(rt, unsafe { array_get(simprocs, i) }, &sp_bases, call_env)?;
+        add_simprocs(ctx, &s);
+    }
+    Ok(())
+}
+
+/// What one `Simprocs` of a `SimprocsArray` gives a native run: whether it is the default set (the native default
+/// simprocs run), the simprocs it erases, and its simprocs the native simp does not run itself.
+pub struct SimprocsOf {
+    default: bool,
+    erased: Vec<Name>,
+    procs: Vec<LeanSimproc>,
+}
+
+/// The `Simprocs` `sp` (borrowed) for a native run, its simprocs called back in `call_env`; `sp_bases` are the
+/// simproc extensions' states.
+fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, O)], call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
+    let default_n = lean_rt::images::mk_name("simprocAttr");
+    let (base, _) = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
+    let default = base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) });
+    let mut erased = Vec::new();
+    unsafe { phm_all(ctor_get(sp, 3), &mut erased) };
+    let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name(&mut rt.host, n)).collect();
+    let mut entries = Vec::new();
+    unsafe {
+        trie_entries(ctor_get(sp, 0), &mut entries);
+        trie_entries(ctor_get(sp, 1), &mut entries);
+    }
+    let mut procs = Vec::new();
+    for e in entries {
+        let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
+        let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
+        let display = rt.host.elab().m.st_ref().names.display(name);
+        if native_simproc(&display) {
+            continue;
+        }
+        let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
+        let ks = unsafe { ctor_get(ole, 1) };
+        let mut keys = Vec::new();
+        for j in 0..unsafe { array_size(ks) } {
+            keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
+        }
+        let (dsimp, f) = unsafe { (tag(proc_) == 1, ctor_get(proc_, 0)) };
+        inc(f);
+        let h = Rc::new(LeanFn { f, env: call_env() });
+        procs.push(LeanSimproc { name, post, dsimp, keys, h });
+    }
+    Ok(SimprocsOf { default, erased, procs })
+}
+
+/// Add the simprocs `s` gives to `ctx`, those erased so far left out (`SimprocsArray.erase` erases from every set).
+fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
+    ctx.simprocs |= s.default;
+    ctx.erased_simprocs.extend(s.erased.iter().copied());
+    for sp in &s.procs {
+        if !ctx.erased_simprocs.contains(&sp.name) {
+            ctx.add_lean_simproc(sp.clone());
+        }
+    }
 }
 
 /// The entries of every node of a `DiscrTree` (its root map).
@@ -635,10 +681,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     match r {
         Ok(res) => unsafe {
-            let ro = alloc_ctor(0, 2, 1);
-            ctor_set(ro, 0, expr(&mut rt.host, res.expr));
-            ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p))));
-            *ctor_scalar(ro, 2, 0) = 1;
+            let ro = lean_result(rt, res);
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             inc(a[2] as O);
@@ -662,6 +705,17 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     }
     let e = to_expr(&mut rt.host, e).map_err(tr)?;
     rt.host.elab().simp(&mut m.ctx, e)
+}
+
+/// A `Simp.Result` (cached).
+fn lean_result<C: Core>(rt: &mut Rt<H<C>>, res: SRes) -> O {
+    unsafe {
+        let ro = alloc_ctor(0, 2, 1);
+        ctor_set(ro, 0, expr(&mut rt.host, res.expr));
+        ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p))));
+        *ctor_scalar(ro, 2, 0) = 1;
+        ro
+    }
 }
 
 fn opt(o: Option<O>) -> O {
@@ -695,9 +749,70 @@ fn set_mctx(ms_ref: O, m: O) {
 
 /// Call `h` on `arg` (borrowed) with its `SimpM` context, the engine's local context, metavariable context and
 /// discharge depth: the value of its result.
-fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, depth: u32, root: Expr) -> R<Result<O, String>> {
+/// `callback` for a simproc a native simp tactic uses: in a `SimpM` context made for the call (`Leap.simpCallbackEnv`)
+/// over the engine's state, the run's own synchronized versions set aside meanwhile.
+fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
+    let outer = std::mem::take(&mut rt.host.sync.versions);
+    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
+    let r = (|| -> R<Result<O, String>> {
+        let mctx = state::initial(rt, &[root])?;
+        let c = rt.host.elab().m.lctx();
+        let lctx = state::lean_lctx(rt, c)?;
+        inc(lctx);
+        let insts = state::lean_insts(rt, c)?;
+        inc(insts);
+        let opts = super::options::caller(rt)?;
+        let e = rt.host.elab();
+        let (module_n, ns) = (e.module, e.scope.ns);
+        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+        let module = super::syntax::lean_name(&mut rt.host, qctx);
+        let ns = super::syntax::lean_name(&mut rt.host, ns);
+        let env = env::environment(rt, module_n)?;
+        let scope = crate::elab::hygiene::next_scope() as usize;
+        rt.host.runs += 1;
+        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+        let opens = super::open_decls(&mut rt.host);
+        let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
+        let args = [config as u64, env as u64, opts, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let out = rt.call(rt.host.fns.simp_callback_env, &args)? as O;
+        // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State))`.
+        let ex = unsafe { ctor_get(out, 0) };
+        if unsafe { tag(ex) } == 0 {
+            let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
+            dec(out);
+            return Ok(Err(msg));
+        }
+        let mut objs = [bx(0); 7];
+        let mut t = unsafe { ctor_get(ex, 0) };
+        for (k, o) in objs.iter_mut().enumerate() {
+            let x = if k == 6 { t } else { unsafe { ctor_get(t, 0) } };
+            inc(x);
+            *o = x;
+            if k < 6 {
+                t = unsafe { ctor_get(t, 1) };
+            }
+        }
+        dec(out);
+        let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len() });
+        inc(f);
+        let h = LeanFn { f, env: CallEnv::Main(senv) };
+        callback(rt, &h, ctx, root)
+    })();
+    for v in rt.host.sync.versions.drain(..) {
+        dec(v.obj);
+    }
+    rt.host.sync.versions = outer;
+    rt.host.sync.depth = outer_depth;
+    r
+}
+
+fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
+    let e = match &h.env {
+        CallEnv::Main(e) => e,
+        CallEnv::Native => return native_callback(rt, h.f, ctx, root),
+    };
+    let depth = unsafe { (*ctx).discharge_depth };
     let arg = expr(&mut rt.host, root);
-    let e = &h.env;
     let t0 = crate::instr::count();
     let [methods, sctx, sref, meta_ctx, ms_ref, core_ctx, cs_ref] = e.objs;
     state::truncate(rt, e.versions);
@@ -727,7 +842,10 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, depth: u32, root: Expr) -> R
         inc(o);
     }
     let t1 = crate::instr::count();
-    let r = rt.apply(h.f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)])?;
+    rt.host.simp_runs.push(ActiveRun { methods, ctx });
+    let r = rt.apply(h.f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
+    rt.host.simp_runs.pop();
+    let r = r?;
     let t2 = crate::instr::count();
     let st = unsafe { *cell_val(ms_ref) };
     state::sync(rt, unsafe { ctor_get(st, 0) })?;
@@ -765,9 +883,9 @@ fn get<'a, C: Core>() -> &'a mut Rt<H<C>> {
 }
 
 impl<C: Core> Elab<C> {
-    pub(crate) fn lean_meta_discharge(&mut self, h: &LeanDisch, depth: u32, ty: Expr) -> crate::meta::R<Option<Expr>> {
+    pub(crate) fn lean_meta_discharge(&mut self, h: &LeanDisch, ctx: &mut SimpCtx, ty: Expr) -> crate::meta::R<Option<Expr>> {
         let rt = get::<C>();
-        let r = engine::<C, _>(callback(rt, &h.0, depth, ty))?;
+        let r = engine::<C, _>(callback(rt, &h.0, ctx, ty))?;
         let out = if is_scalar(r) {
             None
         } else {
@@ -777,12 +895,100 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    pub(crate) fn lean_meta_simproc(&mut self, h: &LeanSimproc, depth: u32, e: Expr) -> crate::meta::R<Step> {
+    /// The Lean simprocs a native `simp` call uses, as Lean's `mkSimpContext` and `elabSimpArgs` compute them (the
+    /// default simprocs unless `only`, those of the simp sets `sets` among its arguments, the simprocs `listed` among
+    /// them, each post unless `↓`, and the `erased` ones erased), into `ctx`: those the native simp does not
+    /// implement are called back with `ctx`'s configuration.
+    pub(crate) fn lean_meta_simprocs(&mut self, ctx: &mut SimpCtx, only: bool, sets: &[Name], listed: &[(Name, bool)], erased: &[Name]) -> crate::meta::R<()> {
+        let rt = get::<C>();
+        let saved = rt.host.elab;
+        rt.host.elab = self as *mut Elab<C>;
+        let r = (|| -> R<Result<(), String>> {
+            let module = rt.host.elab().module;
+            let env = env::environment(rt, module)?;
+            let opts = super::options::caller(rt)?;
+            let names = |rt: &mut Rt<H<C>>, ns: &[Name]| -> O {
+                let ns: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+                lean_rt::prims::array::mk_array(&ns)
+            };
+            let sets = names(rt, sets);
+            let listed: Vec<O> = listed.iter().map(|&(n, post)| unsafe {
+                let p = alloc_ctor(0, 2, 0);
+                ctor_set(p, 0, super::syntax::lean_name(&mut rt.host, n));
+                ctor_set(p, 1, bx(post as usize));
+                p
+            }).collect();
+            let listed = lean_rt::prims::array::mk_array(&listed);
+            let erased = names(rt, erased);
+            inc(env);
+            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, erased as u64, env as u64, opts, bx(0) as u64])? as O;
+            let ex = unsafe { ctor_get(out, 0) };
+            if unsafe { tag(ex) } == 0 {
+                let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
+                dec(out);
+                return Ok(Err(msg));
+            }
+            let simprocs = unsafe { ctor_get(ex, 0) };
+            let mut sp_bases = None;
+            for i in 0..unsafe { array_size(simprocs) } {
+                let sp = unsafe { array_get(simprocs, i) };
+                let s = match rt.host.simprocs_cache.get(&(sp as usize)) {
+                    Some((_, s)) => s.clone(),
+                    None => {
+                        if sp_bases.is_none() {
+                            sp_bases = Some(bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?);
+                        }
+                        let s = match simprocs_of(rt, sp, sp_bases.as_ref().unwrap(), &|| CallEnv::Native) {
+                            Ok(s) => Rc::new(s),
+                            Err(m) => {
+                                dec(out);
+                                return Ok(Err(m));
+                            }
+                        };
+                        // Held, so that the address names this state as long as the entry lives.
+                        inc(sp);
+                        if rt.host.simprocs_cache.len() >= 256 {
+                            for (_, (o, _)) in rt.host.simprocs_cache.drain() {
+                                dec(o);
+                            }
+                        }
+                        rt.host.simprocs_cache.insert(sp as usize, (sp, s.clone()));
+                        s
+                    }
+                };
+                add_simprocs(ctx, &s);
+            }
+            dec(out);
+            Ok(Ok(()))
+        })();
+        rt.host.elab = saved;
+        engine::<C, _>(r)
+    }
+
+    /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an
+    /// imported one, or a builtin simproc.
+    pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> bool {
+        let rt = get::<C>();
+        let saved = rt.host.elab;
+        rt.host.elab = self as *mut Elab<C>;
+        let r = (|| -> R<bool> {
+            let module = rt.host.elab().module;
+            let env = env::environment(rt, module)?;
+            let opts = super::options::caller(rt)?;
+            let ln = super::syntax::lean_name(&mut rt.host, n);
+            inc(env);
+            Ok(rt.call(rt.host.fns.is_simproc_decl, &[ln as u64, env as u64, opts, bx(0) as u64])? & 1 != 0)
+        })();
+        rt.host.elab = saved;
+        r.unwrap_or(false)
+    }
+
+    pub(crate) fn lean_meta_simproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
         if std::env::var_os("LEAP_TRACE_META").is_some() {
             eprintln!("[simp] simproc {}", rt.host.elab().m.st_ref().names.display(h.name));
         }
-        let r = engine::<C, _>(callback(rt, &h.h, depth, e))?;
+        let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
         if h.dsimp {
             let s = transform_step(rt, r);
             dec(r);
@@ -810,9 +1016,9 @@ impl<C: Core> Elab<C> {
         engine::<C, _>(s.map(Ok))
     }
 
-    pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, depth: u32, e: Expr) -> crate::meta::R<Step> {
+    pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
-        let r = engine::<C, _>(callback(rt, &h.h, depth, e))?;
+        let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
         let s = transform_step(rt, r);
         dec(r);
         engine::<C, _>(s.map(Ok))
@@ -835,9 +1041,122 @@ fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
 
 use crate::expr::Expr;
 
+/// The `Simp.Config` of a native run's configuration.
+fn simp_config<C: Core>(rt: &mut Rt<H<C>>, c: &SimpCfg) -> R<O> {
+    Ok(rt.call(rt.host.fns.simp_config, &[c.neutral as u64, c.dsimp as u64, c.fail_if_unchanged as u64, c.zeta_delta as u64,
+        c.iota as u64, c.contextual as u64, c.unfold_partial_app as u64, c.decide as u64, c.arith as u64, bx(c.max_steps as usize) as u64,
+        bx(c.max_discharge_depth as usize) as u64])? as O)
+}
+
+/// The native run a `SimpM` call with the methods `methods` continues: the innermost one whose callback received them.
+fn active_run<C: Core>(rt: &Rt<H<C>>, methods: O) -> Option<*mut SimpCtx> {
+    rt.host.simp_runs.iter().rev().find(|r| r.methods == methods).map(|r| r.ctx)
+}
+
+/// Run `f` on the native run `ctx` with the `SimpM` arguments `a` (`e`, methods, `Simp.Context`, `Simp.State`
+/// reference, `Meta.Context`, `Meta.State` reference, …, borrowed) as `mainCore` runs the native simp: Lean's
+/// metavariable context synchronized in, and back with what the engine added (`roots` of the value).
+fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
+    f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+    let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
+    let n = rt.host.sync.versions.len();
+    let r = match to_expr(&mut rt.host, a[0] as O) {
+        Ok(e) => f(rt.host.elab(), unsafe { &mut *ctx }, e),
+        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0))),
+    };
+    state::truncate(rt, n);
+    let v0 = rt.host.sync.versions[n - 1].obj;
+    inc(v0);
+    let rs = r.as_ref().map(&roots).unwrap_or_default();
+    let mctx = state::write_back(rt, v0, &rs)?;
+    set_mctx(a[5] as O, mctx);
+    rt.host.elab().m.set_transparency(old);
+    Ok(r)
+}
+
+/// The `EIO` result of a native step: `ok` with `v`, or the error thrown.
+fn step_out<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> O) -> R<u64> {
+    match r {
+        Ok(x) => Ok(io_ok(v(rt, x)) as u64),
+        Err(crate::meta::Ex::Error(s)) => boundary::meta_error(rt, &s),
+        Err(e) => boundary::meta_error(rt, &format!("{e:?}")),
+    }
+}
+
+fn res_roots(r: &SRes) -> Vec<Expr> {
+    std::iter::once(r.expr).chain(r.proof).collect()
+}
+
+/// A `Simp.Step`.
+fn lean_step<C: Core>(rt: &mut Rt<H<C>>, s: Step) -> O {
+    unsafe {
+        let (t, r) = match s {
+            Step::Done(r) => (0, Some(r)),
+            Step::Visit(r) => (1, Some(r)),
+            Step::Continue(r) => (2, r),
+        };
+        let o = alloc_ctor(t, 1, 0);
+        let r = r.map(|r| lean_result(rt, r));
+        ctor_set(o, 0, if t == 2 { opt(r) } else { r.unwrap() });
+        o
+    }
+}
+
+fn step_roots(s: &Step) -> Vec<Expr> {
+    match s {
+        Step::Done(r) | Step::Visit(r) | Step::Continue(Some(r)) => res_roots(r),
+        Step::Continue(None) => Vec::new(),
+    }
+}
+
+// `Simp.simp e` (`simpImpl`) in `SimpM` (all borrowed): the native run's simp when the methods are a native run's.
+fn simp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some(ctx) = active_run(rt, a[1] as O) else {
+        let f = rt.current();
+        return rt.call_ir(f, a);
+    };
+    let r = continue_run(rt, a, ctx, res_roots, |m, ctx, e| m.simp(ctx, e))?;
+    step_out(rt, r, lean_result)
+}
+
+// `Simp.dsimp e` (`dsimpImpl`), as `simp_impl`.
+fn dsimp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some(ctx) = active_run(rt, a[1] as O) else {
+        let f = rt.current();
+        return rt.call_ir(f, a);
+    };
+    let r = continue_run(rt, a, ctx, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
+    step_out(rt, r, |rt, e| expr(&mut rt.host, e))
+}
+
+// `Leap.nativeSimpStep kind e`: the native run's `pre` (`kind` 0) or `post` step.
+fn native_simp_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some(ctx) = active_run(rt, a[2] as O) else {
+        let f = rt.current();
+        return rt.call_ir(f, a);
+    };
+    let post = unbx(a[0] as O) != 0;
+    let r = continue_run(rt, &a[1..], ctx, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
+    step_out(rt, r, lean_step)
+}
+
+// `Leap.nativeDischarge e`: the native run's discharger.
+fn native_discharge<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let Some(ctx) = active_run(rt, a[1] as O) else {
+        let f = rt.current();
+        return rt.call_ir(f, a);
+    };
+    let r = continue_run(rt, a, ctx, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
+    step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p))))
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
     rt.over("Lean.Meta.Simp.mainCore", main_core, Own::Borrow);
+    rt.over("Lean.Meta.Simp.simpImpl", simp_impl, Own::Borrow);
+    rt.over("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl", dsimp_impl, Own::Borrow);
+    rt.over("Leap.nativeSimpStep", native_simp_step, Own::Borrow);
+    rt.over("Leap.nativeDischarge", native_discharge, Own::Borrow);
 }
 
 #[cfg(test)]

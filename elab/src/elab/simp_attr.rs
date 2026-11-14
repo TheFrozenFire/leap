@@ -108,8 +108,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The attribute `inst` of the simp set `set` on `decl`: Lean's `mkSimpAttr`'s `add` for a theorem
-    /// (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    /// (`addSimpTheorem`), with the attribute's `↓`, `←` and priority; a simproc goes to Lean's handler, which adds it
+    /// to the set's simprocs.
     fn simp_attr_of(&mut self, set: Name, decl: Name, inst: &Syntax) -> R<()> {
+        if self.lean_meta_is_simproc(decl) {
+            let name = self.m.st_ref().names.display(set);
+            return self.lean_attribute(decl, inst, &name);
+        }
         self.m.set_hidden(&[]);
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
