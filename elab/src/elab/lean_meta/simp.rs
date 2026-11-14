@@ -1146,11 +1146,11 @@ fn step_roots(s: &Step) -> Vec<Expr> {
     }
 }
 
-// `Simp.simp e` (`simpImpl`) in `SimpM` (all borrowed): the native run's simp when the methods are a native run's.
+// `Simp.simp e` (`simpImpl`) in `SimpM` (all borrowed): the native run's simp when the methods are a native run's,
+// else Lean's.
 fn simp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some(ctx) = active_run(rt, a[1] as O) else {
-        let f = rt.current();
-        return rt.call_ir(f, a);
+        return rt.fallback(a);
     };
     let r = continue_run(rt, a, ctx, res_roots, |m, ctx, e| m.simp(ctx, e))?;
     step_out(rt, r, lean_result)
@@ -1159,8 +1159,7 @@ fn simp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `Simp.dsimp e` (`dsimpImpl`), as `simp_impl`.
 fn dsimp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some(ctx) = active_run(rt, a[1] as O) else {
-        let f = rt.current();
-        return rt.call_ir(f, a);
+        return rt.fallback(a);
     };
     let r = continue_run(rt, a, ctx, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
     step_out(rt, r, |rt, e| expr(&mut rt.host, e))
@@ -1169,8 +1168,7 @@ fn dsimp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `Leap.nativeSimpStep kind e`: the native run's `pre` (`kind` 0) or `post` step.
 fn native_simp_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some(ctx) = active_run(rt, a[2] as O) else {
-        let f = rt.current();
-        return rt.call_ir(f, a);
+        return rt.fallback(a);
     };
     let post = unbx(a[0] as O) != 0;
     let r = continue_run(rt, &a[1..], ctx, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
@@ -1180,8 +1178,7 @@ fn native_simp_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `Leap.nativeDischarge e`: the native run's discharger.
 fn native_discharge<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some(ctx) = active_run(rt, a[1] as O) else {
-        let f = rt.current();
-        return rt.call_ir(f, a);
+        return rt.fallback(a);
     };
     let r = continue_run(rt, a, ctx, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
     step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p))))
