@@ -74,7 +74,7 @@ fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let builtin_ref = rt.call(helpers[2], &[])? as O;
             let builtin = *cell_val(builtin_ref);
             let options = ctor_get(ctor_get(a[0] as O, 0), 2);
-            let inputs = [ctor_get(seval, 0), declarations, builtin, options];
+            let inputs = [ctor_get(seval, 0), declarations.0, builtin, options];
             let previous = rt.host.grind_simprocs.last.take();
             if let Some(table) = previous {
                 let mut same = table.inputs == inputs;

@@ -569,6 +569,19 @@ mod tests {
             assert_eq!(unsafe { (*state).rc }, 1);
             dec(state);
             dec(descriptor);
+            let borrowed = mk_string("isolated built-state lookup");
+            inc(borrowed);
+            let index = usize::MAX >> 1;
+            let ext = mk(0, &[bx(index)], 0);
+            let retained = with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.base.insert(index, borrowed).is_none());
+                Ok(built_state(rt, ext, frozen)?.unwrap())
+            }).unwrap();
+            assert_eq!(unsafe { (*borrowed).rc }, 2);
+            drop(retained);
+            assert_eq!(unsafe { (*borrowed).rc }, 1);
+            dec(borrowed);
+            dec(ext);
             let discarded = mk_string("failed realization extension state");
             inc(discarded);
             let result: R<()> = with_scope(rt, scope(frozen), |rt| {
