@@ -271,7 +271,7 @@ impl<'a, 'b> Parenthesizer<'a, 'b> {
             P::TokenWithAntiquot(q) => {
                 if self.cur_kind() == "token_antiquot" { self.visit_args(|f| f.run(q)) } else { self.run(q) }
             }
-            P::HygieneInfoNoAntiquot | P::PushNone => {
+            P::HygieneInfoNoAntiquot(_) | P::PushNone => {
                 self.st.trav.left();
                 Ok(())
             }

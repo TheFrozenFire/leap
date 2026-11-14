@@ -577,12 +577,14 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            if let Some(a) = pending.first() {
-                return err(format!("alternative {} has not been provided", self.m.st_ref().names.display(a.name)));
-            }
         }
+        // The alternatives left: unreachable ones dropped, the others the goals of `induction` without `with` and
+        // otherwise an error.
         for alt in pending {
             if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
+                if alts_stx.is_some() {
+                    return err(format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name)));
+                }
                 out.push(g);
             }
         }

@@ -466,7 +466,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `forallBoundedTelescope`'s locals: up to `n` binders of `t`, whnf-ing as needed.
-    fn forall_bounded_locals(&mut self, mut t: Expr, n: usize) -> Vec<Expr> {
+    pub(super) fn forall_bounded_locals(&mut self, mut t: Expr, n: usize) -> Vec<Expr> {
         let mut xs = Vec::new();
         while xs.len() < n {
             let tw = self.m.whnf(t);

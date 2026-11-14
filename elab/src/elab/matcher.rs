@@ -2158,7 +2158,21 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 let E::FVar(id) = self.m.st_ref().get(x) else { unreachable!() };
                 cl.mvar_decls.push(ClosureDecl { id, name: n, ty: mt, val: None, bi: BI::Default });
-                cl.mvar_args.push(e);
+                // A delayed-assigned metavariable is applied to its delayed variables, as such a metavariable must be:
+                // the argument is its eta expansion over them.
+                let arg = match self.m.delayed(m).map(|d| d.fvars.len()) {
+                    Some(k) if k > 0 => {
+                        let saved = self.m.lctx();
+                        let ty = self.m.mdecl(m).ty;
+                        let xs = self.forall_bounded_locals(ty, k);
+                        let app = self.m.st().apps(e, &xs);
+                        let r = self.m.mk_lambda(&xs, app);
+                        self.m.set_lctx(saved);
+                        r?
+                    }
+                    _ => e,
+                };
+                cl.mvar_args.push(arg);
                 x
             }
             // Lean's `getValue?`: a non-dependent `let` (`have`) is abstracted like a hypothesis.
