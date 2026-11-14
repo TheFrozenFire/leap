@@ -1444,18 +1444,18 @@ impl<H: Host> Rt<H> {
                         if tg == EXTERNAL { H::ext_tag(self, o)? } else { tg as usize }
                     };
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
-                    if e == NONE {
+                    if e == 0 {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(self.current())));
                     }
-                    pc = unsafe { ops.add(e as usize) };
+                    pc = e as *const Op;
                 }
                 Op::CaseU { y, t, len } => {
                     let tg = unsafe { *fp.add(y as usize) } as usize;
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
-                    if e == NONE {
+                    if e == 0 {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
-                    pc = unsafe { ops.add(e as usize) };
+                    pc = e as *const Op;
                 }
                 Op::Ret { y } => {
                     return_value!(unsafe { val(fp, y) });
@@ -1578,9 +1578,9 @@ impl<H: Host> Rt<H> {
                         }
                     };
                     wr!(x, value);
-                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { NONE };
-                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = unsafe { ops.add(next as usize) };
+                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { 0 };
+                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    pc = next as *const Op;
                 }
                 Op::TailSelf { a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
@@ -2636,7 +2636,7 @@ mod tests {
             let subtract = named(&mut rt, "Nat.sub");
             let f = named(&mut rt, "tail_closure_loop");
             ir(&mut rt, "tail_closure_loop", 2, vec![], vec![]);
-            let p = Box::leak(Box::new(Prog { ops: vec![
+            let mut program = Prog { ops: vec![
                 Op::Case { y: 1, t: 0, len: 1 },
                 Op::Val { x: 2, v: bx(1) as u64 },
                 Op::Bi2 { x: 1, bi: Bi::NatSub, y: 1, z: 2, n: 2, f: subtract },
@@ -2644,7 +2644,9 @@ mod tests {
                 Op::TailAp { x: 0, c: 3, a: 1, n: 1 },
                 Op::Fap { x: 0, f: leaf, a: 0, n: 1 },
                 Op::Ret { y: 0 },
-            ], args: vec![0, 1], tables: vec![5, 1], nvars: 4, np: 2, erased: false }));
+            ], args: vec![0, 1], tables: vec![], nvars: 4, np: 2, erased: false };
+            program.tables = case_targets(&program.ops, [5, 1]);
+            let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
             let parent = ir(&mut rt, "tail_closure_parent", 2, vec![
@@ -2693,7 +2695,9 @@ mod tests {
                 Op::Ret { y: 0 },
             ], vec![0]);
             let old = rt.fns[f as usize].code.unwrap();
-            let p = Box::leak(Box::new(Prog { tables: vec![5, 1], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased }));
+            let mut program = Prog { tables: vec![], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased };
+            program.tables = case_targets(&program.ops, [5, 1]);
+            let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
         }
@@ -3052,6 +3056,47 @@ mod tests {
                         if owned { dec(value); }
                     }
                     dec(array);
+                }
+            }
+        }
+    }
+
+
+    #[test]
+    fn resolved_cases_preserve_alternative_order_and_missing_tag_traps() {
+        for object in [false, true] {
+            for default_first in [false, true] {
+                for has_default in [false, true] {
+                    let mut rt = Rt::new(TestHost);
+                    let f = ir(&mut rt, "case_alternatives", 1, vec![], vec![]);
+                    let ret = |value| Block {
+                        instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(bx(value))))],
+                        term: Box::new(Term::Ret(Arg::Var(1))),
+                    };
+                    let mut alternatives = vec![(Some(1), ret(11))];
+                    if has_default {
+                        if default_first { alternatives.insert(0, (None, ret(22))); }
+                        else { alternatives.push((None, ret(22))); }
+                    }
+                    let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
+                        instrs: vec![], term: Box::new(Term::Case(bx(0), 0,
+                            if object { Ty::TObject } else { Ty::U8 }, alternatives)),
+                    }};
+                    let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+                    rt.fns[f as usize].code = Some(p);
+                    rt.entry[f as usize] = Entry::Ir(p);
+                    for tag in [0, 1, 2, 255] {
+                        let input = if object { bx(tag) as u64 } else { tag as u64 };
+                        let result = rt.call(f, &[input]);
+                        if tag == 1 || has_default {
+                            let expected = if has_default && default_first || tag != 1 { 22 } else { 11 };
+                            assert_eq!(result.unwrap(), expected);
+                        } else {
+                            assert!(result.unwrap_err().0.contains("no alternative for tag"));
+                        }
+                    }
+                    assert_eq!(rt.stack.top, 0);
+                    assert!(rt.frames.is_empty());
                 }
             }
         }

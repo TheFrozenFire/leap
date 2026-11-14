@@ -424,7 +424,8 @@ pub enum Op {
 pub struct Prog {
     pub ops: Vec<Op>,
     pub args: Vec<u32>,
-    pub tables: Vec<u32>,
+    /// Absolute operation addresses for case alternatives; zero denotes a missing alternative.
+    pub tables: Vec<usize>,
     /// The frame size: one more than the largest variable index, and the variable of erased arguments.
     pub nvars: u32,
     /// The number of parameters, which are the first variables, in order.
@@ -433,12 +434,20 @@ pub struct Prog {
     pub erased: bool,
 }
 
+/// Resolve case alternatives after emitting every operation. Moving the program preserves its vector's allocation.
+pub fn case_targets(ops: &[Op], targets: impl IntoIterator<Item = u32>) -> Vec<usize> {
+    targets.into_iter().map(|i| {
+        if i == NONE { 0 } else { &ops[i as usize] as *const Op as usize }
+    }).collect()
+}
+
 struct Fl<'a> {
     f: u32,
     /// The inline form of a call of each function, if any.
     bi: &'a dyn Fn(u32) -> Option<Bi>,
     code: &'a Code,
     p: Prog,
+    tables: Vec<u32>,
     /// The start of each join point, once emitted.
     jp_at: Vec<u32>,
 }
@@ -588,8 +597,8 @@ impl Fl<'_> {
             Term::Case(_, x, ty, alts) => {
                 // The first alternative in order that covers a tag, as the tree's `case` picks it.
                 let max = alts.iter().filter_map(|(c, _)| *c).max().map_or(0, |m| m as usize + 1);
-                let t = self.p.tables.len() as u32;
-                self.p.tables.resize(self.p.tables.len() + max + 1, NONE);
+                let t = self.tables.len() as u32;
+                self.tables.resize(self.tables.len() + max + 1, NONE);
                 let fused = match self.last(start) {
                     Some(Op::Bi2 { x: value, bi, y, z, n, f }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) && bi.bool_args() == Some(n as usize) => {
                         self.replace_last(Op::BiCase { x: value, bi, y, z, f, t });
@@ -613,7 +622,7 @@ impl Fl<'_> {
                             Op::Jump { to } => to,
                             _ => s,
                         };
-                        self.p.tables[t as usize + tag] = s;
+                        self.tables[t as usize + tag] = s;
                     }
                 }
             }
@@ -780,8 +789,9 @@ fn sequential_moves(mut pending: Vec<(u32, u32)>, temporary: u32) -> Vec<(u32, u
 pub fn flatten(f: u32, mut code: Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
     renumber(&mut code);
     let code = &code;
-    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false }, jp_at: vec![NONE; code.jps.len()] };
+    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false }, tables: Vec::new(), jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
+    fl.p.tables = case_targets(&fl.p.ops, fl.tables);
     fl.p
 }
 
