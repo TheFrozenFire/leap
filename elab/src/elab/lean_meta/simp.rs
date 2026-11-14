@@ -572,11 +572,22 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(a[2] as O);
         alloc_cell(REF, a[2] as O, bx(0))
     };
-    let objs = [a[3] as O, a[1] as O, sref, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
+    let meta_ctx = unsafe {
+        let cfg = ctor_get(a[4] as O, 0);
+        inc(cfg);
+        let f = rt.host.fns.config_set_transparency;
+        let cfg2 = rt.call(f, &[2, cfg as u64])? as O;
+        let m = copy_ctor(a[4] as O);
+        dec(ctor_get(m, 0));
+        ctor_set(m, 0, cfg2);
+        m
+    };
+    let objs = [a[3] as O, a[1] as O, sref, meta_ctx, a[5] as O, a[6] as O, a[7] as O];
     for &o in &objs[..2] {
         inc(o);
     }
-    for &o in &objs[3..] {
+    for &o in &objs[4..] {
         inc(o);
     }
     let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
