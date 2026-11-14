@@ -19,7 +19,7 @@ fn nat_cmp(a: O, b: O) -> std::cmp::Ordering {
 }
 
 /// Lean's `DiscrTree.Key.lt`, including the name hash order and literal/arity tie breakers.
-fn key_lt(a: O, b: O) -> bool {
+pub(in crate::elab::lean_meta) fn key_lt(a: O, b: O) -> bool {
     use std::cmp::Ordering::Equal;
     unsafe {
         let kind = |o| if is_scalar(o) { unbx(o) } else { tag(o) as usize };

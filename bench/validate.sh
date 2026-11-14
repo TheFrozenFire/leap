@@ -46,7 +46,7 @@ python3 "$wt/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 mkdir -p "$out/files"
 for p in comppoly compstark aeneas; do
-  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
+  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$out/files/$p" > "$out/files/$p.log" 2>&1 || echo "build failed: $p" >> "$out/files/$p.log"
 done

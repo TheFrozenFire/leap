@@ -80,7 +80,7 @@ fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 let mut same = table.inputs == inputs;
                 if same {
                     for read in &table.constants {
-                        if super::env::lookup_constant(rt, env, read.name)? != read.value { same = false; break; }
+                        if super::env::lookup_constant(rt, env, read.name)?.as_ref().map(|c| c.0) != read.value { same = false; break; }
                     }
                 }
                 if same {

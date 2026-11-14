@@ -25,6 +25,27 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn axiom_exports_share_dependencies_and_isolate_realization_branches() {
+        let constant = |i| Const { name: Name(i), lparams: vec![Name(10)], ty: crate::expr::Expr(i),
+            kind: Kind::Axiom, unsafe_: false };
+        let mut current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
+        current.insert(1, constant(1));
+        let mut saved = current.clone();
+        let dependency = current.get(&0).unwrap() as *const Const;
+        let inherited = current.get(&1).unwrap() as *const Const;
+        current.insert(2, constant(2));
+        saved.insert(3, constant(3));
+        assert_eq!(saved.get(&0).unwrap() as *const Const, dependency);
+        assert_eq!(current.get(&0).unwrap() as *const Const, dependency);
+        assert_eq!(saved.get(&1).unwrap() as *const Const, inherited);
+        assert_eq!(current.get(&1).unwrap() as *const Const, inherited);
+        assert!(current.get(&3).is_none());
+        assert!(saved.get(&2).is_none());
+        assert_eq!(current.keys().count(), 3);
+        assert_eq!(saved.keys().count(), 3);
+    }
+
+    #[test]
     fn cached_visibility_preserves_names_imports_and_adopted_axioms() {
         let dir = std::env::temp_dir().join(format!("leap-module-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -371,6 +392,29 @@ pub enum Exported {
     Absent,
 }
 
+/// Axiom exports of the dependency snapshot, with persistent additions from build modules. Saved
+/// realization environments share both the immutable dependency table and the branches they inherit.
+#[derive(Clone, Default)]
+struct Axioms {
+    base: crate::shared::Shared<FxHashMap<u32, Const>>,
+    added: im::HashMap<u32, std::rc::Rc<Const>, rustc_hash::FxBuildHasher>,
+}
+
+impl From<FxHashMap<u32, Const>> for Axioms {
+    fn from(base: FxHashMap<u32, Const>) -> Self { Self { base: base.into(), added: Default::default() } }
+}
+
+impl Axioms {
+    fn get(&self, i: &u32) -> Option<&Const> {
+        self.base.get(i).or_else(|| self.added.get(i).map(std::rc::Rc::as_ref))
+    }
+    fn insert(&mut self, i: u32, c: Const) {
+        assert!(!self.base.contains_key(&i), "a dependency axiom export is immutable");
+        self.added.insert(i, std::rc::Rc::new(c));
+    }
+    fn keys(&self) -> impl Iterator<Item = &u32> { self.base.keys().chain(self.added.keys()) }
+}
+
 #[derive(Clone)]
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
@@ -385,7 +429,7 @@ pub struct Modules {
     of_const: crate::shared::AppendVec<u32>,
     form: crate::shared::AppendVec<Exported>,
     /// The axiom form of the constants exported as axioms.
-    axioms: crate::shared::Shared<FxHashMap<u32, Const>>,
+    axioms: Axioms,
     /// Constants other modules took up as their own (`adopt`), by position: each taking module and how it exports
     /// the constant.
     adopted: crate::shared::Shared<FxHashMap<u32, Vec<(u32, Exported)>>>,
@@ -412,7 +456,7 @@ impl Modules {
                 let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
                 saved.added_names.restore(names);
                 let by_name = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
-                let axioms = saved.axioms.into_iter().map(|i| (i, Const { kind: Kind::Axiom, ..env.since(i as usize)[0].clone() })).collect();
+                let axioms = saved.axioms.into_iter().map(|i| (i, Const { kind: Kind::Axiom, ..env.since(i as usize)[0].clone() })).collect::<FxHashMap<_, _>>().into();
                 Modules { current: None, closures: Default::default(), names: saved.names, by_name, imports: saved.imports,
                     is_module: saved.is_module, of_const: saved.of_const, form: saved.form, axioms, adopted: saved.adopted }
             }
@@ -548,8 +592,8 @@ impl Modules {
     /// Set module `m`'s export view of the environment's `i`-th constant, `c`. Realization replay updates that
     /// owner's view; independently realizing modules retain their own views, which import merges.
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
-        if export == Exported::Axiom {
-            self.axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() });
+        if export == Exported::Axiom && self.axioms.get(&(i as u32)).is_none() {
+            self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
         if self.of_const[i] == m {
             self.form[i] = export;
@@ -746,7 +790,7 @@ impl Modules {
         }
         match form {
             Exported::AsIs => Some(c),
-            Exported::Axiom => Some(&self.axioms[&(i as u32)]),
+            Exported::Axiom => Some(self.axioms.get(&(i as u32)).expect("an axiom export's constant")),
             Exported::Absent => None,
         }
     }

@@ -30,22 +30,22 @@ struct View {
     base: FxHashMap<usize, O>,
     envs: FxHashMap<u32, O>,
     epoch: usize,
-    added_at: FxHashMap<u32, usize>,
+    added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     import_layer: usize,
     layers_ready: bool,
-    layer_records: Vec<super::super::RecordKey>,
-    order: Vec<(String, bool)>,
+    layer_records: crate::shared::Shared<Vec<super::super::RecordKey>>,
+    order: crate::shared::Shared<Vec<(String, bool)>>,
     scoped_dependency_layer: usize,
     scoped_import_layer: usize,
     scoped_entries_layer: usize,
     initial: rustc_hash::FxHashSet<usize>,
     replay_local: rustc_hash::FxHashSet<usize>,
     record_module: Option<(Name, String)>,
-    visible: Option<FxHashMap<usize, bool>>,
+    visible: Option<crate::shared::Shared<FxHashMap<usize, bool>>>,
     module_error: Option<String>,
-    project: Vec<(String, bool)>,
+    project: crate::shared::Shared<Vec<(String, bool)>>,
     carried: rustc_hash::FxHashSet<usize>,
     entries_layer: usize,
     applied: FxHashMap<usize, (O, usize)>,
@@ -68,7 +68,15 @@ impl View {
     }
     fn capture(exts: &mut Exts) -> Self {
         let mut view = Self::take(exts);
-        let out = view.clone();
+        // Derived lookups start empty in an isolated realization; the caller keeps its warmed caches.
+        let envs = std::mem::take(&mut view.envs);
+        let consts = std::mem::take(&mut view.consts);
+        let found = std::mem::take(&mut view.found);
+        let mut out = view.clone();
+        out.checked_env = 0;
+        view.envs = envs;
+        view.consts = consts;
+        view.found = found;
         view.swap(exts);
         out
     }
@@ -112,17 +120,17 @@ pub(super) fn version_state<C: Core>(rt: &Rt<H<C>>, v: usize, i: usize) -> Optio
         if rt.host.exts.realizations.active == id { rt.host.exts.base.get(&i).copied() }
         else { rt.host.exts.realizations.contexts[id - 1].view.base.get(&i).copied() }
     } else {
-        rt.host.exts.versions[v - 1].get(&i).copied()
+        rt.host.exts.versions[v - 1].get(&i).map(|s| s.0)
     }
 }
 
-pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> im::HashMap<usize, O> {
+pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> im::HashMap<usize, State> {
     if v == 0 { im::HashMap::new() }
     else if v & FROZEN != 0 {
         let id = v & !FROZEN;
         let base = if rt.host.exts.realizations.active == id { &rt.host.exts.base }
             else { &rt.host.exts.realizations.contexts[id - 1].view.base };
-        base.iter().map(|(&i, &s)| (i, s)).collect()
+        base.iter().map(|(&i, &s)| { inc(s); (i, State(s)) }).collect()
     } else { rt.host.exts.versions[v - 1].clone() }
 }
 
@@ -134,13 +142,13 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     let mut view = View::capture(&mut rt.host.exts);
     let version = exts_version(env_exts(env)?)?;
     if version > 0 && version & FROZEN == 0 {
-        for (&i, &s) in &rt.host.exts.versions[version - 1] { view.base.insert(i, s); }
+        for (&i, s) in &rt.host.exts.versions[version - 1] { view.base.insert(i, s.0); }
     }
     let checked = checked_exts(rt, env)?;
     let checked_version = exts_version(checked)?;
     dec(checked);
     for (i, s) in version_states(rt, checked_version) {
-        if rt.host.exts.checked_extensions.contains(&i) { view.base.insert(i, s); }
+        if rt.host.exts.checked_extensions.contains(&i) { view.base.insert(i, s.0); }
     }
     let mut records = super::super::RECORDS.with(|r| r.borrow().clone());
     if imported {
@@ -167,10 +175,6 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         *s = owned(rt, *s)?;
         mark_persistent(*s);
     }
-    view.consts.clear();
-    view.found.clear();
-    view.checked_env = 0;
-    view.envs.clear();
     let id = rt.host.exts.realizations.contexts.len() + 1;
     let epoch = env_epoch(env);
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
@@ -250,6 +254,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.exts.realizations.active = active;
     rt.host.exts.realizations.invocation = invocation;
     super::super::RECORDS.with(|r| r.replace(records));
+    rt.host.exts.forget_terms();
     view.swap(&mut rt.host.exts);
     rt.host.elab = outer;
     rt.host.elab().m.restore_realization(elab.m);
@@ -414,6 +419,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
+        let mut exts = Exts::default();
+        exts.epoch = 7;
+        exts.added_at.insert(10, 3);
+        exts.envs.insert(1, bx(11));
+        exts.consts.insert(2, bx(12));
+        exts.found.insert(13);
+        exts.checked_env = 14;
+        exts.order = vec![("Dependency".into(), true)].into();
+        let captured = View::capture(&mut exts);
+        assert_eq!(captured.epoch, 7);
+        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert!(captured.envs.is_empty());
+        assert!(captured.consts.is_empty());
+        assert!(captured.found.is_empty());
+        assert_eq!(captured.checked_env, 0);
+        assert_eq!(exts.envs[&1], bx(11));
+        assert_eq!(exts.consts[&2], bx(12));
+        assert!(exts.found.contains(&13));
+        assert_eq!(exts.checked_env, 14);
+        assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
+        exts.order.push(("Project".into(), false));
+        assert_eq!(captured.order.len(), 1);
+        exts.added_at.insert(10, 8);
+        exts.added_at.insert(20, 9);
+        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert!(!captured.added_at.contains_key(&20));
+    }
+
+    #[test]
     fn discarded_realization_records_have_distinct_cache_identities() {
         std::thread::spawn(|| {
             super::super::super::set_imports(&[]);
@@ -467,6 +502,27 @@ mod tests {
                 dec(copy); dec(graph);
             }
             let env = environment(rt, Name::ANON).unwrap();
+            let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
+            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            let frozen = freeze(rt, env, false).unwrap();
+            let auxiliary = lean_name(&mut rt.host, auxiliary);
+            let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
+            assert_eq!(unsafe { tag(constant.0) }, 0);
+            assert_eq!(unsafe { (*constant.0).rc }, 1);
+            let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
+            let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
+            assert_eq!(unsafe { tag(from_map.0) }, 0);
+            assert_eq!(unsafe { (*from_map.0).rc }, 1);
+            drop(constant);
+            drop(from_map);
+            let temporary = mk_string("isolated constant cache");
+            inc(temporary);
+            with_scope(rt, scope(frozen), |rt| {
+                assert!(rt.host.exts.consts.insert(u32::MAX, temporary).is_none());
+                Ok(())
+            }).unwrap();
+            assert_eq!(unsafe { (*temporary).rc }, 1);
+            dec(temporary);
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.asyncExtensions")).unwrap();
             let branch = rt.call_borrowing(f, &[env as u64, bx(0) as u64]).unwrap() as O;
             let completed = completed_environment(rt, env, branch).unwrap();

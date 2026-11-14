@@ -120,7 +120,20 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         .map(String::from)
         .collect();
     startup_phase("parser import plan", &mut phase);
+    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
+    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
+    // uses of it when it is compiled.
+    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
+        let modules = m.modules.as_ref().expect("the build's modules");
+        (layout.deps..layout.names.len())
+            .filter_map(|k| modules.index(m.st.names.of(&layout.names[k])))
+            .flat_map(|i| modules.effective_imports(i))
+            .filter(|x| x.needs_ir_trans && x.module as usize >= layout.deps)
+            .map(|x| modules.name(x.module))
+            .collect()
+    };
     let mut e = crate::elab::Elab::new(m);
+    e.compiled_at_once = compiled_at_once;
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
@@ -224,6 +237,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
     status.flush().expect("write status");
+    // A compiled program's report: the unverified externs the build's interpreted code reached.
+    let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
+    eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
+    std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_threads();
     drop(cx);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_threads() - teardown) as f64 / 1e9);

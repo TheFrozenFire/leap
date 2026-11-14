@@ -233,8 +233,7 @@ fn reducibility_search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn grind_const_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let Some(info) = super::super::env::lookup_constant(rt, env, a[0] as O)? else { return rt.fallback(a); };
-    inc(info);
-    Ok(lean_rt::prims::sys::io_ok(info) as u64)
+    Ok(lean_rt::prims::sys::io_ok(info.into_object()) as u64)
 }
 
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.

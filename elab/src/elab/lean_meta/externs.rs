@@ -54,3 +54,74 @@ pub fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         rt.over(x.lean, x.imp, x.own);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lean_rt::externs::Model;
+    use lean_rt::images::{Images, mk_name};
+    use lean_rt::name::name_string;
+    use lean_rt::obj::*;
+    use lean_rt::region::module_data;
+    use rustc_hash::{FxHashMap, FxHashSet};
+
+    /// Lean's externs (those of Init, Std and Lean, as their IR declares them) against the runtime's and the meta
+    /// layer's tables: each row names a constant Lean declares `@[extern]` with the row's symbol and of the row's
+    /// kind; the externs that no row and no Lean `@[export]` implements are `externs_missing.txt`.
+    #[test]
+    fn tables_match_lean_externs() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-meta");
+        let out = std::process::Command::new("lean").arg("--print-prefix").current_dir(&dir).output().expect("running lean");
+        let lib = std::path::PathBuf::from(String::from_utf8(out.stdout).expect("utf-8").trim()).join("lib/lean");
+        let mut im = Images::new(vec![lib]);
+        im.load(&["Init", "Std", "Lean"].map(mk_name)).expect("Lean's images");
+        // Each extern's symbols, each constant's `ConstantInfo` tag, and the symbols Lean code exports.
+        let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
+        for i in 0..im.modules.len() {
+            if let Some(ds) = Images::entries(im.modules[i].ir.root, "Lean.IR.declMapExt") {
+                for k in 0..unsafe { array_size(ds) } {
+                    let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
+                    if let Some(syms) = h.ext {
+                        externs.insert(name_string(h.name), syms);
+                    }
+                }
+            }
+            let root = im.olean(i).expect("an .olean")[2].root;
+            unsafe {
+                let (ns, cs) = (ctor_get(root, module_data::CONST_NAMES), ctor_get(root, module_data::CONSTANTS));
+                for k in 0..array_size(ns) {
+                    kinds.insert(name_string(array_get(ns, k)), tag(array_get(cs, k)));
+                }
+            }
+            if let Some(es) = Images::entries(root, "Lean.exportAttr") {
+                for k in 0..unsafe { array_size(es) } {
+                    exported.insert(name_string(unsafe { ctor_get(array_get(es, k), 1) }));
+                }
+            }
+        }
+        type H = super::MetaHost<crate::meta::Meta>;
+        let rows: Vec<(&str, &str, Model)> = lean_rt::externs::table::<H>().iter().chain(super::table::<crate::meta::Meta>().iter())
+            .map(|x| (x.symbol, x.lean, x.model)).collect();
+        let mut wrong = Vec::new();
+        for &(symbol, lean, model) in &rows {
+            // `ConstantInfo` tags: defnInfo 1, opaqueInfo 3, ctorInfo 6.
+            let tag = match model { Model::Definition => 1, Model::Opaque => 3, Model::Constructor => 6 };
+            if kinds.get(lean) != Some(&tag) {
+                wrong.push(format!("{lean}: {model:?}, Lean's ConstantInfo tag {:?}", kinds.get(lean)));
+            }
+            if !externs.get(lean).is_some_and(|syms: &Vec<String>| syms.iter().any(|s| s == symbol)) {
+                wrong.push(format!("{lean}: {symbol}, Lean's extern symbols {:?}", externs.get(lean)));
+            }
+        }
+        assert!(wrong.is_empty(), "rows that differ from Lean's declarations:\n{}", wrong.join("\n"));
+        let implemented: FxHashSet<&str> = rows.iter().map(|r| r.1).collect();
+        let mut missing: Vec<&str> = externs.iter()
+            .filter(|(n, syms)| !implemented.contains(n.as_str()) && !syms.iter().any(|s| exported.contains(s)))
+            .map(|(n, _)| n.as_str()).collect();
+        missing.sort();
+        let listed: Vec<&str> = include_str!("externs_missing.txt").lines().collect();
+        if missing != listed {
+            eprintln!("Lean's externs without an implementation:\n{}", missing.join("\n"));
+        }
+        assert_eq!(missing, listed, "externs_missing.txt is not the list of Lean's externs without an implementation");
+    }
+}

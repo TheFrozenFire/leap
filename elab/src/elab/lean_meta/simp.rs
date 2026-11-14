@@ -21,7 +21,7 @@ use std::hash::{Hash, Hasher};
 
 type H<C> = MetaHost<C>;
 
-mod trie;
+pub(super) mod trie;
 
 /// A Lean function of a `mainCore` call (a closure, one reference held) with the call's `SimpM` and `MetaM`
 /// context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State` reference,

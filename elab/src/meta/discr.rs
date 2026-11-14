@@ -86,7 +86,7 @@ impl Key {
 struct Node {
     vals: Rc<Vec<u32>>,
     star: Option<u32>,
-    children: Rc<Vec<(Key, u32)>>,
+    children: crate::shared::AppendVec<(Key, u32)>,
     /// `children` by key, kept for nodes with many children.
     index: Option<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>,
 }
@@ -372,7 +372,7 @@ impl Trie {
         }
         let c = self.push_node();
         self.edit(n, |node| {
-            Rc::make_mut(&mut node.children).push((k, c));
+            node.children.push((k, c));
             if node.children.len() == INDEX_MIN {
                 node.index = Some(node.children.iter().copied().collect());
             } else if let Some(index) = &mut node.index {
@@ -472,7 +472,7 @@ impl Meta {
     }
 
     /// The key of a numeral: a literal, `Nat.zero`, `Nat.succ` of a numeral, or `OfNat.ofNat _ n _`.
-    fn numeral_key(&self, e: Expr) -> Option<Key> {
+    fn numeral_key(&mut self, e: Expr) -> Option<Key> {
         match self.st.get(e) {
             E::Nat(k) => Some(Key::Lit(k)),
             E::BigNat(i) => Some(self.big_lit_key(i)),
@@ -496,8 +496,16 @@ impl Meta {
         }
     }
 
-    fn big_lit_key(&self, i: u32) -> Key {
-        Key::BigLit(self.info.big_lits.get(&self.st.ex.bignats[i as usize]).copied().unwrap_or(u32::MAX))
+    /// The key of a big literal: its index in the literal table, which a literal no key named before joins, so that
+    /// the key of a new entry (an instance's) keeps its value.
+    fn big_lit_key(&mut self, i: u32) -> Key {
+        let v = &self.st.ex.bignats[i as usize];
+        if let Some(&k) = self.info.big_lits.get(v) {
+            return Key::BigLit(k);
+        }
+        let (v, n) = (v.clone(), self.info.big_lits.len() as u32);
+        self.info.big_lits.insert(v, n);
+        Key::BigLit(n)
     }
 
     /// The key of a query term and its arguments to visit (last first).

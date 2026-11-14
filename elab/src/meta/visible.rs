@@ -203,9 +203,9 @@ impl Meta {
         self.kernel_pending.clear();
         let rank = modules.import_rank(m);
         let visible = modules.visible(m);
-        if rank != self.import_rank {
+        if rank.as_slice() != &*self.import_rank {
             // Instance candidates come in the import order: what was found for another module may be in another order.
-            self.import_rank = rank;
+            self.import_rank = rank.into();
             self.xcache.clear_answers();
             self.xcands.clear();
         }

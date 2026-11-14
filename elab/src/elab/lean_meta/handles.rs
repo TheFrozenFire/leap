@@ -7,9 +7,9 @@
 //! store ids when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
 //! uses the same computed-field functions as the constructors, on the handle's fields.
 //!
-//! Handle objects are persistent. Those of terms that outlive the declaration (the environment's, the
-//! persistent segment's) are kept for the process; the others are marked dead when their declaration ends,
-//! so that a stale use traps.
+//! Handles of persistent store terms live with the environment. Declaration-local handles are reference counted;
+//! the cache owns one reference and releases unused handles and their projected fields during the declaration.
+//! Handles still referenced when the declaration ends are marked dead, so that a stale use traps.
 use super::MetaHost;
 mod own;
 pub(crate) use own::Objects;
@@ -46,6 +46,8 @@ mod tags {
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
     durable: rustc_hash::FxHashSet<usize>,
+    /// Nonpersistent objects stay alive through the declaration's extension versions.
+    local_durable: rustc_hash::FxHashSet<usize>,
     image_generation: usize,
     images: Vec<(usize, usize)>,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
@@ -64,8 +66,10 @@ pub struct Handles {
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
     local_slots: Vec<Slot>,
-    /// Handles and objects made for this declaration, marked dead when it ends.
-    made: Vec<O>,
+    /// Reusable slots, whose cached handle has no references outside its table.
+    free_slots: Vec<usize>,
+    /// Handle allocations before the next cache sweep.
+    until_collection: usize,
     /// Lean names of the engine's free variables, metavariables and universe metavariables, and back.
     pub fvar_name: FxHashMap<u32, O>,
     pub fvar_of: FxHashMap<NameKey, u32>,
@@ -107,17 +111,18 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
-        for &o in &self.made {
-            // Handles become dead, but those made lasting since (`make_lasting`); the lists and literals made for them
-            // stay as they are.
-            if unsafe { tag(o) == EXTERNAL && external_data(o) & LOCAL != 0 } {
+        self.local_durable.clear();
+        for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
+            if unsafe { external_data(o) & LOCAL != 0 } {
                 unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
             }
+            dec(o);
         }
-        self.made.clear();
-        self.local.clear();
-        self.local_lv.clear();
-        self.local_slots.clear();
+        for slot in self.local_slots.drain(..) {
+            for field in slot.fields { if field != 0 { dec(field as O); } }
+        }
+        self.free_slots.clear();
+        self.until_collection = 0;
         self.release_conversions();
         self.fvar_name.clear();
         self.fvar_of.clear();
@@ -156,6 +161,49 @@ impl Handles {
         }
         self.conv.clear();
     }
+    fn collect_unused(&mut self) {
+        let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).copied()
+            .filter(|&o| unsafe { (*o).rc == 1 && external_data(o) & LOCAL != 0 })
+            .map(|o| unsafe { external_data(o) } & !LOCAL).collect();
+        while let Some(i) = todo.pop() {
+            let slot = &mut self.local_slots[i];
+            // Slots may be queued by several shared fields; look up the owning table before reading the object.
+            let Some(o) = self.local.get(&slot.id).into_iter().chain(self.local_lv.get(&slot.id)).copied()
+                .find(|&o| unsafe { external_data(o) == (i | LOCAL) }) else { continue; };
+            if unsafe { (*o).rc != 1 } { continue; }
+            let map = if unsafe { external_kind(o) } == K_EXPR { &mut self.local } else { &mut self.local_lv };
+            if map.get(&slot.id) != Some(&o) { continue; }
+            map.remove(&slot.id);
+            let fields = std::mem::take(&mut slot.fields);
+            self.free_slots.push(i);
+            for field in fields {
+                if field == 0 { continue; }
+                let mut children_to_release = vec![field as O];
+                while let Some(child) = children_to_release.pop() {
+                    if child.is_null() || is_scalar(child) { continue; }
+                    unsafe {
+                        if tag(child) == EXTERNAL && matches!(external_kind(child), K_EXPR | K_LEVEL)
+                            && external_data(child) & LOCAL != 0 {
+                            todo.push(external_data(child) & !LOCAL);
+                        } else if (*child).rc == 1 {
+                            children(child, &mut children_to_release);
+                        }
+                    }
+                }
+                dec(field as O);
+            }
+            dec(o);
+        }
+        // Nonpersistent objects can reuse addresses after the cache releases them.
+        self.local_durable.clear();
+    }
+    fn allocation(&mut self) {
+        if self.until_collection == 0 {
+            self.collect_unused();
+            self.until_collection = self.local.len().saturating_add(self.local_lv.len()).max(65536);
+        }
+        self.until_collection -= 1;
+    }
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
@@ -165,8 +213,13 @@ impl Handles {
             self.slots.push(s);
             self.slots.len() - 1
         } else {
-            self.local_slots.push(s);
-            (self.local_slots.len() - 1) | LOCAL
+            if let Some(i) = self.free_slots.pop() {
+                self.local_slots[i] = s;
+                i | LOCAL
+            } else {
+                self.local_slots.push(s);
+                (self.local_slots.len() - 1) | LOCAL
+            }
         }
     }
 }
@@ -206,7 +259,8 @@ fn persistent(o: O) -> O {
 /// The handle of store term `e`.
 /// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
-pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
+/// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
+pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
     if h.hs.image_generation != h.im.generation {
         h.hs.images.clear();
         for module in &h.im.modules {
@@ -218,19 +272,24 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
         h.hs.images.dedup();
         h.hs.image_generation = h.im.generation;
     }
-    let mut todo = vec![root];
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() {
+    let mut todo = vec![(root, previous)];
+    let (mut fields, mut prior) = (Vec::new(), Vec::new());
+    while let Some((o, previous)) = todo.pop() {
+        if o == previous || is_scalar(o) || o.is_null() {
             continue;
         }
         // Image subgraphs contain only stock Lean objects, never native context handles.
         let address = o as usize;
         let image = h.hs.images.partition_point(|r| r.0 <= address);
         if image > 0 && address < h.hs.images[image - 1].1 { continue; }
-        if !h.hs.durable.insert(address) { continue; }
+        let visited = if unsafe { is_persistent(o) } { &mut h.hs.durable } else { &mut h.hs.local_durable };
+        if !visited.insert(address) { continue; }
         unsafe {
             if tag(o) != EXTERNAL {
-                children(o, &mut todo);
+                fields.clear(); prior.clear();
+                children(o, &mut fields);
+                if !is_scalar(previous) && !previous.is_null() { children(previous, &mut prior); }
+                todo.extend(fields.iter().enumerate().map(|(i, &field)| (field, prior.get(i).copied().unwrap_or(bx(0)))));
                 continue;
             }
             let (k, d) = (external_kind(o), external_data(o));
@@ -249,6 +308,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O) -> R<()> {
                 st.lv.persist(Level(id)).expect("the persistent segment is full").0
             };
             let slot = h.hs.new_slot(true, id, t as usize);
+            mark_persistent(o);
             *((o as *mut u8).add(16) as *mut usize) = slot;
             if k == K_EXPR { h.hs.lasting.insert(id, o) } else { h.hs.lasting_lv.insert(id, o) };
         }
@@ -260,15 +320,16 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
     let lasting = h.elab().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
+        inc(o);
         return o;
     }
+    if !lasting { h.hs.allocation(); }
     let t = expr_tag(h.elab().m.st_ref().get(e));
     let d = h.hs.new_slot(lasting, e.0, t);
-    let o = persistent(unsafe { alloc_external(K_EXPR, d) });
+    let o = unsafe { alloc_external(K_EXPR, d) };
+    if lasting { mark_persistent(o); }
     if lasting { h.hs.lasting.insert(e.0, o) } else { h.hs.local.insert(e.0, o) };
-    if !lasting {
-        h.hs.made.push(o);
-    }
+    inc(o);
     o
 }
 
@@ -276,15 +337,16 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
     let lasting = h.elab().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
+        inc(o);
         return o;
     }
+    if !lasting { h.hs.allocation(); }
     let t = level_tag(h.elab().m.st_ref().lv.get(l));
     let d = h.hs.new_slot(lasting, l.0, t);
-    let o = persistent(unsafe { alloc_external(K_LEVEL, d) });
+    let o = unsafe { alloc_external(K_LEVEL, d) };
+    if lasting { mark_persistent(o); }
     if lasting { h.hs.lasting_lv.insert(l.0, o) } else { h.hs.local_lv.insert(l.0, o) };
-    if !lasting {
-        h.hs.made.push(o);
-    }
+    inc(o);
     o
 }
 
@@ -303,10 +365,8 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> O {
             l = c;
         }
     }
-    let l = persistent(l);
-    if !h.elab().m.st_ref().lv.list_is_lasting(ls) {
-        h.hs.made.push(l);
-    } else {
+    if h.elab().m.st_ref().lv.list_is_lasting(ls) {
+        mark_persistent(l);
         h.hs.lists.insert(ls.0, l);
     }
     l
@@ -369,6 +429,11 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
 /// `proj[i]` on a handle.
 pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     let (k, d) = live(o)?;
+    // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
+    // ones, is not.
+    if k == super::env::K_CONSTS && i == 1 {
+        return super::env::module_constant_map(rt, d);
+    }
     if k != K_EXPR && k != K_LEVEL {
         return trap(format!("projection of an external object of kind {k}"));
     }
@@ -382,8 +447,8 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     }
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
-        // A cached field is never released (`kvmap` makes a fresh map).
-        mark_persistent(r);
+        // The slot owns its field; projections borrow it, as they do a Lean constructor's field.
+        if d & LOCAL == 0 { mark_persistent(r); }
         h.hs.slot(d).fields[i] = r as usize;
     }
     Ok(r)
@@ -447,12 +512,11 @@ fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> O {
     let o = unsafe {
         let o = alloc_ctor(t, 1, 0);
         ctor_set(o, 0, v);
-        persistent(o)
+        o
     };
     if lasting {
+        mark_persistent(o);
         h.hs.lits.insert(e.0, o);
-    } else {
-        h.hs.made.push(o);
     }
     o
 }
@@ -472,6 +536,8 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
             n => return trap(format!("scalar field of {n:?}")),
         }),
         (K_LEVEL, 0) => level_data(rt, o),
+        // `SMap.stage₁`: false, as for every environment after its imports.
+        (super::env::K_CONSTS, 0) => Ok(0),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
     }
 }
@@ -525,7 +591,7 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
         }
         _ => {
             let args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x as u64)).collect::<R<_>>()?;
-            let r = rt.call(rt.host.hs.expr_ctor[t], &args)? as O;
+            let r = rt.call_borrowing(rt.host.hs.expr_ctor[t], &args)? as O;
             let data = unsafe { *(ctor_scalar(r, ctor_num_objs(r), 0) as *const u64) };
             dec(r);
             data
@@ -551,7 +617,7 @@ pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<O> {
     if k == K_EXPR && (t == tags::LAM || t == tags::FORALL || t == tags::LET) {
         args.push(sproj(rt, o, nobj, 8)?);
     }
-    Ok(rt.call(f, &args)? as O)
+    Ok(rt.call_borrowing(f, &args)? as O)
 }
 
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
@@ -807,6 +873,65 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn local(h: &mut Handles, kind: usize, id: u32) -> O {
+        let i = h.new_slot(false, id, 0);
+        let o = unsafe { alloc_external(kind, i) };
+        if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
+        inc(o);
+        o
+    }
+
+    #[test]
+    fn unused_handles_release_shared_fields_and_reuse_slots() {
+        let mut h = Handles::default();
+        let parent = local(&mut h, K_EXPR, 1);
+        let child = local(&mut h, K_EXPR, 2);
+        inc(child); inc(child);
+        let i = unsafe { external_data(parent) };
+        h.slot(i).fields[..2].copy_from_slice(&[child as usize, child as usize]);
+        dec(parent);
+        h.collect_unused();
+        assert!(!h.local.contains_key(&1));
+        assert_eq!(h.local[&2], child);
+        assert_eq!(unsafe { (*child).rc }, 2);
+        let next = local(&mut h, K_EXPR, 3);
+        assert_eq!(unsafe { external_data(next) }, i);
+        dec(next); dec(child);
+        h.collect_unused();
+        assert!(h.local.is_empty());
+        assert_eq!(h.free_slots.len(), 2);
+        h.end_declaration();
+    }
+
+    #[test]
+    fn unused_handle_fields_release_level_lists_without_retaining_levels() {
+        let mut h = Handles::default();
+        let parent = local(&mut h, K_EXPR, 1);
+        let level = local(&mut h, K_LEVEL, 1);
+        let list = unsafe {
+            let list = alloc_ctor(1, 2, 0);
+            ctor_set(list, 0, level); ctor_set(list, 1, bx(0));
+            list
+        };
+        h.slot(unsafe { external_data(parent) }).fields[0] = list as usize;
+        dec(parent);
+        h.collect_unused();
+        assert!(h.local.is_empty());
+        assert!(h.local_lv.is_empty());
+        assert_eq!(h.free_slots.len(), 2);
+        h.end_declaration();
+    }
+
+    #[test]
+    fn declaration_end_keeps_referenced_handles_dead_until_their_owner_releases_them() {
+        let mut h = Handles::default();
+        let handle = local(&mut h, K_EXPR, 1);
+        h.end_declaration();
+        assert!(live(handle).is_err());
+        assert_eq!(unsafe { (*handle).rc }, 1);
+        dec(handle);
+    }
 
     fn materialize<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, memo: &mut FxHashMap<usize, O>) -> R<O> {
         unsafe {

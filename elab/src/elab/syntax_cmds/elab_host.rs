@@ -138,6 +138,7 @@ impl<C: Core> Elab<C> {
                 crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+                crate::elab::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }
