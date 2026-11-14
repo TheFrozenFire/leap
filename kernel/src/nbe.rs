@@ -236,7 +236,8 @@ struct EnvNode {
 }
 
 /// A pruned environment: the values of just the variables of `mask`, stored
-/// from `start` in `Store::frame_values`.
+/// from `start` in `Store::frame_values`. Frame environments can chain through
+/// their parent; the difference in their lengths is the parent's index offset.
 #[derive(Clone, Copy)]
 struct Frame {
     mask: u64,
@@ -874,7 +875,16 @@ impl<'v, 'a> View<'v, 'a> {
             let node = self.s.envs[env.0 as usize];
             if node.frame != NONE {
                 let frame = &self.s.frames[node.frame as usize];
-                if i >= 64 || frame.mask & (1 << i) == 0 {
+                if i >= 64 {
+                    let width = node.len - self.s.envs[node.parent.0 as usize].len;
+                    if i < width {
+                        return Err("variable outside its pruned environment".into());
+                    }
+                    i -= width;
+                    env = node.parent;
+                    continue;
+                }
+                if frame.mask & (1 << i) == 0 {
                     return Err("variable outside its pruned environment".into());
                 }
                 let below = frame.mask & ((1u64 << i) - 1);
@@ -1055,9 +1065,9 @@ impl<'v, 'a> View<'v, 'a> {
             if node.frame != NONE {
                 let frame = &self.s.frames[node.frame as usize];
                 self.push_closed_frame(*frame, todo);
-                return;
+            } else {
+                todo.push((node.value, false));
             }
-            todo.push((node.value, false));
             e = node.parent;
         }
     }
@@ -1355,7 +1365,7 @@ impl<'a> Engine<'a> {
     #[inline]
     fn masked_key(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        if m == node.presence {
+        if m == node.presence && node.len <= 64 {
             return Ok(env);
         }
         if node.pruned_mask == m && node.pruned != ROOT {
@@ -1469,10 +1479,18 @@ impl<'a> Engine<'a> {
         while i < vars.len() {
             let index = vars[i];
             let mut node = self.s.envs[cursor.0 as usize];
-            while offset < index && node.frame == NONE {
+            while offset < index {
+                let width = if node.frame == NONE {
+                    1
+                } else {
+                    node.len - self.s.envs[node.parent.0 as usize].len
+                };
+                if index - offset < width {
+                    break;
+                }
                 cursor = node.parent;
                 node = self.s.envs[cursor.0 as usize];
-                offset += 1;
+                offset += width;
             }
             let value = if node.frame == NONE {
                 node.value
@@ -1494,12 +1512,68 @@ impl<'a> Engine<'a> {
             Some(&canonical) => canonical,
             None => {
                 self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
-                self.s.sparse_envs.insert(key, env);
-                env
+                let canonical = self.prune_sparse(env, &key.1);
+                self.s.sparse_envs.insert(key, canonical);
+                canonical
             }
         };
         self.s.sparse_keys.insert(cache_key, canonical);
         Ok(canonical)
+    }
+
+    /// Retain exactly the sparse key's cells, in chained 64-index frames.
+    /// Empty ranges occupy one frame regardless of their length.
+    fn prune_sparse(&mut self, env: EnvId, values: &[(u32, V)]) -> EnvId {
+        let len = values.last().expect("nonempty sparse support").0 + 1;
+        let subst = self.s.envs[env.0 as usize].subst;
+        let mut parent = self.view().root_of(env);
+        let mut end = values.len();
+        let mut base = len;
+        while end > 0 {
+            base = values[end - 1].0 & !63;
+            let mut first = end - 1;
+            while first > 0 && values[first - 1].0 >= base {
+                first -= 1;
+            }
+            let start = id(self.s.frame_values.len());
+            let mut mask = 0;
+            let mut i = first;
+            while i < end {
+                mask |= 1u64 << (values[i].0 - base);
+                self.s.frame_values.push(values[i].1);
+                i += 1;
+            }
+            parent = self.sparse_frame(parent, len - base, subst, mask, start);
+            end = first;
+        }
+        if base > 0 {
+            parent = self.sparse_frame(parent, len, subst, 0, id(self.s.frame_values.len()));
+        }
+        parent
+    }
+
+    /// A frame's parent starts after the difference in environment lengths.
+    fn sparse_frame(
+        &mut self,
+        parent: EnvId,
+        len: u32,
+        subst: u32,
+        mask: u64,
+        start: u32,
+    ) -> EnvId {
+        let env = EnvId(id(self.s.envs.len()));
+        self.s.envs.push(EnvNode {
+            parent,
+            value: V(0),
+            len,
+            subst,
+            frame: id(self.s.frames.len()),
+            presence: mask,
+            pruned_mask: 0,
+            pruned: ROOT,
+        });
+        self.s.frames.push(Frame { mask, start });
+        env
     }
 
     /// Validate and memoize that an environment has no missing variables.
@@ -1512,15 +1586,18 @@ impl<'a> Engine<'a> {
                 break;
             }
             if node.frame != NONE {
-                let mask = if node.len == 64 {
+                let width = node.len - self.s.envs[node.parent.0 as usize].len;
+                if width > 64 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let mask = if width == 64 {
                     u64::MAX
                 } else {
-                    (1u64 << node.len) - 1
+                    (1u64 << width) - 1
                 };
                 if node.presence != mask {
                     return Err("variable outside its pruned environment".into());
                 }
-                break;
             }
             env = node.parent;
         }
@@ -4350,6 +4427,54 @@ mod tests {
     }
 
     #[test]
+    fn sparse_cached_local_type_discards_unmentioned_rigid_captures() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let prop = engine.t.node(Node::Sort(0));
+        let sort_value = engine.sort(0);
+        let one = engine.t.succ(0);
+        let sort = engine.t.node(Node::Sort(one));
+        let high = engine.fresh(100, sort_value);
+        let outer = engine.t.node(Node::Bound(65));
+        let pi = engine.t.node(Node::Pi(prop, outer));
+        let mut cached = ROOT;
+        for index in (0..65).rev() {
+            cached = engine.extend(cached, if index == 0 { high } else { sort_value });
+        }
+        let prior = engine.eval(cached, pi).ok().unwrap();
+        let mut closed = pi;
+        for _ in 0..65 {
+            closed = engine.t.node(Node::Let(sort, prop, closed));
+        }
+        assert_eq!(engine.view().loose(closed), 0);
+        assert!(engine.infer(true, ROOT, closed).is_ok());
+        engine.locals.push((closed, None));
+        let local = engine.local(0).ok().unwrap();
+        let Val::Neutral(Head::Local(id), _) = engine.view().val(local) else {
+            panic!("local");
+        };
+        assert_eq!(engine.s.locals[id as usize].ty, prior);
+        let Val::Pi(_, capture, _) = engine.view().val(prior) else {
+            panic!("pi");
+        };
+        assert_ne!(capture, cached);
+        assert!(engine.view().lookup(capture, 0).is_err());
+        assert_eq!(engine.view().lookup(capture, 64).ok(), Some(sort_value));
+        let mut captures = Vec::new();
+        engine.view().push_env_values(capture, &mut captures);
+        assert_eq!(captures, vec![(sort_value, false)]);
+    }
+
+    #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
         let mut engine = Engine::new(Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false);
@@ -4484,6 +4609,11 @@ mod tests {
         root.parent = other_root;
         root.subst = 0;
         engine.s.envs.push(root);
+        engine.s.substs.push(Subst {
+            params: Arc::from([]),
+            levels: List(0),
+            root: other_root,
+        });
         let mut other = other_root;
         for _ in 0..70 {
             other = engine.extend(other, one);
@@ -4514,6 +4644,76 @@ mod tests {
         }
         assert_eq!(engine.key_env(plain, dense).ok().unwrap(), plain);
         assert!(engine.key_env(framed, dense).is_err());
+    }
+
+    #[test]
+    fn sparse_frames_preserve_only_support_across_boundaries_and_gaps() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let one = engine.nat(BigUint::one());
+        let two = engine.nat(BigUint::from(2u32));
+        let mut env = ROOT;
+        for i in (0..260).rev() {
+            env = engine.extend(env, if i % 2 == 0 { one } else { two });
+        }
+        for indices in [
+            vec![64],
+            vec![0, 63, 64, 65, 127, 128, 255, 259],
+            vec![1, 192, 259],
+            (0..64).collect(),
+            (0..130).collect(),
+        ] {
+            let mut term = engine.t.node(Node::Bound(indices[0]));
+            for &i in &indices[1..] {
+                let next = engine.t.node(Node::Bound(i));
+                term = engine.t.node(Node::App(term, next));
+            }
+            let key = engine.key_env(env, term).ok().unwrap();
+            assert_ne!(key, env);
+            for i in 0..260 {
+                let actual = engine.view().lookup(key, i).ok();
+                let expected = indices
+                    .contains(&i)
+                    .then_some(if i % 2 == 0 { one } else { two });
+                assert_eq!(actual, expected, "support {indices:?}, index {i}");
+            }
+            assert_eq!(
+                engine.complete_env(key).is_ok(),
+                indices == (0..indices.len() as u32).collect::<Vec<_>>()
+            );
+            // Reads from a sparse canonical must work when it is itself queried or extended.
+            assert_eq!(engine.key_env(key, term).ok(), Some(key));
+            let extended = engine.extend(key, two);
+            let last = engine.t.node(Node::Bound(indices[indices.len() - 1] + 1));
+            let last_key = engine.key_env(extended, last).ok().unwrap();
+            assert_eq!(
+                engine
+                    .view()
+                    .lookup(last_key, indices[indices.len() - 1] + 1)
+                    .ok(),
+                engine.view().lookup(key, indices[indices.len() - 1]).ok()
+            );
+            let low = engine
+                .prune(key, if indices[0] < 64 { 1 << indices[0] } else { 0 })
+                .ok()
+                .unwrap();
+            assert!(engine.view().lookup(low, 64).is_err());
+        }
+        // A long absent prefix uses one skip frame, not one allocation per index.
+        let before = engine.s.envs.len();
+        let far = engine.prune_sparse(env, &[(1_000_000, one)]);
+        assert_eq!(engine.s.envs.len() - before, 2);
+        assert!(engine.view().lookup(far, 999_999).is_err());
+        assert_eq!(engine.view().lookup(far, 1_000_000).ok(), Some(one));
     }
 
     #[test]
