@@ -1215,6 +1215,78 @@ impl<H: Host> Rt<H> {
                 wr!(x, v);
             }};
         }
+        macro_rules! apply_closure {
+            ($tail:expr, $x:ident, $c:ident, $a:ident, $n:ident) => {{
+                let (tail, x, c, a, n) = ($tail, $x, $c, $a, $n);
+                // A closure of a function that runs from IR, applied to the arguments it lacks: its call
+                // continues in this loop, as `Fap`'s, the closure consumed as `apply` consumes it.
+                #[cfg(not(feature = "rc-check"))]
+                {
+                    let cl = rd!(c);
+                    if !self.trace && !is_scalar(cl) && unsafe { tag(cl) } == CLOSURE {
+                        let (g, arity, fixed) = unsafe { (closure_fun(cl) as u32, closure_arity(cl), closure_fixed(cl)) };
+                        if fixed + n as usize == arity
+                            && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                        {
+                            self.calls += 1;
+                            if let Some(pr) = &mut self.profile
+                                && self.calls % pr.every == 0
+                            {
+                                pr.sample(&self.frames);
+                            }
+                            let nfp = if tail {
+                                // The argument variables overlap the caller's replacement frame.
+                                unsafe { with_vals(fp, sl!(a, n), |values| {
+                                    self.stack.pop(fp);
+                                    let nfp = self.stack.frame(q, 0)?;
+                                    std::ptr::copy_nonoverlapping(values.as_ptr(), nfp.add(fixed), values.len());
+                                    Ok::<_, Trap>(nfp)
+                                }) }?
+                            } else { self.stack.frame(q, RET)? };
+                            unsafe {
+                                let unique = is_exclusive(cl);
+                                for i in 0..fixed {
+                                    let v = *closure_args(cl).add(i);
+                                    if !unique {
+                                        inc(v);
+                                    }
+                                    *nfp.add(i) = v as u64;
+                                }
+                                if unique {
+                                    free_cell(cl);
+                                } else {
+                                    dec(cl);
+                                }
+                                if !tail {
+                                    for (i, &y) in sl!(a, n).iter().enumerate() {
+                                        *nfp.add(fixed + i) = val(fp, y);
+                                    }
+                                }
+                            }
+                            if tail {
+                                *self.frames.last_mut().expect("IR tail caller") = g;
+                            } else {
+                                self.frames.push(g);
+                                unsafe {
+                                    let r = nfp.sub(RET as usize);
+                                    *r = p as *const Prog as u64;
+                                    *r.add(1) = fp as u64;
+                                    *r.add(2) = pc as u64;
+                                    *r.add(3) = x as u64;
+                                }
+                                depth += 1;
+                            }
+                            (p, fp) = (q, nfp);
+                            (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
+                            pc = ops;
+                            continue;
+                        }
+                    }
+                }
+                let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
+                if tail { return_value!(r as u64); } else { wr!(x, r as u64); }
+            }};
+        }
         loop {
             let op = unsafe { &*pc };
             pc = unsafe { pc.add(1) };
@@ -1523,61 +1595,8 @@ impl<H: Host> Rt<H> {
                         wr!(x, c as u64);
                     }
                 }
-                Op::Ap { x, c, a, n } => {
-                    // A closure of a function that runs from IR, applied to the arguments it lacks: its call
-                    // continues in this loop, as `Fap`'s, the closure consumed as `apply` consumes it.
-                    #[cfg(not(feature = "rc-check"))]
-                    {
-                        let cl = rd!(c);
-                        if !self.trace && !is_scalar(cl) && unsafe { tag(cl) } == CLOSURE {
-                            let (g, arity, fixed) = unsafe { (closure_fun(cl) as u32, closure_arity(cl), closure_fixed(cl)) };
-                            if fixed + n as usize == arity
-                                && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
-                            {
-                                self.calls += 1;
-                                if let Some(pr) = &mut self.profile
-                                    && self.calls % pr.every == 0
-                                {
-                                    pr.sample(&self.frames);
-                                }
-                                let nfp = self.stack.frame(q, RET)?;
-                                unsafe {
-                                    let unique = is_exclusive(cl);
-                                    for i in 0..fixed {
-                                        let v = *closure_args(cl).add(i);
-                                        if !unique {
-                                            inc(v);
-                                        }
-                                        *nfp.add(i) = v as u64;
-                                    }
-                                    if unique {
-                                        free_cell(cl);
-                                    } else {
-                                        dec(cl);
-                                    }
-                                    for (i, &y) in sl!(a, n).iter().enumerate() {
-                                        *nfp.add(fixed + i) = val(fp, y);
-                                    }
-                                }
-                                self.frames.push(g);
-                                unsafe {
-                                    let r = nfp.sub(RET as usize);
-                                    *r = p as *const Prog as u64;
-                                    *r.add(1) = fp as u64;
-                                    *r.add(2) = pc as u64;
-                                    *r.add(3) = x as u64;
-                                }
-                                depth += 1;
-                                (p, fp) = (q, nfp);
-                                (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
-                                pc = ops;
-                                continue;
-                            }
-                        }
-                    }
-                    let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
-                    wr!(x, r as u64);
-                }
+                Op::Ap { x, c, a, n } => apply_closure!(false, x, c, a, n),
+                Op::TailAp { x, c, a, n } => apply_closure!(true, x, c, a, n),
                 Op::Box { x, y, sc } => wr!(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
                 Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, rd!(y))),
                 Op::IsShared { x, y } => wr!(x, unsafe { is_shared(rd!(y)) } as u64),
@@ -2314,8 +2333,101 @@ mod tests {
     }
 
     #[test]
+    fn closure_tail_calls_preserve_shared_captures_and_parent_return_words() {
+        for trace in [false, true] {
+            for shared in [false, true] {
+                let mut rt = Rt::new(TestHost);
+                rt.trace = trace;
+                let target = ir(&mut rt, "captured_tail_target", 2, vec![], vec![]);
+                let p = Box::leak(Box::new(Prog { ops: vec![Op::Ret { y: 0 }], args: vec![], tables: vec![], nvars: 8, np: 2, erased: false }));
+                rt.fns[target as usize].code = Some(p);
+                rt.entry[target as usize] = Entry::Ir(p);
+                let tail = ir(&mut rt, "captured_tail_apply", 2, vec![], vec![]);
+                let code = Code { params: vec![0, 1], nvars: 3, jps: vec![], body: Block {
+                    instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Ap(0, vec![Arg::Var(1)]))],
+                    term: Box::new(Term::Ret(Arg::Var(2))),
+                }};
+                let p = Box::leak(Box::new(flatten(tail, code, &|_| None)));
+                assert!(matches!(p.ops[0], Op::TailAp { .. }));
+                rt.fns[tail as usize].code = Some(p);
+                rt.entry[tail as usize] = Entry::Ir(p);
+                let parent = ir(&mut rt, "captured_tail_parent", 2, vec![
+                    Op::Fap { x: 0, f: tail, a: 0, n: 2 }, Op::Ret { y: 0 },
+                ], vec![0, 1]);
+                for id in [target, tail, parent] {
+                    let head = rt.fns[id as usize].head.as_mut().unwrap();
+                    head.ret = Ty::Object;
+                    for p in &mut head.params { p.ty = Ty::Object; p.borrow = false; }
+                }
+                let capture = mk_string("shared tail capture");
+                let closure = unsafe { alloc_closure(target as usize, 2, 1) };
+                unsafe { *closure_args(closure) = capture; }
+                if shared { inc(closure); }
+                let result = rt.call(parent, &[closure as u64, bx(0) as u64]).unwrap() as O;
+                assert_eq!(result, capture);
+                assert_eq!(unsafe { (*capture).rc }, if shared { 2 } else { 1 });
+                if shared { assert_eq!(unsafe { *closure_args(closure) }, capture); dec(closure); }
+                dec(result);
+                assert_eq!(rt.stack.top, 0);
+                assert!(rt.frames.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn closure_tail_calls_transfer_captures_and_bound_the_stack() {
+        fn check(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            #[cfg(not(feature = "rc-check"))]
+            { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 10); }
+            assert_eq!(unsafe { str_bytes(a[0] as O) }, b"tail capture");
+            assert!(unsafe { is_exclusive(a[0] as O) });
+            Ok(a[0])
+        }
+        for nested in [false, true] {
+            let mut rt = Rt::new(TestHost);
+            rt.prim("tail_closure_check", check, Own::Decl);
+            rt.prim("Nat.sub", crate::prims::num::nat_sub, Own::Borrow);
+            let leaf = named(&mut rt, "tail_closure_check");
+            let subtract = named(&mut rt, "Nat.sub");
+            let f = named(&mut rt, "tail_closure_loop");
+            ir(&mut rt, "tail_closure_loop", 2, vec![], vec![]);
+            let p = Box::leak(Box::new(Prog { ops: vec![
+                Op::Case { y: 1, t: 0, len: 1 },
+                Op::Val { x: 2, v: bx(1) as u64 },
+                Op::Bi2 { x: 1, bi: Bi::NatSub, y: 1, z: 2, n: 2, f: subtract },
+                Op::Pap { x: 3, f, a: 0, n: 1 },
+                Op::TailAp { x: 0, c: 3, a: 1, n: 1 },
+                Op::Fap { x: 0, f: leaf, a: 0, n: 1 },
+                Op::Ret { y: 0 },
+            ], args: vec![0, 1], tables: vec![5, 1], nvars: 4, np: 2, erased: false }));
+            rt.fns[f as usize].code = Some(p);
+            rt.entry[f as usize] = Entry::Ir(p);
+            let parent = ir(&mut rt, "tail_closure_parent", 2, vec![
+                Op::Fap { x: 0, f, a: 0, n: 2 }, Op::Ret { y: 0 },
+            ], vec![0, 1]);
+            for id in [f, parent] {
+                let head = rt.fns[id as usize].head.as_mut().unwrap();
+                head.ret = Ty::Object;
+                for p in &mut head.params { p.ty = Ty::Object; p.borrow = false; }
+            }
+            let count = if cfg!(feature = "rc-check") { 10 } else { 100_000 };
+            let capture = mk_string("tail capture");
+            let result = rt.call(if nested { parent } else { f }, &[capture as u64, bx(count) as u64]).unwrap() as O;
+            assert_eq!(result, capture);
+            assert_eq!(unsafe { (*capture).rc }, 1);
+            dec(result);
+            assert_eq!(rt.stack.top, 0);
+            assert!(rt.frames.is_empty());
+        }
+    }
+
+    #[test]
     fn mutual_tail_calls_reuse_frames_and_preserve_the_callers_return() {
         let mut rt = Rt::new(TestHost);
+        rt.prim("UInt64.sub", crate::prims::num::u64_::sub, Own::Borrow);
+        rt.prim("UInt64.mul", crate::prims::num::u64_::mul, Own::Borrow);
+        let subtract = named(&mut rt, "UInt64.sub");
+        let multiply = named(&mut rt, "UInt64.mul");
         fn check(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
             #[cfg(not(feature = "rc-check"))]
             { assert!(rt.frames.len() <= 3); assert!(rt.stack.top <= 4 + RET as usize); }
@@ -2329,7 +2441,7 @@ mod tests {
             let f = ir(&mut rt, name, 1, vec![
                 Op::CaseU { y: 0, t: 0, len: 1 },
                 Op::Val { x: 1, v: 1 },
-                Op::Bi2 { x: 0, bi: Bi::Sub(64), y: 0, z: 1, n: 2, f: leaf },
+                Op::Bi2 { x: 0, bi: Bi::Sub(64), y: 0, z: 1, n: 2, f: subtract },
                 Op::Tail { x: 0, f: other, a: 0, n: 1 },
                 Op::Ret { y: 0 },
                 Op::Fap { x: 0, f: leaf, a: 0, n: 0 },
@@ -2343,10 +2455,11 @@ mod tests {
         let root = ir(&mut rt, "tail_root", 1, vec![
             Op::Fap { x: 0, f: a, a: 0, n: 1 },
             Op::Val { x: 1, v: 2 },
-            Op::Bi2 { x: 0, bi: Bi::Mul(64), y: 0, z: 1, n: 2, f: leaf },
+            Op::Bi2 { x: 0, bi: Bi::Mul(64), y: 0, z: 1, n: 2, f: multiply },
             Op::Ret { y: 0 },
         ], vec![0]);
-        assert_eq!(rt.call(root, &[100_000]).unwrap(), 84);
+        let count = if cfg!(feature = "rc-check") { 10 } else { 100_000 };
+        assert_eq!(rt.call(root, &[count]).unwrap(), 84);
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);
     }

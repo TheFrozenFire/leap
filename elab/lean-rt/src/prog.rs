@@ -408,6 +408,8 @@ pub enum Op {
     /// A call followed immediately by returning its result.
     Tail { x: u32, f: u32, a: u32, n: u32 },
     Unreachable,
+    /// A closure application whose result is returned directly.
+    TailAp { x: u32, c: u32, a: u32, n: u32 },
 }
 
 /// A flattened function body.
@@ -703,7 +705,8 @@ impl Fl<'_> {
             }
             Expr::Ap(c, ys) => {
                 let a = self.args(ys);
-                Op::Ap { x, c: *c, a, n: ys.len() as u32 }
+                if tail { Op::TailAp { x, c: *c, a, n: ys.len() as u32 } }
+                else { Op::Ap { x, c: *c, a, n: ys.len() as u32 } }
             }
             Expr::Box(sty, y) => Op::Box { x, y: *y, sc: sc(sty) },
             Expr::Unbox(y) => Op::Unbox { x, y: *y, sc: sc(ty) },
