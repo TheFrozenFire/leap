@@ -1,5 +1,5 @@
-//! Lean's simp discrimination-trie insertion, on its runtime objects. Child keys retain Lean's order and a
-//! theorem replaces the first theorem with an equal proof, as `DiscrTree.insertVal` does.
+//! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
+//! value replaces the first equal value, as `DiscrTree.insertVal` does.
 use super::H;
 use crate::core::Core;
 use lean_rt::interp::{Own, R, Rt};
@@ -8,7 +8,35 @@ use lean_rt::name::name_quick_cmp;
 
 mod map;
 
+const INSTANCE_INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_0";
+
 const INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_0";
+
+trait Value {
+    fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool>;
+}
+
+struct SimpTheorem;
+struct Simproc;
+struct InstanceEntry;
+
+impl Value for SimpTheorem {
+    fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
+        unsafe { super::super::terms::eq(rt, ctor_get(a, 2), ctor_get(b, 2), false) }
+    }
+}
+
+impl Value for Simproc {
+    fn eq<C: Core>(_: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
+        unsafe { Ok(lean_rt::name::name_eq(ctor_get(ctor_get(a, 0), 0), ctor_get(ctor_get(b, 0), 0))) }
+    }
+}
+
+impl Value for InstanceEntry {
+    fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
+        unsafe { super::super::terms::eq(rt, ctor_get(a, 1), ctor_get(b, 1), false) }
+    }
+}
 
 fn nat_cmp(a: O, b: O) -> std::cmp::Ordering {
     unsafe {
@@ -108,17 +136,13 @@ fn create(keys: O, value: O, i: usize) -> O {
     }
 }
 
-fn insert<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, node: O) -> R<O> {
+fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, node: O) -> R<O> {
     unsafe {
         let (cell, mut values, mut children) = split(node);
         if i >= array_size(keys) {
             let mut found = None;
             for j in 0..array_size(values) {
-                let equal = if SIMPROC {
-                    lean_rt::name::name_eq(ctor_get(ctor_get(value, 0), 0), ctor_get(ctor_get(array_get(values, j), 0), 0))
-                } else {
-                    super::super::terms::eq(rt, ctor_get(value, 2), ctor_get(array_get(values, j), 2), false)?
-                };
+                let equal = V::eq(rt, value, array_get(values, j))?;
                 if equal {
                     found = Some(j);
                     break;
@@ -157,7 +181,7 @@ fn insert<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, i:
                 *array_data(children).add(j) = bx(0);
                 let (pair_cell, old_key, child) = split(pair);
                 dec(old_key);
-                let child = insert::<C, SIMPROC>(rt, keys, value, i + 1, child)?;
+                let child = insert::<C, V>(rt, keys, value, i + 1, child)?;
                 *array_data(children).add(j) = join(pair_cell, key, child);
             } else {
                 let pair = join(bx(0), key, create(keys, value, i + 1));
@@ -172,18 +196,19 @@ fn insert<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, i:
     }
 }
 
-fn insert_aux<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn insert_aux<C: Core, V: Value>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let value = a[1] as O;
     let i = a[2] as O;
     let i = if is_scalar(i) { unbx(i) } else { usize::MAX };
-    let r = insert::<C, SIMPROC>(rt, a[0] as O, value, i, a[3] as O);
+    let r = insert::<C, V>(rt, a[0] as O, value, i, a[3] as O);
     dec(value);
     r.map(|o| o as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over(INSERT, insert_aux::<C, false>, Own::Decl);
-    rt.over("_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0", insert_aux::<C, true>, Own::Decl);
+    rt.over(INSTANCE_INSERT, insert_aux::<C, InstanceEntry>, Own::Decl);
+    rt.over(INSERT, insert_aux::<C, SimpTheorem>, Own::Decl);
+    rt.over("_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0", insert_aux::<C, Simproc>, Own::Decl);
     rt.over("Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg", find_key, Own::Borrow);
     rt.over("Lean.Meta.DiscrTree.Key.lt", |_, a| Ok(key_lt(a[0] as O, a[1] as O) as u64), Own::Borrow);
     map::register(rt);
@@ -324,7 +349,7 @@ mod tests {
                     ctor_set(value, 3, bx(j));
                     inc(value);
                     expected = rt.call(f, &[key as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
-                    actual = insert_aux::<_, false>(rt, &[key as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    actual = insert_aux::<_, SimpTheorem>(rt, &[key as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
                     same(actual, expected);
                     if j % 7 == 0 {
                         inc(actual);
@@ -348,7 +373,7 @@ mod tests {
                     ctor_set(value, 2, proof);
                     inc(value);
                     expected = rt.call(f, &[keys[0] as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
-                    actual = insert_aux::<_, false>(rt, &[keys[0] as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    actual = insert_aux::<_, SimpTheorem>(rt, &[keys[0] as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
                     same(actual, expected);
                 }
                 for (a, b) in versions { same(a, b); dec(a); dec(b); }
