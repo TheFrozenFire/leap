@@ -26,7 +26,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
             let attr = rt.call(init, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(ctor_get(attr, 1), 0) };
             let s = state(rt, ext, exts_version(env_exts(env).unwrap()).unwrap()).unwrap();
-            let entries = unsafe { ctor_get(s, 0) };
+            let entries = unsafe { ctor_get(s.0, 0) };
             let mut names = vec![local];
             for (position, (src, _)) in srcs.iter().enumerate() {
                 let Src::Image(image) = src else { continue };
