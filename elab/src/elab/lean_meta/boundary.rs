@@ -377,7 +377,21 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);
     }
+    // The local instances Lean code added in a scope it pushed (`classical`).
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let added = env_local_instances(rt, env)?;
+    let outer = (!added.is_empty()).then(|| {
+        let m = &mut rt.host.elab().m;
+        let (active, local, erased) = m.instance_scope();
+        let mut inner = local.clone();
+        inner.extend(added.iter().filter(|x| !local.iter().any(|y| y.0 == x.0)));
+        m.set_scope(&active, &inner, &erased);
+        (active, local, erased)
+    });
     let r = rt.host.elab().m.synth_instance(ty);
+    if let Some((active, local, erased)) = outer {
+        rt.host.elab().m.set_scope(&active, &local, &erased);
+    }
     rt.host.elab().m.set_lctx(c);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -397,6 +411,26 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     ok(v)
 }
+/// The local instances (with priorities) Lean code added in a scope it pushed on the instance extension in `env`
+/// (borrowed), as `classical` does, when that extension differs from the module environment's.
+fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
+    let module = rt.host.elab().module;
+    let env0 = super::env::environment(rt, module)?;
+    if env == env0 || !super::env::changed_extensions(rt, env0, env)?.iter().any(|c| c.0 == "Lean.Meta.instanceExtension") {
+        return Ok(Vec::new());
+    }
+    inc(env);
+    let arr = rt.call(rt.host.fns.local_instances, &[env as u64])? as O;
+    let mut out = Vec::new();
+    for i in 0..unsafe { array_size(arr) } {
+        let p = unsafe { array_get(arr, i) };
+        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
+        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
+    }
+    dec(arr);
+    Ok(out)
+}
+
 /// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`, on Lean's objects where `e` mentions variables the engine
 /// does not know (those of instance search's own local context, in its traces).
 pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
