@@ -83,6 +83,7 @@ pub struct HostFns {
     end_forward: u32,
     lit_to_ctor: u32,
     classify: [u32; 5],
+    constructor_prime: [u32; 4],
     unfold_queries: [u32; 2],
     whnf_core_queries: [u32; 2],
     discr_tree: [u32; 3],
@@ -516,6 +517,7 @@ impl<C: Core> Meta<C> {
             grind_mark: ["Lean.Meta.Grind.isMarkedSubsingletonApp", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_4", "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit._closed_5"].map(|n| fun(&mut rt, n)),
             head_beta: fun(&mut rt, "Lean.Expr.headBeta"),
             lit_to_ctor: fun(&mut rt, "Lean.Meta.litToCtor"),
+            constructor_prime: ["Lean.Meta.isOffset?", "Lean.Meta.whnf", "Lean.mkNatLit", "Lean.mkNatAdd"].map(|n| fun(&mut rt, n)),
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
             ematch: [
                 "Lean.Meta.Grind.isPatternDontCare",
