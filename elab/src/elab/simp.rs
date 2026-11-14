@@ -3182,10 +3182,10 @@ impl<C: Core> Elab<C> {
             ctx.erased_simprocs.insert(n);
         }
         // The Lean simprocs of the call (`mkSimpContext`, `elabSimpArgs`): the simp sets and simprocs among the
-        // arguments, and the erased ones.
-        let (mut lean_sets, mut lean_listed, mut lean_erased) = (Vec::new(), Vec::new(), self.scope.erased_simp.clone());
+        // arguments.
+        let (mut lean_sets, mut lean_listed) = (Vec::new(), Vec::new());
         if args.nargs() == 0 {
-            self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed, &lean_erased)?;
+            self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
             return Ok(ctx);
         }
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
@@ -3225,15 +3225,15 @@ impl<C: Core> Elab<C> {
                 match self.resolve_name(n, id.pre(), &[]) {
                     Ok(cs) if cs.len() == 1 => {
                         if let E::Const(c, _) = self.m.st_ref().get(cs[0].0) {
+                            // A theorem, a declaration to unfold or a simproc.
                             ctx.erased.insert(c);
                             ctx.unfold.remove(&c);
-                            lean_erased.push(c);
+                            ctx.erased_simprocs.insert(c);
                         }
                     }
                     _ => {
-                        // A simproc.
+                        // A builtin simproc.
                         ctx.erased_simprocs.insert(n);
-                        lean_erased.push(n);
                     }
                 }
                 continue;
@@ -3241,7 +3241,8 @@ impl<C: Core> Elab<C> {
             if k != k_lemma {
                 return err("simp: unsupported argument");
             }
-            let post = it.arg(0).nargs() == 0 || it.arg(0).arg(0).atom_val() != Some("↓");
+            // Post unless `↓` (Lean's `simpPre`, a node holding the atom).
+            let post = !it.arg(0).has_atom("↓");
             let inv = it.arg(1).nargs() > 0;
             let term = it.arg(2);
             if let Some(n) = term.ident_name() {
@@ -3303,7 +3304,7 @@ impl<C: Core> Elab<C> {
             self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
         }
         let _ = goal;
-        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed, &lean_erased)?;
+        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
         Ok(ctx)
     }
 

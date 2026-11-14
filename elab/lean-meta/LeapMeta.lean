@@ -210,9 +210,9 @@ def runCoreIO (x : CoreM α) (env : Environment) (opts : Options) : IO (Except S
   | .error e => return .error (toString e)
 
 /-- The simprocs a `simp` call uses, as Lean's `mkSimpContext` and `elabSimpArgs` compute them: the default simprocs
-unless `simp only`, those of the simp sets `sets` among its arguments, the simprocs `listed` among them (post unless
-`↓`) added and `erased` erased. -/
-def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name × Bool)) (erased : Array Name)
+unless `simp only`, those of the simp sets `sets` among its arguments, and the simprocs `listed` among them added
+(post unless `↓`). The native run leaves out the erased ones. -/
+def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name × Bool))
     (env : Environment) (opts : Options) : IO (Except String Simp.SimprocsArray) :=
   runCoreIO (do
     let base ← if useDefault then Simp.getSimprocs else pure {}
@@ -222,8 +222,6 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
         ss := ss.push (← ext.getSimprocs)
     for (n, post) in listed do
       ss ← ss.add n post
-    for n in erased do
-      ss := ss.erase n
     return ss) env opts
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/

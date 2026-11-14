@@ -897,9 +897,9 @@ impl<C: Core> Elab<C> {
 
     /// The Lean simprocs a native `simp` call uses, as Lean's `mkSimpContext` and `elabSimpArgs` compute them (the
     /// default simprocs unless `only`, those of the simp sets `sets` among its arguments, the simprocs `listed` among
-    /// them, each post unless `↓`, and the `erased` ones erased), into `ctx`: those the native simp does not
-    /// implement are called back with `ctx`'s configuration.
-    pub(crate) fn lean_meta_simprocs(&mut self, ctx: &mut SimpCtx, only: bool, sets: &[Name], listed: &[(Name, bool)], erased: &[Name]) -> crate::meta::R<()> {
+    /// them, each post unless `↓`), into `ctx`, without those `ctx` erases: those the native simp does not implement
+    /// are called back with `ctx`'s configuration.
+    pub(crate) fn lean_meta_simprocs(&mut self, ctx: &mut SimpCtx, only: bool, sets: &[Name], listed: &[(Name, bool)]) -> crate::meta::R<()> {
         let rt = get::<C>();
         let saved = rt.host.elab;
         rt.host.elab = self as *mut Elab<C>;
@@ -920,9 +920,8 @@ impl<C: Core> Elab<C> {
                 p
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
-            let erased = names(rt, erased);
             inc(env);
-            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, erased as u64, env as u64, opts, bx(0) as u64])? as O;
+            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, env as u64, opts, bx(0) as u64])? as O;
             let ex = unsafe { ctor_get(out, 0) };
             if unsafe { tag(ex) } == 0 {
                 let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
