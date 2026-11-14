@@ -844,6 +844,27 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     }
 }
 
+/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
+/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
+/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
+pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Vec<Name> {
+    if rt.host.exts.epoch == epoch0 {
+        return Vec::new();
+    }
+    let seen = env_epoch(env);
+    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0 && e > seen).map(|(&n, _)| n).collect();
+    for &n in &dropped {
+        rt.host.exts.added_at.remove(&n);
+        if let Some(o) = rt.host.exts.consts.remove(&n) {
+            dec(o);
+        }
+    }
+    if !dropped.is_empty() {
+        rt.host.exts.envs.clear();
+    }
+    dropped.into_iter().map(Name).collect()
+}
+
 fn some(o: O) -> O {
     mk(1, &[o], 0)
 }

@@ -881,6 +881,7 @@ impl<C: Core> Meta<C> {
         let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let env0 = env::environment(rt, module_n).map_err(tr)?;
+        let epoch0 = rt.host.exts.epoch;
         let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
@@ -922,6 +923,11 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(o, 0);
             let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            for n in env::dropped_constants(rt, epoch0, env1) {
+                let e = rt.host.elab();
+                e.m.forget_const(n)?;
+                e.effects.consts.retain(|c| c.name != n);
+            }
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
             crate::elab::hygiene::set_next_scope(unbx(next) as u64);

@@ -59,6 +59,9 @@ pub trait Core: 'static {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Drop constant `n` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
+    /// lookup finds it and a constant of its name may be added again. An error when the kernel has declared it.
+    fn forget_const(&mut self, n: Name) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// `Meta::adopt_stand_in_realization`.
@@ -312,6 +315,14 @@ impl Core for Meta {
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
+    }
+    fn forget_const(&mut self, n: Name) -> Result<(), String> {
+        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+            return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
+        }
+        self.kernel_pending.retain(|&x| x != n);
+        self.env.forget(n);
+        Ok(())
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
