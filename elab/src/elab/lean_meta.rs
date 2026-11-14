@@ -10,6 +10,7 @@ mod env;
 mod externs;
 mod fun_ind;
 mod fresh;
+mod config;
 mod grind;
 mod discr_tree;
 mod handles;
@@ -482,6 +483,7 @@ impl<C: Core> Meta<C> {
             env::register(rt);
             fun_ind::register(rt);
             fresh::register(rt);
+            config::register(rt);
             options::register(rt);
             grind::register(rt);
             parser::register(rt);
