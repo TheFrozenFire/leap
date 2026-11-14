@@ -3145,15 +3145,21 @@ impl<'a> Engine<'a> {
         let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
         let type_args = self.view().args(sp);
         for &a in &type_args[..params] {
-            let pi = self
-                .ty_pi(ty)
-                .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+            let pi = match self.ty_pi(ty) {
+                Ok(pi) => pi,
+                Err(_) => {
+                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
+                }
+            };
             ty = self.pi_apply(pi, a)?;
         }
         for f in 0..i {
-            let pi = self
-                .ty_pi(ty)
-                .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+            let pi = match self.ty_pi(ty) {
+                Ok(pi) => pi,
+                Err(_) => {
+                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
+                }
+            };
             let field = if self.pi_uses_binder(pi) {
                 if prop {
                     let dom = self.pi_domain(pi)?;
@@ -3172,9 +3178,12 @@ impl<'a> Engine<'a> {
             };
             ty = self.pi_apply(pi, field)?;
         }
-        let pi = self
-            .ty_pi(ty)
-            .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+        let pi = match self.ty_pi(ty) {
+            Ok(pi) => pi,
+            Err(_) => {
+                return Err(self.projection_error(s, n, i, "invalid structure projection"));
+            }
+        };
         let r = self.pi_domain(pi)?;
         if prop && !self.is_prop_type(r)? {
             return Err(self.projection_error(s, n, i, "data projection out of Prop"));
