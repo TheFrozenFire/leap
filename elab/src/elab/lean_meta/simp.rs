@@ -953,7 +953,10 @@ impl<C: Core> Elab<C> {
             let mut sp_bases = None;
             for i in 0..unsafe { array_size(simprocs) } {
                 let sp = unsafe { array_get(simprocs, i) };
-                let s = match rt.host.simprocs_cache.get(&(sp as usize)) {
+                // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent
+                // one can be reclaimed with its environment, so it is converted on each call.
+                let cached = unsafe { (*sp).rc != 0 };
+                let s = match rt.host.simprocs_cache.get(&(sp as usize)).filter(|_| cached) {
                     Some((_, s)) => s.clone(),
                     None => {
                         if sp_bases.is_none() {
@@ -966,14 +969,13 @@ impl<C: Core> Elab<C> {
                                 return Ok(Err(m));
                             }
                         };
-                        // Held, so that the address names this state as long as the entry lives.
-                        inc(sp);
-                        if rt.host.simprocs_cache.len() >= 256 {
-                            for (_, (o, _)) in rt.host.simprocs_cache.drain() {
-                                dec(o);
+                        if cached {
+                            inc(sp);
+                            if rt.host.simprocs_cache.len() >= 256 {
+                                clear_simprocs_cache(rt);
                             }
+                            rt.host.simprocs_cache.insert(sp as usize, (sp, s.clone()));
                         }
-                        rt.host.simprocs_cache.insert(sp as usize, (sp, s.clone()));
                         s
                     }
                 };
@@ -1068,6 +1070,13 @@ fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
 }
 
 use crate::expr::Expr;
+
+/// Forget the simprocs native runs took from Lean's states (each module starts over).
+pub(super) fn clear_simprocs_cache<C: Core>(rt: &mut Rt<H<C>>) {
+    for (_, (o, _)) in rt.host.simprocs_cache.drain() {
+        dec(o);
+    }
+}
 
 /// The `Simp.Config` of a native run's configuration.
 fn simp_config<C: Core>(rt: &mut Rt<H<C>>, c: &SimpCfg) -> R<O> {
