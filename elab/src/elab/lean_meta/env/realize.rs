@@ -535,7 +535,17 @@ mod tests {
             let env = environment(rt, Name::ANON).unwrap();
             let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
             rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            let cached_index = usize::MAX >> 2;
+            let cached = mk_string("captured extension state");
+            rt.host.exts.base.insert(cached_index, cached);
             let frozen = freeze(rt, env, false).unwrap();
+            let ext = mk(0, &[bx(cached_index)], 0);
+            let invocation = rt.host.exts.realizations.next_invocation;
+            let version = exts_version(env_exts(frozen).unwrap()).unwrap();
+            assert_eq!(super::super::state(rt, ext, version).unwrap().0, cached);
+            assert_eq!(built_state(rt, ext, frozen).unwrap().unwrap().0, cached);
+            assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
+            dec(ext);
             let auxiliary = lean_name(&mut rt.host, auxiliary);
             let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);

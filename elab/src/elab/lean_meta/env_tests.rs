@@ -175,14 +175,39 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     let mut branch = exts.versions[1].clone();
     branch.insert(3, State(next));
     let dead = exts.push_version(branch, 0);
+    let dead_index = exts_version(dead).unwrap();
     dec(dead);
     exts.end_declaration();
-    assert!(exts.versions[2].is_empty());
+    assert!(exts.versions[dead_index - 1].is_empty());
     unsafe { assert_eq!((*next).rc, 1); assert_eq!((*root).rc, 2); }
     dec(live);
     exts.end_declaration();
     unsafe { assert_eq!((*root).rc, 1); }
     dec(root); dec(next);
+}
+
+#[test]
+fn extension_version_slots_are_reused_only_after_the_last_reference_dies() {
+    let mut exts = Exts::default();
+    let live = exts.push_version(im::HashMap::new(), 7);
+    let live_index = exts_version(live).unwrap();
+    for scope in 0..1000 {
+        let version = exts.push_version(im::HashMap::new(), scope);
+        let index = exts_version(version).unwrap();
+        assert_ne!(index, live_index);
+        assert_eq!(exts.version_scopes[index - 1], scope);
+        inc(version);
+        dec(version);
+        exts.collect_versions();
+        assert!(!exts.free_versions.contains(&index));
+        dec(version);
+        exts.collect_versions();
+        assert!(exts.free_versions.contains(&index));
+        assert_eq!(exts.versions.len(), 2);
+    }
+    dec(live);
+    exts.collect_versions();
+    assert_eq!(exts.free_versions.len(), 2);
 }
 
 #[test]
