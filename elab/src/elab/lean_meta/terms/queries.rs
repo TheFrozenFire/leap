@@ -287,7 +287,26 @@ pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
+fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R<u64> {
+    let (mut e, name, arity) = (a[0] as O, a[1] as O, a[2] as O);
+    // A spine has at most as many nodes as fit in the address space.
+    if !is_scalar(arity) { return Ok(0); }
+    let mut remaining = unbx(arity);
+    loop {
+        let tag = tag_of(rt, e)?;
+        if skip_metadata && tag == MDATA { e = field(rt, e, 1)?; continue; }
+        if remaining == 0 {
+            return Ok(u64::from(tag == CONST && unsafe { lean_rt::name::name_eq(field(rt, e, 0)?, name) }));
+        }
+        if tag != APP { return Ok(0); }
+        e = field(rt, e, 0)?;
+        remaining -= 1;
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
+    rt.over("Lean.Expr.isAppOfArity'", |rt, a| app_of_arity(rt, a, true), Own::Borrow);
     rt.over("Lean.NameMap.find?", name_map_find, Own::Borrow);
     rt.over("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", name_map_find, Own::Borrow);
     rt.over("Lean.NameMap.contains", name_map_contains, Own::Borrow);
@@ -323,6 +342,56 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use lean_rt::images::mk_name;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn application_arity_queries_match_lean_with_metadata_and_partial_spines() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let functions = ["Lean.Expr.isAppOfArity", "Lean.Expr.isAppOfArity'"]
+                .map(|name| super::super::super::fun(rt, name));
+            let name = mk_name("arity.head");
+            let other = mk_name("arity.other");
+            inc(name);
+            let head = build(rt, CONST, &[name as u64, bx(0) as u64]).unwrap();
+            let arg = build(rt, BVAR, &[bx(0) as u64]).unwrap();
+            let mut nodes = vec![head];
+            for depth in 0..32 {
+                let last = *nodes.last().unwrap();
+                inc(last); inc(arg);
+                nodes.push(build(rt, APP, &[last as u64, arg as u64]).unwrap());
+                if depth % 3 == 0 {
+                    inc(*nodes.last().unwrap());
+                    nodes.push(build(rt, MDATA, &[bx(0) as u64, *nodes.last().unwrap() as u64]).unwrap());
+                }
+            }
+            for &e in &nodes {
+                for arity in 0..=34 {
+                    for n in [name, other] {
+                        let args = [e as u64, n as u64, bx(arity) as u64];
+                        for (i, &f) in functions.iter().enumerate() {
+                            let expected = rt.call_ir(f, &args).unwrap();
+                            assert_eq!(app_of_arity(rt, &args, i != 0).unwrap(), expected);
+                        }
+                    }
+                }
+            }
+            let huge = lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(1u8) << 100);
+            for &e in &nodes {
+                let args = [e as u64, name as u64, huge as u64];
+                for (i, &f) in functions.iter().enumerate() {
+                    inc(huge);
+                    assert_eq!(app_of_arity(rt, &args, i != 0).unwrap(), rt.call_ir(f, &args).unwrap());
+                }
+            }
+            dec(huge);
+            for e in nodes { dec(e); }
+            dec(arg); dec(name); dec(other);
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
