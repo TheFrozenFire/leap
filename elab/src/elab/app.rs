@@ -343,7 +343,7 @@ impl<C: Core> Elab<C> {
             Ok(c) if c.is_empty() && self.auto_bound.is_some() && self.auto_bound_name_ok(n) => return Err(Ex::AutoBound(n)),
             Ok(c) if c.is_empty() => {
                 let d = self.m.st().names.erase_macro_scopes(n);
-                let msg = format!("unknown identifier '{}'", self.m.st().names.display(d));
+                let msg = format!("Unknown identifier `{}`", self.m.st().names.display(d));
                 let root = self.m.st_ref().names.root(n);
                 if self.auto_bound.is_some() && root != n && self.auto_bound_name_ok(root) {
                     self.unknown_dotted = Some(msg.clone());
