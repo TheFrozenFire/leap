@@ -3640,6 +3640,22 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
+    /// Opened lambda bodies have no checked common type at this point, so
+    /// their structural comparison cannot use a cached conversion verdict.
+    fn congruent_body(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
+        if x == y {
+            return Ok(true);
+        }
+        if *budget == 0 {
+            return Ok(false);
+        }
+        *budget -= 1;
+        if self.same_closure(x, y)? {
+            return Ok(true);
+        }
+        self.congruent_step(x, y, budget)
+    }
+
     fn congruent_step(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
         match (self.view().val(x), self.view().val(y)) {
             (Val::Neutral(_, sx), Val::Neutral(_, sy)) => {
@@ -3677,7 +3693,11 @@ impl<'a> Engine<'a> {
                     } else {
                         (en.instantiate(x, v)?, en.instantiate(y, v)?)
                     };
-                    en.congruent(bx, by, budget)
+                    if lambda {
+                        en.congruent_body(bx, by, budget)
+                    } else {
+                        en.congruent(bx, by, budget)
+                    }
                 })
             }
             _ => Ok(false),
@@ -4290,6 +4310,39 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lambda_body_congruence_does_not_read_conversion_cache() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let prop = engine.t.node(Node::Sort(0));
+        let one = engine.t.succ(0);
+        let type_ = engine.t.node(Node::Sort(one));
+        let left = engine.t.node(Node::Lam(prop, prop));
+        let right = engine.t.node(Node::Lam(prop, type_));
+        let left = engine.eval(ROOT, left).ok().unwrap();
+        let right = engine.eval(ROOT, right).ok().unwrap();
+        let x = engine.sort(0);
+        let y = engine.sort(one);
+        let key = if x < y {
+            pack(x.0, y.0)
+        } else {
+            pack(y.0, x.0)
+        };
+        engine.s.equal[0].insert(key, ());
+        assert!(engine.congruent(x, y, &mut 64).ok().unwrap());
+        assert!(!engine.congruent(left, right, &mut 64).ok().unwrap());
+        assert_eq!(engine.d, 0);
+    }
 
     #[test]
     fn failed_binders_defer_readback_without_mutating_frozen_syntax() {
