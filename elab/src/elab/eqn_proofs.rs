@@ -575,13 +575,26 @@ impl<C: Core> Elab<C> {
         let new_lhs = self.rewrap(&wrap, rw_rhs);
         let new_goal = self.mk_eq(new_lhs, rhs)?;
         let new_ty = self.m.mk_forall(&xs, new_goal)?;
-        // `go`'s first step: `tryURefl`, else (no contradiction there) `whnfReducibleLHS?` (the functional `f._f`
-        // unfolded), then `simpMatch?`, a simp pass over the goal: the congruence theorems its visit realizes.
+        // `goUnfold` binds the recursion argument (the `.brecOn.go` call) to a local `r`, then `go`'s first step:
+        // `tryURefl`, else (no contradiction there) `whnfReducibleLHS?` (the functional `f._f` unfolded), then
+        // `simpMatch?`, a simp pass over the goal: the congruence theorems its visit realizes.
         let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(new_lhs, rhs))).unwrap_or(false);
         if !refl {
-            let lhs_r = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(new_lhs));
-            let goal_r = self.mk_eq(lhs_r, rhs)?;
-            self.realize_simp_congrs(goal_r, None)?;
+            let saved = self.m.lctx();
+            let (rw_fn, rec_arg) = match self.m.st_ref().get(rw_rhs) {
+                E::App(f, a) => (f, a),
+                _ => return Ok(None),
+            };
+            let rec_ty = self.m.infer(rec_arg)?;
+            let r_name = self.m.n("r");
+            let r = self.m.push_local(r_name, rec_ty, Some(rec_arg), crate::expr::BI::Default, false);
+            let goal_lhs = self.m.st().app(rw_fn, r);
+            let goal_lhs = self.rewrap(&wrap, goal_lhs);
+            let lhs_r = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(goal_lhs));
+            let goal_r = self.mk_eq(lhs_r, rhs);
+            let res = goal_r.and_then(|g| self.realize_simp_congrs(g, None));
+            self.m.set_lctx(saved);
+            res?;
         }
         let Some(p2) = self.prove_by_cases(new_ty, 0)? else { return Ok(None) };
         let p2 = self.m.st().apps(p2, &xs);
