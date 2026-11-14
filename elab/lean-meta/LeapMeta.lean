@@ -228,9 +228,7 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
-  match ← runCoreIO (Simp.isSimproc n) env opts with
-  | .ok b => return b
-  | .error _ => return false
+  IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/

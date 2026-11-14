@@ -911,6 +911,7 @@ impl<C: Core> Elab<C> {
                 let ns: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
                 lean_rt::prims::array::mk_array(&ns)
             };
+            let (sets_n, listed_n) = (sets.len(), listed.len());
             let sets = names(rt, sets);
             let listed: Vec<O> = listed.iter().map(|&(n, post)| unsafe {
                 let p = alloc_ctor(0, 2, 0);
@@ -958,6 +959,11 @@ impl<C: Core> Elab<C> {
                 };
                 add_simprocs(ctx, &s);
             }
+            if std::env::var_os("LEAP_TRACE_META").is_some() {
+                let names = &rt.host.elab().m.st_ref().names;
+                let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
+                eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
+            }
             dec(out);
             Ok(Ok(()))
         })();
@@ -967,20 +973,22 @@ impl<C: Core> Elab<C> {
 
     /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an
     /// imported one, or a builtin simproc.
-    pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> bool {
+    pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> crate::meta::R<bool> {
         let rt = get::<C>();
         let saved = rt.host.elab;
         rt.host.elab = self as *mut Elab<C>;
-        let r = (|| -> R<bool> {
+        let r = (|| -> R<Result<bool, String>> {
             let module = rt.host.elab().module;
             let env = env::environment(rt, module)?;
             let opts = super::options::caller(rt)?;
             let ln = super::syntax::lean_name(&mut rt.host, n);
             inc(env);
-            Ok(rt.call(rt.host.fns.is_simproc_decl, &[ln as u64, env as u64, opts, bx(0) as u64])? & 1 != 0)
+            let out = rt.call(rt.host.fns.is_simproc_decl, &[ln as u64, env as u64, opts, bx(0) as u64])? as O;
+            let b = env::est_value(rt, out, "Simp.isSimproc")?;
+            Ok(Ok(unbx(b) != 0))
         })();
         rt.host.elab = saved;
-        r.unwrap_or(false)
+        engine::<C, _>(r)
     }
 
     pub(crate) fn lean_meta_simproc(&mut self, h: &LeanSimproc, ctx: &mut SimpCtx, e: Expr) -> crate::meta::R<Step> {

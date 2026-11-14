@@ -111,7 +111,7 @@ impl<C: Core> Elab<C> {
     /// (`addSimpTheorem`), with the attribute's `↓`, `←` and priority; a simproc goes to Lean's handler, which adds it
     /// to the set's simprocs.
     fn simp_attr_of(&mut self, set: Name, decl: Name, inst: &Syntax) -> R<()> {
-        if self.lean_meta_is_simproc(decl) {
+        if self.lean_meta_is_simproc(decl)? {
             let name = self.m.st_ref().names.display(set);
             return self.lean_attribute(decl, inst, &name);
         }

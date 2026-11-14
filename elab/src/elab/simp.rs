@@ -3276,8 +3276,8 @@ impl<C: Core> Elab<C> {
                 let c = cs.filter(|cs| cs.len() == 1 && cs[0].1.is_empty()).and_then(|cs| self.m.st_ref().const_name(cs[0].0));
                 let builtin = |me: &Self, c: Name| super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&me.m.st_ref().names.display(c).to_string().as_str());
                 let simproc = match c {
-                    Some(c) => (self.is_simproc(c) || builtin(self, c) || self.lean_meta_is_simproc(c)).then_some(c),
-                    None => (self.is_simproc(n_plain) || builtin(self, n_plain) || self.lean_meta_is_simproc(n_plain)).then_some(n_plain),
+                    Some(c) => (self.is_simproc(c) || builtin(self, c) || self.lean_meta_is_simproc(c)?).then_some(c),
+                    None => (self.is_simproc(n_plain) || builtin(self, n_plain) || self.lean_meta_is_simproc(n_plain)?).then_some(n_plain),
                 };
                 if let Some(sp) = simproc {
                     ctx.listed_simprocs.insert(sp);
