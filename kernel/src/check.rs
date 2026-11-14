@@ -31,7 +31,7 @@ pub fn check_declaration(
         d.partial,
     );
     let r = check_typed(&mut en, d, value, theorem).map_err(|mut error| {
-        if matches!(error.exception(), KernelException::Other(message) if message == "unknown local") {
+        if error.is_unknown_local() {
             let expr = if en.t.meta[d.ty as usize].free != 0 { d.ty } else { value.unwrap_or(d.ty) };
             error = Error::structured(KernelException::DeclHasFVars { name: d.name, expr }, "unknown local");
         }

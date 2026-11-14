@@ -24,6 +24,30 @@ pub struct LocalDeclaration {
     pub value: Option<Expr>,
 }
 
+impl LocalContext {
+    fn map_exprs(self, f: &mut impl FnMut(Expr) -> Expr) -> Self {
+        let mut locals = Vec::with_capacity(self.locals.len());
+        for local in self.locals {
+            locals.push(local.map_exprs(f));
+        }
+        let mut bound = Vec::with_capacity(self.bound.len());
+        for local in self.bound {
+            bound.push(local.map_exprs(f));
+        }
+        Self { locals, bound }
+    }
+}
+impl LocalDeclaration {
+    fn map_exprs(self, f: &mut impl FnMut(Expr) -> Expr) -> Self {
+        let ty = f(self.ty);
+        let value = match self.value {
+            Some(value) => Some(f(value)),
+            None => None,
+        };
+        Self { index: self.index, ty, value }
+    }
+}
+
 /// Lean 4.35's `Lean.Kernel.Exception`. The returning `Input` supplies the
 /// environment; expressions and names use that input's public storage handles.
 /// Binder names erased by the kernel are anonymous (name 0).
@@ -98,67 +122,48 @@ impl KernelException {
             _ => None,
         }
     }
-    fn map_exprs(&mut self, mut f: impl FnMut(Expr) -> Expr) {
-        if let Some(lctx) = self.lctx_mut() {
-            for local in lctx.locals.iter_mut().chain(&mut lctx.bound) {
-                local.ty = f(local.ty);
-                local.value = local.value.map(&mut f);
-            }
-        }
+    fn map_exprs(self, mut f: impl FnMut(Expr) -> Expr) -> Self {
         match self {
-            Self::DeclTypeMismatch {
-                declaration,
-                given_type,
-            } => {
-                // This exception is emitted only for plain typed declarations.
-                match declaration {
-                    Declaration::Definition {
-                        signature, value, ..
-                    }
-                    | Declaration::Theorem { signature, value }
-                    | Declaration::Opaque {
-                        signature, value, ..
-                    } => {
+            Self::DeclTypeMismatch { declaration, given_type } => {
+                let declaration = match declaration {
+                    Declaration::Definition { mut signature, value, hints, safety } => {
                         signature.ty = f(signature.ty);
-                        *value = f(*value);
+                        Declaration::Definition { signature, value: f(value), hints, safety }
+                    }
+                    Declaration::Theorem { mut signature, value } => {
+                        signature.ty = f(signature.ty);
+                        Declaration::Theorem { signature, value: f(value) }
+                    }
+                    Declaration::Opaque { mut signature, value, unsafe_ } => {
+                        signature.ty = f(signature.ty);
+                        Declaration::Opaque { signature, value: f(value), unsafe_ }
                     }
                     _ => unreachable!("type mismatch of a declaration without a value"),
-                }
-                *given_type = f(*given_type);
+                };
+                Self::DeclTypeMismatch { declaration, given_type: f(given_type) }
             }
-            Self::DeclHasMVars { expr, .. }
-            | Self::DeclHasFVars { expr, .. }
-            | Self::FunExpected { expr, .. }
-            | Self::TypeExpected { expr, .. } => *expr = f(*expr),
-            Self::LetTypeMismatch {
-                given_type,
-                expected_type,
-                ..
-            } => {
-                *given_type = f(*given_type);
-                *expected_type = f(*expected_type);
-            }
-            Self::ExprTypeMismatch {
-                expr,
-                expected_type,
-                ..
-            } => {
-                *expr = f(*expr);
-                *expected_type = f(*expected_type);
-            }
-            Self::AppTypeMismatch {
-                app,
-                fn_type,
-                arg_type,
-                ..
-            } => {
-                *app = f(*app);
-                *fn_type = f(*fn_type);
-                *arg_type = f(*arg_type);
-            }
-            Self::InvalidProj { proj, .. } => *proj = f(*proj),
-            Self::ThmTypeIsNotProp { ty, .. } => *ty = f(*ty),
-            _ => {}
+            Self::DeclHasMVars { name, expr } => Self::DeclHasMVars { name, expr: f(expr) },
+            Self::DeclHasFVars { name, expr } => Self::DeclHasFVars { name, expr: f(expr) },
+            Self::FunExpected { lctx, expr } => Self::FunExpected {
+                lctx: lctx.map_exprs(&mut f), expr: f(expr),
+            },
+            Self::TypeExpected { lctx, expr } => Self::TypeExpected {
+                lctx: lctx.map_exprs(&mut f), expr: f(expr),
+            },
+            Self::LetTypeMismatch { lctx, name, given_type, expected_type } => Self::LetTypeMismatch {
+                lctx: lctx.map_exprs(&mut f), name, given_type: f(given_type), expected_type: f(expected_type),
+            },
+            Self::ExprTypeMismatch { lctx, expr, expected_type } => Self::ExprTypeMismatch {
+                lctx: lctx.map_exprs(&mut f), expr: f(expr), expected_type: f(expected_type),
+            },
+            Self::AppTypeMismatch { lctx, app, fn_type, arg_type } => Self::AppTypeMismatch {
+                lctx: lctx.map_exprs(&mut f), app: f(app), fn_type: f(fn_type), arg_type: f(arg_type),
+            },
+            Self::InvalidProj { lctx, proj } => Self::InvalidProj {
+                lctx: lctx.map_exprs(&mut f), proj: f(proj),
+            },
+            Self::ThmTypeIsNotProp { name, ty } => Self::ThmTypeIsNotProp { name, ty: f(ty) },
+            other => other,
         }
     }
 }
@@ -233,8 +238,7 @@ impl Diagnostic {
             exprs: FxHashMap::default(),
             levels: FxHashMap::default(),
         };
-        let mut exception = self.0.exception.clone();
-        exception.map_exprs(|e| importer.expr(e));
+        let exception = self.0.exception.clone().map_exprs(|e| importer.expr(e));
         let mut legacy_nodes = FxHashMap::default();
         if let Presentation::Application {
             app,
@@ -277,6 +281,9 @@ impl Diagnostic {
 impl Error {
     pub fn exception(&self) -> &KernelException {
         &self.diagnostic().0.exception
+    }
+    pub(crate) fn is_unknown_local(&self) -> bool {
+        matches!(self.exception(), KernelException::Other(message) if message == "unknown local")
     }
     fn diagnostic(&self) -> &Diagnostic {
         match self {
@@ -336,7 +343,7 @@ impl Error {
                 levels: FxHashMap::default(),
             };
             details.exception = storage.exception.clone();
-            details.exception.map_exprs(|e| importer.expr(e));
+            details.exception = details.exception.clone().map_exprs(|e| importer.expr(e));
         }
     }
 }
@@ -449,10 +456,10 @@ impl Importer<'_> {
             if self.exprs.contains_key(&e) {
                 continue;
             }
-            let node = &self.source.nodes[e as usize];
+            let node = self.source.nodes[e as usize].clone();
             if !ready {
                 todo.push((e, true));
-                match *node {
+                match node {
                     Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                         todo.push((a, false));
                         todo.push((b, false));
@@ -467,10 +474,14 @@ impl Importer<'_> {
                 }
                 continue;
             }
-            let node = match node.clone() {
+            let node = match node {
                 Node::Sort(l) => Node::Sort(self.level(l)),
                 Node::Const(n, us) => {
-                    let us: Vec<_> = us.iter().map(|l| self.level(*l)).collect();
+                    let mut imported = Vec::with_capacity(us.len());
+                    for level in us.iter() {
+                        imported.push(self.level(*level));
+                    }
+                    let us = imported;
                     let out = self.target.constant(n, &us);
                     self.exprs.insert(e, out);
                     continue;
