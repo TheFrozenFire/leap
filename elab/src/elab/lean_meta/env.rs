@@ -235,6 +235,14 @@ pub struct Exts {
 }
 
 impl Exts {
+    /// Empty imported entry arrays are immutable and shared by every extension and module view.
+    fn empty_entries(&mut self) -> O {
+        *self.empty.get_or_insert_with(|| {
+            let o = lean_rt::prims::array::mk_array(&[]);
+            mark_persistent(o);
+            o
+        })
+    }
     fn version_object(&self, index: usize) -> O {
         let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone() }));
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
@@ -527,7 +535,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image:
                 inc(es);
                 es
             }
-            None => lean_rt::prims::array::mk_array(&[]),
+            None => rt.host.exts.empty_entries(),
         });
     }
     Ok(lean_rt::prims::array::mk_array(&out))
@@ -1253,11 +1261,7 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, private: bool, name:
     if let Some(&es) = rt.host.exts.module_entries.get(module).and_then(|parts| parts[private as usize].get(name)) {
         return es;
     }
-    *rt.host.exts.empty.get_or_insert_with(|| {
-        let o = lean_rt::prims::array::mk_array(&[]);
-        mark_persistent(o);
-        o
-    })
+    rt.host.exts.empty_entries()
 }
 
 /// The entries of an extension without records that the build modules the current module imports export, in import
@@ -1728,7 +1732,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             } else { None };
             per_module.push(match entries {
                 Some(es) => { inc(es); es },
-                None => lean_rt::prims::array::mk_array(&[]),
+                None => rt.host.exts.empty_entries(),
             });
         }
         let entries = lean_rt::prims::array::mk_array(&per_module);
