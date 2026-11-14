@@ -3904,7 +3904,9 @@ impl<C: Core> Elab<C> {
         // argument's proof may mention it) depends on it.
         let new_ty = self.m.instantiate_mvars(r.expr);
         let depends = self.mentions(target, x) || self.mentions(new_ty, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
+            // Through the metavariables assigned since the declaration (a `by` proof in its type).
             let t = self.m.fdecl(y).ty;
+            let t = self.m.instantiate_mvars(t);
             self.mentions(t, x)
         });
         let c = if depends { lctx } else { self.m.ctx_erase(lctx, &[x]) };
