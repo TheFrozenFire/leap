@@ -84,28 +84,28 @@ const RET: u32 = 4;
 
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
-enum Buf {
-    Inline([u64; INLINE], usize),
-    Heap(Vec<u64>),
-}
-impl Buf {
-    #[inline(always)]
-    fn with_len(n: usize) -> Buf {
-        if n <= INLINE { Buf::Inline([0; INLINE], n) } else { Buf::Heap(vec![0; n]) }
-    }
-    #[inline(always)]
-    fn slice_mut(&mut self) -> &mut [u64] {
-        match self {
-            Buf::Inline(a, n) => &mut a[..*n],
-            Buf::Heap(v) => v,
+/// Supply a saturated closure's captures and new arguments, transferring its owned captures.
+#[inline(always)]
+unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) -> T {
+    unsafe {
+        let (arity, fixed) = (closure_arity(c), closure_fixed(c));
+        let mut local = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
+        let mut heap = Vec::<std::mem::MaybeUninit<u64>>::new();
+        let values = if arity <= INLINE { local.as_mut_ptr() } else {
+            heap.reserve_exact(arity);
+            heap.as_mut_ptr()
+        };
+        let unique = is_exclusive(c);
+        for i in 0..fixed {
+            let value = *closure_args(c).add(i);
+            if !unique { inc(value); }
+            values.add(i).write(std::mem::MaybeUninit::new(value as u64));
         }
-    }
-    #[inline(always)]
-    fn get(&self) -> &[u64] {
-        match self {
-            Buf::Inline(a, n) => &a[..*n],
-            Buf::Heap(v) => v,
+        for (i, &value) in args[..arity - fixed].iter().enumerate() {
+            values.add(fixed + i).write(std::mem::MaybeUninit::new(value as u64));
         }
+        if unique { free_cell(c); } else { dec(c); }
+        k(std::slice::from_raw_parts(values.cast::<u64>(), arity))
     }
 }
 /// `k` of the values of arguments `a`, variables of the frame at `fp`.
@@ -447,6 +447,8 @@ fn core_builtin(mut n: O) -> Option<Bi> {
             return (n == bx(0)).then_some(Bi::ArrayInsert);
         }
         let (bi, parents): (_, &[&str]) = match str_bytes(ctor_get(n, 1)) {
+            b"cmp" => (Bi::NameLexCmp, &["Name", "Lean"]),
+            b"lt" => (Bi::NameLexLt, &["Name", "Lean"]),
             b"_override" => (Bi::ExprApp, &["app", "Expr", "Lean"]),
             b"cleanupAnnotations" => (Bi::ExprCleanup, &["Expr", "Lean"]),
             b"hasFVar" => (Bi::ExprHas { shift: 40, width: 1 }, &["Expr", "Lean"]),
@@ -614,6 +616,7 @@ impl<H: Host> Rt<H> {
             if !matches!(self.fns[f].kind, Kind::Prim(..)) || self.fns[f].head.is_none() {
                 continue;
             }
+            inc(self.fns[f].name);
             let red = crate::name::mk_name_str(self.fns[f].name, "_redArg");
             if let Some(r) = self.find(red)
                 && self.fns[r as usize].head.is_some()
@@ -623,6 +626,7 @@ impl<H: Host> Rt<H> {
                 self.entry[r as usize] = Entry::Slow;
                 self.reduced_original.insert(f as u32, r);
             }
+            dec(red);
         }
     }
 
@@ -682,6 +686,14 @@ impl<H: Host> Rt<H> {
 
     pub fn find(&self, name: O) -> Option<u32> {
         self.by_name.get(&NameKey(name)).copied()
+    }
+
+    /// Find a function by dot-separated string components, releasing the temporary lookup name.
+    pub fn find_str(&self, name: &str) -> Option<u32> {
+        let name = crate::images::mk_name(name);
+        let result = self.find(name);
+        dec(name);
+        result
     }
 
     pub fn name_of(&self, f: u32) -> String {
@@ -772,7 +784,7 @@ impl<H: Host> Rt<H> {
             let bi = core_builtin(fun.name)?;
             let abi = match bi {
                 Bi::ExprHash | Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic | Bi::ExprAppFn { .. } | Bi::ExprAppNumArgs { .. } => h.params.len() == 1 && h.params[0].ty.is_obj() && h.params[0].borrow,
-                Bi::ExprIsAppOf => h.params.len() == 2 && h.params.iter().all(|p| p.ty.is_obj() && p.borrow),
+                Bi::ExprIsAppOf | Bi::NameLexCmp | Bi::NameLexLt => h.params.len() == 2 && h.params.iter().all(|p| p.ty.is_obj() && p.borrow),
                 Bi::ArrayInsert => h.params.len() == 3 && h.params.iter().all(|p| p.ty.is_obj())
                     && h.params[0].borrow && !h.params[1].borrow && !h.params[2].borrow,
                 _ => h.params.len() == if bi == Bi::ExprApp { 2 } else { 1 }
@@ -1444,18 +1456,18 @@ impl<H: Host> Rt<H> {
                         if tg == EXTERNAL { H::ext_tag(self, o)? } else { tg as usize }
                     };
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
-                    if e == NONE {
+                    if e == 0 {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(self.current())));
                     }
-                    pc = unsafe { ops.add(e as usize) };
+                    pc = e as *const Op;
                 }
                 Op::CaseU { y, t, len } => {
                     let tg = unsafe { *fp.add(y as usize) } as usize;
                     let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
-                    if e == NONE {
+                    if e == 0 {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
-                    pc = unsafe { ops.add(e as usize) };
+                    pc = e as *const Op;
                 }
                 Op::Ret { y } => {
                     return_value!(unsafe { val(fp, y) });
@@ -1578,9 +1590,9 @@ impl<H: Host> Rt<H> {
                         }
                     };
                     wr!(x, value);
-                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { NONE };
-                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = unsafe { ops.add(next as usize) };
+                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { 0 };
+                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    pc = next as *const Op;
                 }
                 Op::TailSelf { a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
@@ -1747,18 +1759,7 @@ impl<H: Host> Rt<H> {
                 let r = self.call_applied(fun, values)? as O;
                 return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
             }
-            let mut all = Buf::with_len(arity);
-            let v = all.slice_mut();
-            for i in 0..fixed {
-                let a = *closure_args(c).add(i);
-                if !unique { inc(a); }
-                v[i] = a as u64;
-            }
-            if unique { free_cell(c); } else { dec(c); }
-            for (i, a) in args[..take].iter().enumerate() {
-                v[fixed + i] = *a as u64;
-            }
-            let r = self.call_applied(fun, all.get())? as O;
+            let r = with_closure_args(c, args, |values| self.call_applied(fun, values))? as O;
             if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
         }
     }
@@ -2636,7 +2637,7 @@ mod tests {
             let subtract = named(&mut rt, "Nat.sub");
             let f = named(&mut rt, "tail_closure_loop");
             ir(&mut rt, "tail_closure_loop", 2, vec![], vec![]);
-            let p = Box::leak(Box::new(Prog { ops: vec![
+            let mut program = Prog { ops: vec![
                 Op::Case { y: 1, t: 0, len: 1 },
                 Op::Val { x: 2, v: bx(1) as u64 },
                 Op::Bi2 { x: 1, bi: Bi::NatSub, y: 1, z: 2, n: 2, f: subtract },
@@ -2644,7 +2645,9 @@ mod tests {
                 Op::TailAp { x: 0, c: 3, a: 1, n: 1 },
                 Op::Fap { x: 0, f: leaf, a: 0, n: 1 },
                 Op::Ret { y: 0 },
-            ], args: vec![0, 1], tables: vec![5, 1], nvars: 4, np: 2, erased: false }));
+            ], args: vec![0, 1], tables: vec![], nvars: 4, np: 2, erased: false };
+            program.tables = case_targets(&program.ops, [5, 1]);
+            let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
             let parent = ir(&mut rt, "tail_closure_parent", 2, vec![
@@ -2693,7 +2696,9 @@ mod tests {
                 Op::Ret { y: 0 },
             ], vec![0]);
             let old = rt.fns[f as usize].code.unwrap();
-            let p = Box::leak(Box::new(Prog { tables: vec![5, 1], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased }));
+            let mut program = Prog { tables: vec![], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased };
+            program.tables = case_targets(&program.ops, [5, 1]);
+            let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
         }
@@ -3055,6 +3060,81 @@ mod tests {
                 }
             }
         }
+    }
+
+
+    #[test]
+    fn resolved_cases_preserve_alternative_order_and_missing_tag_traps() {
+        for object in [false, true] {
+            for default_first in [false, true] {
+                for has_default in [false, true] {
+                    let mut rt = Rt::new(TestHost);
+                    let f = ir(&mut rt, "case_alternatives", 1, vec![], vec![]);
+                    let ret = |value| Block {
+                        instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(bx(value))))],
+                        term: Box::new(Term::Ret(Arg::Var(1))),
+                    };
+                    let mut alternatives = vec![(Some(1), ret(11))];
+                    if has_default {
+                        if default_first { alternatives.insert(0, (None, ret(22))); }
+                        else { alternatives.push((None, ret(22))); }
+                    }
+                    let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
+                        instrs: vec![], term: Box::new(Term::Case(bx(0), 0,
+                            if object { Ty::TObject } else { Ty::U8 }, alternatives)),
+                    }};
+                    let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+                    rt.fns[f as usize].code = Some(p);
+                    rt.entry[f as usize] = Entry::Ir(p);
+                    for tag in [0, 1, 2, 255] {
+                        let input = if object { bx(tag) as u64 } else { tag as u64 };
+                        let result = rt.call(f, &[input]);
+                        if tag == 1 || has_default {
+                            let expected = if has_default && default_first || tag != 1 { 22 } else { 11 };
+                            assert_eq!(result.unwrap(), expected);
+                        } else {
+                            assert!(result.unwrap_err().0.contains("no alternative for tag"));
+                        }
+                    }
+                    assert_eq!(rt.stack.top, 0);
+                    assert!(rt.frames.is_empty());
+                }
+            }
+        }
+    }
+
+
+    #[test]
+    fn sparse_variables_keep_join_point_arguments_in_compact_frames() {
+        fn sum(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            assert!(rt.stack.top < 12, "unused IR variable numbers must not reserve stack slots");
+            assert_eq!(a[2], bx(0) as u64);
+            Ok(a[0] + a[1])
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("sparse_sum", sum, Own::Borrow);
+        let add = ir(&mut rt, "sparse_sum", 3, vec![], vec![]);
+        rt.fns[add as usize].kind = Kind::Prim(sum, Own::Borrow);
+        rt.entry[add as usize] = Entry::Slow;
+        let f = ir(&mut rt, "sparse_arguments", 2, vec![], vec![]);
+        let code = Code {
+            params: vec![100_000, 400_000], nvars: 1_000_000,
+            body: Block { instrs: vec![], term: Box::new(Term::Jmp(0,
+                vec![Arg::Var(400_000), Arg::Var(100_000), Arg::Erased])) },
+            jps: vec![JoinPoint {
+                params: [250_000, 900_000, 42].map(|x| Param { x, borrow: true, ty: Ty::U64 }).to_vec(),
+                body: Block {
+                    instrs: vec![Instr::VDecl(700_000, Ty::U64, Expr::Fap(add,
+                        vec![Arg::Var(250_000), Arg::Var(900_000), Arg::Var(42)]))],
+                    term: Box::new(Term::Ret(Arg::Var(700_000))),
+                },
+            }],
+        };
+        let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+        rt.fns[f as usize].code = Some(p);
+        rt.entry[f as usize] = Entry::Ir(p);
+        assert_eq!(rt.call(f, &[17, 25]).unwrap(), 42);
+        assert_eq!(rt.stack.top, 0);
     }
 
 }

@@ -197,8 +197,7 @@ pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
 }
 
 fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
-    let assigned = rt.find(lean_rt::images::mk_name("Lean.MetavarContext.getExprAssignmentCore?")).expect("Lean's metavariable assignments");
-    let delayed = rt.find(lean_rt::images::mk_name("Lean.MetavarContext.getDelayedMVarAssignmentCore?")).expect("Lean's delayed assignments");
+    let [assigned, delayed] = rt.host.fns.assignment_helpers;
     replace(rt, e, &mut |rt, m, _| {
         if !has_mvar(rt, m)? {
             return keep(m);

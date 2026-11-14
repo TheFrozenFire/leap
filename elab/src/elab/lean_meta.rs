@@ -14,6 +14,7 @@ mod config;
 mod grind;
 mod discr_tree;
 mod handles;
+mod instances;
 mod options;
 pub mod parser;
 mod phm;
@@ -51,6 +52,9 @@ pub struct HostFns {
     simp_config: u32,
     simp_callback_env: u32,
     local_instances: u32,
+    local_instance_helpers: [u32; 2],
+    realization_helpers: [u32; 6],
+    assignment_helpers: [u32; 2],
     find_ir_decl: u32,
     ir_uses: u32,
     export_ir_entries: u32,
@@ -98,6 +102,8 @@ pub struct HostFns {
     unfold_queries: [u32; 2],
     whnf_core_queries: [u32; 2],
     discr_tree: [u32; 4],
+    discr_keys: [u32; 5],
+    never_extract: [u32; 2],
     grind_classify: [u32; 5],
     grind_proof: [u32; 3],
     grind_mark: [u32; 7],
@@ -341,7 +347,7 @@ fn records_of(module: &str, from: usize) -> Vec<String> {
 /// `PersistentHashMap`) from syntax kind to a list of `AttributeEntry { key, declName; value }`: the syntax kind and
 /// the declaration.
 fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(String, u32)> {
-    let Some(f) = rt.find(mk_name(attr)) else { return Vec::new() };
+    let Some(f) = rt.find_str(attr) else { return Vec::new() };
     let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
     let mut out = Vec::new();
     unsafe {
@@ -507,6 +513,7 @@ impl<C: Core> Meta<C> {
             fresh::register(rt);
             config::register(rt);
             options::register(rt);
+            instances::register(rt);
             grind::register(rt);
             parser::register(rt);
             trie::register(rt);
@@ -550,11 +557,15 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instances: fun(&mut rt, "Leap.addedLocalInstances"), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), end_forward: fun(&mut rt, "Leap.endForward"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instances: fun(&mut rt, "Leap.addedLocalInstances"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), end_forward: fun(&mut rt, "Leap.endForward"),
+            realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
+            assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
+            discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
+            never_extract: ["Lean.neverExtractAttr", "Lean.TagAttribute.hasTag"].map(|n| fun(&mut rt, n)),
             discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", "Lean.Expr.etaExpandedStrict?"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick", "Lean.Meta.isProofQuick"].map(|n| fun(&mut rt, n)),
             proposition_whnf: fun(&mut rt, "Lean.Meta.whnfD"),
@@ -1230,7 +1241,7 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
     let rt = &meta.rt;
     let mut rows: Vec<(&str, &str)> = lean_rt::externs::table::<MetaHost<C>>().iter().chain(externs::table::<C>().iter())
         .filter(|x| x.status == lean_rt::externs::Status::Unverified)
-        .filter(|x| rt.find(lean_rt::images::mk_name(x.lean)).is_some_and(|g| rt.externs_reached.contains(&g)))
+        .filter(|x| rt.find_str(x.lean).is_some_and(|g| rt.externs_reached.contains(&g)))
         .map(|x| (x.symbol, x.lean)).collect();
     rows.sort();
     rows.dedup();
@@ -1680,7 +1691,7 @@ impl<C: Core> Elab<C> {
     /// (`coreTactics`): the records of the E-matching theorems it adds.
     pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
-        let Some(f) = meta.rt.find(lean_rt::images::mk_name("Lean.Elab.Tactic.elabGrindPattern")) else {
+        let Some(f) = meta.rt.find_str("Lean.Elab.Tactic.elabGrindPattern") else {
             return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
         };
         let saved = meta.rt.host.elab;

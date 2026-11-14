@@ -80,7 +80,9 @@ fn read(fd: i32) -> u64 {
         return 0;
     }
     let mut v: u64 = 0;
-    // SAFETY: reads 8 bytes into `v`.
-    let n = unsafe { libc::read(fd, &mut v as *mut u64 as *mut libc::c_void, 8) };
+    // Perf reads need no pthread cancellation point. The libc read wrapper otherwise enables and
+    // disables cancellation on every counter read once the process has created a thread.
+    // SAFETY: SYS_read writes at most 8 bytes into `v`.
+    let n = unsafe { libc::syscall(libc::SYS_read, fd, &mut v as *mut u64, 8usize) };
     if n == 8 { v } else { 0 }
 }

@@ -281,7 +281,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, sext: O, env: O) -> R<Option<env::St
 
 /// The value of the `IO.Ref` constant `n`.
 fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<O> {
-    let Some(f) = rt.find(lean_rt::images::mk_name(n)) else { return trap(format!("no constant {n}")) };
+    let Some(f) = rt.find_str(n) else { return trap(format!("no constant {n}")) };
     let r = rt.call(f, &[])? as O;
     Ok(unsafe { *cell_val(r) })
 }
@@ -512,7 +512,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
         }
     }
     // The congruence theorems are the extension's.
-    let congr_ext = rt.find(lean_rt::images::mk_name("Lean.Meta.congrExtension")).ok_or("no congrExtension")?;
+    let congr_ext = rt.find_str("Lean.Meta.congrExtension").ok_or("no congrExtension")?;
     let congr_ext = rt.call(congr_ext, &[]).map_err(tr)? as O;
     if scoped_state(rt, congr_ext, env).map_err(tr)?.as_ref().map(|s| s.0) != Some(unsafe { ctor_get(lctx_ctx, 7) }) {
         return unmapped("congruence theorems other than the extension's");

@@ -416,7 +416,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
     let module = rt.host.elab().module;
     let env0 = super::env::environment(rt, module)?;
-    if env == env0 || !super::env::changed_extensions(rt, env0, env)?.iter().any(|c| c.0 == "Lean.Meta.instanceExtension") {
+    if !super::instances::changed(rt, env0, env)? {
         return Ok(Vec::new());
     }
     inc(env);
@@ -1219,7 +1219,7 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
-    let f = rt.find(lean_rt::images::mk_name("Leap.matchEqnsOf")).expect("Leap.matchEqnsOf");
+    let f = rt.find_str("Leap.matchEqnsOf").expect("Leap.matchEqnsOf");
     let out = rt.call(f, &[names as u64, splitter as u64, mk_string(&record) as u64])? as O;
     let value = unsafe { ctor_get(out, 0) };
     inc(value);
