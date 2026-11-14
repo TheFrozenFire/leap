@@ -311,7 +311,16 @@ impl Error {
         self
     }
     pub fn context(mut self, prefix: &str) -> Self {
-        self.diagnostic_mut().0.contexts.push(prefix.to_owned());
+        let details = &mut self.diagnostic_mut().0;
+        if let KernelException::Other(message) = &mut details.exception {
+            *message = format!("{prefix}: {message}");
+        }
+        if let Some(storage) = &mut details.storage
+            && let KernelException::Other(message) = &mut storage.exception
+        {
+            *message = format!("{prefix}: {message}");
+        }
+        details.contexts.push(prefix.to_owned());
         self
     }
     /// Copy worker read-back syntax into the caller's arena. Worker suffix ids
@@ -483,6 +492,20 @@ impl Importer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_retains_context_in_both_payload_and_cli_output() {
+        let env = Environment::new();
+        let mut terms = Terms::new();
+        let mut error = Error::from("invalid declaration");
+        error.attach(&terms, &env);
+        error = error.context("bad").context("line 7");
+        error.import(&mut terms);
+        assert!(
+            matches!(error.exception(), KernelException::Other(message) if message == "line 7: bad: invalid declaration")
+        );
+        assert_eq!(error.to_string(), "line 7: bad: invalid declaration");
+    }
 
     #[test]
     fn worker_diagnostics_reintern_expression_and_universe_suffixes() {

@@ -345,7 +345,9 @@ fn declaration_and_expression_failures_keep_their_lean_payloads() {
                 assert_eq!(*n, name);
                 assert_eq!(*t, ty);
             }
-            (3, KernelException::FunExpected { expr, .. }) => assert_eq!(*expr, xt),
+            (3, KernelException::FunExpected { expr, .. }) => {
+                assert_eq!(input.t.nodes[*expr as usize], Node::App(xt, xt))
+            }
             (
                 4,
                 KernelException::LetTypeMismatch {
@@ -413,7 +415,11 @@ fn ndjson_exports_the_same_structured_expression_failures() {
     let KernelException::FunExpected { expr, .. } = error.exception() else {
         panic!("{error:?}")
     };
-    assert_eq!(input.t.nodes[*expr as usize], Node::Sort(0));
+    let Node::App(f, arg) = input.t.nodes[*expr as usize] else {
+        panic!("attempted application")
+    };
+    assert_eq!(input.t.nodes[f as usize], Node::Sort(0));
+    assert_eq!(arg, f);
     assert_eq!(error.to_string(), "Bad: function type expected");
 }
 

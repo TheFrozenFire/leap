@@ -1887,7 +1887,9 @@ impl<'a> Engine<'a> {
             }
             Val::Neutral(..) => Ok(self.neutral_app(f, Elim::App(a))),
             _ => {
-                let expr = self.quote(f)?;
+                let function = self.quote(f)?;
+                let arg = self.quote(a)?;
+                let expr = self.t.app(function, arg);
                 Err(Error::structured(
                     KernelException::FunExpected {
                         lctx: LocalContext::default(),
@@ -2858,7 +2860,7 @@ impl<'a> Engine<'a> {
                         Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
                         {
                             let mut prefix = self.head_value(h);
-                            for elim in self.view().elims(sp).into_iter().take(position) {
+                            for elim in self.view().elims(sp).into_iter().take(position + 1) {
                                 prefix = self.neutral_app(prefix, elim);
                             }
                             let expr = self.quote(prefix)?;
@@ -3281,7 +3283,7 @@ impl<'a> Engine<'a> {
                         Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
                         {
                             let mut function = e;
-                            for _ in position..args.len() {
+                            for _ in 0..args.len() - position - 1 {
                                 if let Node::App(f, _) = *self.view().node(function) {
                                     function = f;
                                 }
