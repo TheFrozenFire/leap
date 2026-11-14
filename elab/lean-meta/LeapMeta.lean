@@ -1312,6 +1312,12 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n
 
+/-- The functions the IR declaration `n` of `env` calls (`IR.collectUsedDecls`), none without one. -/
+def irUses (env : Environment) (n : Name) : Array Name :=
+  match IR.findEnvDecl env n with
+  | some d => IR.collectUsedDecls env [d]
+  | none => #[]
+
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 
 def realizationContext? (m : NameMap α) (n : Name) : Option α := m.find? n

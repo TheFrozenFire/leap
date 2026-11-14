@@ -647,6 +647,19 @@ impl<H: Host> Rt<H> {
         f.head = Some(head);
     }
 
+    /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
+    /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
+    pub fn replace_decl(&mut self, d: O) {
+        let id = self.fun_id(unsafe { decode_head(d) }.name);
+        let f = &mut self.fns[id as usize];
+        f.head = None;
+        f.code = None;
+        f.cval = None;
+        self.entry[id as usize] = Entry::Slow;
+        self.inline_bodies.remove(&id);
+        self.add_decl(d);
+    }
+
     /// The id of the function named `name`, registering the name if it is new.
     pub fn fun_id(&mut self, name: O) -> u32 {
         if let Some(&i) = self.by_name.get(&NameKey(name)) {

@@ -2299,13 +2299,63 @@ pub(super) fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (env, n) = (a[1] as O, a[3] as O);
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
     rt.host.eval_envs.push(env);
-    let r = eval_const_in(rt, n);
+    let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
     r
 }
-fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<u64> {
+
+/// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
+/// value `evalConst` returns, which runs after: a declaration `env` compiled that the module's environment lacks
+/// (`#eval`'s `_eval` and its closed terms, under names each evaluation reuses) installed afresh, one the runtime
+/// lacks loaded, each's callees in turn.
+fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
+    let module = rt.host.elab().module;
+    let module_env = environment(rt, module)?;
+    let find = |rt: &mut Rt<H<C>>, env: O, m: O| -> R<Option<O>> {
+        inc(env);
+        inc(m);
+        let d = rt.call(rt.host.fns.find_ir_decl, &[env as u64, m as u64])? as O;
+        Ok((!is_scalar(d)).then(|| {
+            let decl = unsafe { ctor_get(d, 0) };
+            inc(decl);
+            dec(d);
+            decl
+        }))
+    };
+    let mut seen: rustc_hash::FxHashSet<u32> = Default::default();
+    let mut todo = vec![n];
+    while let Some(m) = todo.pop() {
+        // The runtime's function table keeps the name.
+        mark_persistent(m);
+        let f = rt.fun_id(m);
+        if !seen.insert(f) {
+            continue;
+        }
+        let loaded = match find(rt, env, m)? {
+            Some(d) if env != module_env && build_ir_decl(rt, m).is_none() && find(rt, module_env, m)?.map(dec).is_none() => {
+                mark_persistent(d);
+                rt.replace_decl(d);
+                true
+            }
+            Some(d) => {
+                dec(d);
+                rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?
+            }
+            None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
+        };
+        if loaded {
+            inc(env);
+            let uses = rt.call(rt.host.fns.ir_uses, &[env as u64, m as u64])? as O;
+            mark_persistent(uses);
+            todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
+        }
+    }
+    Ok(())
+}
+fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
+    load_reachable(rt, env, n)?;
     let f = rt.fun_id(n);
-    if rt.fns[f as usize].head.is_none() && !<H<C> as lean_rt::interp::Host>::resolve(rt, f)? {
+    if rt.fns[f as usize].head.is_none() {
         let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
         return Ok(mk(0, &[msg], 0) as u64);
     }
