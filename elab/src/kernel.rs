@@ -14,6 +14,8 @@ use leap_kernel::parse::Input;
 use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
+pub mod worker;
+
 /// A lasting memo entry, logged for rollback.
 enum Logged {
     Name(Name),
@@ -750,6 +752,11 @@ impl Kernel {
     pub fn inductive(&mut self, st: &mut Store, block: &[Const], env: &dyn Fn(Name) -> Option<Const>) -> Result<Vec<Const>, String> {
         let refs: Vec<&Const> = block.iter().collect();
         self.check(st, &refs)?;
+        self.read_inductive(st, block, env)
+    }
+
+    /// Read a checked inductive block back through the public kernel environment.
+    fn read_inductive(&mut self, st: &mut Store, block: &[Const], env: &dyn Fn(Name) -> Option<Const>) -> Result<Vec<Const>, String> {
         let types: Vec<&Const> = block.iter().filter(|c| matches!(c.kind, Kind::Induct { .. })).collect();
         let type_names: Vec<Name> = types.iter().map(|t| t.name).collect();
         let by_name: FxHashMap<Name, &Const> = block.iter().map(|c| (c.name, c)).collect();
@@ -1153,7 +1160,7 @@ mod kernel_query_tests {
 
     fn meta() -> Meta {
         let mut m = Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
-        m.kernel = Some(Kernel { input: Input::new(NonZeroUsize::new(1).unwrap()), to: ToKernel::new() });
+        m.kernel = Some(worker::BuildKernel::Local(Kernel { input: Input::new(NonZeroUsize::new(1).unwrap()), to: ToKernel::new() }));
         m
     }
 
@@ -1260,7 +1267,7 @@ mod kernel_query_tests {
         m.env.push(c.clone());
         let term = m.st.cnst(c.name, &[]);
         let base = {
-            let k = m.kernel.as_ref().unwrap();
+            let worker::BuildKernel::Local(k) = m.kernel.as_ref().unwrap() else { unreachable!() };
             (k.input.t.checkpoint(), k.input.env.names.len(), k.input.count)
         };
         let mut bad = c.clone();
@@ -1272,7 +1279,7 @@ mod kernel_query_tests {
         m.add_aux(c.clone());
         let ty = m.check_with_kernel(term).unwrap();
         assert!(m.defeq(ty, c.ty).unwrap());
-        let k = m.kernel.as_ref().unwrap();
+        let worker::BuildKernel::Local(k) = m.kernel.as_ref().unwrap() else { unreachable!() };
         assert_eq!((k.input.t.checkpoint(), k.input.env.names.len(), k.input.count), base);
         m.aux.clear();
         m.set_hidden_names(&[c.name]);

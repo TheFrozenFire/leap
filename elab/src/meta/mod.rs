@@ -371,7 +371,7 @@ pub struct Meta {
     /// The environment's modules, for per-module environments (`enter_module`).
     pub modules: Option<crate::modules::Modules>,
     /// The kernel declarations are checked with, when a run has one (a file build does).
-    pub kernel: Option<crate::kernel::Kernel>,
+    pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: Vec<Name>,
