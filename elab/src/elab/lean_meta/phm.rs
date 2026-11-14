@@ -194,6 +194,51 @@ unsafe fn entry_all(e: O, out: &mut Vec<(O, O)>) {
     }
 }
 
+/// Whether `new` extends `old` with fewer than `limit` changed entries, appended to `out` in traversal order.
+/// Stop at a removed key or once the candidate cannot improve the caller's best match.
+pub unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize,
+    out: &mut Vec<(O, O, Option<O>)>) -> bool {
+    unsafe {
+        if old == new { return true; }
+        if tag(old) == 0 && tag(new) == 0
+            && array_size(ctor_get(old, 0)) == array_size(ctor_get(new, 0)) {
+            let (eo, en) = (ctor_get(old, 0), ctor_get(new, 0));
+            for i in 0..array_size(en) {
+                let (a, b) = (array_get(eo, i), array_get(en, i));
+                if a == b { continue; }
+                if !is_scalar(a) && !is_scalar(b) && tag(a) == 1 && tag(b) == 1 {
+                    if !phm_extension(ctor_get(a, 0), ctor_get(b, 0), eq, limit, out) { return false; }
+                } else {
+                    let (mut xa, mut xb) = (Vec::new(), Vec::new());
+                    entry_all(a, &mut xa);
+                    entry_all(b, &mut xb);
+                    if !extension_lists(&xa, &xb, eq, limit, out) { return false; }
+                }
+            }
+            true
+        } else {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            phm_all(old, &mut a);
+            phm_all(new, &mut b);
+            extension_lists(&a, &b, eq, limit, out)
+        }
+    }
+}
+
+fn extension_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, limit: usize,
+    out: &mut Vec<(O, O, Option<O>)>) -> bool {
+    if a.len() > b.len() || a.iter().any(|(k, _)| !b.iter().any(|(k2, _)| eq(*k2, *k))) { return false; }
+    for &(k, v) in b {
+        match a.iter().find(|(k2, _)| eq(*k2, k)) {
+            Some(&(_, w)) if w == v => continue,
+            Some(&(_, w)) => out.push((k, v, Some(w))),
+            None => out.push((k, v, None)),
+        }
+        if out.len() >= limit { return false; }
+    }
+    true
+}
+
 fn diff_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
     for &(k, v) in b {
         match a.iter().find(|(k2, _)| eq(*k2, k)) {
@@ -204,6 +249,53 @@ fn diff_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, out: &mut 
     }
     if a.iter().any(|(k, _)| !b.iter().any(|(k2, _)| eq(*k2, *k))) {
         *removed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ScalarKeys;
+    impl Keys for ScalarKeys {
+        type Error = std::convert::Infallible;
+        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok((unbx(key) % 5) as u64) }
+        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(a == b) }
+    }
+
+    #[test]
+    fn bounded_extensions_match_complete_differences_across_collisions_and_shared_branches() {
+        unsafe {
+            let empty = alloc_ctor(0, 1, 0);
+            ctor_set(empty, 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
+            let mut maps = vec![empty];
+            for mask in 1..32 {
+                inc(empty);
+                let mut root = empty;
+                for i in 0..25 {
+                    if mask & (1 << (i % 5)) != 0 {
+                        root = phm_insert(&mut ScalarKeys, root, (i % 5) as u64, 1, bx(i), bx(i + 1)).unwrap();
+                    }
+                }
+                maps.push(root);
+                inc(root);
+                maps.push(phm_insert(&mut ScalarKeys, root, 0, 1, bx(0), bx(mask + 100)).unwrap());
+            }
+            for &old in &maps {
+                for &new in &maps {
+                    let mut full = Vec::new();
+                    let mut removed = false;
+                    phm_diff(Some(old), new, &|a, b| a == b, &mut full, &mut removed);
+                    for limit in [1, 2, 10, usize::MAX] {
+                        let mut bounded = Vec::new();
+                        let fits = phm_extension(old, new, &|a, b| a == b, limit, &mut bounded);
+                        assert_eq!(fits, !removed && full.len() < limit);
+                        if fits { assert_eq!(bounded, full); }
+                    }
+                }
+            }
+            for root in maps { dec(root); }
+        }
     }
 }
 
