@@ -9,18 +9,19 @@ thread_local! {
     /// Instructions of excluded spans so far, and the depth of the running ones.
     static EXCLUDED: Cell<u64> = const { Cell::new(0) };
     static EXCLUDING: Cell<u32> = const { Cell::new(0) };
+    static BACKGROUND: Cell<u64> = const { Cell::new(0) };
 }
 
 fn open(inherit: bool) -> i32 {
     // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config,
-    // and the flag bits `exclude_kernel` and `exclude_hv`.
+    // and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
     let mut attr = [0u8; 128];
     attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
     attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
     attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
-    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | ((inherit as u64) << 1)).to_ne_bytes());
+    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | ((inherit as u64) << 1) | ((inherit as u64) << 35)).to_ne_bytes());
     // SAFETY: perf_event_open reads `attr`, which outlives the call.
-    unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) as i32 }
+    unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32 } // PERF_FLAG_FD_CLOEXEC
 }
 
 /// Instructions retired in user mode by this thread since the first call (0 if unavailable), without those of
@@ -55,6 +56,14 @@ pub fn count_with_threads() -> u64 {
         f.get()
     }))
 }
+
+/// Instructions reported by the build's checker process, which the thread counter does not inherit.
+pub fn background() -> u64 { BACKGROUND.get() }
+
+pub fn set_background(value: u64) { BACKGROUND.set(value); }
+
+/// The build thread, its checker threads, and its separate kernel process.
+pub fn count_with_workers() -> u64 { count_with_threads() + background() }
 
 /// Instructions retired by this thread, including environment-extension preparation.
 pub fn raw() -> u64 {

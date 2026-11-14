@@ -135,7 +135,7 @@ impl Builder {
                 let l = self.st.lv.mk(l);
                 self.levels.push(l);
             }
-            t @ 10..=20 => {
+            t @ 10..=21 => {
                 let e = self.expr_record(t, r);
                 self.exprs.push(e);
             }
@@ -220,6 +220,28 @@ impl Builder {
     }
     fn expr_record(&mut self, tag: u8, r: &mut R) -> Expr {
         let e = match tag {
+            21 => {
+                use crate::expr::{KV, KVal};
+                let child = self.expr(r);
+                let entries = (0..r.u()).map(|_| {
+                    let key = self.name(r);
+                    let value = match r.byte() {
+                        0 => KVal::Str(r.str().into()),
+                        1 => KVal::Bool(r.bool()),
+                        2 => KVal::Name(self.name(r)),
+                        3 => KVal::Nat(r.big()),
+                        4 => {
+                            let negative = r.bool();
+                            let value = num_bigint::BigInt::from(r.big());
+                            KVal::Int(if negative { -value } else { value })
+                        }
+                        _ => panic!("unknown transport metadata value"),
+                    };
+                    (key, value)
+                }).collect::<Vec<_>>();
+                let kv = KV(self.st.ex.kvs.intern(entries.into_boxed_slice()));
+                E::MData(kv, child)
+            }
             // The export keeps one kind of metadata, the compiler's `borrowed` annotation (`@&`).
             10 => {
                 let x = self.expr(r);

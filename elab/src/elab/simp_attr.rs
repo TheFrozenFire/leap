@@ -112,7 +112,7 @@ impl<C: Core> Elab<C> {
     /// is added with the attribute's `↓`, `←` and priority (`addSimpTheorem`), a definition unfolded.
     fn simp_attr_of(&mut self, set: Name, decl: Name, inst: &Syntax) -> R<()> {
         self.m.set_hidden(&[]);
-        if self.is_simproc(decl) {
+        if self.is_simproc(decl) || self.lean_meta_is_simproc(decl)? {
             let set_s = self.m.st_ref().names.display(set);
             let proc_attr = match set_s.as_str() {
                 "simp" => "simprocAttr".to_string(),

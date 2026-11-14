@@ -51,7 +51,7 @@ verified_impl! {
     }
 }
 verified_fn! {
-    pub fn status(error:Option<&crate::error_ast::Error>) -> (result:i32)
+    pub fn status<E>(error:Option<&crate::error_ast::Error<E>>) -> (result:i32)
     [ensures result==0 <==> error.is_none(),result==0 || result==1 || result==2,]
     {match error {None=>0,Some(error)=>error.exit_code()}}
 }

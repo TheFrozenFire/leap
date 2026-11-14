@@ -672,12 +672,12 @@ impl Input {
     ) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
-                format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
             );
         }
         let uninterpreted = d.unsafe_ || d.partial;
         if uninterpreted {
-            self.check_uninterpreted_expr(d.ty, &d.params, &[])?;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             if let Some(value) = value {
                 let recursive = [(d.name, d.params.len())];
                 let scope: &[(Name, usize)] = if matches!(d.kind, Kind::Definition { .. }) {
@@ -685,7 +685,7 @@ impl Input {
                 } else {
                     &[]
                 };
-                self.check_uninterpreted_expr(value, &d.params, scope)?;
+                self.check_uninterpreted_expr(value, &d.params, scope).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
         } else {
             self.check_dependencies(d.ty)?;
@@ -729,7 +729,7 @@ impl Input {
         for (d, value) in &decls {
             if self.env.decls.contains_key(&d.name) {
                 return Err(
-                    format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+                    crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
                 );
             }
             self.check_uninterpreted_expr(d.ty, &d.params, &[])?;
@@ -741,6 +741,12 @@ impl Input {
         }
         Ok(())
     }
+    fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
+        if self.t.meta[expr as usize].free != 0 {
+            error.replace_exception(crate::error::KernelException::DeclHasFVars { name, expr })
+        } else { error }
+    }
+
     /// Validate closed syntax, universe arguments and declared dependencies
     /// without inferring types or evaluating terms. The names in `scope`, a
     /// recursive definition's own name or its mutual block's, are in scope only
@@ -950,7 +956,8 @@ impl Input {
                 Err(_) => result.add(Err((0, "worker panic".into()))),
             }
         }
-        crate::verified_driver::Results::finish(result)
+        let result = crate::verified_driver::Results::finish(result);
+        result.map_err(|mut error| { error.import(&mut self.t); error })
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order. After failure, roll back the active

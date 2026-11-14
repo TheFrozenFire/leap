@@ -337,12 +337,12 @@ pub trait Host: Sized {
 }
 
 /// Primitives by the text of their name, as `name_string` prints it, found from a name object without building the
-/// text: keyed by a hash of the text read backwards, which a name gives walking from its last component.
+/// text: keyed by a hash of its bytes. Collision checks walk components from the end.
 struct ByText<H: Host>(FxHashMap<u64, Vec<(Box<str>, Prim<H>, Own)>>);
 
 impl<H: Host> ByText<H> {
     fn insert(&mut self, s: &str, f: Prim<H>, own: Own) {
-        let v = self.0.entry(hash_bytes(s.bytes().rev())).or_default();
+        let v = self.0.entry(hash_bytes(s.bytes())).or_default();
         v.retain(|e| &*e.0 != s);
         v.push((s.into(), f, own));
     }
@@ -392,10 +392,41 @@ fn hash_bytes(bytes: impl Iterator<Item = u8>) -> u64 {
     bytes.fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
-fn text_hash(n: O) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    rev_text(n, |b| h = (h ^ b as u64).wrapping_mul(0x100000001b3));
-    h
+/// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
+/// specialization resolution can prefer the nearest registered ancestor.
+fn text_hashes(mut n: O, prefixes: &mut Vec<(O, u64)>) -> u64 {
+    prefixes.clear();
+    unsafe {
+        while !is_scalar(n) {
+            prefixes.push((n, 0));
+            n = ctor_get(n, 0);
+        }
+        let mut h = 0xcbf29ce484222325u64;
+        for (i, (name, hash)) in prefixes.iter_mut().rev().enumerate() {
+            if i != 0 { h = (h ^ b'.' as u64).wrapping_mul(0x100000001b3); }
+            let component = ctor_get(*name, 1);
+            if tag(*name) == 1 {
+                for &b in str_bytes(component) {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+            } else {
+                let mut k = if is_scalar(component) { unbx(component) as u64 } else { u64::MAX };
+                let mut digits = [0u8; 20];
+                let mut first = digits.len();
+                loop {
+                    first -= 1;
+                    digits[first] = b'0' + (k % 10) as u8;
+                    k /= 10;
+                    if k == 0 { break; }
+                }
+                for &b in &digits[first..] {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+            }
+            *hash = h;
+        }
+        h
+    }
 }
 
 fn core_builtin(mut n: O) -> Option<Bi> {
@@ -463,6 +494,7 @@ fn core_builtin(mut n: O) -> Option<Bi> {
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
     pub by_name: FxHashMap<NameKey, u32>,
+    name_prefixes: Vec<(O, u64)>,
     prims: ByText<H>,
     overrides: ByText<H>,
     /// Overrides of a function together with its specializations (`f._at_.g.spec_i`, their `_redArg` variants).
@@ -504,7 +536,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     #[inline]
@@ -534,24 +566,22 @@ impl<H: Host> Rt<H> {
     }
 
     /// The override of function `name`: its own, or that of the function it specializes.
-    fn override_of(&self, name: O) -> Option<(Prim<H>, Own)> {
-        let h = text_hash(name);
+    fn override_of(&self, name: O, h: u64) -> Option<(Prim<H>, Own)> {
         if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
             return Some(o);
         }
         // A specialization can name several enclosing specializations. Prefer the narrowest
         // registered seam, including the owner just before its `spec_i` suffix.
-        let mut n = name;
         unsafe {
-            while !is_scalar(n) {
+            for (i, &(n, _)) in self.name_prefixes.iter().enumerate() {
                 if tag(n) == 1 {
                     let component = str_bytes(ctor_get(n, 1));
                     if component == b"_at_" || component.starts_with(b"spec_") {
-                        let parent = ctor_get(n, 0);
-                        if let Some(o) = self.specialized.get(text_hash(parent), parent) { return Some(o); }
+                        let (parent, hash) = self.name_prefixes.get(i + 1).copied()
+                            .unwrap_or((bx(0), 0xcbf29ce484222325));
+                        if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
                     }
                 }
-                n = ctor_get(n, 0);
             }
         }
         None
@@ -623,8 +653,8 @@ impl<H: Host> Rt<H> {
             return i;
         }
         let i = self.fns.len() as u32;
-        let h = text_hash(name);
-        let over = self.override_of(name);
+        let h = text_hashes(name, &mut self.name_prefixes);
+        let over = self.override_of(name, h);
         let kind = match over.or_else(|| self.prims.get(h, name)) {
             Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
@@ -1978,6 +2008,41 @@ mod tests {
     }
 
     #[test]
+    fn resolution_hashes_match_printed_prefixes_and_preserve_override_precedence() {
+        use crate::name::{mk_name_str, mk_name_num};
+        fn outer(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(1) }
+        fn inner(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(2) }
+        fn exact(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(3) }
+        let mut rt = Rt::new(TestHost);
+        rt.over("λ.17.with.dots", exact, Own::Borrow);
+        rt.over_specialized("Map.contains", outer);
+        rt.over_specialized("Map.contains._at_.Env.realizeValue", inner);
+        rt.over("Map.contains._at_.Env.realizeValue.spec_0", exact, Own::Borrow);
+        let numeric = mk_name_str(mk_name_num(mk_name_str(bx(0), "λ"), 17), "with.dots");
+        for (n, expected) in [
+            (numeric, Some(3)),
+            (crate::images::mk_name("λ.17.with.dots"), Some(3)),
+            (crate::images::mk_name("Map.contains._at_.Other.spec_0"), Some(1)),
+            (crate::images::mk_name("Map.contains._at_.Env.realizeValue.spec_0._redArg"), Some(2)),
+            (crate::images::mk_name("Map.contains._at_.Env.realizeValue.spec_0"), Some(3)),
+            (crate::images::mk_name("Map.contains.spec_0._at_.Other.spec_1"), Some(1)),
+            (mk_name_str(bx(0), ""), None),
+            (mk_name_str(mk_name_str(bx(0), ""), "tail"), None),
+            (bx(0), None),
+        ] {
+            let h = text_hashes(n, &mut rt.name_prefixes);
+            for &(prefix, hash) in &rt.name_prefixes {
+                let mut bytes = Vec::new();
+                rev_text(prefix, |b| bytes.push(b));
+                assert_eq!(hash, hash_bytes(bytes.into_iter().rev()));
+            }
+            let selected = rt.override_of(n, h).map(|(f, _)| f(&mut rt, &[]).unwrap());
+            assert_eq!(selected, expected);
+            dec(n);
+        }
+    }
+
+    #[test]
     fn specialization_overrides_can_target_one_owner() {
         fn native(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(0) }
         let mut rt = Rt::new(TestHost);
@@ -1986,9 +2051,13 @@ mod tests {
         for name in ["Map.contains", "Map.contains._at_.Env.realizeValue.spec_0",
             "Map.contains._at_.Env.realizeValue.spec_0._redArg",
             "Map.contains._at_.Env.realizeValue._at_.Meta.funInfo.spec_1.spec_2"] {
-            assert!(rt.override_of(crate::images::mk_name(name)).is_some(), "{name}");
+            let n = crate::images::mk_name(name);
+            let h = text_hashes(n, &mut rt.name_prefixes);
+            assert!(rt.override_of(n, h).is_some(), "{name}");
         }
-        assert!(rt.override_of(crate::images::mk_name("Map.contains._at_.Meta.dependsOn.spec_0")).is_none());
+        let n = crate::images::mk_name("Map.contains._at_.Meta.dependsOn.spec_0");
+        let h = text_hashes(n, &mut rt.name_prefixes);
+        assert!(rt.override_of(n, h).is_none());
     }
 
     #[test]

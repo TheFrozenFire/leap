@@ -1445,7 +1445,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     }
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
-    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, true, &recs)?;
+    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, true, true, &recs)?;
     let imported = unsafe { ctor_get(s, 0) };
     let mut st = unsafe { ctor_get(s, 1) };
     inc(st);
@@ -1467,8 +1467,8 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
 }
 
 /// `LeapMeta.recordEntriesUnsafe`: the entries of the extension named `ext` that the records `recs` hold, decoded in
-/// `env`.
-fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, recs: &[String]) -> R<O> {
+/// `env`, as the module exports them, or as it adds them when `adding`.
+fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, adding: bool, recs: &[String]) -> R<O> {
     // Only the records of the extension's kind hold its entries.
     let name = lean_rt::name::name_string(ext);
     decoded(rt, &name)?;
@@ -1477,7 +1477,7 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, rec
     let arr = lean_rt::prims::array::mk_array(&strs);
     inc(env);
     inc(ext);
-    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, arr as u64, bx(0) as u64])? as O;
+    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, adding as u64, arr as u64, bx(0) as u64])? as O;
     est_value(rt, out, "the entries of a module's records")
 }
 
@@ -1584,7 +1584,7 @@ fn source_entries<C: Core>(rt: &mut Rt<H<C>>, p: O, env: O, module: &str, privat
     if let Some(&entries) = rt.host.exts.source_entries.get(&key) { return Ok(entries); }
     let mut records = super::records_of(module, 0);
     records.truncate(count.count);
-    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, &records)?;
+    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, false, &records)?;
     rt.host.exts.source_entries.insert(key, entries);
     Ok(entries)
 }
@@ -1900,6 +1900,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         return;
     }
     rt.host.grind_simprocs.clear();
+    super::simp::clear_simprocs_cache(rt);
     rt.host.exts.order = order.to_vec().into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
@@ -3038,9 +3039,9 @@ mod import_tests {
                 let raw = lean_rt::prims::array::mk_array(&raw);
                 for private in [false, true] {
                     for o in [env, ext, raw] { inc(o); }
-                    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, raw as u64, bx(0) as u64]).unwrap() as O;
+                    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, 0, raw as u64, bx(0) as u64]).unwrap() as O;
                     let expected = est_value(rt, out, "reference record entries").unwrap();
-                    let actual = record_entries(rt, env, ext, private, &records).unwrap();
+                    let actual = record_entries(rt, env, ext, private, false, &records).unwrap();
                     assert!(same(actual, expected), "{name}");
                     dec(expected);
                     dec(actual);

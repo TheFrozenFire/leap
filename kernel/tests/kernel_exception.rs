@@ -1,0 +1,460 @@
+use leap_kernel::{
+    declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
+    env::Hints,
+    error::{Error, KernelException},
+    parse::Input,
+    term::{Expr, Name, Node},
+};
+use std::num::NonZeroUsize;
+
+fn signature(name: Name, ty: Expr) -> Signature {
+    Signature {
+        name,
+        params: vec![],
+        ty,
+    }
+}
+fn axiom(input: &mut Input, name: Name, ty: Expr) {
+    input
+        .declare(Declaration::Axiom {
+            signature: signature(name, ty),
+            unsafe_: false,
+        })
+        .unwrap();
+}
+fn constructor(name: Name, ty: Expr, fields: u32) -> Constructor {
+    Constructor {
+        signature: signature(name, ty),
+        fields,
+        unsafe_: false,
+    }
+}
+fn inductive(
+    input: &mut Input,
+    name: Name,
+    ty: Expr,
+    params: u32,
+    indices: u32,
+    constructors: Vec<Constructor>,
+) -> Result<(), Error> {
+    input.declare(Declaration::Inductive(InductiveBlock {
+        params,
+        types: vec![Inductive {
+            signature: signature(name, ty),
+            indices,
+            constructors,
+            unsafe_: false,
+        }],
+    }))
+}
+fn definition(input: &mut Input, name: Name, ty: Expr, value: Expr) {
+    input
+        .declare(Declaration::Definition {
+            signature: signature(name, ty),
+            value,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        })
+        .unwrap();
+}
+fn type0(input: &mut Input) -> Expr {
+    let one = input.t.succ(0);
+    input.t.node(Node::Sort(one))
+}
+
+/// ListN.mk : (l : List (ListN 0)) -> ListN (List.length (ListN 0) l).
+/// Nested replacement changes the field to an auxiliary List, while length
+/// still expects List (ListN 0), exactly the ListN diagnostic from Lean.
+#[test]
+fn listn_nested_application_exports_full_function_type_and_local_context() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let nat = input.env.name("Nat");
+    let zero = input.env.name("Nat.zero");
+    let succ = input.env.name("Nat.succ");
+    let nt = input.t.constant(nat, &[]);
+    let st = input.t.node(Node::Pi(nt, nt));
+    inductive(
+        &mut input,
+        nat,
+        ty,
+        0,
+        0,
+        vec![constructor(zero, nt, 0), constructor(succ, st, 1)],
+    )
+    .unwrap();
+    let list = input.env.name("List");
+    let nil = input.env.name("List.nil");
+    let cons = input.env.name("List.cons");
+    let lt = input.t.node(Node::Pi(ty, ty));
+    let lf = input.t.constant(list, &[]);
+    let b0 = input.t.node(Node::Bound(0));
+    let b1 = input.t.node(Node::Bound(1));
+    let b2 = input.t.node(Node::Bound(2));
+    let l0 = input.t.app(lf, b0);
+    let l1 = input.t.app(lf, b1);
+    let l2 = input.t.app(lf, b2);
+    let nilt = input.t.node(Node::Pi(ty, l0));
+    let ct = input.t.node(Node::Pi(l1, l2));
+    let ct = input.t.node(Node::Pi(b0, ct));
+    let ct = input.t.node(Node::Pi(ty, ct));
+    inductive(
+        &mut input,
+        list,
+        lt,
+        1,
+        0,
+        vec![constructor(nil, nilt, 0), constructor(cons, ct, 2)],
+    )
+    .unwrap();
+    let length = input.env.name("List.length");
+    let lengtht = input.t.node(Node::Pi(l0, nt));
+    let lengtht = input.t.node(Node::Pi(ty, lengtht));
+    axiom(&mut input, length, lengtht);
+    // Lean's fresh-name search skips occupied suffixes.
+    let occupied = input.env.name("_nested.List_1");
+    axiom(&mut input, occupied, ty);
+    input.flush().unwrap();
+    let listn = input.env.name("ListN");
+    let mk = input.env.name("ListN.mk");
+    let familyt = input.t.node(Node::Pi(nt, ty));
+    let family = input.t.constant(listn, &[]);
+    let z = input.t.constant(zero, &[]);
+    let element = input.t.app(family, z);
+    let field = input.t.app(lf, element);
+    let lengthf = input.t.constant(length, &[]);
+    let lengthf = input.t.app(lengthf, element);
+    let lengthapp = input.t.app(lengthf, b0);
+    let result = input.t.app(family, lengthapp);
+    let cty = input.t.node(Node::Pi(field, result));
+    let error = inductive(
+        &mut input,
+        listn,
+        familyt,
+        0,
+        1,
+        vec![constructor(mk, cty, 1)],
+    )
+    .unwrap_err();
+    let KernelException::AppTypeMismatch {
+        app,
+        fn_type,
+        arg_type,
+        lctx,
+    } = error.exception()
+    else {
+        panic!("{error:?}: {error}")
+    };
+    let Node::App(f, arg) = input.t.nodes[*app as usize] else {
+        panic!("application payload")
+    };
+    let Node::App(head, _) = input.t.nodes[f as usize] else {
+        panic!("applied length")
+    };
+    assert!(matches!(input.t.nodes[head as usize], Node::Const(n, _) if n == length));
+    let Node::Pi(domain, codomain) = input.t.nodes[*fn_type as usize] else {
+        panic!("whole function type")
+    };
+    assert!(matches!(input.t.nodes[domain as usize], Node::App(f, _) if f == lf));
+    assert_eq!(codomain, nt);
+    let Node::Const(aux, _) = input.t.nodes[*arg_type as usize] else {
+        panic!("auxiliary type")
+    };
+    assert_eq!(&*input.env.names[aux as usize], "_nested.List_2");
+    // Checker locals retain their actual free-variable identities.
+    match input.t.nodes[arg as usize] {
+        Node::Free(index) => assert!(
+            lctx.locals
+                .iter()
+                .any(|local| local.index == index && local.ty == *arg_type)
+        ),
+        Node::Bound(index) => assert_eq!(
+            lctx.bound[lctx.bound.len() - 1 - index as usize].ty,
+            *arg_type
+        ),
+        ref other => panic!("field local: {other:?}"),
+    }
+    assert_eq!(error.exit_code(), 1);
+    assert!(error.to_string().contains("application type mismatch"));
+}
+
+#[test]
+fn worker_readback_handles_survive_parser_suffix_collisions_and_rollback() {
+    let mut input = Input::new(NonZeroUsize::new(2).unwrap());
+    let ty = type0(&mut input);
+    let a = input.env.name("A");
+    axiom(&mut input, a, ty);
+    let at = input.t.constant(a, &[]);
+    let b = input.env.name("B");
+    axiom(&mut input, b, ty);
+    let bt = input.t.constant(b, &[]);
+    let x = input.env.name("x");
+    axiom(&mut input, x, bt);
+    let xt = input.t.constant(x, &[]);
+    let f = input.env.name("f");
+    let ft = input.t.node(Node::Pi(at, at));
+    axiom(&mut input, f, ft);
+    input.flush().unwrap();
+    let checkpoint = input.checkpoint().unwrap();
+    let fun = input.t.constant(f, &[]);
+    let app = input.t.app(fun, xt);
+    // A let forces the worker to read back syntax beyond the frozen prefix.
+    let local = input.t.node(Node::Bound(0));
+    let under_let = input.t.app(fun, local);
+    let value = input.t.node(Node::Let(bt, xt, under_let));
+    let bad = input.env.name("bad");
+    definition(&mut input, bad, at, value);
+    // Freeze starts checking asynchronously when the batch is large; in either
+    // schedule parser-only syntax must not be mistaken for worker read-back.
+    for _ in 0..20 {
+        let old = input.t.nodes.len() as u32;
+        input.t.node(Node::Bound(old + 100));
+    }
+    let error = input.flush().unwrap_err();
+    let KernelException::AppTypeMismatch {
+        app: actual,
+        fn_type,
+        arg_type,
+        ..
+    } = error.exception()
+    else {
+        panic!("{error:?}")
+    };
+    assert_eq!(*actual, app);
+    assert_eq!(*fn_type, ft);
+    assert_eq!(*arg_type, bt);
+    let displayed = error.to_string();
+    input.rollback(checkpoint).unwrap();
+    assert_eq!(
+        error.to_string(),
+        displayed,
+        "deferred CLI display owns its original syntax"
+    );
+}
+
+#[test]
+fn bound_context_and_whole_function_type_are_exported_without_rendering() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let a = input.env.name("A");
+    axiom(&mut input, a, ty);
+    let at = input.t.constant(a, &[]);
+    let f = input.env.name("f");
+    let ft = input.t.node(Node::Pi(at, at));
+    axiom(&mut input, f, ft);
+    input.flush().unwrap();
+    let fterm = input.t.constant(f, &[]);
+    let b0 = input.t.node(Node::Bound(0));
+    let bad_app = input.t.app(fterm, b0);
+    let value = input.t.node(Node::Lam(ty, bad_app));
+    let expected = input.t.node(Node::Pi(ty, at));
+    let bad = input.env.name("bad");
+    definition(&mut input, bad, expected, value);
+    let error = input.flush().unwrap_err();
+    let KernelException::AppTypeMismatch {
+        lctx,
+        app,
+        fn_type,
+        arg_type,
+    } = error.exception()
+    else {
+        panic!("{error:?}")
+    };
+    assert_eq!(*app, bad_app);
+    assert_eq!(*fn_type, ft);
+    assert_eq!(*arg_type, ty);
+    assert_eq!(lctx.bound.len(), 1);
+    assert_eq!(lctx.bound[0].ty, ty);
+    assert_eq!(
+        error.to_string(),
+        "bad: application type mismatch at (f b0): argument b0 expected Ok(\"A\") got Ok(\"Sort(1)\") (depth 1)"
+    );
+}
+
+#[test]
+fn declaration_and_expression_failures_keep_their_lean_payloads() {
+    for case in 0..7 {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let ty = type0(&mut input);
+        let prop = input.t.node(Node::Sort(0));
+        let a = input.env.name("A");
+        axiom(&mut input, a, ty);
+        let at = input.t.constant(a, &[]);
+        let x = input.env.name("x");
+        axiom(&mut input, x, at);
+        let xt = input.t.constant(x, &[]);
+        input.flush().unwrap();
+        let name = input.env.name("bad");
+        let error = match case {
+            0 => {
+                axiom(&mut input, name, xt);
+                input.flush().unwrap_err()
+            }
+            1 => {
+                definition(&mut input, name, at, prop);
+                input.flush().unwrap_err()
+            }
+            2 => {
+                input
+                    .declare(Declaration::Theorem {
+                        signature: signature(name, ty),
+                        value: prop,
+                    })
+                    .unwrap();
+                input.flush().unwrap_err()
+            }
+            3 => {
+                let bad = input.t.app(xt, xt);
+                definition(&mut input, name, at, bad);
+                input.flush().unwrap_err()
+            }
+            4 => {
+                let body = input.t.node(Node::Bound(0));
+                let bad = input.t.node(Node::Let(at, prop, body));
+                definition(&mut input, name, at, bad);
+                input.flush().unwrap_err()
+            }
+            5 => {
+                let bad = input.t.node(Node::Proj(a, 0, xt));
+                definition(&mut input, name, at, bad);
+                input.flush().unwrap_err()
+            }
+            _ => {
+                let bad = input.t.node(Node::Free(3));
+                axiom(&mut input, name, bad);
+                input.flush().unwrap_err()
+            }
+        };
+        match (case, error.exception()) {
+            (0, KernelException::TypeExpected { expr, .. }) => assert_eq!(*expr, xt),
+            (
+                1,
+                KernelException::DeclTypeMismatch {
+                    declaration:
+                        Declaration::Definition {
+                            signature, value, ..
+                        },
+                    given_type,
+                },
+            ) => {
+                assert_eq!(signature.name, name);
+                assert_eq!(*value, prop);
+                assert_eq!(*given_type, ty);
+            }
+            (2, KernelException::ThmTypeIsNotProp { name: n, ty: t }) => {
+                assert_eq!(*n, name);
+                assert_eq!(*t, ty);
+            }
+            (3, KernelException::FunExpected { expr, .. }) => {
+                assert_eq!(input.t.nodes[*expr as usize], Node::App(xt, xt))
+            }
+            (
+                4,
+                KernelException::LetTypeMismatch {
+                    given_type,
+                    expected_type,
+                    ..
+                },
+            ) => {
+                assert_eq!(*given_type, ty);
+                assert_eq!(*expected_type, at);
+            }
+            (5, KernelException::InvalidProj { proj, .. }) => assert!(
+                matches!(input.t.nodes[*proj as usize], Node::Proj(n,0,t) if n == a && t == xt)
+            ),
+            (6, KernelException::DeclHasFVars { name: n, expr }) => {
+                assert_eq!(*n, name);
+                assert!(matches!(input.t.nodes[*expr as usize], Node::Free(3)));
+            }
+            _ => panic!("case {case}: {error:?}"),
+        }
+        assert_eq!(error.exit_code(), 1);
+    }
+}
+
+#[test]
+fn names_and_exit_classes_are_structured_without_changing_cli_text() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let missing = input.env.name("missing");
+    let error = input.env.get(missing).unwrap_err();
+    assert!(
+        matches!(error.exception(), KernelException::UnknownConstant { name } if *name == missing)
+    );
+    assert_eq!(error.to_string(), "unknown constant missing");
+    let ty = type0(&mut input);
+    axiom(&mut input, missing, ty);
+    input.flush().unwrap();
+    let prop = input.t.node(Node::Sort(0));
+    let error = input
+        .declare(Declaration::Axiom {
+            signature: signature(missing, prop),
+            unsafe_: false,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error.exception(), KernelException::AlreadyDeclared { name } if *name == missing)
+    );
+    assert_eq!(error.to_string(), "conflicting duplicate declaration");
+    let unsupported = Error::Unsupported("unsupported feature".into());
+    assert_eq!(unsupported.exit_code(), 2);
+    assert!(
+        matches!(unsupported.exception(), KernelException::Other(message) if message == "unsupported feature")
+    );
+}
+
+#[test]
+fn ndjson_exports_the_same_structured_expression_failures() {
+    let source = br#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Bad"}}
+{"ie":0,"sort":0}
+{"ie":1,"app":{"fn":0,"arg":0}}
+{"axiom":{"name":1,"levelParams":[],"type":1,"isUnsafe":false}}
+"#;
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let error = input.read(&source[..], None).unwrap_err();
+    let KernelException::FunExpected { expr, .. } = error.exception() else {
+        panic!("{error:?}")
+    };
+    let Node::App(f, arg) = input.t.nodes[*expr as usize] else {
+        panic!("attempted application")
+    };
+    assert_eq!(input.t.nodes[f as usize], Node::Sort(0));
+    assert_eq!(arg, f);
+    assert_eq!(error.to_string(), "Bad: function type expected");
+}
+
+#[test]
+fn mismatch_identifies_the_failing_application_prefix() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let a = input.env.name("A");
+    axiom(&mut input, a, ty);
+    let at = input.t.constant(a, &[]);
+    let x = input.env.name("x");
+    axiom(&mut input, x, at);
+    let xt = input.t.constant(x, &[]);
+    let f = input.env.name("f");
+    let tail = input.t.node(Node::Pi(at, at));
+    let ft = input.t.node(Node::Pi(at, tail));
+    axiom(&mut input, f, ft);
+    input.flush().unwrap();
+    let fun = input.t.constant(f, &[]);
+    let prop = input.t.node(Node::Sort(0));
+    let prefix = input.t.app(fun, prop);
+    let app = input.t.app(prefix, xt);
+    let name = input.env.name("bad");
+    definition(&mut input, name, at, app);
+    let error = input.flush().unwrap_err();
+    let KernelException::AppTypeMismatch {
+        app,
+        fn_type,
+        arg_type,
+        ..
+    } = error.exception()
+    else {
+        panic!("{error:?}")
+    };
+    assert_eq!(*app, prefix);
+    assert_eq!(*fn_type, ft);
+    assert_eq!(*arg_type, ty);
+}

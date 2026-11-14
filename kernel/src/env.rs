@@ -277,11 +277,11 @@ impl Environment {
         self.decls
             .get(&n)
             .map(Arc::as_ref)
-            .ok_or_else(|| format!("unknown constant {}", self.names[n as usize]).into())
+            .ok_or_else(|| crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, format!("unknown constant {}", self.names[n as usize])))
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
         if self.decls.contains_key(&d.name) {
-            return Err(format!("duplicate declaration {}", self.names[d.name as usize]).into());
+            return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
         copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
         Ok(())

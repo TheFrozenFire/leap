@@ -234,6 +234,84 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       | none => .postponed
   | .error e => return .error (toString e)
 
+/-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
+
+/-- `x` in a Core context with `env` and `opts`, its error as text. -/
+def runCoreIO (x : CoreM α) (env : Environment) (opts : Options) : IO (Except String α) := do
+  let (fileName, fileMap) ← fileRef.get
+  match ← (x.toIO { fileName, fileMap, options := opts } { env }).toBaseIO with
+  | .ok (a, _) => return .ok a
+  | .error e => return .error (toString e)
+
+/-- The simprocs a `simp` call uses, as Lean's `mkSimpContext` and `elabSimpArgs` compute them: the default simprocs
+unless `simp only`, those of the simp sets `sets` among its arguments, and the simprocs `listed` among them added
+(post unless `↓`). The native run leaves out the erased ones. -/
+def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name × Bool))
+    (env : Environment) (opts : Options) : IO (Except String Simp.SimprocsArray) :=
+  runCoreIO (do
+    let base ← if useDefault then Simp.getSimprocs else pure {}
+    let mut ss : Simp.SimprocsArray := #[base]
+    for s in sets do
+      if let some ext ← Simp.getSimprocExtension? s then
+        ss := ss.push (← ext.getSimprocs)
+    for (n, post) in listed do
+      ss ← ss.add n post
+    return ss) env opts
+
+/-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
+def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
+  IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
+
+/-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
+settings. -/
+def simpConfig (neutral useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
+    (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
+  let c : Simp.Config := if neutral then Simp.neutralConfig else {}
+  let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
+  let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', iota := iota' }
+  let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp' }
+  { c with «decide» := decide', arith := arith' }
+
+/-- The `pre` step (`kind` 0) or `post` step of the native simp run whose callback runs, on `e`. The host replaces
+it; the body uses every argument so that the compiler keeps them all. -/
+@[noinline] opaque nativeSimpStep (kind : Nat) (e : Expr) : Simp.SimpM Simp.Step := do
+  if kind == 0 then return .continue else return .visit (← Simp.simp e)
+
+/-- The discharger of the native simp run whose callback runs, on `e` (the host replaces it, as `nativeSimpStep`). -/
+@[noinline] opaque nativeDischarge (e : Expr) : Simp.SimpM (Option Expr) := do
+  return (← Simp.simp e).proof?
+
+/-- The methods of a native simp run's callbacks: its `pre` and `post` steps and its discharger. `Simp.simp` and
+`Simp.dsimp` with these methods continue the run too. -/
+def nativeMethods : Simp.Methods :=
+  { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
+
+/-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
+`Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the Meta and Core contexts
+and states `runTerm` makes, the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
+`etaStruct`). -/
+def simpCallbackEnv (config : Simp.Config) (env : Environment) (opts : Options) (mainModule currNamespace : Name)
+    (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
+    (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
+      Core.Context × IO.Ref Core.State)) := do
+  let (fileName, fileMap) ← fileRef.get
+  let coreCtx : Core.Context := {
+    fileName, fileMap, options := opts, currNamespace, openDecls,
+    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
+    quotContext := mainModule, currMacroScope := nextMacroScope }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
+  let coreRef ← IO.mkRef coreState
+  let metaRef ← IO.mkRef ({ mctx } : Meta.State)
+  let mk : MetaM (Simp.Context × Meta.Context) := do
+    let sctx ← (← Simp.mkContext config #[] (← getSimpCongrTheorems)).setLctxInitIndices
+    withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
+      return (sctx, ← read)
+  match ← ((mk { lctx, localInstances } metaRef) coreCtx coreRef).toBaseIO with
+  | .ok (sctx, metaCtx) =>
+    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef)
+  | .error e => return .error (← e.toMessageData.toString)
+
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
@@ -902,6 +980,7 @@ def sparseCasesOnInfoExtName : Name :=
 /-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
 def decodedExtensions : IO (Array (Name × String)) := do
   return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
+    (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name, "simproc") ++
     #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
       (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
       (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
@@ -910,14 +989,16 @@ def decodedExtensions : IO (Array (Name × String)) := do
       (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike"), (classExtension.name, "class")]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
-in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
-annotations on private declarations, whose constants are only in the module's private part; tag extensions
-(`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
-unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate : Bool)
+in `env` (where their proofs' constants are), as the module exports them, or as it adds them when `adding` (a simproc
+extension's entries then carry the simproc, `toSimprocEntry`). At the exported level, simp and grind's
+`exportEntry?` omit annotations on private declarations, whose constants are only in the module's private part; tag
+extensions (`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
+unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate adding : Bool)
     (recs : Array String) : IO (Array EnvExtensionEntry) := do
   let mut out := #[]
   let sets ← simpSets
   let grinds ← grindExtensions
+  let procs ← Simp.simprocExtensionMapRef.get
   for r in recs do
     let j ← IO.ofExcept (Json.parse r)
     let attr (k : String) := (j.getObjVal? k).toOption.bind (nameOfJson · |>.toOption)
@@ -935,6 +1016,16 @@ unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate 
       if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
         if ← exported ["ematch", "inj", "cases", "ext", "funCC"] then
           out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
+    else if let some n := attr "simproc" then
+      if procs.toArray.any (fun (a, e) => some a == attr "set" && e.ext.name == ext) then
+        if ← exported ["simproc"] then
+          let keys ← IO.ofExcept do
+            (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
+          let e : Simp.SimprocOLeanEntry := { declName := n, post := ← IO.ofExcept (j.getObjValAs? Bool "post"), keys }
+          if adding then
+            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (← (Simp.toSimprocEntry e).run { env, opts := {} }))))
+          else
+            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
     else if let some n := attr "ext" then
       if ext == Ext.extExtension.ext.name then
         if ← exported ["ext"] then

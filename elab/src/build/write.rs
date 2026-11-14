@@ -17,6 +17,37 @@ pub struct Writer<'a> {
     exprs: FxHashMap<Expr, u64>,
     /// The number of expression records written.
     n_exprs: u64,
+    metadata: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::{KV, KVal};
+
+    #[test]
+    fn transport_preserves_metadata_and_keeps_module_exports_identical() {
+        let mut st = Store::empty();
+        let n = st.names.of("transport");
+        let numeric = st.names.num(n, u64::MAX);
+        let entries: Vec<_> = [
+            KVal::Str("λ\nmetadata".into()), KVal::Bool(false), KVal::Name(numeric),
+            KVal::Nat(num_bigint::BigUint::from(1u8) << 130),
+            KVal::Int(-(num_bigint::BigInt::from(1u8) << 140usize)),
+            KVal::Int(0.into()), KVal::Int(17.into()),
+        ].into_iter().enumerate().map(|(i, v)| (st.names.num(n, i as u64), v)).collect();
+        let kv = KV(st.ex.kvs.intern(entries.into_boxed_slice()));
+        let prop = st.prop();
+        let ty = st.mk(E::MData(kv, prop));
+        let c = Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let exported = Writer::module(&st, &[&c]);
+        let packet = Writer::transport(&st, &[&c]);
+        assert_ne!(packet, exported);
+        let (st, cs) = crate::ingest::read_module(st, &packet);
+        assert_eq!(cs[0].ty, ty);
+        assert_eq!(Writer::module(&st, &cs.iter().collect::<Vec<_>>()), exported);
+        assert_eq!(Writer::transport(&st, &cs.iter().collect::<Vec<_>>()), packet);
+    }
 }
 
 impl<'a> Writer<'a> {
@@ -28,6 +59,7 @@ impl<'a> Writer<'a> {
             levels: FxHashMap::default(),
             exprs: FxHashMap::default(),
             n_exprs: 0,
+            metadata: false,
         };
         w.names.insert(Name::ANON, 0);
         w.levels.insert(LevelStore::ZERO, 0);
@@ -38,6 +70,20 @@ impl<'a> Writer<'a> {
     /// first type is.
     pub fn module(st: &'a Store, cs: &[&Const]) -> Vec<u8> {
         let mut w = Writer::new(st);
+        w.constants(cs);
+        w.out
+    }
+
+    /// Declarations exchanged with the kernel process retain every metadata annotation.
+    pub fn transport(st: &'a Store, cs: &[&Const]) -> Vec<u8> {
+        let mut w = Writer::new(st);
+        w.metadata = true;
+        w.constants(cs);
+        w.out
+    }
+
+    fn constants(&mut self, cs: &[&Const]) {
+        let w = self;
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
         for c in cs {
@@ -68,7 +114,6 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        w.out
     }
 
     fn nat(&mut self, mut x: u64) {
@@ -183,6 +228,7 @@ impl<'a> Writer<'a> {
             }
             // Of metadata, only the compiler's `borrowed` annotations are written, as stock's exports keep them.
             if let E::MData(kv, y) = node
+                && !self.metadata
                 && !st.is_borrowed(kv)
             {
                 let i = self.exprs[&y];
@@ -267,6 +313,30 @@ impl<'a> Writer<'a> {
                 self.nat(y);
             }
             E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
+            E::MData(kv, y) if self.metadata => {
+                use crate::expr::KVal;
+                let entries = st.ex.kvs[kv.0 as usize].to_vec();
+                let keys: Vec<_> = entries.iter().map(|(key, value)| {
+                    (self.name(*key), if let KVal::Name(n) = value { self.name(*n) } else { 0 })
+                }).collect();
+                self.out.push(21);
+                self.nat(self.exprs[&y]);
+                self.nat(entries.len() as u64);
+                for ((_, value), (key, name)) in entries.iter().zip(keys) {
+                    self.nat(key);
+                    match value {
+                        KVal::Str(s) => { self.out.push(0); self.str(s); }
+                        KVal::Bool(b) => { self.out.push(1); self.bool(*b); }
+                        KVal::Name(_) => { self.out.push(2); self.nat(name); }
+                        KVal::Nat(n) => { self.out.push(3); self.big(n); }
+                        KVal::Int(n) => {
+                            self.out.push(4);
+                            self.bool(n.sign() == num_bigint::Sign::Minus);
+                            self.big(n.magnitude());
+                        }
+                    }
+                }
+            }
             E::MData(_, y) => {
                 let y = self.exprs[&y];
                 self.out.push(10);
