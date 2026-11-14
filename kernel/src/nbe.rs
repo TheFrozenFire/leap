@@ -4224,11 +4224,22 @@ impl<'a> Engine<'a> {
     #[cold]
     fn diagnostic_expr(&mut self, env: EnvId, e: Expr) -> Result<Expr> {
         let len = self.s.envs[env.0 as usize].len;
+        self.exact_vars(e);
+        let variables = self.s.exact_vars[&e].clone();
+        if variables.last().is_some_and(|&i| i >= len) {
+            return Err("loose bound variable".into());
+        }
+        let mut mentioned = variables.len();
         let mut values = Vec::with_capacity(len as usize);
         for i in (0..len).rev() {
-            let term = match self.view().lookup(env, i) {
-                Ok(v) => self.quote(v)?,
-                Err(_) => self.t.node(Node::Sort(0)),
+            let term = if mentioned > 0 && variables[mentioned - 1] == i {
+                mentioned -= 1;
+                let value = self.view().lookup(env, i)?;
+                self.quote(value)?
+            } else {
+                // This slot is absent from the source expression, including
+                // below binders. Its replacement is never inspected.
+                self.t.node(Node::Sort(0))
             };
             values.push(term);
         }
@@ -4406,6 +4417,22 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_read_only_mentioned_environment_cells() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false);
+        let prop = engine.t.node(Node::Sort(0));
+        let value = engine.sort(0);
+        let env = engine.extend(ROOT, value);
+        let env = engine.extend(env, UNUSED);
+        let outer = engine.t.node(Node::Bound(1));
+        let source = engine.t.app(prop, outer);
+        let read = engine.diagnostic_expr(env, source).ok().expect("unmentioned unused cell");
+        assert_eq!(engine.t.nodes[read as usize], Node::App(prop, prop));
+        let absent = engine.t.node(Node::Bound(0));
+        assert!(engine.diagnostic_expr(env, absent).is_err(), "a mentioned unused cell is an actual failure");
+    }
 
     #[test]
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
