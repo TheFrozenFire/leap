@@ -30,15 +30,33 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
-    let r = check_typed(&mut en, d, value, theorem).map_err(|mut error| {
-        if matches!(error.exception(), KernelException::Other(message) if message == "unknown local") {
-            let expr = if en.t.meta[d.ty as usize].free != 0 { d.ty } else { value.unwrap_or(d.ty) };
-            error = Error::structured(KernelException::DeclHasFVars { name: d.name, expr }, "unknown local");
+    let r = check_typed(&mut en, d, value, theorem);
+    let (mut t, store) = en.into_parts();
+    let r = match r {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let mut error = declaration_error(error, &t, d, value);
+            error.attach(&mut t, env);
+            Err(error)
         }
-        error.attach(&mut en.t, env); error
-    });
-    let (t, store) = en.into_parts();
+    };
     (t, store, r)
+}
+
+#[cold]
+fn declaration_error(error: Error, terms: &Terms, d: &Decl, value: Option<Expr>) -> Error {
+    if !error.is_unknown_local() {
+        return error;
+    }
+    let expr = if terms.meta[d.ty as usize].free != 0 {
+        d.ty
+    } else {
+        value.unwrap_or(d.ty)
+    };
+    Error::structured(
+        KernelException::DeclHasFVars { name: d.name, expr },
+        "unknown local",
+    )
 }
 
 /// `check_declaration` on an engine under the declaration's parameters.

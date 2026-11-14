@@ -6,6 +6,32 @@ use crate::info::Info;
 use crate::modules::Exported;
 
 #[test]
+fn persistent_registry_retains_its_source_and_tracks_replacements() {
+    let descriptor = |index, value| mk(0, &[mk(0, &[bx(index)], 0), mk_string(value)], 0);
+    let first = descriptor(4, "first");
+    let duplicate = descriptor(4, "duplicate");
+    let input = lean_rt::prims::array::mk_array(&[first, duplicate]);
+    let mut exts = Exts::default();
+    assert_eq!(exts.persistent_descriptor(input, 4), Some(first));
+    assert_eq!(exts.persistent_descriptor(input, 5), None);
+    assert_eq!(unsafe { (*input).rc }, 2);
+    // Copy-on-write replacement at the same length must invalidate even a cached absence.
+    let replacement = descriptor(5, "replacement");
+    let next = unsafe { lean_rt::prims::array::exclusive(input, 0) };
+    assert_ne!(input, next);
+    unsafe {
+        dec(*array_data(next));
+        *array_data(next) = replacement;
+    }
+    assert_eq!(exts.persistent_descriptor(next, 4), Some(duplicate));
+    assert_eq!(exts.persistent_descriptor(next, 5), Some(replacement));
+    let empty = lean_rt::prims::array::mk_array(&[]);
+    assert_eq!(exts.persistent_descriptor(empty, 4), None);
+    dec(next);
+    dec(empty);
+}
+
+#[test]
 fn extension_versions_live_with_their_environments_and_release_nested_branches() {
     let mut exts = Exts::default();
     let state = mk_string("shared extension state");

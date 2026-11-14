@@ -396,11 +396,11 @@ impl<C: Core> Elab<C> {
         // `Mutual.addPreDefsFromUnary`.
         let mut out = None;
         if non_rec_name == clique[0].name {
-            out = self.add_non_rec(non_rec, target, true, false)?;
+            out = self.add_non_rec(non_rec, target, true, false, false)?;
         } else {
-            self.add_non_rec(non_rec, target, true, false)?;
+            self.add_non_rec(non_rec, target, true, false, false)?;
             for p in preds_non_rec {
-                if let Some(e) = self.add_non_rec(p, target, true, false)? {
+                if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
                     out = Some(e);
                 }
             }

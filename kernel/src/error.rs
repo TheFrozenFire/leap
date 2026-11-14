@@ -24,6 +24,30 @@ pub struct LocalDeclaration {
     pub value: Option<Expr>,
 }
 
+impl LocalContext {
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
+        let mut locals = Vec::with_capacity(self.locals.len());
+        for local in self.locals {
+            locals.push(local.import_exprs(importer));
+        }
+        let mut bound = Vec::with_capacity(self.bound.len());
+        for local in self.bound {
+            bound.push(local.import_exprs(importer));
+        }
+        Self { locals, bound }
+    }
+}
+impl LocalDeclaration {
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
+        let ty = importer.expr(self.ty);
+        let value = match self.value {
+            Some(value) => Some(importer.expr(value)),
+            None => None,
+        };
+        Self { index: self.index, ty, value }
+    }
+}
+
 /// Lean 4.35's `Lean.Kernel.Exception`. The returning `Input` supplies the
 /// environment; expressions and names use that input's public storage handles.
 /// Binder names erased by the kernel are anonymous (name 0).
@@ -98,67 +122,48 @@ impl KernelException {
             _ => None,
         }
     }
-    fn map_exprs(&mut self, mut f: impl FnMut(Expr) -> Expr) {
-        if let Some(lctx) = self.lctx_mut() {
-            for local in lctx.locals.iter_mut().chain(&mut lctx.bound) {
-                local.ty = f(local.ty);
-                local.value = local.value.map(&mut f);
-            }
-        }
+    fn import_exprs(self, importer: &mut Importer<'_>) -> Self {
         match self {
-            Self::DeclTypeMismatch {
-                declaration,
-                given_type,
-            } => {
-                // This exception is emitted only for plain typed declarations.
-                match declaration {
-                    Declaration::Definition {
-                        signature, value, ..
+            Self::DeclTypeMismatch { declaration, given_type } => {
+                let declaration = match declaration {
+                    Declaration::Definition { mut signature, value, hints, safety } => {
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Definition { signature, value: importer.expr(value), hints, safety }
                     }
-                    | Declaration::Theorem { signature, value }
-                    | Declaration::Opaque {
-                        signature, value, ..
-                    } => {
-                        signature.ty = f(signature.ty);
-                        *value = f(*value);
+                    Declaration::Theorem { mut signature, value } => {
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Theorem { signature, value: importer.expr(value) }
+                    }
+                    Declaration::Opaque { mut signature, value, unsafe_ } => {
+                        signature.ty = importer.expr(signature.ty);
+                        Declaration::Opaque { signature, value: importer.expr(value), unsafe_ }
                     }
                     _ => unreachable!("type mismatch of a declaration without a value"),
-                }
-                *given_type = f(*given_type);
+                };
+                Self::DeclTypeMismatch { declaration, given_type: importer.expr(given_type) }
             }
-            Self::DeclHasMVars { expr, .. }
-            | Self::DeclHasFVars { expr, .. }
-            | Self::FunExpected { expr, .. }
-            | Self::TypeExpected { expr, .. } => *expr = f(*expr),
-            Self::LetTypeMismatch {
-                given_type,
-                expected_type,
-                ..
-            } => {
-                *given_type = f(*given_type);
-                *expected_type = f(*expected_type);
-            }
-            Self::ExprTypeMismatch {
-                expr,
-                expected_type,
-                ..
-            } => {
-                *expr = f(*expr);
-                *expected_type = f(*expected_type);
-            }
-            Self::AppTypeMismatch {
-                app,
-                fn_type,
-                arg_type,
-                ..
-            } => {
-                *app = f(*app);
-                *fn_type = f(*fn_type);
-                *arg_type = f(*arg_type);
-            }
-            Self::InvalidProj { proj, .. } => *proj = f(*proj),
-            Self::ThmTypeIsNotProp { ty, .. } => *ty = f(*ty),
-            _ => {}
+            Self::DeclHasMVars { name, expr } => Self::DeclHasMVars { name, expr: importer.expr(expr) },
+            Self::DeclHasFVars { name, expr } => Self::DeclHasFVars { name, expr: importer.expr(expr) },
+            Self::FunExpected { lctx, expr } => Self::FunExpected {
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr),
+            },
+            Self::TypeExpected { lctx, expr } => Self::TypeExpected {
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr),
+            },
+            Self::LetTypeMismatch { lctx, name, given_type, expected_type } => Self::LetTypeMismatch {
+                lctx: lctx.import_exprs(importer), name, given_type: importer.expr(given_type), expected_type: importer.expr(expected_type),
+            },
+            Self::ExprTypeMismatch { lctx, expr, expected_type } => Self::ExprTypeMismatch {
+                lctx: lctx.import_exprs(importer), expr: importer.expr(expr), expected_type: importer.expr(expected_type),
+            },
+            Self::AppTypeMismatch { lctx, app, fn_type, arg_type } => Self::AppTypeMismatch {
+                lctx: lctx.import_exprs(importer), app: importer.expr(app), fn_type: importer.expr(fn_type), arg_type: importer.expr(arg_type),
+            },
+            Self::InvalidProj { lctx, proj } => Self::InvalidProj {
+                lctx: lctx.import_exprs(importer), proj: importer.expr(proj),
+            },
+            Self::ThmTypeIsNotProp { name, ty } => Self::ThmTypeIsNotProp { name, ty: importer.expr(ty) },
+            other => other,
         }
     }
 }
@@ -226,15 +231,13 @@ impl Diagnostic {
         }
         // Own only reachable diagnostic syntax. Sharing a newly frozen input
         // suffix would prevent rollback while the caller still holds the error.
-        let mut copied = Terms::new();
         let mut importer = Importer {
             source: terms,
-            target: &mut copied,
+            target: Terms::new(),
             exprs: FxHashMap::default(),
             levels: FxHashMap::default(),
         };
-        let mut exception = self.0.exception.clone();
-        exception.map_exprs(|e| importer.expr(e));
+        let exception = self.0.exception.clone().import_exprs(&mut importer);
         let mut legacy_nodes = FxHashMap::default();
         if let Presentation::Application {
             app,
@@ -267,7 +270,7 @@ impl Diagnostic {
             }
         }
         self.0.storage = Some(Storage {
-            terms: copied,
+            terms: importer.target,
             names: (0..env.names.len()).map(|i| env.names[i].clone()).collect(),
             exception,
             legacy_nodes,
@@ -277,6 +280,9 @@ impl Diagnostic {
 impl Error {
     pub fn exception(&self) -> &KernelException {
         &self.diagnostic().0.exception
+    }
+    pub(crate) fn is_unknown_local(&self) -> bool {
+        matches!(self.exception(), KernelException::Other(message) if message == "unknown local")
     }
     fn diagnostic(&self) -> &Diagnostic {
         match self {
@@ -313,12 +319,12 @@ impl Error {
     pub fn context(mut self, prefix: &str) -> Self {
         let details = &mut self.diagnostic_mut().0;
         if let KernelException::Other(message) = &mut details.exception {
-            *message = format!("{prefix}: {message}");
+            *message = format!("{prefix}: {}", message.as_str());
         }
         if let Some(storage) = &mut details.storage
             && let KernelException::Other(message) = &mut storage.exception
         {
-            *message = format!("{prefix}: {message}");
+            *message = format!("{prefix}: {}", message.as_str());
         }
         details.contexts.push(prefix.to_owned());
         self
@@ -331,12 +337,13 @@ impl Error {
         if let Some(storage) = &details.storage {
             let mut importer = Importer {
                 source: &storage.terms,
-                target: terms,
+                target: std::mem::take(terms),
                 exprs: FxHashMap::default(),
                 levels: FxHashMap::default(),
             };
             details.exception = storage.exception.clone();
-            details.exception.map_exprs(|e| importer.expr(e));
+            details.exception = details.exception.clone().import_exprs(&mut importer);
+            *terms = importer.target;
         }
     }
 }
@@ -408,7 +415,7 @@ impl Storage {
 
 struct Importer<'a> {
     source: &'a Terms,
-    target: &'a mut Terms,
+    target: Terms,
     exprs: FxHashMap<Expr, Expr>,
     levels: FxHashMap<u32, u32>,
 }
@@ -449,10 +456,10 @@ impl Importer<'_> {
             if self.exprs.contains_key(&e) {
                 continue;
             }
-            let node = &self.source.nodes[e as usize];
+            let node = self.source.nodes[e as usize].clone();
             if !ready {
                 todo.push((e, true));
-                match *node {
+                match node {
                     Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                         todo.push((a, false));
                         todo.push((b, false));
@@ -467,10 +474,14 @@ impl Importer<'_> {
                 }
                 continue;
             }
-            let node = match node.clone() {
+            let node = match node {
                 Node::Sort(l) => Node::Sort(self.level(l)),
                 Node::Const(n, us) => {
-                    let us: Vec<_> = us.iter().map(|l| self.level(*l)).collect();
+                    let mut imported = Vec::with_capacity(us.len());
+                    for level in us.iter() {
+                        imported.push(self.level(*level));
+                    }
+                    let us = imported;
                     let out = self.target.constant(n, &us);
                     self.exprs.insert(e, out);
                     continue;

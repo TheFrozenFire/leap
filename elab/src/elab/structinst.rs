@@ -1,6 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
 use crate::core::Core;
-use super::Elab;
+use super::{Elab, SynthKind};
 use super::app::LVal;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
@@ -53,6 +53,8 @@ impl<C: Core> Elab<C> {
             Vec::new()
         };
         let mut fields: Vec<Field> = Vec::new();
+        // `expandFields`: a field `a.b… := v` is part of the nested field `a`, the instance `{ … with b… := v }`.
+        let mut nested: Vec<(Name, Vec<Syntax>)> = Vec::new();
         for f in stx.arg(2).arg(0).args() {
             if f.kind() != self.k.struct_inst_field {
                 continue;
@@ -63,6 +65,30 @@ impl<C: Core> Elab<C> {
                 return err("unsupported structure instance field path");
             }
             let n = self.m.st().names.erase_macro_scopes(n);
+            let parts = self.m.st_ref().names.parts(n);
+            if parts.len() > 1 {
+                let names = &mut self.m.st().names;
+                let head = names.mk(Name::ANON, parts[0]);
+                let rest = parts[1..].iter().fold(Name::ANON, |acc, &p| names.mk(acc, p));
+                let lval = Syntax::node(lval.kind(), vec![Syntax::ident(rest), lval.arg(1)]);
+                let mut args = f.args().to_vec();
+                args[0] = lval;
+                let sub = Syntax::node(f.kind(), args);
+                if fields.iter().any(|g| g.name == head) {
+                    return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(head)));
+                }
+                match nested.iter_mut().find(|(h, _)| *h == head) {
+                    Some((_, subs)) => subs.push(sub),
+                    None => {
+                        nested.push((head, vec![sub]));
+                        fields.push(Field { name: head, val: FieldVal::Term(Syntax::missing()) });
+                    }
+                }
+                continue;
+            }
+            if fields.iter().any(|g| g.name == n) {
+                return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(n)));
+            }
             let rest = f.arg(1);
             let val = if rest.nargs() == 0 {
                 // `{ x }`: the field abbreviation `x := x`.
@@ -83,33 +109,84 @@ impl<C: Core> Elab<C> {
             let e = self.elab(s, None)?;
             srcs.push(e);
         }
-        let ty = match ty {
-            Some(t) => t,
-            None => {
-                if let Some(&s) = srcs.first() {
-                    self.m.infer(s)?
-                } else {
-                    self.try_postpone()?;
-                    return err("invalid structure instance: expected type is not known");
+        let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
+        // `processField` of a nested field: the instance of its subfields over the sources' projections to it
+        // (`addSourceFields`: the sources that have the field), with the instance's ellipsis.
+        for (head, subs) in nested {
+            let mut src_stxs = Vec::new();
+            for (s, &e) in src_stx.iter().zip(&srcs) {
+                let t = self.m.infer(e)?;
+                let t = self.m.whnf(t);
+                let has = match self.m.st_ref().get(self.m.st_ref().app_fn(t)) {
+                    E::Const(sn, _) => self.flat_fields(sn).contains(&head),
+                    _ => false,
+                };
+                if has {
+                    let proj = Syntax::node(self.k.proj, vec![s.clone(), Syntax::atom("."), Syntax::ident(head)]);
+                    src_stxs.push(Syntax::node(self.k.explicit, vec![Syntax::atom("@"), proj]));
                 }
             }
-        };
-        self.elab_struct_inst_view(fields, &srcs, ty, false)
+            let null = self.m.n("null");
+            let sep = |xs: Vec<Syntax>| xs.into_iter().enumerate().flat_map(|(i, x)| (i > 0).then(|| Syntax::atom(",")).into_iter().chain([x])).collect::<Vec<_>>();
+            let with = if src_stxs.is_empty() {
+                Syntax::node(null, Vec::new())
+            } else {
+                Syntax::node(null, vec![Syntax::node(null, sep(src_stxs)), Syntax::atom("with")])
+            };
+            let fields_kind = stx.arg(2).kind();
+            let sub_fields = Syntax::node(fields_kind, vec![Syntax::node(null, sep(subs))]);
+            let inst = Syntax::node(self.k.struct_inst, vec![Syntax::atom("{"), with, sub_fields, stx.arg(3), Syntax::node(null, Vec::new()), Syntax::atom("}")]);
+            let f = fields.iter_mut().find(|g| g.name == head).expect("the nested field");
+            f.val = FieldVal::Term(inst);
+        }
+        self.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false)
+    }
+
+    /// Lean's `getStructName`: postponed while the expected type is unknown, then the structure of the expected type
+    /// (`Some` of it in whnf), else that of the first source (`useSource`).
+    fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[Expr]) -> R<(Name, Option<Expr>)> {
+        let expected = expected.map(|t| self.m.instantiate_mvars(t));
+        match expected {
+            None => self.try_postpone()?,
+            Some(t) => {
+                let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t));
+                if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(w)), E::MVar(_)) {
+                    self.try_postpone()?;
+                }
+            }
+        }
+        if let Some(t) = expected {
+            let w = self.m.whnf(t);
+            if let E::Const(c, _) = self.m.st_ref().get(self.m.st_ref().app_fn(w)) {
+                if !self.m.info().structures.contains_key(&c) {
+                    return err(format!("invalid {{...}} notation, structure type expected\n  {}", self.show(w)));
+                }
+                return Ok((c, Some(w)));
+            }
+        }
+        if let Some(&src) = srcs.first() {
+            let t = self.m.infer(src)?;
+            let t = self.m.whnf(t);
+            return match self.m.st_ref().get(self.m.st_ref().app_fn(t)) {
+                E::Const(c, _) if self.m.info().structures.contains_key(&c) => Ok((c, None)),
+                _ => err(format!("invalid {{...}} notation, source type is not of the form (C ...)\n  {}", self.show(t))),
+            };
+        }
+        match expected {
+            Some(t) if !matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) => {
+                err(format!("invalid {{...}} notation, expected type is not of the form (C ...)\n  {}", self.show(t)))
+            }
+            _ => err("invalid {...} notation, expected type is not known"),
+        }
     }
 
     /// Lean's `elabStructInstDefault` (`struct_inst_default%`): the instance of the expected type with no fields
     /// given, each field from its default value or else from `Inhabited`.
     pub(super) fn elab_struct_inst_default(&mut self, ty: Expr) -> R<Expr> {
-        self.elab_struct_inst_view(Vec::new(), &[], ty, true)
-    }
-
-    /// Lean's `elabStructInstView` of the structure instance of type `ty` with `fields` and sources `srcs`;
-    /// `use_inhabited` lets the fields without a value or default, and the parents, come from `Inhabited`.
-    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], ty: Expr, use_inhabited: bool) -> R<Expr> {
         let ty = self.m.instantiate_mvars(ty);
-        let wt = self.m.whnf(ty);
-        let (h, params) = self.m.st().app_args(wt);
-        let E::Const(sname, us) = self.m.st().get(h) else {
+        let w = self.m.whnf(ty);
+        let h = self.m.st().app_fn(w);
+        let E::Const(sname, _) = self.m.st().get(h) else {
             if matches!(self.m.st().get(h), E::MVar(_)) {
                 self.try_postpone()?;
             }
@@ -118,7 +195,14 @@ impl<C: Core> Elab<C> {
         if !self.m.info().structures.contains_key(&sname) {
             return err("invalid structure instance: not a structure");
         }
-        let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
+        self.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true)
+    }
+
+    /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
+    /// `fields` and sources `srcs`, at the type `expected`; `use_inhabited` lets the fields without a value or
+    /// default, and the parents, come from `Inhabited`.
+    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool) -> R<Expr> {
+        let (us, params, wt) = self.ctor_header(sname, sty)?;
         let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
         fields = fields_expanded;
         // `addParentInstanceFields`: missing fields from instances of parent classes.
@@ -146,10 +230,48 @@ impl<C: Core> Elab<C> {
             } else {
                 self.m.mk_let_fvars(&ids, e, true)?
             };
-            self.ensure_has_type(Some(ty), e)
+            self.ensure_has_type(expected, e)
         })();
         self.m.set_lctx(lctx);
         r
+    }
+
+    /// Lean's `mkCtorHeader`: the constructor's universe levels and parameters as fresh metavariables (the
+    /// instance-implicit ones synthetic), the structure type over them unified with the expected type `wt` when
+    /// known, and the instance parameters synthesized. Returns the levels, the parameters and the structure type.
+    fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<(Vec<Level>, Vec<Expr>, Expr)> {
+        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
+        let Some((lps, cty)) = self.m.find(ctor).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown constructor") };
+        let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
+        let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
+        let mut params = Vec::with_capacity(nparams as usize);
+        let mut insts = Vec::new();
+        for _ in 0..nparams {
+            let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return err("unexpected constructor type") };
+            let mv = if bi == BI::Inst {
+                let mv = self.m.new_mvar(d, MKind::Synthetic);
+                insts.push(self.mvar_id(mv));
+                mv
+            } else {
+                self.m.new_mvar(d, MKind::Natural)
+            };
+            params.push(mv);
+            t = self.m.st().instantiate1(b, mv);
+        }
+        let c = self.m.st().cnst(sname, &us);
+        let sty = self.m.st().apps(c, &params);
+        if let Some(wt) = wt {
+            let _ = self.m.is_def_eq(wt, sty)?;
+        }
+        for m in insts {
+            if !self.synth_inst_core(m)? {
+                self.register(m, SynthKind::TypeClass);
+            }
+        }
+        let us = us.into_iter().map(|u| self.m.instantiate_level(u)).collect();
+        let params = params.into_iter().map(|p| self.m.instantiate_mvars(p)).collect();
+        let sty = self.m.instantiate_mvars(sty);
+        Ok((us, params, sty))
     }
 
     /// Lean's `normalizeExpr` of a field's type: the lifted parents' locals unfolded in its propositions

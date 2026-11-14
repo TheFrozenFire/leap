@@ -10,6 +10,7 @@ use crate::prog::*;
 use crate::name::{NameKey, name_string};
 use crate::obj::*;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 /// A failure of interpretation itself (a missing function or primitive), as opposed to a Lean exception.
 #[derive(Debug)]
@@ -520,7 +521,7 @@ pub struct Rt<H: Host> {
     pub meter: Option<RunMeter>,
     pub categories: Option<CategoryProfile>,
     /// The bodies calls of a function run inline (`None` for one called normally), on first use.
-    inline_bodies: FxHashMap<u32, Option<Code>>,
+    inline_bodies: FxHashMap<u32, Option<Rc<Code>>>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The live stack at a trap's origin, retained while calls unwind.
@@ -724,14 +725,14 @@ impl<H: Host> Rt<H> {
 
     /// The body that calls of `g` from `f` run inline: a small function run from its IR (not a constant, nor `f`
     /// itself, nor calling itself).
-    fn inline_body(&mut self, f: u32, g: u32) -> Option<Code> {
+    fn inline_body(&mut self, f: u32, g: u32) -> Option<Rc<Code>> {
         if g == f {
             return None;
         }
         if let Some(c) = self.inline_bodies.get(&g) {
             return c.clone();
         }
-        let c = self.inline_body_of(g);
+        let c = self.inline_body_of(g).map(Rc::new);
         self.inline_bodies.insert(g, c.clone());
         c
     }
@@ -1396,6 +1397,14 @@ impl<H: Host> Rt<H> {
                     let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
                     wr!(x, v as u64);
                 }
+                Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
+                    let o = rd!(y);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    wr!(x, value as u64);
+                    let o = rd!(z);
+                    let value = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, j as usize)? } else { ctor_get(o, j as usize) } };
+                    wr!(next, value as u64);
+                }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
                 Op::Dec { x } => dec(rd!(x)),
                 Op::Incs { a, n } => {
@@ -1469,6 +1478,11 @@ impl<H: Host> Rt<H> {
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
+                Op::Jump { to } => pc = unsafe { ops.add(to as usize) },
+                Op::MoveJump { to, x, y } => {
+                    wr!(x, unsafe { val(fp, y) });
+                    pc = unsafe { ops.add(to as usize) };
+                }
                 Op::Jmp { to, a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], unsafe { val(fp, pair[1]) });
@@ -1670,23 +1684,33 @@ impl<H: Host> Rt<H> {
     /// or ownership scan, but retain their frame for native re-entry and trap attribution.
     fn call_applied(&mut self, f: u32, args: &[u64]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
-        if !self.trace && self.profile.is_none()
-            && let Entry::Prim(p, mut owned) = unsafe { *self.entry.get_unchecked(f as usize) }
-        {
-            self.calls += 1;
-            let base = self.frames.len();
-            self.frames.push(f);
-            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
-            let result = p(self, args);
-            self.meter_switch(metered);
-            self.unwind_frames(base, result.is_err());
-            if result.is_ok() {
-                while owned != 0 {
-                    dec(args[owned.trailing_zeros() as usize] as O);
-                    owned &= owned - 1;
+        if !self.trace && self.profile.is_none() {
+            match unsafe { *self.entry.get_unchecked(f as usize) } {
+                Entry::Ir(code) => {
+                    self.calls += 1;
+                    let metered = self.meter_switch(1);
+                    let result = self.enter(f, code, args);
+                    self.meter_switch(metered);
+                    return result;
                 }
+                Entry::Prim(p, mut owned) => {
+                    self.calls += 1;
+                    let base = self.frames.len();
+                    self.frames.push(f);
+                    let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+                    let result = p(self, args);
+                    self.meter_switch(metered);
+                    self.unwind_frames(base, result.is_err());
+                    if result.is_ok() {
+                        while owned != 0 {
+                            dec(args[owned.trailing_zeros() as usize] as O);
+                            owned &= owned - 1;
+                        }
+                    }
+                    return result;
+                }
+                _ => {}
             }
-            return result;
         }
         self.call(f, args)
     }
@@ -1866,6 +1890,42 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn join_transfers_preserve_values_on_every_branch() {
+        for arity in 0..=3 {
+            for branch in 0..=1 {
+                let mut rt = Rt::new(TestHost);
+                let f = ir(&mut rt, "join_transfers", 4, vec![], vec![]);
+                let params = (0..arity).map(|i| Param { x: 4 + i, borrow: true, ty: Ty::U64 }).collect();
+                let alts = (0..=1).map(|tag| (Some(tag), Block {
+                    instrs: vec![],
+                    term: Box::new(Term::Jmp(0, (0..arity).map(|i| Arg::Var(if tag == 0 { i + 1 } else { 3 - i })).collect())),
+                })).collect();
+                let returned = if arity == 0 { 0 } else { 4 };
+                let code = Code { params: vec![0, 1, 2, 3], nvars: 9, jps: vec![JoinPoint {
+                    params, body: Block {
+                        instrs: vec![
+                            Instr::VDecl(7, Ty::Object, Expr::Box(Ty::U64, returned)),
+                            Instr::VDecl(8, Ty::U64, Expr::Unbox(7)),
+                            Instr::Dec(7, 1, false),
+                        ],
+                        term: Box::new(Term::Ret(Arg::Var(8))),
+                    },
+                }], body: Block { instrs: vec![], term: Box::new(Term::Case(bx(0), 0, Ty::U64, alts)) } };
+                let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+                match arity {
+                    0 => assert!(p.ops.iter().any(|op| matches!(op, Op::Jump { .. }))),
+                    1 => assert!(p.ops.iter().any(|op| matches!(op, Op::MoveJump { .. }))),
+                    _ => assert!(p.ops.iter().any(|op| matches!(op, Op::Jmp { .. }))),
+                }
+                rt.fns[f as usize].code = Some(p);
+                rt.entry[f as usize] = Entry::Ir(p);
+                let value = rt.call(f, &[branch, 11, 22, 33]).unwrap();
+                assert_eq!(value, if arity == 0 { branch } else if branch == 0 { 11 } else { 33 });
+            }
+        }
     }
 
     #[test]
@@ -2290,6 +2350,67 @@ mod tests {
     }
 
     #[test]
+    fn projection_pairs_preserve_dependencies_external_views_and_ownership_fusion() {
+        struct ProjectionHost(Vec<usize>);
+        impl Host for ProjectionHost {
+            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+            fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O> {
+                rt.host.0.push(i);
+                unsafe { Ok(ctor_get(external_data(o) as O, i)) }
+            }
+            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        for dependent in [false, true] {
+            for incremented in [false, true] {
+                let mut rt = Rt::new(ProjectionHost(Vec::new()));
+                let child = unsafe { alloc_ctor(0, 2, 0) };
+                let root = unsafe { alloc_ctor(0, 2, 0) };
+                unsafe {
+                    ctor_set(child, 0, bx(5)); ctor_set(child, 1, bx(7));
+                    ctor_set(root, 0, child); ctor_set(root, 1, bx(9));
+                }
+                let external = unsafe { alloc_external(73, root as usize) };
+                let mut instrs = vec![
+                    Instr::VDecl(1, Ty::TObject, Expr::Proj(0, 0)),
+                    Instr::VDecl(2, Ty::TObject, Expr::Proj(1, if dependent { 1 } else { 0 })),
+                ];
+                if incremented { instrs.push(Instr::Inc(2, 1, false)); }
+                instrs.push(Instr::VDecl(3, Ty::U32, Expr::Unbox(2)));
+                let code = Code { params: vec![0], nvars: 4, jps: vec![],
+                    body: Block { instrs, term: Box::new(Term::Ret(Arg::Var(3))) } };
+                for fused in [false, true] {
+                    let f = rt.fun_id(crate::images::mk_name(if fused { "paired" } else { "separate" }));
+                    let mut p = flatten(f, code.clone(), &|_| None);
+                    assert_eq!(matches!(p.ops[0], Op::ProjPair { .. }), !incremented);
+                    if incremented { assert!(matches!(p.ops[1], Op::ProjInc { .. })); }
+                    if !fused {
+                        p.ops = p.ops.into_iter().flat_map(|op| match op {
+                            Op::ProjPair { first: [x, i, y], second: [next, j, z] } => vec![
+                                Op::Proj { x, i, y }, Op::Proj { x: next, i: j, y: z }],
+                            op => vec![op],
+                        }).collect();
+                    }
+                    let p = Box::leak(Box::new(p));
+                    rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
+                        params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
+                        ret: Ty::U32, ext: None, body: bx(0) });
+                    rt.fns[f as usize].kind = Kind::Ir;
+                    rt.fns[f as usize].code = Some(p);
+                    rt.entry[f as usize] = Entry::Ir(p);
+                    for input in [root, external] {
+                        rt.host.0.clear();
+                        assert_eq!(rt.call_borrowing(f, &[input as u64]).unwrap(), if dependent { 7 } else { 9 });
+                        if input == external { assert_eq!(rt.host.0, if dependent { vec![0] } else { vec![0, 1] }); }
+                        else { assert!(rt.host.0.is_empty()); }
+                        unsafe { assert_eq!((*root).rc, 1); assert_eq!((*child).rc, 1); }
+                    }
+                }
+                dec(external); dec(root);
+            }
+        }
+    }
+
+    #[test]
     fn boolean_branch_fusion_preserves_live_results_defaults_and_large_numbers() {
         let mut rt = Rt::new(TestHost);
         rt.prim("test_nat_lt", crate::prims::num::nat_lt, Own::Borrow);
@@ -2352,6 +2473,7 @@ mod tests {
             assert_eq!(CLOCK_READS.load(Ordering::Relaxed), reads, "native calls stay in the native span");
             let worker = named(rt, "meter_worker");
             let value = rt.call_ir(worker, &[0])?;
+            assert_eq!(rt.call_applied(worker, &[0])?, value);
             CLOCK.fetch_add(20, Ordering::Relaxed);
             let missing = named(rt, "meter_missing");
             assert!(rt.call(missing, &[]).is_err());
@@ -2376,7 +2498,7 @@ mod tests {
             assert!(rt.frames.is_empty());
             assert_eq!(rt.meter.as_ref().unwrap().kind, 0);
         }
-        assert_eq!(rt.meter.as_ref().unwrap().totals(), [14, 80]);
+        assert_eq!(rt.meter.as_ref().unwrap().totals(), [28, 80]);
         assert!(matches!(rt.entry[host as usize], Entry::Prim(..)));
         assert!(rt.profile.is_none());
     }

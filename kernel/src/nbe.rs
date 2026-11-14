@@ -31,18 +31,17 @@ use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
-/// Why an evaluation stops: a verdict error, or an argument whose type does not
-/// match its function's domain. A mismatch keeps the two types and the engine
-/// state it was found in until it is exported as a structured exception.
-/// Read-back for diagnostics runs only on the failure path.
+mod diagnostic;
+use diagnostic::{DiagnosticExpr, DiagnosticKind};
+
+/// A verdict failure or immutable codes retained for boundary readback.
 pub enum Failure {
     Error(Error),
-    Mismatch(Box<Mismatch>),
+    Diagnostic(Box<diagnostic::PendingDiagnostic>),
 }
 
-/// Application `e` contains an argument `a` of type `at` where its function's
-/// domain is `dom`, found at binder depth `d` with the control state shown.
-pub struct Mismatch {
+/// Application syntax and value codes retained for an argument mismatch.
+struct Mismatch {
     e: Expr,
     a: Expr,
     dom: V,
@@ -50,12 +49,6 @@ pub struct Mismatch {
     fn_type: Ty,
     env: EnvId,
     remaining: usize,
-    d: u32,
-    depth: u32,
-    eager: bool,
-    probe: Option<u32>,
-    exhausted: bool,
-    aborted: bool,
 }
 
 impl From<Error> for Failure {
@@ -718,6 +711,8 @@ pub struct Engine<'a> {
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
     meta: &'a [Meta],
+    #[cfg(debug_assertions)]
+    frozen_len: usize,
     pub env: &'a Environment,
     s: Store,
     params: Vec<Name>,
@@ -1136,6 +1131,8 @@ impl<'a> Engine<'a> {
             .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
+            #[cfg(debug_assertions)]
+            frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
             nodes: nodes.map_or(&[], |b| b.contiguous()),
             meta: meta.map_or(&[], |b| b.contiguous()),
             t,
@@ -1194,21 +1191,11 @@ impl<'a> Engine<'a> {
         let x = self.fresh(self.d, dom);
         self.d += 1;
         let r = f(self, x);
+        self.d -= 1;
         match r {
-            Ok(value) => { self.d -= 1; Ok(value) }
+            Ok(value) => Ok(value),
             Err(failure) => Err(self.binder_failure(failure, dom)),
         }
-    }
-
-    #[cold]
-    fn binder_failure(&mut self, failure: Failure, dom: V) -> Failure {
-        let mut error = self.exception(failure);
-        self.d -= 1;
-        if error.local_context_mut().is_some() {
-            let ty = match self.quote(dom) { Ok(ty) => ty, Err(failure) => return failure };
-            error.local_context_mut().unwrap().bound.insert(0, LocalDeclaration { index: self.d, ty, value: None });
-        }
-        error.into()
     }
 
     fn push(&mut self, val: Val) -> V {
@@ -1810,6 +1797,8 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
             return self.guarded(|en| en.eval_compound(env, e));
         }
@@ -1823,6 +1812,8 @@ impl<'a> Engine<'a> {
     }
 
     fn literal(&mut self, e: Expr) -> V {
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
@@ -1886,19 +1877,10 @@ impl<'a> Engine<'a> {
                 Ok(self.nat(n))
             }
             Val::Neutral(..) => Ok(self.neutral_app(f, Elim::App(a))),
-            _ => {
-                let function = self.quote(f)?;
-                let arg = self.quote(a)?;
-                let expr = self.t.app(function, arg);
-                Err(Error::structured(
-                    KernelException::FunExpected {
-                        lctx: LocalContext::default(),
-                        expr,
-                    },
-                    "application of a non-function",
-                )
-                .into())
-            }
+            _ => Err(self.diagnostic(DiagnosticKind::FunExpected {
+                expr: DiagnosticExpr::Application(f, a),
+                error: "application of a non-function".into(),
+            })),
         }
     }
 
@@ -2024,16 +2006,7 @@ impl<'a> Engine<'a> {
             _ => s,
         };
         let Val::Neutral(head, sp) = self.view().val(s) else {
-            let term = self.quote(s)?;
-            let proj = self.t.node(Node::Proj(n, i, term));
-            return Err(Error::structured(
-                KernelException::InvalidProj {
-                    lctx: LocalContext::default(),
-                    proj,
-                },
-                "projection of a non-structure value",
-            )
-            .into());
+            return Err(self.projection_error(s, n, i, "projection of a non-structure value"));
         };
         if let Head::Const(c, _, Class::Constructor) = head
             && !self.view().has_projections(sp)
@@ -2194,17 +2167,10 @@ impl<'a> Engine<'a> {
         let constructor = self.apply(of_list, list)?;
         let actual = self.checked_type(constructor)?;
         if !self.conv_types(actual, string)? {
-            let expr = self.quote(constructor)?;
-            let expected_type = self.quote(string)?;
-            return Err(Error::structured(
-                KernelException::ExprTypeMismatch {
-                    lctx: LocalContext::default(),
-                    expr,
-                    expected_type,
-                },
-                "String literal constructor form does not have type String",
-            )
-            .into());
+            return Err(self.diagnostic(DiagnosticKind::ExprTypeMismatch {
+                expr: constructor,
+                expected_type: string,
+            }));
         }
         self.s.string_types.insert((e, self.scope), string);
         Ok(string)
@@ -2694,17 +2660,10 @@ impl<'a> Engine<'a> {
         for &arg in args {
             value = self.neutral_app(value, Elim::App(arg));
         }
-        match self.quote(value) {
-            Ok(expr) => Error::structured(
-                KernelException::FunExpected {
-                    lctx: LocalContext::default(),
-                    expr,
-                },
-                "function type expected",
-            )
-            .into(),
-            Err(failure) => failure,
-        }
+        self.diagnostic(DiagnosticKind::FunExpected {
+            expr: DiagnosticExpr::Value(value),
+            error: "function type expected".into(),
+        })
     }
 
     fn major_premise(&mut self, n: Name, levels: List, prefix: &[V]) -> Result<V> {
@@ -2857,21 +2816,23 @@ impl<'a> Engine<'a> {
             match e {
                 Elim::App(a) => {
                     let pi = match self.ty_pi(ty) {
-                        Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") =>
-                        {
-                            let mut prefix = self.head_value(h);
-                            for elim in self.view().elims(sp).into_iter().take(position + 1) {
-                                prefix = self.neutral_app(prefix, elim);
+                        Ok(pi) => pi,
+                        Err(failure) => {
+                            if let Failure::Error(error) = failure {
+                                if matches!(error.exception(), KernelException::Other(msg) if msg == "function type expected") {
+                                    let mut prefix = self.head_value(h);
+                                    for elim in self.view().elims(sp).into_iter().take(position + 1) {
+                                        prefix = self.neutral_app(prefix, elim);
+                                    }
+                                    return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                                        expr: DiagnosticExpr::Value(prefix),
+                                        error,
+                                    }));
+                                }
+                                return Err(error.into());
                             }
-                            let expr = self.quote(prefix)?;
-                            return Err(error
-                                .replace_exception(KernelException::FunExpected {
-                                    lctx: LocalContext::default(),
-                                    expr,
-                                })
-                                .into());
+                            return Err(failure);
                         }
-                        result => result?,
                     };
                     if check {
                         let dom = self.pi_domain(pi)?;
@@ -2881,20 +2842,11 @@ impl<'a> Engine<'a> {
                             for elim in self.view().elims(sp).into_iter().take(position + 1) {
                                 prefix = self.neutral_app(prefix, elim);
                             }
-                            let app = self.quote(prefix)?;
-                            let function_type = self.ty_value(ty)?;
-                            let fn_type = self.quote(function_type)?;
-                            let arg_type = self.quote(at)?;
-                            return Err(Error::structured(
-                                KernelException::AppTypeMismatch {
-                                    lctx: LocalContext::default(),
-                                    app,
-                                    fn_type,
-                                    arg_type,
-                                },
-                                "application type mismatch",
-                            )
-                            .into());
+                            return Err(self.diagnostic(DiagnosticKind::AppTypeMismatch {
+                                app: DiagnosticExpr::Value(prefix),
+                                fn_type: ty,
+                                arg_type: at,
+                            }));
                         }
                     }
                     ty = self.pi_apply(pi, a)?;
@@ -2995,17 +2947,9 @@ impl<'a> Engine<'a> {
 
     #[cold]
     fn value_type_expected(&mut self, source: V) -> Failure {
-        match self.quote(source) {
-            Ok(expr) => Error::structured(
-                KernelException::TypeExpected {
-                    lctx: LocalContext::default(),
-                    expr,
-                },
-                "type expected",
-            )
-            .into(),
-            Err(failure) => failure,
-        }
+        self.diagnostic(DiagnosticKind::TypeExpected {
+            expr: DiagnosticExpr::Value(source),
+        })
     }
 
     #[inline]
@@ -3023,15 +2967,9 @@ impl<'a> Engine<'a> {
         match self.sort_level(t) {
             Err(Failure::Error(error)) if matches!(error.exception(), KernelException::Other(text) if text == "type expected") =>
             {
-                let expr = self.diagnostic_expr(env, source)?;
-                Err(Error::structured(
-                    KernelException::TypeExpected {
-                        lctx: LocalContext::default(),
-                        expr,
-                    },
-                    "type expected",
-                )
-                .into())
+                Err(self.diagnostic(DiagnosticKind::TypeExpected {
+                    expr: DiagnosticExpr::Source(env, source),
+                }))
             }
             result => result,
         }
@@ -3097,20 +3035,10 @@ impl<'a> Engine<'a> {
 
     #[cold]
     fn projection_error(&mut self, s: V, n: Name, i: u32, message: &str) -> Failure {
-        match self.quote(s) {
-            Ok(term) => {
-                let proj = self.t.node(Node::Proj(n, i, term));
-                Error::structured(
-                    KernelException::InvalidProj {
-                        lctx: LocalContext::default(),
-                        proj,
-                    },
-                    message,
-                )
-                .into()
-            }
-            Err(failure) => failure,
-        }
+        self.diagnostic(DiagnosticKind::InvalidProj {
+            expr: DiagnosticExpr::Projection(s, n, i),
+            error: message.into(),
+        })
     }
 
     fn projection_type(&mut self, s: V, st: V, n: Name, i: u32, check: bool) -> Result<V> {
@@ -3137,15 +3065,21 @@ impl<'a> Engine<'a> {
         let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
         let type_args = self.view().args(sp);
         for &a in &type_args[..params] {
-            let pi = self
-                .ty_pi(ty)
-                .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+            let pi = match self.ty_pi(ty) {
+                Ok(pi) => pi,
+                Err(_) => {
+                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
+                }
+            };
             ty = self.pi_apply(pi, a)?;
         }
         for f in 0..i {
-            let pi = self
-                .ty_pi(ty)
-                .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+            let pi = match self.ty_pi(ty) {
+                Ok(pi) => pi,
+                Err(_) => {
+                    return Err(self.projection_error(s, n, i, "invalid structure projection"));
+                }
+            };
             let field = if self.pi_uses_binder(pi) {
                 if prop {
                     let dom = self.pi_domain(pi)?;
@@ -3164,9 +3098,12 @@ impl<'a> Engine<'a> {
             };
             ty = self.pi_apply(pi, field)?;
         }
-        let pi = self
-            .ty_pi(ty)
-            .map_err(|_| self.projection_error(s, n, i, "invalid structure projection"))?;
+        let pi = match self.ty_pi(ty) {
+            Ok(pi) => pi,
+            Err(_) => {
+                return Err(self.projection_error(s, n, i, "invalid structure projection"));
+            }
+        };
         let r = self.pi_domain(pi)?;
         if prop && !self.is_prop_type(r)? {
             return Err(self.projection_error(s, n, i, "data projection out of Prop"));
@@ -3188,6 +3125,8 @@ impl<'a> Engine<'a> {
     /// Infer the type of term `e` under `env`; with `check`,
     /// fully check it.
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
+        #[cfg(debug_assertions)]
+        debug_assert!((e as usize) < self.frozen_len);
         match *self.view().node(e) {
             Node::Bound(i) => {
                 let v = self.view().lookup(env, i)?;
@@ -3288,15 +3227,10 @@ impl<'a> Engine<'a> {
                                     function = f;
                                 }
                             }
-                            let expr = self.diagnostic_expr(env, function)?;
-                            return Err(Error::structured(
-                                KernelException::FunExpected {
-                                    lctx: LocalContext::default(),
-                                    expr,
-                                },
-                                "function type expected",
-                            )
-                            .into());
+                            return Err(self.diagnostic(DiagnosticKind::FunExpected {
+                                expr: DiagnosticExpr::Source(env, function),
+                                error: "function type expected".into(),
+                            }));
                         }
                         Err(error) => return Err(error),
                     };
@@ -3346,18 +3280,10 @@ impl<'a> Engine<'a> {
                     let vt = self.infer(true, env, value)?;
                     let tv = self.eval(env, ty)?;
                     if !self.conv_types(tv, vt)? {
-                        let given_type = self.quote(vt)?;
-                        let expected_type = self.quote(tv)?;
-                        return Err(Error::structured(
-                            KernelException::LetTypeMismatch {
-                                lctx: LocalContext::default(),
-                                name: 0,
-                                given_type,
-                                expected_type,
-                            },
-                            "let value type mismatch",
-                        )
-                        .into());
+                        return Err(self.diagnostic(DiagnosticKind::LetTypeMismatch {
+                            given_type: vt,
+                            expected_type: tv,
+                        }));
                     }
                 }
                 let v = self.eval(env, value)?;
@@ -3368,16 +3294,16 @@ impl<'a> Engine<'a> {
                 let st = self.infer(check, env, s)?;
                 let sv = self.eval(env, s)?;
                 match self.projection_type(sv, st, n, i, check) {
-                    Err(Failure::Error(error))
-                        if matches!(error.exception(), KernelException::InvalidProj { .. }) =>
+                    Err(Failure::Diagnostic(diagnostic))
+                        if matches!(diagnostic.kind, DiagnosticKind::InvalidProj { .. }) =>
                     {
-                        let proj = self.diagnostic_expr(env, e)?;
-                        Err(error
-                            .replace_exception(KernelException::InvalidProj {
-                                lctx: LocalContext::default(),
-                                proj,
-                            })
-                            .into())
+                        let DiagnosticKind::InvalidProj { error, .. } = diagnostic.kind else {
+                            unreachable!();
+                        };
+                        Err(self.diagnostic(DiagnosticKind::InvalidProj {
+                            expr: DiagnosticExpr::Source(env, e),
+                            error,
+                        }))
                     }
                     result => result,
                 }
@@ -3407,7 +3333,7 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         let at = self.infer(true, env, a)?;
-        Err(Failure::Mismatch(Box::new(Mismatch {
+        Err(self.diagnostic(DiagnosticKind::Mismatch(Mismatch {
             e,
             a,
             dom,
@@ -3415,12 +3341,6 @@ impl<'a> Engine<'a> {
             fn_type,
             env,
             remaining,
-            d: self.d,
-            depth: self.depth,
-            eager: self.eager,
-            probe: self.probe,
-            exhausted: self.exhausted,
-            aborted: self.aborted,
         })))
     }
 
@@ -4169,14 +4089,14 @@ impl<'a> Engine<'a> {
             Val::Lam(..) | Val::Pi(..) | Val::LamType(..) => {
                 let dom = en.lam_domain(v)?;
                 let de = en.quote(dom)?;
-                let be = en.under(dom, |en, x| {
-                    let body = if matches!(en.view().val(v), Val::Lam(..)) {
-                        en.apply(v, x)?
-                    } else {
-                        en.instantiate(v, x)?
-                    };
-                    en.quote(body)
-                })?;
+                let x = en.fresh(en.d, dom);
+                en.d += 1;
+                let result = en.quote_body(v, x);
+                en.d -= 1;
+                let be = match result {
+                    Ok(body) => body,
+                    Err(failure) => return Err(en.binder_failure(failure, dom)),
+                };
                 Ok(en.t.node(if matches!(en.view().val(v), Val::Lam(..)) {
                     Node::Lam(de, be)
                 } else {
@@ -4217,143 +4137,27 @@ impl<'a> Engine<'a> {
         })
     }
 
-    // ------------------------------------------------------------ entry points
-
-    /// Instantiate source syntax for a diagnostic without normalizing the
-    /// application whose typing failed. Missing pruned cells are unmentioned.
-    #[cold]
-    fn diagnostic_expr(&mut self, env: EnvId, e: Expr) -> Result<Expr> {
-        let len = self.s.envs[env.0 as usize].len;
-        self.exact_vars(e);
-        let variables = self.s.exact_vars[&e].clone();
-        if variables.last().is_some_and(|&i| i >= len) {
-            return Err("loose bound variable".into());
-        }
-        let mut mentioned = variables.len();
-        let mut values = Vec::with_capacity(len as usize);
-        for i in (0..len).rev() {
-            let term = if mentioned > 0 && variables[mentioned - 1] == i {
-                mentioned -= 1;
-                let value = self.view().lookup(env, i)?;
-                self.quote(value)?
-            } else {
-                // This slot is absent from the source expression, including
-                // below binders. Its replacement is never inspected.
-                self.t.node(Node::Sort(0))
-            };
-            values.push(term);
-        }
-        let subst = self.s.envs[env.0 as usize].subst;
-        let e = if subst == NONE {
-            e
+    fn quote_body(&mut self, v: V, x: V) -> Result<Expr> {
+        let body = if matches!(self.view().val(v), Val::Lam(..)) {
+            self.apply(v, x)?
         } else {
-            let params = self.s.substs[subst as usize].params.clone();
-            let mut levels = self
-                .view()
-                .levels(self.s.substs[subst as usize].levels)
-                .to_vec();
-            for level in &mut levels {
-                *level = self.export_level(*level);
-            }
-            self.t.instantiate_levels(e, &params, &levels)
+            self.instantiate(v, x)?
         };
-        Ok(self.t.subst_many(e, &values))
+        self.quote(body)
     }
 
-    /// The verdict error of an evaluation result. Read-back storage is retained
-    /// only for failures; CLI formatting happens in `Error::fmt`.
-    fn verdict<T>(&mut self, r: Result<T>) -> crate::check::Result<T> {
-        match r {
-            Ok(x) => Ok(x),
-            Err(f) => Err(self.export_failure(f)),
-        }
-    }
-
-    #[cold]
-    fn export_failure(&mut self, failure: Failure) -> Error {
-        let mut error = self.exception(failure);
-        if let Some(lctx) = error.local_context_mut() {
-            lctx.locals = self.locals.iter().enumerate().map(|(i, &(ty, value))| LocalDeclaration { index: i as u32, ty, value }).collect();
-        }
-        error.attach(&mut self.t, self.env);
-        error
-    }
-
-    /// Export a delayed application mismatch in its actual checking state.
-    #[cold]
-    fn exception(&mut self, f: Failure) -> Error {
-        let m = match f {
-            Failure::Error(e) => return e,
-            Failure::Mismatch(m) => m,
-        };
-        let saved = (
-            self.d,
-            self.depth,
-            self.eager,
-            self.probe,
-            self.exhausted,
-            self.aborted,
-        );
-        (
-            self.d,
-            self.depth,
-            self.eager,
-            self.probe,
-            self.exhausted,
-            self.aborted,
-        ) = (m.d, m.depth, m.eager, m.probe, m.exhausted, m.aborted);
-        let result = (|| -> Result<Error> {
-            let domain = self.quote(m.dom)?;
-            let arg_type = self.quote(m.at)?;
-            let ft = self.ty_value(m.fn_type)?;
-            let fn_type = self.quote(ft)?;
-            let mut prefix = m.e;
-            for _ in 0..m.remaining {
-                if let Node::App(f, _) = *self.view().node(prefix) {
-                    prefix = f;
-                }
-            }
-            let app = self.diagnostic_expr(m.env, prefix)?;
-            Ok(Error::with_presentation(
-                KernelException::AppTypeMismatch {
-                    lctx: LocalContext::default(),
-                    app,
-                    fn_type,
-                    arg_type,
-                },
-                Presentation::Application {
-                    app: m.e,
-                    arg: m.a,
-                    domain,
-                    arg_type,
-                    depth: m.d,
-                },
-            ))
-        })();
-        (
-            self.d,
-            self.depth,
-            self.eager,
-            self.probe,
-            self.exhausted,
-            self.aborted,
-        ) = saved;
-        match result {
-            Ok(error) => error,
-            Err(failure) => self.exception(failure),
-        }
-    }
+    // ------------------------------------------------------------ entry points
 
     /// The value of a term without loose bound variables.
     pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
         let r = self.eval(ROOT, e);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 
     /// The type of a term without loose bound variables.
     pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
         let r = self.infer(check, ROOT, e);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 
     #[cold]
@@ -4385,38 +4189,173 @@ impl<'a> Engine<'a> {
     /// The sort level of a type value.
     pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
         let r = self.sort_level(v);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 
     /// Whether `v` reduces to `Prop`.
     pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
         let r = self.whnf(v);
-        let w = self.verdict(r)?;
+        let w = diagnostic::verdict(self, r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 
     /// The weak head normal form of a value.
     pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
         let r = self.whnf(v);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 
     /// Whether two types are definitionally equal.
     pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
         let r = self.conv_types(x, y);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 
     /// The term a value denotes.
     pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
         let r = self.quote(v);
-        self.verdict(r)
+        diagnostic::verdict(self, r)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_binders_defer_readback_without_mutating_frozen_syntax() {
+        let environment = Environment::new();
+        let mut terms = Terms::new();
+        let one = terms.succ(0);
+        let ty = terms.node(Node::Sort(one));
+        let bound = terms.node(Node::Bound(0));
+        let app = terms.app(bound, bound);
+        let body = terms.node(Node::Lam(bound, app));
+        let source = terms.node(Node::Lam(ty, body));
+        terms.freeze();
+        let frozen = terms.frozen();
+        let mut engine = Engine::new(
+            terms,
+            Some(&frozen.nodes),
+            Some(&frozen.meta),
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let lengths = (
+            engine.t.nodes.len(),
+            engine.t.meta.len(),
+            engine.t.u.levels.len(),
+        );
+        let failure = engine
+            .infer(true, ROOT, source)
+            .err()
+            .expect("non-function bound variable");
+        assert_eq!(engine.d, 0, "all binders unwind before returning a failure");
+        assert_eq!(
+            lengths,
+            (
+                engine.t.nodes.len(),
+                engine.t.meta.len(),
+                engine.t.u.levels.len()
+            ),
+            "the failed checking operation does not allocate diagnostic syntax"
+        );
+        let error = diagnostic::verdict::<V>(&mut engine, Err(failure)).unwrap_err();
+        let KernelException::FunExpected { expr, lctx } = error.exception() else {
+            panic!("{error:?}");
+        };
+        assert_eq!(*expr, app);
+        assert_eq!(lctx.bound.len(), 2);
+        assert_eq!(lctx.bound[0].index, 0);
+        assert_eq!(lctx.bound[0].ty, ty);
+        assert_eq!(lctx.bound[1].index, 1);
+        assert_eq!(lctx.bound[1].ty, bound);
+        assert_eq!(engine.d, 0, "boundary readback restores its control state");
+    }
+
+    #[test]
+    fn value_failures_allocate_expressions_only_at_the_boundary() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let prop = engine.sort(0);
+        let lengths = (
+            engine.t.nodes.len(),
+            engine.t.meta.len(),
+            engine.t.u.levels.len(),
+        );
+        let failure = engine
+            .apply(prop, prop)
+            .err()
+            .expect("sort is not a function");
+        assert_eq!(
+            lengths,
+            (
+                engine.t.nodes.len(),
+                engine.t.meta.len(),
+                engine.t.u.levels.len()
+            )
+        );
+        let error = diagnostic::verdict::<V>(&mut engine, Err(failure)).unwrap_err();
+        let KernelException::FunExpected { expr, .. } = error.exception() else {
+            panic!("{error:?}");
+        };
+        let Node::App(function, arg) = engine.t.nodes[*expr as usize] else {
+            panic!("application payload");
+        };
+        assert_eq!(engine.t.nodes[function as usize], Node::Sort(0));
+        assert_eq!(function, arg);
+        assert!(engine.t.nodes.len() > lengths.0);
+    }
+
+    #[test]
+    fn diagnostic_readback_failures_retain_outer_binders() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let prop_term = engine.t.node(Node::Sort(0));
+        let bound = engine.t.node(Node::Bound(0));
+        let malformed = engine.t.app(prop_term, bound);
+        let prop = engine.sort(0);
+        let domain = engine.push(Val::Lam(prop_term, ROOT, malformed));
+        let result = engine.under(prop, |en, _| {
+            en.under(domain, |en, _| -> Result<V> {
+                Err(en.diagnostic(DiagnosticKind::FunExpected {
+                    expr: DiagnosticExpr::Value(prop),
+                    error: "function type expected".into(),
+                }))
+            })
+        });
+        assert_eq!(engine.d, 0);
+        let error = diagnostic::verdict(&mut engine, result).unwrap_err();
+        let KernelException::FunExpected { lctx, .. } = error.exception() else {
+            panic!("{error:?}");
+        };
+        assert_eq!(lctx.bound.len(), 2);
+        assert_eq!(lctx.bound[0].index, 0);
+        assert_eq!(lctx.bound[1].index, 1);
+        assert!(lctx.bound.iter().all(|local| local.ty == prop_term));
+        assert_eq!(engine.d, 0);
+    }
 
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
@@ -4428,10 +4367,10 @@ mod tests {
         let env = engine.extend(env, UNUSED);
         let outer = engine.t.node(Node::Bound(1));
         let source = engine.t.app(prop, outer);
-        let read = engine.diagnostic_expr(env, source).ok().expect("unmentioned unused cell");
+        let read = diagnostic::diagnostic_expr(&mut engine, env, source).ok().expect("unmentioned unused cell");
         assert_eq!(engine.t.nodes[read as usize], Node::App(prop, prop));
         let absent = engine.t.node(Node::Bound(0));
-        assert!(engine.diagnostic_expr(env, absent).is_err(), "a mentioned unused cell is an actual failure");
+        assert!(diagnostic::diagnostic_expr(&mut engine, env, absent).is_err(), "a mentioned unused cell is an actual failure");
     }
 
     #[test]

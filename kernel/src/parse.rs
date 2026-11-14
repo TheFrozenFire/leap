@@ -1120,6 +1120,55 @@ mod tests {
     }
 
     #[test]
+    fn pooled_worker_store_survives_two_flushes_with_reused_scratch_ids() {
+        use crate::declaration::{Declaration, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let one = input.t.succ(0);
+        let sort = input.t.node(Node::Sort(one));
+        let bound = input.t.node(Node::Bound(0));
+        let body = input.t.node(Node::Let(prop, bound, bound));
+        let value = input.t.node(Node::Lam(prop, body));
+        let ty = input.t.node(Node::Pi(prop, prop));
+        let name = input.env.name("first");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty }, value,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        assert_eq!(input.stores.len(), 1);
+        let frozen_len = input.t.nodes.len();
+        let frozen = input.t.frozen();
+        let store = input.stores.pop().unwrap();
+        let mut worker = crate::nbe::Engine::new(
+            input.t.fork(), Some(&frozen.nodes), Some(&frozen.meta),
+            &input.env, store, vec![], false, false,
+        );
+        // Diagnostic read-back creates scratch terms without caching their ids.
+        let evaluated = worker.eval_term(value).unwrap();
+        let scratch = worker.read_back(evaluated).unwrap();
+        assert_eq!(scratch as usize, frozen_len);
+        assert!(matches!(worker.t.nodes[scratch as usize], Node::Lam(d, b)
+            if d == prop && b == bound));
+        let (_, store) = worker.into_parts();
+        input.stores.push(store);
+        drop(frozen);
+
+        let value = input.t.node(Node::Lam(sort, bound));
+        assert_eq!(value, scratch);
+        let ty = input.t.node(Node::Pi(sort, sort));
+        let name = input.env.name("second");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty }, value,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        assert_eq!(input.stores.len(), 1);
+        assert!(input.env.get(name).is_ok());
+    }
+
+    #[test]
     fn export_indices_match_an_exact_map_under_sparse_and_dense_updates() {
         let mut table = IndexMap::default();
         let mut reference = FxHashMap::default();

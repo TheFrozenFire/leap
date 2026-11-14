@@ -53,10 +53,16 @@ impl<'a, H: Host> Q<'a, H> {
     fn null(&mut self, args: Vec<Syntax>) -> Syntax {
         self.node("null", args)
     }
-    /// `mkCIdent c`: an identifier that refers to the constant `c` whatever is in scope.
+    /// `mkCIdent c`: an identifier that refers to the constant `c` whatever is in scope, preresolved to it, its name
+    /// `c` with the reserved macro scope of `_internal`, which no local captures.
     pub(super) fn cid(&mut self, c: &str) -> Syntax {
         let n = self.n(c);
-        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
+        let names = &mut self.h.st().names;
+        let at = names.str(n, "_@");
+        let internal = names.str(at, "_internal");
+        let hyg = names.str(internal, "_hyg");
+        let scoped = names.num(hyg, 0);
+        Syntax::of_node(Node::Ident(scoped, vec![Pre::Decl(n, Vec::new())]))
     }
     /// A fresh hygienic name for a variable the expansion binds.
     fn fresh(&mut self, base: &str) -> Name {
@@ -197,6 +203,16 @@ impl<'a, H: Host> Q<'a, H> {
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
                 let kind = self.kind(stx);
+                // So are the patterns of `let pat := e | alt` and `let pat ← e | alt`.
+                let pat_at = match kind.as_str() {
+                    "Lean.Parser.Term.doLetElse" => Some(3),
+                    "Lean.Parser.Term.doPatDecl" => Some(0),
+                    _ => None,
+                };
+                if let Some(at) = pat_at {
+                    let a = args.iter().enumerate().map(|(j, x)| if j == at { self.conv_pattern(x) } else { self.conv(x) }).collect::<R<Vec<_>>>()?;
+                    return Ok(Syntax::with_info(Node::Node(*k, a), *i));
+                }
                 if kind == "Lean.Parser.Term.doMatch" || kind == "Lean.Parser.Term.doCatchMatch" {
                     let last = args.len() - 1;
                     let mut a = args[..last].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
@@ -948,6 +964,9 @@ enum Head {
     Node { quoted: Stx, kind: Name, args: Vec<Stx>, ident: bool, lit: bool },
     /// An optional splice `$[contents]?` as the whole node (`quoted`), binding the antiquotations `ids` in it.
     OptSplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name> },
+    /// A splice `$[contents]*` (`$[contents],*` with `sep_by`) as the whole node (`quoted`), binding the arrays of
+    /// the antiquotations `ids` in it.
+    ManySplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name>, sep_by: bool },
 }
 
 enum MatchResult {
@@ -965,7 +984,7 @@ impl<H: Host> Q<'_, H> {
             Pat::At(x, p) => Ok(match self.head(p)? {
                 Head::Unconditional(b) => Head::Unconditional(Bind::At(*x, Box::new(b))),
                 Head::Antiquot(ks, b) => Head::Antiquot(ks, Bind::At(*x, Box::new(b))),
-                Head::Node { .. } | Head::OptSplice { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
+                Head::Node { .. } | Head::OptSplice { .. } | Head::ManySplice { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
             }),
             Pat::Quot(quoted) => {
                 if matches!(quoted, Stx::Atom(..)) || kind_is(self.h, quoted, "patternIgnore") {
@@ -1009,13 +1028,15 @@ impl<H: Host> Q<'_, H> {
                     }));
                 }
                 if quoted.args().len() == 1 && let Some(k) = self.splice_kind(&arg(quoted, 0)) {
-                    if self.h.st_ref().names.display(k) != "optional" {
-                        return Err("match (syntax) : antiquotation splice `$[...]` pattern".into());
-                    }
+                    let k = self.h.st_ref().names.display(k).to_string();
                     let splice = arg(quoted, 0);
                     let contents = arg(&splice, 3).args().to_vec();
                     let ids = self.antiquotation_ids(&splice)?;
-                    return Ok(Head::OptSplice { quoted: quoted.clone(), contents, ids });
+                    return Ok(if k == "optional" {
+                        Head::OptSplice { quoted: quoted.clone(), contents, ids }
+                    } else {
+                        Head::ManySplice { quoted: quoted.clone(), contents, ids, sep_by: k == "sepBy" }
+                    });
                 }
                 if quoted.args().iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some()) {
                     return Err("match (syntax) : a pattern with a splice among other arguments".into());
@@ -1047,7 +1068,7 @@ impl<H: Host> Q<'_, H> {
             Head::Node { quoted, kind, args, ident, lit } => {
                 if *ident || *lit { Check::Other(quoted.clone()) } else { Check::Shape(vec![*kind], Some(args.len())) }
             }
-            Head::OptSplice { quoted, .. } => Check::Other(quoted.clone()),
+            Head::OptSplice { quoted, .. } | Head::ManySplice { quoted, .. } => Check::Other(quoted.clone()),
         }
     }
 
@@ -1144,7 +1165,7 @@ impl<H: Host> Q<'_, H> {
                 }
                 Check::Unconditional => MatchResult::Undecided,
             },
-            Head::OptSplice { quoted, .. } => match taken {
+            Head::OptSplice { quoted, .. } | Head::ManySplice { quoted, .. } => match taken {
                 Check::Other(stx2) if quoted.struct_eq(stx2) => MatchResult::Covered(rest, true),
                 _ => MatchResult::Undecided,
             },
@@ -1261,6 +1282,42 @@ impl<H: Host> Q<'_, H> {
                 let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
                 let semi = self.null(vec![Syntax::atom(";")]);
                 self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
+            }
+            Head::ManySplice { contents, ids, sep_by, .. } => {
+                // `match (__discr.getArgs).mapM (fun | `(contents) => some tuple | _ => none) with | some res => yes
+                // | none => no`, `getSepElems` for a separated splice; with several antiquotations, each the
+                // projection of the tuples.
+                let (contents, ids, sep_by) = (contents.clone(), ids.clone(), *sep_by);
+                let mut y = self.compile(rest, yes)?;
+                let n = self.compile(discrs.clone(), non_exhaustive)?;
+                let mut elems = self.capp("Lean.Syntax.getArgs", vec![d.clone()]);
+                if sep_by {
+                    elems = self.capp("Array.getSepElems", vec![elems]);
+                }
+                let id_stx: Vec<Syntax> = ids.iter().map(|&x| Syntax::ident(x)).collect();
+                let tuple = self.mk_tuple(&id_stx);
+                let res = if let [one] = id_stx.as_slice() {
+                    one.clone()
+                } else {
+                    let tuples = Syntax::ident(self.fresh("tuples"));
+                    for id in &id_stx {
+                        let proj = self.fun_pat(tuple.clone(), id.clone());
+                        let m = self.capp("Array.map", vec![proj, tuples.clone()]);
+                        y = self.have(id.clone(), m, y);
+                    }
+                    tuples
+                };
+                let null = self.n("null");
+                let contents = if contents.len() == 1 { contents[0].clone() } else { Stx::node(null, contents) };
+                let x = self.fresh("x");
+                let some_t = self.capp("Option.some", vec![tuple]);
+                let none_t = self.cid("Option.none");
+                let inner = self.compile(vec![Syntax::ident(x)], vec![(vec![Pat::Quot(contents)], some_t), (vec![Pat::Hole], none_t)])?;
+                let f = self.fun1(x, inner);
+                let mapped = self.capp("Array.mapM", vec![f, elems]);
+                let some_p = self.capp("Option.some", vec![res]);
+                let none_p = self.cid("Option.none");
+                self.mk_match(vec![mapped], vec![(vec![some_p], y), (vec![none_p], n)])
             }
         };
         Ok(self.have(d, discrs[0].clone(), body))

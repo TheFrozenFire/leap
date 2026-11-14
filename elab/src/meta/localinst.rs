@@ -17,7 +17,7 @@ pub struct LocalInsts {
     /// The keys of each of the scope's entries.
     entries: Vec<Vec<Key>>,
     /// The instance entries of each constant among the environment's.
-    by_name: crate::shared::Shared<FxHashMap<Name, Vec<u32>>>,
+    by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
     /// its type.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,

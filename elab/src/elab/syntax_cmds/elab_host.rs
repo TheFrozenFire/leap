@@ -120,7 +120,8 @@ impl<C: Core> Elab<C> {
         let value = self.expand_term_macros(value)?;
         let r = (|| {
             let x = self.elab(&value, Some(ty))?;
-            self.synthesize_with_defaults()?;
+            // `elabMutualDef`'s `synthesizeSyntheticMVarsNoPostponing`.
+            self.synthesize(crate::elab::Postpone::No)?;
             Ok(x)
         })();
         let x = match r {

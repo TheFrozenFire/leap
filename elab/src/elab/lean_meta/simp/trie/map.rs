@@ -1,6 +1,8 @@
 //! The simp trie root's `PersistentHashMap.alterAux` specialization.
 use super::*;
 
+const INSTANCE_ALTER: &str = "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_1";
+
 const ALTER: &str = "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_1";
 
 /// Consume a one-field constructor, retaining its cell when exclusive.
@@ -181,7 +183,7 @@ fn map_insert<K: MapKey>(node: O, h: usize, depth: usize, key: O, value: O) -> O
 
 /// The simp callback always returns a trie. Collision hits move the key to the end;
 /// missing keys use `insertAux`, including its depth-limited collision expansion.
-fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth: usize, key: O) -> R<O> {
+fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: usize, depth: usize, key: O) -> R<O> {
     unsafe {
         if tag(node) == 1 {
             let old_keys = ctor_get(node, 0);
@@ -197,7 +199,7 @@ fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, nod
                 inc(key);
                 *array_data(old_keys).add(n - 1) = key;
                 *array_data(values).add(n - 1) = bx(0);
-                *array_data(values).add(n - 1) = insert::<C, SIMPROC>(rt, keys, value, 1, child)?;
+                *array_data(values).add(n - 1) = insert::<C, V>(rt, keys, value, 1, child)?;
                 return Ok(collision(cell, old_keys, values));
             }
             inc(key);
@@ -213,7 +215,7 @@ fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, nod
             join(bx(0), key, create(keys, value, 1))
         } else if tag(entry) == 1 {
             let (cell, child) = take_one(entry);
-            let child = alter::<C, SIMPROC>(rt, keys, value, child, h >> 5, depth + 1, key)?;
+            let child = alter::<C, V>(rt, keys, value, child, h >> 5, depth + 1, key)?;
             if let Some(entry) = unary(child) {
                 dec(child);
                 dec(cell);
@@ -226,7 +228,7 @@ fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, nod
             inc(key);
             if key_eq(key, old_key) {
                 dec(old_key);
-                join(cell, key, insert::<C, SIMPROC>(rt, keys, value, 1, child)?)
+                join(cell, key, insert::<C, V>(rt, keys, value, 1, child)?)
             } else {
                 dec(cell);
                 one(bx(0), 1, collision(bx(0), lean_rt::prims::array::mk_array(&[old_key, key]), lean_rt::prims::array::mk_array(&[child, create(keys, value, 1)])))
@@ -237,8 +239,8 @@ fn alter<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, keys: O, value: O, nod
     }
 }
 
-fn alter_aux<C: Core, const SIMPROC: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = alter::<C, SIMPROC>(rt, a[0] as O, a[1] as O, a[2] as O, a[3] as usize, a[4] as usize, a[5] as O);
+fn alter_aux<C: Core, V: Value>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let r = alter::<C, V>(rt, a[0] as O, a[1] as O, a[2] as O, a[3] as usize, a[4] as usize, a[5] as O);
     dec(a[1] as O);
     dec(a[5] as O);
     r.map(|o| o as u64)
@@ -322,7 +324,7 @@ fn add_simproc<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]))
         } else {
             let key = array_get(keys, 0);
-            alter::<C, true>(rt, keys, entry, root, DiscrKey::hash(key) as usize, 1, key)?
+            alter::<C, Simproc>(rt, keys, entry, root, DiscrKey::hash(key) as usize, 1, key)?
         };
         ctor_set(state, which, root);
         dec(entry);
@@ -356,7 +358,7 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]))
         } else {
             let key = array_get(keys, 0);
-            alter::<C, false>(rt, keys, e, root, DiscrKey::hash(key) as usize, 1, key)?
+            alter::<C, SimpTheorem>(rt, keys, e, root, DiscrKey::hash(key) as usize, 1, key)?
         };
         ctor_set(d, which, root);
         let names = ctor_get(d, 2);
@@ -370,8 +372,9 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.Simp.Simprocs.addCore", add_simproc, Own::Decl);
-    rt.over(ALTER, alter_aux::<C, false>, Own::Decl);
-    rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, true>, Own::Decl);
+    rt.over(INSTANCE_ALTER, alter_aux::<C, InstanceEntry>, Own::Decl);
+    rt.over(ALTER, alter_aux::<C, SimpTheorem>, Own::Decl);
+    rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, Simproc>, Own::Decl);
     rt.over("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem, Own::Decl);
 }
 
@@ -560,7 +563,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn simp_root_alter_equals_lean_with_collisions_and_shared_versions() {
+    fn trie_root_alter_equals_lean_with_collisions_replacement_and_shared_versions() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             super::super::super::super::set_imports(&["Lean".into()]);
@@ -568,9 +571,9 @@ mod tests {
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut e;
             let rt = &mut layer.rt;
-            for simproc in [false, true] {
-                let alter_name = if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
-                let insert_name = if simproc { "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0" } else { INSERT };
+            for (simproc, instance) in [(false, false), (true, false), (false, true)] {
+                let alter_name = if instance { INSTANCE_ALTER } else if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
+                let insert_name = if instance { INSTANCE_INSERT } else if simproc { "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0" } else { INSERT };
                 let insert = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == insert_name).unwrap();
                 rt.fns[insert].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[insert].host = false;
@@ -595,7 +598,7 @@ mod tests {
                     let mut a = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
                     let mut b = one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]));
                     let mut versions = Vec::new();
-                    for j in 0..900 {
+                    for j in 0..1500 {
                         let ks = keys[j % keys.len()];
                         let k = array_get(ks, 0);
                         let h = rt.call_borrowing(hash, &[k as u64]).unwrap();
@@ -603,7 +606,13 @@ mod tests {
                         ctor_set(proof, 0, mk_name(&format!("MapTest.p{}", j % 3)));
                         ctor_set(proof, 1, bx(0));
                         *(ctor_scalar(proof, 2, 0) as *mut u64) = 0;
-                        let v = if simproc {
+                        let v = if instance {
+                            let value = alloc_ctor(0, 5, 1);
+                            inc(ks);
+                            for (i, x) in [ks, proof, bx(j), bx(0), lean_rt::prims::array::mk_array(&[])].into_iter().enumerate() { ctor_set(value, i, x); }
+                            *ctor_scalar(value, 5, 0) = (j % 3) as u8;
+                            value
+                        } else if simproc {
                             dec(proof);
                             let entry = alloc_ctor(0, 2, 1);
                             ctor_set(entry, 0, mk_name(&format!("MapTest.proc{}", j % 3)));
@@ -622,7 +631,7 @@ mod tests {
                         inc(k);
                         a = rt.call(f, &[ks as u64, v as u64, a as u64, h, 1, k as u64]).unwrap() as O;
                         inc(k);
-                        let native = if simproc { alter_aux::<Native, true> } else { alter_aux::<Native, false> };
+                        let native = if instance { alter_aux::<Native, InstanceEntry> } else if simproc { alter_aux::<Native, Simproc> } else { alter_aux::<Native, SimpTheorem> };
                         b = native(rt, &[ks as u64, v as u64, b as u64, h, 1, k as u64]).unwrap() as O;
                         same(a, b);
                         if j % 71 == 0 { inc(a); inc(b); versions.push((a, b)); }

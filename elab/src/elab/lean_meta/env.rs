@@ -70,6 +70,11 @@ struct RegistryArray {
     output: O,
 }
 
+struct PersistentRegistry {
+    input: State,
+    extensions: FxHashMap<usize, O>,
+}
+
 /// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
 /// their attribute first, so unrelated sets need not decode each other's theorem expressions.
 struct RecordDecoder {
@@ -123,6 +128,7 @@ unsafe fn drop_version(data: usize) {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
+    persistent_registry: Option<PersistentRegistry>,
     pub base: FxHashMap<usize, O>,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
@@ -137,6 +143,8 @@ pub struct Exts {
     build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
     /// The IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), O>,
+    /// Each extension's immutable imported-entry table, in the importing module's header order.
+    ordered_entries: FxHashMap<(u32, usize, EntrySource), State>,
     versions: Vec<im::HashMap<usize, State>>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
@@ -237,6 +245,19 @@ pub struct Exts {
 }
 
 impl Exts {
+    fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
+        if self.persistent_registry.as_ref().is_none_or(|r| r.input.0 != input) {
+            let mut extensions = FxHashMap::default();
+            for k in 0..unsafe { array_size(input) } {
+                let p = unsafe { array_get(input, k) };
+                extensions.entry(ext_idx(unsafe { ctor_get(p, 0) })).or_insert(p);
+            }
+            // Retaining the source makes any registry mutation copy its array before changing entries.
+            self.persistent_registry = Some(PersistentRegistry { input: State::retain(input), extensions });
+        }
+        self.persistent_registry.as_ref().expect("persistent extension registry").extensions.get(&index).copied()
+    }
+
     /// Empty imported entry arrays are immutable and shared by every extension and module view.
     fn empty_entries(&mut self) -> O {
         *self.empty.get_or_insert_with(|| {
@@ -382,6 +403,9 @@ pub(super) struct Imported {
     by_native_module: FxHashMap<Name, usize>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum EntrySource { Declarations, Ir }
+
 /// The imports of module `module`'s environment (built once, as import work).
 fn imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<&Imported> {
     if !rt.host.exts.headers.contains_key(&module.0) {
@@ -519,8 +543,13 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O>
 /// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
 /// entries at the level imported (from `per_image`, by image) or, imported without data, its IR's; a build module's
 /// from `build` (by name), else none.
-fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image: impl Fn(usize) -> Option<O>,
+fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, source: EntrySource, name: &str, per_image: impl Fn(usize) -> Option<O>,
     build: &FxHashMap<String, O>) -> R<O> {
+    let key = (module.0, extension, source);
+    if let Some(entries) = rt.host.exts.ordered_entries.get(&key) {
+        inc(entries.0);
+        return Ok(entries.0);
+    }
     let srcs = imported(rt, module)?.srcs.clone();
     let mut out = Vec::with_capacity(srcs.len());
     for (src, has_data) in srcs {
@@ -540,7 +569,10 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, per_image:
             None => rt.host.exts.empty_entries(),
         });
     }
-    Ok(lean_rt::prims::array::mk_array(&out))
+    let entries = lean_rt::prims::array::mk_array(&out);
+    inc(entries);
+    rt.host.exts.ordered_entries.insert(key, State(entries));
+    Ok(entries)
 }
 
 // `Environment.getModuleIdx? (env) (moduleName)`: its position among the environment's imports.
@@ -1792,7 +1824,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let key = (module.0, i);
         if !rt.host.exts.imported_states.contains_key(&key) {
             let add = unsafe { ctor_get(p, 2) };
-            let ordered = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
+            let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
             for o in [add, ctx] { inc(o); }
             let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
             let mut st = est_value(rt, out, &format!("the state of {name}"))?;
@@ -1872,7 +1904,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
-    let lean = lean_entries(rt, module, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
+    let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, |m| Some(unsafe { array_get(imported, m) }), &build)?;
     Ok(mk(0, &[lean, st], 0))
 }
 
@@ -1900,7 +1932,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         return;
     }
     rt.host.grind_simprocs.clear();
-    super::simp::clear_simprocs_cache(rt);
+    rt.host.exts.ordered_entries.clear();
     rt.host.exts.order = order.to_vec().into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
@@ -2068,13 +2100,7 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
 fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
-    for k in 0..unsafe { array_size(pexts) } {
-        let p = unsafe { array_get(pexts, k) };
-        if ext_idx(unsafe { ctor_get(p, 0) }) == i {
-            return Ok(Some(p));
-        }
-    }
-    Ok(None)
+    Ok(rt.host.exts.persistent_descriptor(pexts, i))
 }
 
 /// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with its entries in
@@ -2098,7 +2124,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         build.insert(m, es);
     }
     let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| lean_rt::images::Images::entries(rt.host.im.modules[m].ir.root, &name)).collect();
-    let entries = lean_entries(rt, module, &name, |m| ir[m], &build)?;
+    let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, |m| ir[m], &build)?;
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);
     let out = rt.apply(init, &[bx(0)])?;

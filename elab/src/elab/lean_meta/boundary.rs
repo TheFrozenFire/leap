@@ -45,6 +45,7 @@ impl Drop for Reducibility {
 /// `Meta.Context`'s fields.
 const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
+const MCTX_LOCAL_INSTANCES: usize = 3;
 
 fn transparency(cfg_with_key: O) -> R<Transparency> {
     let cfg = unsafe { ctor_get(cfg_with_key, 0) };
@@ -356,7 +357,28 @@ pub(super) fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let ty = to_expr(&mut rt.host, a[0] as O)?;
+    // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
+    // `isRedundantLocalInst?` does) are not candidates.
+    let lean_insts: Vec<u32> = unsafe {
+        let arr = ctor_get(a[2] as O, MCTX_LOCAL_INSTANCES);
+        let mut v = Vec::new();
+        for i in 0..array_size(arr) {
+            let fv = to_expr(&mut rt.host, ctor_get(array_get(arr, i), 1))?;
+            if let E::FVar(x) = rt.host.elab().m.st_ref().get(fv) {
+                v.push(x);
+            }
+        }
+        v
+    };
+    let m = &mut rt.host.elab().m;
+    let c = m.lctx();
+    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|x| !lean_insts.contains(x)).collect();
+    if !left_out.is_empty() {
+        let c2 = m.ctx_erase(c, &left_out);
+        m.set_lctx(c2);
+    }
     let r = rt.host.elab().m.synth_instance(ty);
+    rt.host.elab().m.set_lctx(c);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -1051,7 +1073,12 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, meta_ctx, ms_ref)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
-    let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))?;
+    // `Term.Context.mayPostpone` (its first `Bool`): the caller's, as Lean's `elabTerm` runs under it.
+    let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
+    let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
+    rt.host.elab().may_postpone = outer;
+    let r = r?;
     if rt.trace_frames {
         let e = rt.host.elab();
         let shown = match &r {

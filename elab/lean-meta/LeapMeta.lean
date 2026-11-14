@@ -1183,6 +1183,10 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
       let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
       out := out.push <| record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
         ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))]
+  if changed.contains Term.termElabAttribute.ext.ext.name then
+    for e in newEntries Term.termElabAttribute.ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push <| record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
   if changed.contains reducibilityExtraExt.ext.name then
     for e in newEntries reducibilityExtraExt env₀ env do
       let (scope, (n, status)) := scopeOf e

@@ -125,7 +125,7 @@ impl<C: Core> Elab<C> {
                 if !p.termination.is_none() {
                     return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
                 }
-                if let Some(e) = self.add_non_rec(p, target, true, true)? {
+                if let Some(e) = self.add_non_rec(p, target, true, true, true)? {
                     out = Some(e);
                 }
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
             self.rec_eqn_infos.insert(n, info.clone());
         }
         for p in nr.preds {
-            if let Some(e) = self.add_non_rec(p, target, true, false)? {
+            if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
                 out = Some(e);
             }
         }
@@ -205,7 +205,7 @@ impl<C: Core> Elab<C> {
             let n = crate::run::name_json(&self.m.st_ref().names, p.name);
             self.new_entries.push(serde_json::json!({ "structuralRec": n, "recArgPos": pos }));
             let su = self.smart_unfolding_pre_def(&p, pos)?;
-            self.add_non_rec(su, target, true, false)?;
+            self.add_non_rec(su, target, true, false, false)?;
         }
         Ok(out)
     }
@@ -292,15 +292,25 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `addNonRec`, or with `compile` `addAndCompileNonRec` (code generated unless a theorem or
-    /// `noncomputable`): the target is returned, any other definition becomes an auxiliary declaration.
-    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool, compile: bool) -> R<Option<Elaborated>> {
+    /// `noncomputable`): the target is returned, any other definition becomes an auxiliary declaration. With
+    /// `cleanup_value`, under `cleanup.letToHave`, a definition's value has its non-dependent `let`s as `have`s
+    /// unless it is unsafe, a theorem, an opaque constant or a proof (`letToHaveValue`).
+    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
+        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
+            p.value = self.let_to_have(p.value)?;
+        }
         self.add_decl_non_rec(p, target, compile)
     }
 
-    /// `addNonRec` after `abstractNestedProofs`.
+    /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
+    /// `have`s (`letToHaveType`).
     fn add_decl_non_rec(&mut self, p: PreDef, target: Name, compile: bool) -> R<Option<Elaborated>> {
+        let mut p = p;
+        if self.m.opts().cleanup_let_to_have {
+            p.ty = self.let_to_have(p.ty)?;
+        }
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
@@ -324,7 +334,7 @@ impl<C: Core> Elab<C> {
                 }
                 _ => None,
             };
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints }));
+            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false }));
         }
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: false }, None, None);
         self.fork_on_add(kind, compiled);
@@ -359,7 +369,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, true, false)? {
+            if let Some(e) = self.add_non_rec(q, target, true, false, false)? {
                 out = Some(e);
             }
         }
