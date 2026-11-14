@@ -21,6 +21,7 @@ pub use simp::{LeanDisch, LeanSimproc};
 mod state;
 mod syntax;
 mod terms;
+mod trie;
 
 use super::Elab;
 use super::tactic::Goals;
@@ -478,6 +479,7 @@ impl<C: Core> Meta<C> {
             fresh::register(rt);
             grind::register(rt);
             parser::register(rt);
+            trie::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
