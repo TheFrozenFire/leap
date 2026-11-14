@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct Objects {
     stable: FxHashMap<usize, (O, O)>,
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
-    persistent: rustc_hash::FxHashSet<usize>,
+    persistent: super::persistent::Persistent,
     generation: usize,
     images: ImageRanges,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
@@ -75,7 +75,7 @@ impl Objects {
         }
         if is_scalar(root) || root.is_null() { return Ok(root); }
         let key = root as usize;
-        if self.images.contains(key) || self.persistent.contains(&key) {
+        if self.images.contains(key) || self.persistent.contains(key) {
             inc(root);
             return Ok(root);
         }
@@ -102,7 +102,7 @@ impl Objects {
                     if self.images.contains(key) {
                         inc(o); values.insert(key, (o, true)); continue;
                     }
-                    if self.persistent.contains(&key) {
+                    if self.persistent.contains(key) {
                         values.insert(key, (o, true));
                         continue;
                     }
@@ -244,7 +244,9 @@ impl Objects {
                     }
                 };
                 if let Some((old, _)) = values.insert(key, (output, stable)) { if !old.is_null() { dec(old); } }
-                if stable {
+                if stable && o == output && unsafe { (*o).rc } == 0 {
+                    self.persistent.insert(key);
+                } else if stable {
                     inc(o); inc(output);
                     self.stable.insert(key, (o, output));
                 }
@@ -296,8 +298,15 @@ mod tests {
                 assert_eq!(converted, immutable);
                 mark_persistent(converted);
                 objects.end_declaration();
-                assert!(objects.persistent.contains(&(converted as usize)));
+                assert!(objects.persistent.contains(converted as usize));
                 assert_eq!(objects.copy(rt, immutable).unwrap(), immutable);
+                assert!(objects.stable.is_empty());
+
+                let imported = alloc_ctor(0, 1, 0);
+                ctor_set(imported, 0, mk_string("persistent immutable state"));
+                mark_persistent(imported);
+                assert_eq!(objects.copy(rt, imported).unwrap(), imported);
+                assert!(objects.persistent.contains(imported as usize));
                 assert!(objects.stable.is_empty());
 
                 let zero = level(&mut rt.host, crate::level::LevelStore::ZERO);
@@ -313,7 +322,7 @@ mod tests {
                 let first = objects.copy(rt, graph).unwrap();
                 mark_persistent(first);
                 objects.end_declaration();
-                assert!(!objects.persistent.contains(&(first as usize)));
+                assert!(!objects.persistent.contains(first as usize));
                 let ty = rt.host.elab().m.st().prop();
                 let term = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
                 *cell_val(cell) = expr(&mut rt.host, term);

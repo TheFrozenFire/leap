@@ -13,6 +13,7 @@
 use super::MetaHost;
 mod own;
 mod images;
+mod persistent;
 use images::ImageRanges;
 pub(crate) use own::Objects;
 use super::syntax::{lean_name, native_name};
