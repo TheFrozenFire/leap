@@ -88,13 +88,21 @@ pub struct Conv {
     /// Lean objects (terms, levels, local contexts) of Lean code's trees, by address, as materialized; the keys
     /// are held too, so that their addresses are not reused while the conversion runs.
     lean: FxHashMap<usize, O>,
+    /// The engine's metavariables and universe metavariables the conversion's objects mention, which its
+    /// metavariable context declares.
+    mvars: Vec<u32>,
+    mvars_seen: rustc_hash::FxHashSet<u32>,
+    lmvars: Vec<u32>,
+    lmvars_seen: rustc_hash::FxHashSet<u32>,
+    insts: FxHashMap<u32, O>,
     env: O,
+    /// The conversion's metavariable context, made empty and given its declarations once the trees are made.
     mctx: O,
 }
 
 impl Drop for Conv {
     fn drop(&mut self) {
-        let maps = [&self.exprs, &self.levels, &self.lctxs];
+        let maps = [&self.exprs, &self.levels, &self.lctxs, &self.insts];
         for o in maps.into_iter().flat_map(|m| m.values()).chain(self.stxs.values()).chain(self.lean.values()) {
             dec(*o);
         }
@@ -133,6 +141,14 @@ impl Conv {
         lean_rt::name::mk_name_num(prefix, i as usize)
     }
 
+    /// The conversion's name for metavariable `m`, which its context declares.
+    fn mvar(&mut self, m: u32) -> O {
+        if self.mvars_seen.insert(m) {
+            self.mvars.push(m);
+        }
+        Self::var(self.mvar_prefix, m)
+    }
+
     /// Remember Lean object `o` materialized as `r`.
     fn remember(&mut self, o: O, r: O) {
         inc(o);
@@ -161,7 +177,12 @@ impl Conv {
                 let p = syntax::lean_name(&mut rt.host, p);
                 call(rt, ctor[4], &[p as u64])?
             }
-            LNode::MVar(m) => call(rt, ctor[5], &[Self::var(self.lmvar_prefix, m) as u64])?,
+            LNode::MVar(m) => {
+                if self.lmvars_seen.insert(m) {
+                    self.lmvars.push(m);
+                }
+                call(rt, ctor[5], &[Self::var(self.lmvar_prefix, m) as u64])?
+            }
         };
         inc(o);
         self.levels.insert(l.0, o);
@@ -212,7 +233,10 @@ impl Conv {
             let o = match n {
                 E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
                 E::FVar(i) => call(rt, ctor[tags::FVAR], &[Self::var(self.fvar_prefix, i) as u64])?,
-                E::MVar(m) => call(rt, ctor[tags::MVAR], &[Self::var(self.mvar_prefix, m) as u64])?,
+                E::MVar(m) => {
+                    let n = self.mvar(m);
+                    call(rt, ctor[tags::MVAR], &[n as u64])?
+                }
                 E::Sort(l) => {
                     let l = self.level(rt, l)?;
                     call(rt, ctor[tags::SORT], &[l as u64])?
@@ -264,6 +288,38 @@ impl Conv {
         })
     }
 
+    /// The type or value `e` of the last declaration of context `c`, instantiated when that mentions only the
+    /// declarations before it, as Lean's contexts always do. The engine's assignments can break that (Lean's
+    /// `checkAssignment` keeps them from it): the term is kept as it is, its metavariables declared, so that the
+    /// context stays one Lean can have.
+    fn decl_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, c: Ctx) -> R<O> {
+        if !rt.host.elab().m.st_ref().ex.has_any_mvar(e) {
+            return self.expr(rt, e);
+        }
+        let i = rt.host.elab().m.instantiate_mvars(e);
+        let before: rustc_hash::FxHashSet<u32> = {
+            let xs = rt.host.elab().m.ctx_fvars(c);
+            xs[..xs.len().saturating_sub(1)].iter().copied().collect()
+        };
+        let mut stack = vec![i];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(x) = stack.pop() {
+            let st = rt.host.elab().m.st_ref();
+            if !st.ex.has_fvar(x) || !seen.insert(x) {
+                continue;
+            }
+            match st.get(x) {
+                E::FVar(f) if !before.contains(&f) => return self.expr(rt, e),
+                E::App(a, b) => stack.extend([a, b]),
+                E::Lam(_, _, a, b) | E::Pi(_, _, a, b) => stack.extend([a, b]),
+                E::Let(_, a, b, c, _) => stack.extend([a, b, c]),
+                E::Proj(_, _, a) | E::MData(_, a) => stack.push(a),
+                _ => {}
+            }
+        }
+        self.expr(rt, i)
+    }
+
     /// The local context `c` as Lean's, built on its predecessor's.
     fn lctx<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
         let mut suffix = Vec::new();
@@ -285,11 +341,11 @@ impl Conv {
             let d = rt.host.elab().m.fdecl(x).clone();
             let id = Self::var(self.fvar_prefix, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
-            let ty = self.term(rt, d.ty)?;
+            let ty = self.decl_term(rt, d.ty, ctx)?;
             l = match d.val {
                 None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), 0])?,
                 Some(v) => {
-                    let v = self.term(rt, v)?;
+                    let v = self.decl_term(rt, v, ctx)?;
                     call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
                 }
             };
@@ -390,8 +446,8 @@ impl Conv {
             Info::Tactic { elaborator, stx, goals_before, goals_after } => {
                 let el = self.elaborator(rt, *elaborator)?;
                 let stx = self.syntax(rt, stx);
-                let goals = |s: &Self, gs: &[u32]| {
-                    let v: Vec<O> = gs.iter().map(|&m| Self::var(s.mvar_prefix, m)).collect();
+                let goals = |s: &mut Self, gs: &[u32]| {
+                    let v: Vec<O> = gs.iter().map(|&m| s.mvar(m)).collect();
                     lean_rt::prims::array::mk_array(&v)
                 };
                 let (before, after) = (goals(self, goals_before), goals(self, goals_after));
@@ -456,16 +512,89 @@ impl Conv {
 
     /// A free variable or metavariable ID of Lean code's trees: the conversion's name for an engine variable, Lean's
     /// own ones as they are.
-    fn lean_var_id<C: Core>(&self, rt: &mut Rt<H<C>>, n: O, mvar: bool) -> O {
+    fn lean_var_id<C: Core>(&mut self, rt: &mut Rt<H<C>>, n: O, mvar: bool) -> O {
         let hs = &rt.host.hs;
         let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
-            Some(&i) => Self::var(if mvar { self.mvar_prefix } else { self.fvar_prefix }, i),
+            Some(&i) if mvar => self.mvar(i),
+            Some(&i) => Self::var(self.fvar_prefix, i),
             None => {
                 inc(n);
                 n
             }
         }
+    }
+
+    /// The local instances of context `c` (`LocalInstances`), their variables the conversion's.
+    fn insts<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
+        if let Some(&o) = self.insts.get(&c.0) {
+            inc(o);
+            return Ok(o);
+        }
+        let mut v = Vec::new();
+        for x in rt.host.elab().m.ctx_insts(c) {
+            let d = rt.host.elab().m.fdecl(x).clone();
+            if !d.inst {
+                continue;
+            }
+            let saved = rt.host.elab().m.lctx();
+            rt.host.elab().m.set_lctx(c);
+            let cls = rt.host.elab().m.is_class(d.ty);
+            rt.host.elab().m.set_lctx(saved);
+            let Some(cls) = cls else { continue };
+            let fv = rt.host.elab().m.st().fvar(x);
+            let fv = self.expr(rt, fv)?;
+            unsafe {
+                let li = alloc_ctor(0, 2, 0);
+                ctor_set(li, 0, syntax::lean_name(&mut rt.host, cls));
+                ctor_set(li, 1, fv);
+                v.push(li);
+            }
+        }
+        v.reverse();
+        let a = lean_rt::prims::array::mk_array(&v);
+        inc(a);
+        self.insts.insert(c.0, a);
+        Ok(a)
+    }
+
+    /// The conversion's metavariable context given the declarations of the metavariables its objects mention,
+    /// and of those their declarations mention in turn.
+    fn declare<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<()> {
+        let f = rt.host.sync.f;
+        let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+        let mut i = 0;
+        while i < self.mvars.len() {
+            let x = self.mvars[i];
+            i += 1;
+            let d = rt.host.elab().m.mdecl(x).clone();
+            let un = syntax::lean_name(&mut rt.host, d.user_name);
+            let lctx = self.lctx(rt, d.lctx)?;
+            let insts = self.insts(rt, d.lctx)?;
+            let ty = self.term(rt, d.ty)?;
+            let name = Self::var(self.mvar_prefix, x);
+            let kind = match d.kind {
+                crate::meta::MKind::Natural => 0,
+                crate::meta::MKind::Synthetic => 1,
+                crate::meta::MKind::SyntheticOpaque => 2,
+            };
+            m = call(rt, f.add_mvar_decl, &[m as u64, name as u64, un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64])?;
+        }
+        for &l in &self.lmvars {
+            let name = Self::var(self.lmvar_prefix, l);
+            m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
+        }
+        // The context every object of the conversion shares, which no one has read yet, takes the declarations.
+        unsafe {
+            for k in 0..ctor_num_objs(m) {
+                let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
+                inc(b);
+                ctor_set(self.mctx, k, b);
+                dec(a);
+            }
+        }
+        dec(m);
+        Ok(())
     }
 
     /// A universe level of Lean code's trees, materialized.
@@ -622,12 +751,16 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             call(rt, f.node, &[i as u64, a as u64])
         }
         Tree::Hole(m) => {
-            let m = with_conv(rt, |cv, _| Ok(Conv::var(cv.mvar_prefix, *m)))?;
+            let m = with_conv(rt, |cv, _| Ok(cv.mvar(*m)))?;
             call(rt, f.hole, &[m as u64])
         }
         Tree::Lean(t) => {
             inc(t.0);
             call(rt, f.freeze_tree, &[t.0 as u64])
+        }
+        Tree::Frozen(t) => {
+            inc(t.0);
+            Ok(t.0)
         }
     }
 }
@@ -640,7 +773,9 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
     let module = rt.host.elab().module;
     let env = env::environment(rt, module)?;
-    let mctx = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+    let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+    let mctx = unsafe { copy_ctor(empty) };
+    dec(empty);
     let outer = rt.host.info_conv.replace(Box::new(Conv {
         fvar_prefix: prefix("_leap_info_fvar"),
         mvar_prefix: prefix("_leap_info_mvar"),
@@ -651,10 +786,15 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap
         stxs: FxHashMap::default(),
         elaborators: FxHashMap::default(),
         lean: FxHashMap::default(),
+        mvars: Vec::new(),
+        mvars_seen: Default::default(),
+        lmvars: Vec::new(),
+        lmvars_seen: Default::default(),
+        insts: FxHashMap::default(),
         env,
         mctx,
     }));
-    let r = convert_all(rt, ts, holes);
+    let r = convert_all(rt, ts, holes).and_then(|ts| with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts));
     rt.host.info_conv = outer;
     r
 }

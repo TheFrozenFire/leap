@@ -1120,7 +1120,9 @@ impl<C: Core> Elab<C> {
         }
         self.depth += 1;
         // `elabUsingElabFnsAux`: a postponed term is the info node's result, its hole.
-        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(stx.kind()), stx, expected, |me| {
+        // `Syntax.getKind`: an identifier's is `ident`.
+        let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { stx.kind() };
+        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.elab_dispatch(stx, expected), &s) {
                 (Err(Ex::Postpone), Some(s)) if me.may_postpone => {
                     me.restore_elab(s);

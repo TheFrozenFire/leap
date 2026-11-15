@@ -81,7 +81,10 @@ pub enum Tree {
     Node(Info, Vec<Tree>),
     /// A tree to come: the one elaborating metavariable `m` (a postponed term or tactic block) makes later.
     Hole(u32),
+    /// A tree Lean code recorded, referring to the declaration's terms.
     Lean(LeanTree),
+    /// A tree made Lean's (`freeze_info_trees`), which outlives the declaration.
+    Frozen(LeanTree),
 }
 
 /// `InfoState`: the trees of the node being recorded, and the trees of holes filled in.
@@ -109,6 +112,7 @@ impl Tree {
                 None => Tree::Hole(m),
             },
             Tree::Lean(t) => Tree::Lean(t),
+            Tree::Frozen(t) => Tree::Frozen(t),
         }
     }
 
@@ -117,7 +121,7 @@ impl Tree {
             Tree::Hole(x) => *x == m,
             Tree::Context(_, t) => t.has_hole_for(m),
             Tree::Node(_, cs) => cs.iter().any(|t| t.has_hole_for(m)),
-            Tree::Lean(_) => false,
+            Tree::Lean(_) | Tree::Frozen(_) => false,
         }
     }
 }
@@ -205,7 +209,7 @@ impl<C: Core> Elab<C> {
         // The command's context is the declaration's: its trees are made Lean's while its terms are alive.
         let trees = match c {
             Context::Command => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
-                Some(Ok(ts)) => ts.into_iter().map(Tree::Lean).collect(),
+                Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect(),
                 Some(Err(m)) => return Err(crate::meta::Ex::Error(m)),
                 None => trees,
             },
@@ -326,13 +330,18 @@ impl<C: Core> Elab<C> {
     pub(crate) fn freeze_info_trees(&mut self) {
         // The holes' trees are of the declaration too.
         let holes = std::mem::take(&mut self.info.assignment);
-        if !self.info.trees.iter().any(|t| !matches!(t, Tree::Lean(_))) {
+        if self.info.trees.iter().all(|t| matches!(t, Tree::Frozen(_))) {
             return;
         }
+        // Term elaboration runs in `runTermElabM`, whose `withSaveInfoContext` gives its trees the declaration's
+        // context.
         let trees = std::mem::take(&mut self.info.trees);
-        let trees: Vec<Tree> = trees.into_iter().map(|t| t.substitute(&holes)).collect();
+        let trees: Vec<Tree> = trees.into_iter().map(|t| match t {
+            t @ (Tree::Frozen(_) | Tree::Context(..)) => t.substitute(&holes),
+            t => Tree::Context(Context::Command, Box::new(t.substitute(&holes))),
+        }).collect();
         match self.lean_meta_info_trees(&trees, &holes) {
-            Some(Ok(ts)) => self.info.trees = ts.into_iter().map(Tree::Lean).collect(),
+            Some(Ok(ts)) => self.info.trees = ts.into_iter().map(Tree::Frozen).collect(),
             Some(Err(m)) => panic!("{m}"),
             None => {}
         }

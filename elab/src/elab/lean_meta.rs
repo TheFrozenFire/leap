@@ -1749,7 +1749,7 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let objs: Vec<O> = trees.iter().filter_map(|t| match t {
-            crate::elab::info_tree::Tree::Lean(t) => {
+            crate::elab::info_tree::Tree::Frozen(t) => {
                 inc(t.0);
                 Some(t.0)
             }
