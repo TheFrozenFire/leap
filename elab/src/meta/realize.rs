@@ -40,7 +40,7 @@ impl Meta {
             let trie = std::mem::take(&mut info.inst_trie);
             (info, trie)
         } else {
-            let mut info = self.info.clone();
+            let mut info = self.info.clone_for_realization();
             let mut trie = self.inst_trie.clone();
             if imported {
                 for (j, keys) in self.local.entries.iter().enumerate().rev() {

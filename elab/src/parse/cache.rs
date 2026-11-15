@@ -119,6 +119,7 @@ pub fn save(path: &Path, names: &Names, first_name: usize, mut ps: Parsers) -> P
     let bytes = bincode::serialize(&saved).expect("serialize dependency parsers");
     crate::env::replace(path, &bytes).expect("save dependency parsers");
     ps = saved.parsers;
+    ps.release_dependency_scratch();
     ps
 }
 
