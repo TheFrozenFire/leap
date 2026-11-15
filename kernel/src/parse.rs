@@ -713,8 +713,12 @@ impl Input {
             }
         } else {
             self.check_dependencies(d.ty)?;
+            self.check_universe_scope(d.ty, &d.params, d.name)?;
             if let Some(value) = value {
                 self.check_dependencies(value)?;
+                if matches!(d.kind, Kind::Definition { .. }) {
+                    self.check_universe_scope(value, &d.params, d.name)?;
+                }
             }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
@@ -765,6 +769,19 @@ impl Input {
         }
         Ok(())
     }
+    /// A safe declaration's type or definition body uses only the
+    /// declaration's own universe parameters. The structural scanner, run only
+    /// on rejection, supplies the error.
+    fn check_universe_scope(&self, root: Expr, params: &[Name], name: Name) -> Result<()> {
+        if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
+            return Ok(());
+        }
+        match self.check_uninterpreted_expr(root, params, &[]) {
+            Err(error) => Err(self.declaration_scope_error(error, name, root)),
+            Ok(()) => unreachable!("params_within rejects only disallowed universes"),
+        }
+    }
+
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
         if self.t.meta[expr as usize].free != 0 {
             error.replace_exception(crate::error::KernelException::DeclHasFVars { name, expr })
