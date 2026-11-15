@@ -176,6 +176,10 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Name.appendCore", name_append, Own::Borrow);
     rt.over("Lean.Name.append", name_append_hygienic, Own::Borrow);
     for n in 1..=8 { rt.over(&format!("Lean.Name.mkStr{n}"), name_strings, Own::Decl); }
+    rt.over("Lean.mkSort", sort, Own::Decl);
+    rt.over("Lean.mkFVar", fvar, Own::Decl);
+    rt.over("Lean.mkMVar", mvar, Own::Decl);
+    rt.over("Lean.mkConst", constant, Own::Decl);
     rt.over("Lean.Expr.sort._override", sort, Own::Decl);
     rt.over("Lean.Expr.fvar._override", fvar, Own::Decl);
     rt.over("Lean.Expr.mvar._override", mvar, Own::Decl);
@@ -194,6 +198,38 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn expression_constructor_wrappers_equal_lean_and_transfer_owned_arguments() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let name = lean_rt::images::mk_name("Constructor.x");
+            for (wrapper, args) in [
+                ("Lean.mkFVar", vec![name as u64]),
+                ("Lean.mkMVar", vec![name as u64]),
+                ("Lean.mkSort", vec![bx(0) as u64]),
+                ("Lean.mkConst", vec![name as u64, bx(0) as u64]),
+            ] {
+                let f = super::super::super::fun(rt, wrapper);
+                assert!(rt.fns[f as usize].head.as_ref().unwrap().params.iter().all(|p| !p.borrow));
+                let actual = rt.call_borrowing(f, &args).unwrap() as O;
+                for &a in &args { inc(a as O); }
+                let expected = rt.call_ir(f, &args).unwrap() as O;
+                assert!(eq(rt, actual, expected, false).unwrap(), "{wrapper}");
+                assert_eq!(expr_data(rt, actual).unwrap(), expr_data(rt, expected).unwrap(), "{wrapper}");
+                dec(actual); dec(expected);
+            }
+            assert_eq!(unsafe { (*name).rc }, 1);
+            dec(name);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
