@@ -1,5 +1,5 @@
 //! A kernel refusal as Lean reports it: the kernel's structured exception ([`Report`]) read back into the engine's
-//! terms, in the engine's local context extended by the exception's locals, and logged through Lean's
+//! terms, in the local context of the exception's locals, and logged through Lean's
 //! `Kernel.Exception.toMessageData` (`LeapMeta.logKernelException`), whose text `#guard_msgs` compares.
 use super::{MetaHost, env, handles, state, syntax};
 use crate::core::Core;
@@ -22,7 +22,21 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn binder(&self, st: &mut crate::env::Store, b: Binder, i: usize) -> (Name, BI) {
+    fn binder(&self, m: &mut impl Core, b: Binder, i: usize) -> (Name, BI) {
+        // A binder of an earlier declaration's constructor type: its name and kind there.
+        if b.name.is_none()
+            && let Some((c, k)) = b.origin
+            && let Some(mut t) = m.find(self.names[c as usize]).map(|c| c.ty)
+        {
+            for _ in 0..k {
+                let E::Pi(_, _, _, body) = m.st_ref().get(t) else { break };
+                t = body;
+            }
+            if let E::Pi(n, bi, ..) = m.st_ref().get(t) {
+                return (n, bi);
+            }
+        }
+        let st = m.st();
         let n = match b.name {
             Some(n) => self.names[n as usize],
             // A local the kernel opened itself.
@@ -38,54 +52,54 @@ impl Reader<'_> {
     }
 
     /// Term `i`, its children (earlier in the table) read first.
-    fn term(&mut self, st: &mut crate::env::Store, i: u32) -> Expr {
+    fn term(&mut self, m: &mut impl Core, i: u32) -> Expr {
         if let Some(e) = self.terms[i as usize] {
             return e;
         }
         let e = match self.rep.terms[i as usize].clone() {
-            Term::Bound(j) => st.bvar(j),
+            Term::Bound(j) => m.st().bvar(j),
             Term::Free(j) => self.locals[j as usize],
-            Term::Sort(l) => st.sort(self.levels[l as usize]),
+            Term::Sort(l) => m.st().sort(self.levels[l as usize]),
             Term::Const(n, us) => {
                 let us: Vec<Level> = us.iter().map(|&l| self.levels[l as usize]).collect();
-                st.cnst(self.names[n as usize], &us)
+                m.st().cnst(self.names[n as usize], &us)
             }
             Term::App(f, a) => {
-                let (f, a) = (self.term(st, f), self.term(st, a));
-                st.app(f, a)
+                let (f, a) = (self.term(m, f), self.term(m, a));
+                m.st().app(f, a)
             }
             Term::Lam(b, t, body) => {
-                let (n, bi) = self.binder(st, b, i as usize);
-                let (t, body) = (self.term(st, t), self.term(st, body));
-                st.lam(n, bi, t, body)
+                let (n, bi) = self.binder(m, b, i as usize);
+                let (t, body) = (self.term(m, t), self.term(m, body));
+                m.st().lam(n, bi, t, body)
             }
             Term::Pi(b, t, body) => {
-                let (n, bi) = self.binder(st, b, i as usize);
-                let (t, body) = (self.term(st, t), self.term(st, body));
-                st.pi(n, bi, t, body)
+                let (n, bi) = self.binder(m, b, i as usize);
+                let (t, body) = (self.term(m, t), self.term(m, body));
+                m.st().pi(n, bi, t, body)
             }
             Term::Let(b, t, v, body) => {
-                let (n, _) = self.binder(st, b, i as usize);
-                let (t, v, body) = (self.term(st, t), self.term(st, v), self.term(st, body));
-                st.mk(E::Let(n, t, v, body, false))
+                let (n, _) = self.binder(m, b, i as usize);
+                let (t, v, body) = (self.term(m, t), self.term(m, v), self.term(m, body));
+                m.st().mk(E::Let(n, t, v, body, false))
             }
             Term::Proj(s, j, y) => {
-                let y = self.term(st, y);
-                st.mk(E::Proj(self.names[s as usize], j, y))
+                let y = self.term(m, y);
+                m.st().mk(E::Proj(self.names[s as usize], j, y))
             }
             Term::Nat(s) => {
                 let n: num_bigint::BigUint = s.parse().expect("a natural number literal");
                 match num_traits::ToPrimitive::to_u64(&n) {
-                    Some(k) => st.nat_lit(k),
+                    Some(k) => m.st().nat_lit(k),
                     None => {
-                        let k = st.ex.bignats.intern(n);
-                        st.mk(E::BigNat(k))
+                        let k = m.st().ex.bignats.intern(n);
+                        m.st().mk(E::BigNat(k))
                     }
                 }
             }
             Term::Str(s) => {
-                let k = st.ex.strs.intern(s.as_str().into());
-                st.mk(E::Str(k))
+                let k = m.st().ex.strs.intern(s.as_str().into());
+                m.st().mk(E::Str(k))
             }
         };
         self.terms[i as usize] = Some(e);
@@ -94,10 +108,12 @@ impl Reader<'_> {
 }
 
 /// Log the kernel exception `rep` at the command `a[0]` (with the command context and state reference `a[1]`,
-/// `a[2]`, borrowed): Lean's message of it, its terms in the engine's local context extended by its locals.
+/// `a[2]`, borrowed): Lean's message of it, its terms in the local context of its locals.
 pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
     let e = rt.host.elab();
     let saved = e.m.lctx();
+    // The exception's local context is its own locals only.
+    e.m.set_lctx(crate::meta::Ctx::default());
     let st = e.m.st();
     let mut names = Vec::with_capacity(rep.names.len());
     for parts in &rep.names {
@@ -124,9 +140,9 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     let mut bound: Vec<Expr> = Vec::new();
     for (i, l) in rep.locals.iter().enumerate() {
         let e = rt.host.elab();
-        let (n, bi) = r.binder(e.m.st(), l.binder, i);
-        let ty = r.term(e.m.st(), l.ty);
-        let value = l.value.map(|v| r.term(e.m.st(), v));
+        let (n, bi) = r.binder(&mut e.m, l.binder, i);
+        let ty = r.term(&mut e.m, l.ty);
+        let value = l.value.map(|v| r.term(&mut e.m, v));
         let (ty, value) = if i < free { (ty, value) } else {
             let st = e.m.st();
             (st.instantiate_rev(ty, &bound), value.map(|v| st.instantiate_rev(v, &bound)))
@@ -136,7 +152,7 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     }
     let e = rt.host.elab();
     let mut term = |i: u32| {
-        let t = r.term(e.m.st(), i);
+        let t = r.term(&mut e.m, i);
         e.m.st().instantiate_rev(t, &bound)
     };
     let (kind, name, exprs, msg): (usize, Option<u32>, Vec<Expr>, &str) = match &rep.exception {
@@ -159,6 +175,17 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
         Exception::Interrupted => (16, None, vec![], ""),
     };
     let name = name.map(|n| r.names[n as usize]);
+    // The kernel's environment at the refusal: the constants it installed provisionally, found while the message is
+    // made.
+    let aux = rt.host.elab().m.aux_len();
+    let mut provisional = Vec::new();
+    for (n, ps, ty) in &rep.provisional {
+        let e = rt.host.elab();
+        let ty = r.term(&mut e.m, *ty);
+        let c = crate::env::Const { name: r.names[*n as usize], lparams: ps.iter().map(|&p| r.names[p as usize]).collect(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        provisional.push(c.name);
+        e.m.add_aux(c);
+    }
     let lctx_native = rt.host.elab().m.lctx();
     let lctx = state::lean_lctx(rt, lctx_native)?;
     inc(lctx);
@@ -172,5 +199,12 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     inc(a[1] as O);
     inc(a[2] as O);
     let f = rt.host.fns.log_kernel_exception;
-    rt.call(f, &[a[0], env as u64, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64])
+    let out = rt.call(f, &[a[0], env as u64, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64]);
+    rt.host.elab().m.truncate_aux(aux);
+    for n in provisional {
+        if let Some(o) = rt.host.exts.consts.remove(&n.0) {
+            dec(o);
+        }
+    }
+    out
 }

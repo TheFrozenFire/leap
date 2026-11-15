@@ -20,6 +20,9 @@ pub struct Binder {
     pub name: Option<u32>,
     /// `BinderInfo`: default, implicit, strict implicit, instance implicit.
     pub info: u8,
+    /// For a binder of a constructor's type the elaborator gave the kernel in an earlier declaration, that
+    /// constructor (an index into `names`) and the binder's position in its type.
+    pub origin: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,15 +91,21 @@ pub struct Report {
     pub locals: Vec<Local>,
     /// How many of `locals` are the bound context.
     pub bound: u32,
+    /// The constants the kernel installed provisionally for the failing declaration, in installation order: name,
+    /// universe parameters and type, the environment of the exception's terms.
+    pub provisional: Vec<(u32, Vec<u32>, u32)>,
     pub exception: Exception,
 }
 
 /// The elaborator's binder name and `BinderInfo` of a kernel binder node, read back through the translation memo.
 pub type Binders<'a> = &'a dyn Fn(kt::Expr) -> Option<(Vec<Part>, u8)>;
+/// The constructor and position of a kernel binder node on a constructor type's telescope.
+pub type Origins = FxHashMap<kt::Expr, (kt::Name, u32)>;
 
 struct Builder<'a> {
     k: &'a Input,
     binders: Binders<'a>,
+    origins: &'a Origins,
     names: FxHashMap<kt::Name, u32>,
     levels: FxHashMap<kt::Level, u32>,
     terms: FxHashMap<kt::Expr, u32>,
@@ -109,9 +118,12 @@ impl Builder<'_> {
             Some((parts, info)) => {
                 let i = self.out.names.len() as u32;
                 self.out.names.push(parts);
-                Binder { name: Some(i), info }
+                Binder { name: Some(i), info, origin: None }
             }
-            None => Binder { name: None, info: 0 },
+            None => {
+                let origin = self.origins.get(&x).copied().map(|(c, i)| (self.name(c), i));
+                Binder { name: None, info: 0, origin }
+            }
         }
     }
 
@@ -205,16 +217,61 @@ impl Builder<'_> {
     fn local(&mut self, d: &leap_kernel::error::LocalDeclaration) -> Local {
         let binder = match d.binder {
             Some(b) => self.binder(b),
-            None => Binder { name: None, info: 0 },
+            None => Binder { name: None, info: 0, origin: None },
         };
         Local { binder, ty: self.term(d.ty), value: d.value.map(|v| self.term(v)) }
     }
 }
 
-/// The report of `ex`, whose handles are `k`'s, the elaborator's binders read back by `binders`.
-pub fn of_exception(k: &Input, ex: &KernelException, binders: Binders<'_>) -> Report {
-    let out = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(), locals: Vec::new(), bound: 0, exception: Exception::Interrupted };
-    let mut b = Builder { k, binders, names: FxHashMap::default(), levels: FxHashMap::default(), terms: FxHashMap::default(), out };
+/// The binder nodes on the telescopes of the constructor types of the inductive types `roots` mention, through
+/// the constructor types of the inductive types they mention in turn: where the kernel's nested-inductive
+/// translation opens a local from an earlier declaration's constructor.
+pub fn origins(k: &Input, roots: &[kt::Expr]) -> Origins {
+    let mut out = Origins::default();
+    let mut seen_terms = rustc_hash::FxHashSet::default();
+    let mut seen_types = rustc_hash::FxHashSet::default();
+    let mut todo: Vec<kt::Expr> = roots.to_vec();
+    while let Some(x) = todo.pop() {
+        if !seen_terms.insert(x) {
+            continue;
+        }
+        match &k.t.nodes[x as usize] {
+            Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => todo.extend([*f, *a]),
+            Node::Let(t, v, b) => todo.extend([*t, *v, *b]),
+            Node::Proj(_, _, y) => todo.push(*y),
+            Node::Const(n, _) => {
+                let Ok(d) = k.env.get(*n) else { continue };
+                let leap_kernel::env::Kind::Inductive { ctors, .. } = &d.kind else { continue };
+                if !seen_types.insert(*n) {
+                    continue;
+                }
+                for &c in ctors {
+                    let Ok(cd) = k.env.get(c) else { continue };
+                    let mut t = cd.ty;
+                    let mut i = 0;
+                    while let Node::Pi(_, b) = &k.t.nodes[t as usize] {
+                        out.entry(t).or_insert((c, i));
+                        t = *b;
+                        i += 1;
+                    }
+                    todo.push(cd.ty);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The report of the refusal `e`, whose handles are `k`'s, the elaborator's binders read back by `binders`.
+pub fn of_error(k: &Input, e: &leap_kernel::error::Error, binders: Binders<'_>, origins: &Origins) -> Report {
+    let out = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(), locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Interrupted };
+    let mut b = Builder { k, binders, origins, names: FxHashMap::default(), levels: FxHashMap::default(), terms: FxHashMap::default(), out };
+    for s in e.provisional_constants() {
+        let c = (b.name(s.name), s.params.iter().map(|&p| b.name(p)).collect(), b.term(s.ty));
+        b.out.provisional.push(c);
+    }
+    let ex = e.exception();
     let lctx = match ex {
         KernelException::FunExpected { lctx, .. }
         | KernelException::TypeExpected { lctx, .. }

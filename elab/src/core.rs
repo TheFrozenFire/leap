@@ -56,6 +56,9 @@ pub trait Core: 'static {
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
     /// hidden stock constant of the same name, until `reset`.
     fn add_aux(&mut self, c: Const);
+    /// The auxiliary declarations' count, and their prefix of that count again.
+    fn aux_len(&self) -> usize;
+    fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
@@ -314,6 +317,12 @@ impl Core for Meta {
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
+    }
+    fn aux_len(&self) -> usize {
+        self.aux.len()
+    }
+    fn truncate_aux(&mut self, len: usize) {
+        self.aux.truncate(len);
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)

@@ -28,6 +28,18 @@ impl AuxDecls {
         self.by_name.insert(c.name, self.declarations.len());
         self.declarations.push(c);
     }
+    /// The first `len` declarations again; `len` keeps the inherited and frozen prefixes.
+    pub fn truncate(&mut self, len: usize) {
+        let keep = len - self.inherited.declarations.len();
+        assert!(keep + self.inherited.declarations.len() >= self.frozen.declarations.len(), "truncating a frozen prefix");
+        let removed: Vec<Name> = self.declarations.drain(keep..).map(|c| c.name).collect();
+        for n in removed {
+            self.by_name.remove(&n);
+            if let Some(i) = self.declarations.iter().rposition(|c| c.name == n) {
+                self.by_name.insert(n, i);
+            }
+        }
+    }
     pub fn clear(&mut self) {
         self.inherited = Snapshot::default();
         self.frozen = Snapshot::default();

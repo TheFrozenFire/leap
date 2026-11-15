@@ -303,7 +303,8 @@ impl ToKernel {
                 Kind::Ctor { .. } => continue,
             };
             if let Err(e) = k.declare(d) {
-                self.report = Some(self.report_of(st, k, &e));
+                let roots: Vec<kt::Expr> = cs.iter().filter_map(|c| self.get(st, c.ty)).collect();
+                self.report = Some(self.report_of(st, k, &e, &roots));
                 return Err(format!("{}: {e}", st.names.display(c.name)));
             }
         }
@@ -312,7 +313,7 @@ impl ToKernel {
 
     /// The report of the kernel's refusal `e`, made before its input rolls back: a binder the kernel's terms
     /// share with ours has our binder name and kind.
-    fn report_of(&self, st: &Store, k: &Input, e: &leap_kernel::error::Error) -> report::Report {
+    fn report_of(&self, st: &Store, k: &Input, e: &leap_kernel::error::Error, roots: &[kt::Expr]) -> report::Report {
         let mut ours: FxHashMap<kt::Expr, Expr> = FxHashMap::default();
         for (&x, &h) in &self.local_exprs {
             ours.entry(h).or_insert(x);
@@ -346,7 +347,7 @@ impl ToKernel {
             };
             Some((parts, info))
         };
-        report::of_exception(k, e.exception(), &binders)
+        report::of_error(k, e, &binders, &report::origins(k, roots))
     }
 
     /// The structured exception of the last declaration the kernel refused, once.

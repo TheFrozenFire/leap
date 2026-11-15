@@ -117,7 +117,8 @@ def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
 
 /-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
 `Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
-mismatch is a definition's (`toMessageData` reads its name and type). -/
+mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
+environment that has the kernel's provisional constants. -/
 def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
     (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
   let env := env.toKernelEnv
@@ -142,7 +143,11 @@ def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) 
     | 14 => .excessiveMemory
     | 15 => .deepRecursion
     | _ => .interrupted
-  logErrorAt ref (ex.toMessageData (← getOptions))
+  -- With the command's context and naming context, as `logErrorAt` gives them to a message (`addMessageContext`,
+  -- `logMessage`).
+  let msg ← addMessageContext (ex.toMessageData (← getOptions))
+  let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } msg
+  logErrorAt ref (← msg.toString)
 
 /-- Marks `r` as the term state of the running `runTerm` or `runTactic`: the synthetic metavariables pending in it
 are the native caller's. The meta host implements it (the body reads `r` so that the compiled function keeps it). -/
