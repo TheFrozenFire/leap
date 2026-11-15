@@ -931,10 +931,10 @@ impl<C: Core> Meta<C> {
         let opens = open_decls(&mut rt.host);
         let mut args = lead.to_vec();
         args.extend_from_slice(mid);
-        // The command's scope: an enclosing `meta section`, `noncomputable section`.
-        let (is_meta, noncomputable) = { let e = rt.host.elab(); (e.scope.meta, e.scope.noncomputable) };
+        // The command's scope: an enclosing `public section`, `meta section`, `noncomputable section`.
+        let (is_public, is_meta, noncomputable) = { let e = rt.host.elab(); (e.scope.public, e.scope.meta, e.scope.noncomputable) };
         args.extend_from_slice(&[env0 as u64, opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64,
-            is_meta as u64, noncomputable as u64, bx(0) as u64]);
+            is_public as u64, is_meta as u64, noncomputable as u64, bx(0) as u64]);
         // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
         // the engine returns to.
         // The engine's local context, which Lean code running in the command does not leave changed.
