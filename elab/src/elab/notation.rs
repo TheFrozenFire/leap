@@ -378,6 +378,9 @@ impl<C: Core> Elab<C> {
         if k == kk.term_panic {
             return self.elab_panic(stx, expected);
         }
+        if k == kk.unsafe_term {
+            return self.elab_unsafe(stx, expected);
+        }
         if k == kk.private_decl {
             return self.elab_private_decl(stx, expected);
         }

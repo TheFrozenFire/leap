@@ -210,6 +210,7 @@ kinds! {
     with_decl_name = "Lean.Parser.Term.withDeclName",
     decl_name_stx = "Lean.Parser.Term.declName",
     private_decl = "Lean.Parser.Term.privateDecl",
+    unsafe_term = "Lean.Parser.Term.unsafe",
     group = "group",
     expr_stx = "leap.exprStx",
     match_ = "Lean.Parser.Term.match",
