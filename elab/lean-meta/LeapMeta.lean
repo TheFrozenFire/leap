@@ -1320,6 +1320,18 @@ those of a class without a native port, a project's own among them. -/
 def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
   Lean.Elab.applyDerivingHandlers className typeNames
 
+/-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
+`deriving` clause (`classes`, `derivingClass` syntax), as a command. -/
+def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.CommandElab := fun _ =>
+  Command.liftTermElabM do
+    for classStx in classes do
+      let view ← DerivingClassView.ofSyntax ⟨classStx⟩
+      withRef classStx <| withLogging <| withLCtx {} {} do
+        let info ← withoutExporting <| getConstInfo declName
+        lambdaTelescope info.value! fun xs _ => do
+          let decl := mkAppN (.const declName (info.levelParams.map mkLevelParam)) xs
+          Term.processDefDeriving view decl
+
 /-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
 `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
 `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/

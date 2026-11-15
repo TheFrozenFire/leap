@@ -305,8 +305,20 @@ impl<C: Core> Elab<C> {
         self.with_command_aux_names(|me| {
             let r = me.elab_declaration(c, &vars);
             me.scope = scope;
-            me.file_declaration_add(c, name, private, r)
+            me.file_declaration_add(c, name, private, r)?;
+            me.def_deriving(c, name)
         })
+    }
+
+    /// `elabMutualDef`'s `processDeriving` for the declaration command `c` named `name`: a definition's `deriving`
+    /// clause, Lean's delta deriving.
+    fn def_deriving(&mut self, c: &Syntax, name: Name) -> R<()> {
+        let d = c.arg(1);
+        if d.kind() != self.k.definition || d.arg(4).nargs() == 0 {
+            return Ok(());
+        }
+        let classes: Vec<Syntax> = d.arg(4).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
+        self.lean_meta_def_deriving(name, &classes)
     }
 
     /// Lean's `elabMutual` for a block of definitions and theorems (`elabMutualDef`): named as `mkDeclName` names
@@ -363,6 +375,9 @@ impl<C: Core> Elab<C> {
                         me.instance_command(d, names[i])?;
                     }
                     me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
+                }
+                for (i, d) in cmds.iter().enumerate() {
+                    me.def_deriving(d, names[i])?;
                 }
                 Ok(())
             })
