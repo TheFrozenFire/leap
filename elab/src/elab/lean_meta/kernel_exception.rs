@@ -1,0 +1,176 @@
+//! A kernel refusal as Lean reports it: the kernel's structured exception ([`Report`]) read back into the engine's
+//! terms, in the engine's local context extended by the exception's locals, and logged through Lean's
+//! `Kernel.Exception.toMessageData` (`LeapMeta.logKernelException`), whose text `#guard_msgs` compares.
+use super::{MetaHost, env, handles, state, syntax};
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::kernel::report::{Binder, Exception, Level as RLevel, Part, Report, Term};
+use crate::level::Level;
+use crate::name::Name;
+use lean_rt::interp::{R, Rt};
+use lean_rt::obj::*;
+
+type H<C> = MetaHost<C>;
+
+/// The report's names, levels and terms as the engine's: terms on demand, a local by its free variable.
+struct Reader<'a> {
+    rep: &'a Report,
+    names: Vec<Name>,
+    levels: Vec<Level>,
+    terms: Vec<Option<Expr>>,
+    locals: Vec<Expr>,
+}
+
+impl Reader<'_> {
+    fn binder(&self, st: &mut crate::env::Store, b: Binder, i: usize) -> (Name, BI) {
+        let n = match b.name {
+            Some(n) => self.names[n as usize],
+            // A local the kernel opened itself.
+            None => st.names.of(&format!("_x_{i}")),
+        };
+        let bi = match b.info {
+            1 => BI::Implicit,
+            2 => BI::StrictImplicit,
+            3 => BI::Inst,
+            _ => BI::Default,
+        };
+        (n, bi)
+    }
+
+    /// Term `i`, its children (earlier in the table) read first.
+    fn term(&mut self, st: &mut crate::env::Store, i: u32) -> Expr {
+        if let Some(e) = self.terms[i as usize] {
+            return e;
+        }
+        let e = match self.rep.terms[i as usize].clone() {
+            Term::Bound(j) => st.bvar(j),
+            Term::Free(j) => self.locals[j as usize],
+            Term::Sort(l) => st.sort(self.levels[l as usize]),
+            Term::Const(n, us) => {
+                let us: Vec<Level> = us.iter().map(|&l| self.levels[l as usize]).collect();
+                st.cnst(self.names[n as usize], &us)
+            }
+            Term::App(f, a) => {
+                let (f, a) = (self.term(st, f), self.term(st, a));
+                st.app(f, a)
+            }
+            Term::Lam(b, t, body) => {
+                let (n, bi) = self.binder(st, b, i as usize);
+                let (t, body) = (self.term(st, t), self.term(st, body));
+                st.lam(n, bi, t, body)
+            }
+            Term::Pi(b, t, body) => {
+                let (n, bi) = self.binder(st, b, i as usize);
+                let (t, body) = (self.term(st, t), self.term(st, body));
+                st.pi(n, bi, t, body)
+            }
+            Term::Let(b, t, v, body) => {
+                let (n, _) = self.binder(st, b, i as usize);
+                let (t, v, body) = (self.term(st, t), self.term(st, v), self.term(st, body));
+                st.mk(E::Let(n, t, v, body, false))
+            }
+            Term::Proj(s, j, y) => {
+                let y = self.term(st, y);
+                st.mk(E::Proj(self.names[s as usize], j, y))
+            }
+            Term::Nat(s) => {
+                let n: num_bigint::BigUint = s.parse().expect("a natural number literal");
+                match num_traits::ToPrimitive::to_u64(&n) {
+                    Some(k) => st.nat_lit(k),
+                    None => {
+                        let k = st.ex.bignats.intern(n);
+                        st.mk(E::BigNat(k))
+                    }
+                }
+            }
+            Term::Str(s) => {
+                let k = st.ex.strs.intern(s.as_str().into());
+                st.mk(E::Str(k))
+            }
+        };
+        self.terms[i as usize] = Some(e);
+        e
+    }
+}
+
+/// Log the kernel exception `rep` at the command `a[0]` (with the command context and state reference `a[1]`,
+/// `a[2]`, borrowed): Lean's message of it, its terms in the engine's local context extended by its locals.
+pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
+    let e = rt.host.elab();
+    let saved = e.m.lctx();
+    let st = e.m.st();
+    let mut names = Vec::with_capacity(rep.names.len());
+    for parts in &rep.names {
+        let n = parts.iter().fold(Name::ANON, |p, c| match c {
+            Part::Str(s) => st.names.str(p, s),
+            Part::Num(k) => st.names.num(p, *k),
+        });
+        names.push(n);
+    }
+    let mut levels = Vec::with_capacity(rep.levels.len());
+    for l in &rep.levels {
+        let x = match *l {
+            RLevel::Zero => crate::level::LevelStore::ZERO,
+            RLevel::Succ(a) => st.lv.succ(levels[a as usize]),
+            RLevel::Max(a, b) => st.lv.max(levels[a as usize], levels[b as usize]),
+            RLevel::IMax(a, b) => st.lv.imax(levels[a as usize], levels[b as usize]),
+            RLevel::Param(n) => st.lv.param(names[n as usize]),
+        };
+        levels.push(x);
+    }
+    let mut r = Reader { rep, names, levels, terms: vec![None; rep.terms.len()], locals: Vec::new() };
+    // The kernel's locals, then its bound context, whose terms refer to the bound locals before them by index.
+    let free = rep.locals.len() - rep.bound as usize;
+    let mut bound: Vec<Expr> = Vec::new();
+    for (i, l) in rep.locals.iter().enumerate() {
+        let e = rt.host.elab();
+        let (n, bi) = r.binder(e.m.st(), l.binder, i);
+        let ty = r.term(e.m.st(), l.ty);
+        let value = l.value.map(|v| r.term(e.m.st(), v));
+        let (ty, value) = if i < free { (ty, value) } else {
+            let st = e.m.st();
+            (st.instantiate_rev(ty, &bound), value.map(|v| st.instantiate_rev(v, &bound)))
+        };
+        let x = e.m.push_local(n, ty, value, bi, false);
+        if i < free { r.locals.push(x) } else { bound.push(x) }
+    }
+    let e = rt.host.elab();
+    let mut term = |i: u32| {
+        let t = r.term(e.m.st(), i);
+        e.m.st().instantiate_rev(t, &bound)
+    };
+    let (kind, name, exprs, msg): (usize, Option<u32>, Vec<Expr>, &str) = match &rep.exception {
+        Exception::UnknownConstant { name } => (0, Some(*name), vec![], ""),
+        Exception::AlreadyDeclared { name } => (1, Some(*name), vec![], ""),
+        Exception::DeclTypeMismatch { name, expected_type, given_type } => (2, Some(*name), vec![term(*expected_type), term(*given_type)], ""),
+        Exception::DeclHasMVars { name, expr } => (3, Some(*name), vec![term(*expr)], ""),
+        Exception::DeclHasFVars { name, expr } => (4, Some(*name), vec![term(*expr)], ""),
+        Exception::FunExpected { expr } => (5, None, vec![term(*expr)], ""),
+        Exception::TypeExpected { expr } => (6, None, vec![term(*expr)], ""),
+        Exception::LetTypeMismatch { name, given_type, expected_type } => (7, Some(*name), vec![term(*given_type), term(*expected_type)], ""),
+        Exception::ExprTypeMismatch { expr, expected_type } => (8, None, vec![term(*expr), term(*expected_type)], ""),
+        Exception::AppTypeMismatch { app, fn_type, arg_type } => (9, None, vec![term(*app), term(*fn_type), term(*arg_type)], ""),
+        Exception::InvalidProj { proj } => (10, None, vec![term(*proj)], ""),
+        Exception::ThmTypeIsNotProp { name, ty } => (11, Some(*name), vec![term(*ty)], ""),
+        Exception::Other(m) => (12, None, vec![], m.as_str()),
+        Exception::DeterministicTimeout => (13, None, vec![], ""),
+        Exception::ExcessiveMemory => (14, None, vec![], ""),
+        Exception::DeepRecursion => (15, None, vec![], ""),
+        Exception::Interrupted => (16, None, vec![], ""),
+    };
+    let name = name.map(|n| r.names[n as usize]);
+    let lctx_native = rt.host.elab().m.lctx();
+    let lctx = state::lean_lctx(rt, lctx_native)?;
+    inc(lctx);
+    let lean_exprs: Vec<O> = exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+    let lean_names: Vec<O> = name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+    rt.host.elab().m.set_lctx(saved);
+    let module = rt.host.elab().module;
+    let env = env::environment(rt, module)?;
+    let (exprs, names) = (lean_rt::prims::array::mk_array(&lean_exprs), lean_rt::prims::array::mk_array(&lean_names));
+    inc(a[0] as O);
+    inc(a[1] as O);
+    inc(a[2] as O);
+    let f = rt.host.fns.log_kernel_exception;
+    rt.call(f, &[a[0], env as u64, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64])
+}

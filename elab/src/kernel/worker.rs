@@ -53,7 +53,8 @@ enum Request {
 
 #[derive(Serialize, Deserialize)]
 enum Response {
-    Done { result: Result<Vec<u8>, String>, instructions: u64 },
+    /// A refusal's structured exception goes with its message.
+    Done { result: Result<Vec<u8>, String>, report: Option<super::report::Report>, instructions: u64 },
     Containers(Vec<WireName>),
 }
 
@@ -87,7 +88,7 @@ impl BuildKernel {
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
-            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, confirmed: FxHashSet::default(),
+            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, confirmed: FxHashSet::default(), report: None,
         };
         worker.done()?;
         Ok(Self::Background(worker))
@@ -123,6 +124,15 @@ impl BuildKernel {
         }
     }
 
+    /// The structured exception of the last declaration the kernel refused, once.
+    pub fn take_report(&mut self) -> Option<super::report::Report> {
+        match self {
+            Self::Background(w) => w.report.take(),
+            #[cfg(test)]
+            Self::Local(k) => k.take_report(),
+        }
+    }
+
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         match self {
             Self::Background(w) => {
@@ -145,7 +155,11 @@ impl BuildKernel {
                 send(&mut w.input, &Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())))?;
                 let bytes = loop {
                     match receive(&mut w.output)? {
-                        Response::Done { result, instructions } => { crate::instr::set_background(instructions); break result?; }
+                        Response::Done { result, report, instructions } => {
+                            crate::instr::set_background(instructions);
+                            w.report = report;
+                            break result?;
+                        }
                         Response::Containers(names) => {
                             let mut cs = FxHashMap::default();
                             for n in names {
@@ -213,6 +227,8 @@ pub struct Worker {
     output: BufReader<ChildStdout>,
     pending: Option<Vec<Name>>,
     confirmed: FxHashSet<Name>,
+    /// The structured exception of the last refusal.
+    report: Option<super::report::Report>,
 }
 
 impl Worker {
@@ -226,7 +242,11 @@ impl Worker {
     }
     fn done(&mut self) -> Result<Vec<u8>, String> {
         match receive(&mut self.output)? {
-            Response::Done { result, instructions } => { crate::instr::set_background(instructions); result }
+            Response::Done { result, report, instructions } => {
+                crate::instr::set_background(instructions);
+                self.report = report;
+                result
+            }
             Response::Containers(_) => Err("unexpected kernel container request".into()),
         }
     }
@@ -275,10 +295,10 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
 fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
     let start = crate::instr::count_with_threads();
     let mut kernel = Kernel::load(path, std::num::NonZeroUsize::MIN)?;
-    send(output, &Response::Done { result: Ok(Vec::new()), instructions: crate::instr::count_with_threads() - start })?;
+    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
-    send(output, &Response::Done { result: Ok(Vec::new()), instructions: crate::instr::count_with_threads() - start })
+    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
@@ -331,8 +351,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             }
             _ => return Err("unexpected kernel request".into()),
         };
+        let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
-        send(output, &Response::Done { result, instructions: crate::instr::count_with_threads() - start })?;
+        send(output, &Response::Done { result, report, instructions: crate::instr::count_with_threads() - start })?;
     }
 }
 

@@ -115,6 +115,35 @@ def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
   logErrorAt ref msg
 
+/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
+`Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
+mismatch is a definition's (`toMessageData` reads its name and type). -/
+def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
+    (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
+  let env := env.toKernelEnv
+  let n := names.getD 0 .anonymous
+  let e (i : Nat) : Expr := exprs.getD i default
+  let decl : DefinitionVal := { name := n, levelParams := [], type := e 0, value := e 0, hints := .opaque, safety := .safe }
+  let ex : Kernel.Exception := match kind with
+    | 0 => .unknownConstant env n
+    | 1 => .alreadyDeclared env n
+    | 2 => .declTypeMismatch env (.defnDecl decl) (e 1)
+    | 3 => .declHasMVars env n (e 0)
+    | 4 => .declHasFVars env n (e 0)
+    | 5 => .funExpected env lctx (e 0)
+    | 6 => .typeExpected env lctx (e 0)
+    | 7 => .letTypeMismatch env lctx n (e 0) (e 1)
+    | 8 => .exprTypeMismatch env lctx (e 0) (e 1)
+    | 9 => .appTypeMismatch env lctx (e 0) (e 1) (e 2)
+    | 10 => .invalidProj env lctx (e 0)
+    | 11 => .thmTypeIsNotProp env n (e 0)
+    | 12 => .other msg
+    | 13 => .deterministicTimeout
+    | 14 => .excessiveMemory
+    | 15 => .deepRecursion
+    | _ => .interrupted
+  logErrorAt ref (ex.toMessageData (← getOptions))
+
 /-- Marks `r` as the term state of the running `runTerm` or `runTactic`: the synthetic metavariables pending in it
 are the native caller's. The meta host implements it (the body reads `r` so that the compiled function keeps it). -/
 @[noinline] opaque termStateRoot (r : IO.Ref Term.State) : BaseIO Unit := discard r.get

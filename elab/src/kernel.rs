@@ -14,6 +14,7 @@ use leap_kernel::parse::Input;
 use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
+pub mod report;
 pub mod worker;
 
 /// A lasting memo entry, logged for rollback.
@@ -59,6 +60,8 @@ pub struct ToKernel {
     /// Constants declared under another name; while there are any, every term is the declaration's own (a lasting
     /// term may mention a renamed constant).
     rename: FxHashMap<Name, Name>,
+    /// The structured exception of the last declaration the kernel refused.
+    report: Option<report::Report>,
 }
 
 /// Where a lasting memo stands: [`ToKernel::rollback`] returns to it.
@@ -299,9 +302,56 @@ impl ToKernel {
                 }
                 Kind::Ctor { .. } => continue,
             };
-            k.declare(d).map_err(|e| format!("{}: {e}", st.names.display(c.name)))?;
+            if let Err(e) = k.declare(d) {
+                self.report = Some(self.report_of(st, k, &e));
+                return Err(format!("{}: {e}", st.names.display(c.name)));
+            }
         }
         Ok(())
+    }
+
+    /// The report of the kernel's refusal `e`, made before its input rolls back: a binder the kernel's terms
+    /// share with ours has our binder name and kind.
+    fn report_of(&self, st: &Store, k: &Input, e: &leap_kernel::error::Error) -> report::Report {
+        let mut ours: FxHashMap<kt::Expr, Expr> = FxHashMap::default();
+        for (&x, &h) in &self.local_exprs {
+            ours.entry(h).or_insert(x);
+        }
+        for (i, page) in self.exprs.pages.iter().enumerate() {
+            for (j, h) in page.iter().flat_map(|p| p.iter().enumerate()) {
+                if let Some(h) = h {
+                    ours.entry(*h).or_insert(Expr((i * 1024 + j) as u32));
+                }
+            }
+        }
+        let binders = |h: kt::Expr| {
+            let mut x = *ours.get(&h)?;
+            while let E::MData(_, y) = st.get(x) {
+                x = y;
+            }
+            let (n, bi) = match st.get(x) {
+                E::Lam(n, bi, ..) | E::Pi(n, bi, ..) => (n, bi),
+                E::Let(n, ..) => (n, crate::expr::BI::Default),
+                _ => return None,
+            };
+            let parts = st.names.parts(n).into_iter().map(|p| match p {
+                Part::Str(s) => report::Part::Str(st.names.sym_str(s).into()),
+                Part::Num(i) => report::Part::Num(i),
+            }).collect();
+            let info = match bi {
+                crate::expr::BI::Default => 0,
+                crate::expr::BI::Implicit => 1,
+                crate::expr::BI::StrictImplicit => 2,
+                crate::expr::BI::Inst => 3,
+            };
+            Some((parts, info))
+        };
+        report::of_exception(k, e.exception(), &binders)
+    }
+
+    /// The structured exception of the last declaration the kernel refused, once.
+    pub fn take_report(&mut self) -> Option<report::Report> {
+        self.report.take()
     }
 }
 
@@ -663,6 +713,11 @@ impl Kernel {
         let r = self.to.constants(st, &mut self.input, cs);
         self.to.reset();
         r
+    }
+
+    /// The structured exception of the last declaration the kernel refused, once.
+    pub fn take_report(&mut self) -> Option<report::Report> {
+        self.to.take_report()
     }
 
     /// Fully check a closed value at its inferred type using the public declaration API. Auxiliary and query

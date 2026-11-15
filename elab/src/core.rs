@@ -70,6 +70,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    /// The structured exception of the last declaration the kernel refused, once.
+    fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, e: &serde_json::Value);
@@ -336,6 +338,9 @@ impl Core for Meta {
     }
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)
+    }
+    fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
+        self.kernel.as_mut().and_then(|k| k.take_report())
     }
     fn add_entry(&mut self, e: &serde_json::Value) {
         Meta::add_entry(self, e)

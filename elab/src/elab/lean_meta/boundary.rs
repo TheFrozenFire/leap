@@ -1166,6 +1166,8 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.begin_forward;
     let start = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
     let epoch0 = rt.host.exts.epoch;
+    // A refusal of the kernel's before this command is not its.
+    drop(rt.host.elab().m.take_kernel_report());
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
@@ -1196,6 +1198,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     match r {
         Ok(()) => ok(bx(0)),
         Err(crate::meta::Ex::Error(msg)) => {
+            // A kernel refusal: Lean's message of the kernel's exception.
+            if let Some(rep) = rt.host.elab().m.take_kernel_report() {
+                return super::kernel_exception::log(rt, a, &rep);
+            }
             let m = mk_string(&msg);
             inc(a[0] as O);
             inc(a[1] as O);
