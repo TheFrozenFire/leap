@@ -440,7 +440,7 @@ pub struct Scope {
     pub tokens: TokenTable,
     pub cats: im::HashMap<Name, Category>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
-    pub scoped: im::HashMap<Name, Vec<Scoped>>,
+    pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
     pub kinds: im::HashSet<Name>,

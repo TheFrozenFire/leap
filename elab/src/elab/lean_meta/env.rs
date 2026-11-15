@@ -142,8 +142,8 @@ pub struct Exts {
     extra_owners: FxHashMap<NameKey, usize>,
     /// The IR declarations of each build module (its exported `declMapExt` entries), by name.
     build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
-    /// The IR extension states (`irBaseExts`), by module and extension index.
-    ir_states: FxHashMap<(u32, usize), O>,
+    /// The current view's IR extension states (`irBaseExts`), by module and extension index.
+    ir_states: FxHashMap<(u32, usize), State>,
     /// Each extension's immutable imported-entry table, in the importing module's header order.
     ordered_entries: FxHashMap<(u32, usize, EntrySource), State>,
     versions: Vec<im::HashMap<usize, State>>,
@@ -187,7 +187,7 @@ pub struct Exts {
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
-    imported_states: FxHashMap<(u32, usize), O>,
+    imported_states: FxHashMap<(u32, usize), State>,
     /// The state of `postponedCompileDeclsExt` with the compilations every finished build module left pending, which
     /// each module's state starts from (one persistent map, shared).
     pending_compilations: Option<O>,
@@ -1902,9 +1902,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
                     }
                 }
             }
-            rt.host.exts.imported_states.insert(key, st);
+            rt.host.exts.imported_states.insert(key, State(st));
         }
-        let st = rt.host.exts.imported_states[&key];
+        let st = rt.host.exts.imported_states[&key].0;
         inc(st);
         st
     } else {
@@ -1991,6 +1991,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     }
     rt.host.grind_simprocs.clear();
     rt.host.exts.ordered_entries.clear();
+    // Frozen realization environments and returned states own their references. Lookup tables for an
+    // import view can be rebuilt from its immutable entries when that view is entered again.
+    rt.host.exts.imported_states.clear();
+    rt.host.exts.ir_states.clear();
     rt.host.exts.order = order.to_vec().into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
@@ -2166,8 +2170,8 @@ fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
 fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let i = ext_idx(ext);
     let module = rt.host.elab().module;
-    if let Some(&s) = rt.host.exts.ir_states.get(&(module.0, i)) {
-        return Ok(s);
+    if let Some(s) = rt.host.exts.ir_states.get(&(module.0, i)) {
+        return Ok(s.0);
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
@@ -2191,8 +2195,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     inc(st);
     dec(initial);
     let s = mk(0, &[entries, st], 0);
-    mark_persistent(s);
-    rt.host.exts.ir_states.insert((module.0, i), s);
+    rt.host.exts.ir_states.insert((module.0, i), State(s));
     Ok(s)
 }
 

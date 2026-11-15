@@ -227,6 +227,14 @@ mod tests {
                 check(rt, branch, local); check(rt, env, local);
                 let present = lookup(rt, &[branch as u64, ext as u64, local as u64], sig).unwrap() as O;
                 assert!(!is_scalar(present)); dec(present);
+                // Live environment branches keep their states when the importing module releases its
+                // lookup caches. Rebuilding those tables preserves imported and branch-local entries.
+                rt.host.exts.imported_states.clear();
+                rt.host.exts.ir_states.clear();
+                for &(name, _) in &names { check(rt, env, name); }
+                check(rt, branch, local);
+                let present = lookup(rt, &[branch as u64, ext as u64, local as u64], sig).unwrap() as O;
+                assert!(!is_scalar(present)); dec(present);
                 dec(branch); dec(local); dec(absent); dec(ext);
             }
             rt.host.elab = std::ptr::null_mut();
