@@ -207,8 +207,7 @@ impl BuildKernel {
                         Response::Done { result, report, instructions } => {
                             crate::instr::set_background(instructions);
                             w.report = report;
-                            // An inductive command accepts its preceding declarations before its block.
-                            if let Some(module) = &mut w.module { module.clear(); }
+                            w.module_boundary();
                             break result?;
                         }
                         Response::Containers(names) => {
@@ -265,9 +264,7 @@ impl BuildKernel {
                 cs.push(&query);
                 send(&mut w.input, &Request::Query(Writer::transport(st, &cs)))?;
                 let result = w.done();
-                // As in Meta::check_with_kernel, declarations preceding a query remain accepted even
-                // when the temporary query fails. Its own auxiliary declarations are rolled back.
-                if let Some(module) = &mut w.module { module.clear(); }
+                w.module_boundary();
                 result.map(|_| ())
             }
             #[cfg(test)]
@@ -312,6 +309,11 @@ impl Worker {
         self.done()?;
         for n in names { self.confirm(n); }
         Ok(())
+    }
+    /// An inductive block or a query, which the kernel process runs in transactions of its own: the declarations
+    /// before it are accepted, beyond a module rollback (`ModuleTransaction::inner`).
+    fn module_boundary(&mut self) {
+        if let Some(module) = &mut self.module { module.clear(); }
     }
     fn confirm(&mut self, n: Name) {
         if self.confirmed.insert(n) {
@@ -368,56 +370,26 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
     let mut store = Some(initial);
-    let mut module: Option<ModuleCheckpoint> = None;
+    let mut module = ModuleTransaction(None);
     loop {
         let request = receive(input)?;
         if matches!(request, Request::Quit) { return Ok(()) }
         let result = match request {
-            Request::BeginModule => {
-                assert!(module.is_none());
-                module = Some(ModuleCheckpoint::new(kernel)?);
-                Ok(Vec::new())
-            }
-            Request::CommitModule => {
-                let checkpoint = module.as_ref().expect("active module");
-                kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string()).map(|()| {
-                    module = None;
-                    Vec::new()
-                })
-            }
-            Request::RollbackModule => {
-                let checkpoint = module.take().expect("active module");
-                kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
-                kernel.to.rollback(checkpoint.memo);
-                Ok(Vec::new())
-            }
+            Request::BeginModule => module.begin(kernel).map(|()| Vec::new()),
+            Request::CommitModule => module.commit(kernel).map(|()| Vec::new()),
+            Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::Check(bytes) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                let cs: Vec<_> = cs.iter().collect();
-                let checked = if module.is_some() {
-                    kernel.to.declare(store.as_ref().unwrap(), &mut kernel.input, &cs)
-                        .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()))
-                } else {
-                    kernel.check(store.as_ref().unwrap(), &cs)
-                };
-                checked.map(|()| Vec::new())
+                module.check(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
             }
             Request::Query(bytes) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
                 let query = cs.pop().ok_or("missing kernel query")?;
                 let Kind::Def { value, .. } = query.kind else { return Err("invalid kernel query".into()) };
-                // Kernel queries accept the preceding declarations and check their temporary
-                // auxiliaries in a separate checkpoint, matching Meta::check_with_kernel.
-                let active = module.is_some();
-                if let Some(checkpoint) = module.as_ref() {
-                    kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
-                    module = None;
-                }
-                let checked = kernel.check_closed(store.as_mut().unwrap(), value, query.ty, &query.lparams, &cs);
-                if active { module = Some(ModuleCheckpoint::new(kernel)?); }
-                checked.map(|()| Vec::new())
+                let st = store.as_mut().unwrap();
+                module.inner(kernel, |kernel| kernel.check_closed(st, value, query.ty, &query.lparams, &cs)).map(|()| Vec::new())
             }
             Request::Declared(n) => {
                 let st = store.as_mut().unwrap();
@@ -425,14 +397,10 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 Ok(vec![u8::from(kernel.declared(st, n))])
             }
             Request::Inductive(bytes) => {
-                let active = module.is_some();
-                if let Some(checkpoint) = module.as_ref() {
-                    kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
-                    module = None;
-                }
                 let block = decode(&mut store, &bytes);
                 drop(bytes);
-                let checked = kernel.check(store.as_ref().unwrap(), &block.iter().collect::<Vec<_>>());
+                let st = store.as_ref().unwrap();
+                let checked = module.inner(kernel, |kernel| kernel.check(st, &block.iter().collect::<Vec<_>>()));
                 let result = checked.and_then(|()| {
                     let mut containers = FxHashMap::<Name, Option<Const>>::default();
                     loop {
@@ -450,7 +418,6 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                         for c in decode(&mut store, &bytes) { containers.insert(c.name, Some(c)); }
                     }
                 });
-                if active { module = Some(ModuleCheckpoint::new(kernel)?); }
                 result
             }
             _ => return Err("unexpected kernel request".into()),
@@ -470,6 +437,51 @@ impl ModuleCheckpoint {
     fn new(kernel: &mut Kernel) -> Result<Self, String> {
         let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
         Ok(Self { input, memo: kernel.to.checkpoint() })
+    }
+}
+
+/// The transaction of the module being built: its declarations are accepted together at its end, or discarded
+/// before stock's stand-in replaces a failed build.
+struct ModuleTransaction(Option<ModuleCheckpoint>);
+
+impl ModuleTransaction {
+    fn begin(&mut self, kernel: &mut Kernel) -> Result<(), String> {
+        assert!(self.0.is_none(), "a module transaction is active");
+        self.0 = Some(ModuleCheckpoint::new(kernel)?);
+        Ok(())
+    }
+    fn commit(&mut self, kernel: &mut Kernel) -> Result<(), String> {
+        let checkpoint = self.0.take().expect("active module");
+        kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())
+    }
+    fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
+        let checkpoint = self.0.take().expect("active module");
+        kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
+        kernel.to.rollback(checkpoint.memo);
+        Ok(())
+    }
+    /// Declare and check `cs`: within the module's transaction, refused with the rest of the module; outside one, as
+    /// their own transaction.
+    fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        if self.0.is_none() {
+            return kernel.check(st, cs);
+        }
+        kernel.to.declare(st, &mut kernel.input, cs).and_then(|()| kernel.input.flush().map_err(|e| e.to_string()))
+    }
+    /// Run `f`, a request in its own transactions of the kernel's input (declarations accepted or refused together,
+    /// a query's temporary declarations), within the module's. The input's checkpoints do not nest: the module's
+    /// transaction is accepted before `f` and opened again after it, so a rollback reaches back to the latest such
+    /// request (the worker's `module_boundary`).
+    fn inner<T>(&mut self, kernel: &mut Kernel, f: impl FnOnce(&mut Kernel) -> Result<T, String>) -> Result<T, String> {
+        let active = self.0.is_some();
+        if active {
+            self.commit(kernel)?;
+        }
+        let r = f(kernel);
+        if active {
+            self.begin(kernel)?;
+        }
+        r
     }
 }
 
