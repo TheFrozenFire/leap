@@ -354,7 +354,8 @@ fn kind_name(kind: &str) -> O {
     })
 }
 
-/// Forget the records module `module` took up: a stand-in takes stock's in place of those its failed build made.
+/// Forget the records module `module` took up: when it ends (its importers take what it exports), and when a stand-in
+/// takes stock's in place of those its failed build made.
 pub fn drop_records(module: &str) {
     RECORDS.with(|r| {
         if let Some(log) = r.borrow_mut().get_mut(module) {
