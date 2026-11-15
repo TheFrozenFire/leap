@@ -128,13 +128,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // uses of it when it is compiled.
     let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
         let modules = m.modules.as_ref().expect("the build's modules");
-        (layout.deps..layout.names.len())
-            .filter_map(|k| modules.index(m.st.names.of(&layout.names[k])))
-            .flat_map(|i| modules.effective_imports(i))
-            .filter(|x| x.needs_ir_trans && x.module as usize >= layout.deps)
-            .map(|x| modules.name(x.module))
+        let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        modules.compile_time_imports(roots).into_iter()
+            .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
             .collect()
     };
+    startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
     e.compiled_at_once = compiled_at_once;
     let first_parser_name = e.m.st.names.len();

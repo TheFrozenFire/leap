@@ -542,8 +542,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O>
     if let Some(&d) = rt.host.exts.build_data.get(&(m.0, private)) {
         return Ok(d);
     }
-    let h = rt.host.elab().m.module_header(m).expect("a build module's header");
-    let imports: Vec<O> = h.imports.iter().map(|&(i, public, all, meta)| {
+    let (is_module, imports) = rt.host.elab().m.module_imports(m).expect("a build module's imports");
+    let imports: Vec<O> = imports.iter().map(|&(i, public, all, meta)| {
         let i = lean_name(&mut rt.host, i);
         import_obj(i, all, public, meta)
     }).collect();
@@ -568,7 +568,7 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O>
     let arr = lean_rt::prims::array::mk_array;
     // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
     let d = mk(0, &[arr(&imports), arr(&names), arr(&consts), arr(&[]), arr(&entries)], 1);
-    unsafe { *ctor_scalar(d, 5, 0) = h.is_module as u8 };
+    unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
     mark_persistent(d);
     rt.host.exts.build_data.insert((m.0, private), d);
     Ok(d)
