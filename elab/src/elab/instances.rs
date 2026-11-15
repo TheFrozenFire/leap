@@ -205,12 +205,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not
-    /// have yet.
+    /// have yet, in its private or its public form (`Macro.hasDecl`).
     pub(super) fn unused_base_name(&mut self, name: Name) -> R<Name> {
         let ns = self.scope.ns;
         let taken = |me: &mut Self, n: Name| {
             let full = me.m.st().names.append(ns, n);
-            me.m.find(full).is_some()
+            let private = me.mk_private_name(full);
+            me.m.find(full).is_some() || me.m.find(private).is_some()
         };
         if !taken(self, name) {
             return Ok(name);
