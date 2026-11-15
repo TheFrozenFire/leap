@@ -1038,9 +1038,11 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
 pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
-    let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
+    // Lean-owned expressions are searched in place; only external views use the native store.
+    if unsafe { tag(a[1] as O) } != EXTERNAL {
         return Ok(terms::find(rt, a[1] as O, p, false)? as u64);
-    };
+    }
+    let e = to_expr(&mut rt.host, a[1] as O)?;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -1073,9 +1075,11 @@ pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// subterms where `p` says `done`.
 pub(super) fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let p = a[0] as O;
-    let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? else {
+    // Lean-owned expressions are searched in place; only external views use the native store.
+    if unsafe { tag(a[1] as O) } != EXTERNAL {
         return Ok(terms::find(rt, a[1] as O, p, true)? as u64);
-    };
+    }
+    let e = to_expr(&mut rt.host, a[1] as O)?;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
@@ -1570,6 +1574,64 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn expression_search_keeps_lean_objects_and_matches_native_views() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            fn predicate<const EXTENDED: bool>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
+                let found = terms::tag_of(rt, a[0] as O)? == 1;
+                Ok(bx(if EXTENDED { usize::from(!found) } else { usize::from(found) }) as u64)
+            }
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let ty = elab.m.st.prop();
+            let name = elab.m.st.names.of("x");
+            let local = elab.m.push_local(name, ty, None, crate::expr::BI::Default, true);
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let name = lean_rt::images::mk_name("x");
+            let raw = rt.call_borrowing(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O;
+            let view = expr(&mut rt.host, local);
+            let mut nodes = vec![raw, view];
+            for child in [raw, view] {
+                for (tag, args) in [
+                    (5, vec![child as u64, child as u64]),
+                    (6, vec![name as u64, child as u64, child as u64, 0]),
+                    (7, vec![name as u64, child as u64, child as u64, 0]),
+                    (8, vec![name as u64, child as u64, child as u64, child as u64, 0]),
+                    (10, vec![bx(0) as u64, child as u64]),
+                    (11, vec![name as u64, bx(0) as u64, child as u64]),
+                ] {
+                    nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[tag], &args).unwrap() as O);
+                }
+            }
+            let missing = lean_rt::images::mk_name("unknown");
+            nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[1], &[missing as u64]).unwrap() as O);
+            for (extended, handler) in [(false, predicate::<false> as Prim<H<Native>>), (true, predicate::<true>)] {
+                let f = rt.fun_id(lean_rt::images::mk_name(if extended { "testFindExt" } else { "testFind" }));
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler, Own::Borrow);
+                let p = unsafe { alloc_closure(f as usize, 1, 0) };
+                for &e in &nodes {
+                    let expected = terms::find(rt, e, p, extended).unwrap();
+                    let expressions = rt.host.elab().m.st_ref().ex.len();
+                    let out = if extended { find_ext(rt, &[p as u64, e as u64]) }
+                        else { find(rt, &[p as u64, e as u64]) }.unwrap() as O;
+                    assert_eq!(rt.host.elab().m.st_ref().ex.len(), expressions);
+                    assert_eq!(is_scalar(out), is_scalar(expected));
+                    if !is_scalar(out) { assert_eq!(unsafe { ctor_get(out, 0) }, unsafe { ctor_get(expected, 0) }); }
+                    dec(out); dec(expected);
+                }
+                dec(p);
+            }
+            for e in nodes { dec(e); }
+            dec(name); dec(missing);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
