@@ -404,7 +404,42 @@ fn add_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// Insert the instance in the trie and, for global entries, register and unerase its name.
+fn add_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (mut state, entry) = (a[0] as O, a[1] as O);
+        if !is_exclusive(state) { let copy = copy_ctor(state); dec(state); state = copy; }
+        let keys = ctor_get(entry, 0);
+        let root = ctor_get(state, 0);
+        ctor_set(state, 0, bx(0));
+        let root = if array_size(keys) == 0 {
+            eprintln!("PANIC: invalid key sequence");
+            dec(root);
+            one(bx(0), 0, lean_rt::prims::array::mk_array(&[bx(2); 32]))
+        } else {
+            let key = array_get(keys, 0);
+            alter::<C, InstanceEntry>(rt, keys, entry, root, DiscrKey::hash(key) as usize, 1, key)?
+        };
+        ctor_set(state, 0, root);
+        let name = ctor_get(entry, 3);
+        if !is_scalar(name) {
+            let name = ctor_get(name, 0);
+            let hash = NameKey::hash(name) as usize;
+            let names = ctor_get(state, 1);
+            ctor_set(state, 1, bx(0));
+            inc(name); inc(entry);
+            ctor_set(state, 1, map_insert::<NameKey>(names, hash, 1, name, entry));
+            let erased = ctor_get(state, 2);
+            ctor_set(state, 2, bx(0));
+            ctor_set(state, 2, erase::<NameKey>(erased, hash, name));
+        }
+        dec(entry);
+        Ok(state as u64)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.addInstanceEntry", add_instance, Own::Decl);
     rt.over("Lean.Meta.Simp.Simprocs.addCore", add_simproc, Own::Decl);
     rt.over(INSTANCE_ALTER, alter_aux::<C, InstanceEntry>, Own::Decl);
     rt.over(ALTER, alter_aux::<C, SimpTheorem>, Own::Decl);
@@ -416,6 +451,65 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let f = rt.find_str("Lean.Meta.addInstanceEntry").unwrap();
+            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[f as usize].host = false;
+            let init = rt.find_str("Lean.Meta.instInhabitedInstances").unwrap();
+            let erase_fn = rt.find_str("Lean.Meta.Instances.eraseCore").unwrap();
+            unsafe {
+                let mut expected = rt.call(init, &[]).unwrap() as O;
+                inc(expected);
+                let mut actual = expected;
+                let names: Vec<_> = (0..80).map(|j| {
+                    let name = mk_name(&format!("InstanceTest.n{j}"));
+                    if j < 30 { *(ctor_scalar(name, 2, 0) as *mut u64) = 42; }
+                    name
+                }).collect();
+                let keys: Vec<_> = (0..35).map(|j| lean_rt::prims::array::mk_array(&[super::super::tests::test_key(j), bx(j % 2)])).collect();
+                let mut saved = Vec::new();
+                for j in 0..500 {
+                    let name = names[(j / 2) % names.len()];
+                    if j % 7 == 0 {
+                        let out = rt.call_borrowing(erase_fn, &[expected as u64, name as u64]).unwrap() as O;
+                        dec(expected); expected = out;
+                        let out = rt.call_borrowing(erase_fn, &[actual as u64, name as u64]).unwrap() as O;
+                        dec(actual); actual = out;
+                    }
+                    let global = if j % 3 == 0 { bx(0) } else { inc(name); one(bx(0), 1, name) };
+                    let value = alloc_ctor(4, 2, 8);
+                    ctor_set(value, 0, names[j % names.len()]); inc(names[j % names.len()]);
+                    ctor_set(value, 1, bx(0));
+                    *(ctor_scalar(value, 2, 0) as *mut u64) = 0;
+                    let entry = alloc_ctor(0, 5, 1);
+                    let keys = keys[j % keys.len()]; inc(keys);
+                    for (i, o) in [keys, value, bx(j), global, lean_rt::prims::array::mk_array(&[bx(j % 2)])].into_iter().enumerate() { ctor_set(entry, i, o); }
+                    *ctor_scalar(entry, 5, 0) = (j % 3) as u8;
+                    inc(entry);
+                    expected = rt.call(f, &[expected as u64, entry as u64]).unwrap() as O;
+                    actual = add_instance(rt, &[actual as u64, entry as u64]).unwrap() as O;
+                    objects_same(expected, actual);
+                    if j % 53 == 0 { inc(expected); inc(actual); saved.push((expected, actual)); }
+                    for &(a, b) in &saved { objects_same(a, b); }
+                }
+                for (a, b) in saved { dec(a); dec(b); }
+                dec(expected); dec(actual);
+                for name in names { dec(name); }
+                for key in keys { dec(key); }
+            }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
@@ -505,7 +599,8 @@ mod tests {
                 assert_eq!(ctor_num_objs(a), ctor_num_objs(b));
                 for j in 0..ctor_num_objs(a) { objects_same(ctor_get(a, j), ctor_get(b, j)); }
                 if tag(a) == 0 && ctor_num_objs(a) == 5 {
-                    assert_eq!(std::slice::from_raw_parts(ctor_scalar(a, 5, 0), 6), std::slice::from_raw_parts(ctor_scalar(b, 5, 0), 6));
+                    let bytes = if tag(ctor_get(a, 1)) == ARRAY { 6 } else { 1 };
+                    assert_eq!(std::slice::from_raw_parts(ctor_scalar(a, 5, 0), bytes), std::slice::from_raw_parts(ctor_scalar(b, 5, 0), bytes));
                 }
             }
         }
