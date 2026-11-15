@@ -1893,15 +1893,19 @@ impl Nested {
             signature_binder_origins(&input.t, original, translated.d.ty, &mut origins);
         }
         if let Some(context) = error.local_context_mut() {
-            for local in &mut context.locals {
-                if let Some(binder) = local.binder {
-                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
+            let mut index = 0;
+            while index < context.locals.len() {
+                if let Some(binder) = context.locals[index].binder {
+                    if let Some(original) = origins.get(&binder) { context.locals[index].binder = *original; }
                 }
+                index += 1;
             }
-            for local in &mut context.bound {
-                if let Some(binder) = local.binder {
-                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
+            let mut index = 0;
+            while index < context.bound.len() {
+                if let Some(binder) = context.bound[index].binder {
+                    if let Some(original) = origins.get(&binder) { context.bound[index].binder = *original; }
                 }
+                index += 1;
             }
         }
         error.refresh_storage(&input.t, &input.env)
