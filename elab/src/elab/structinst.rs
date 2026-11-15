@@ -216,7 +216,7 @@ impl<C: Core> Elab<C> {
             let order = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
             let top = Top { name: sname, ty: wt, order };
             let e = self.build_struct(&top, sname, &us, &params, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
-            self.resolve_defaults(sname, &values, &holes, use_inhabited)?;
+            self.resolve_defaults(sname, &us, &params, &values, &holes, use_inhabited)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
@@ -752,7 +752,7 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool) -> R<()> {
+    fn resolve_defaults(&mut self, top: Name, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool) -> R<()> {
         let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
         loop {
             let mut progress = false;
@@ -763,7 +763,7 @@ impl<C: Core> Elab<C> {
                     progress = true;
                     continue;
                 }
-                let mut v = self.default_value(top, s, f, values, holes)?;
+                let mut v = self.default_value(top, us, params, f, values, holes)?;
                 // `getFieldDefaultValueUsingInhabited`.
                 if v.is_none() && use_inhabited {
                     let t = self.m.mdecl(m).ty;
@@ -811,56 +811,31 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    fn default_value(&mut self, top: Name, s: Name, f: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
-        // Lean's `getDefaultFnForField?` along the resolution order of the structure being built (`P.f._default` of
-        // the first structure `P` that has one), then of the field's own structure.
-        let mut order = Vec::new();
-        for t in [top, s] {
-            order.push(t);
-            if let Some(si) = self.m.info().structures.get(&t) {
-                order.extend(si.resolution_order.iter().skip(1).copied());
-            }
-        }
-        let mut found = None;
-        for sn in order {
-            let sf = self.m.st().names.append(sn, f);
-            let dfn = self.m.st().names.str(sf, "_default");
-            if self.m.find(dfn).is_some() {
-                found = Some(dfn);
-                break;
-            }
-            let Some(si) = self.m.info().structures.get(&sn) else { continue };
-            if let Some(fi) = si.field(f) {
-                if let Some(d) = fi.default.or(fi.inherited_default)
-                    && self.m.find(d).is_some()
-                {
-                    found = Some(d);
-                    break;
-                }
-            }
-        }
-        let Some(dfn) = found else { return Ok(None) };
-        let c = self.mk_const(dfn, &[])?;
+    /// Lean's `getFieldDefaultValue?` for field `f` of the structure `top` being built (levels `us`, parameters
+    /// `params`): its effective default function (`getEffectiveDefaultFnForField?`, `top.f._default` or
+    /// `top.f._inherited_default`) instantiated with them (`instantiateStructDefaultValueFn?`), then with the fields
+    /// its binders name.
+    fn default_value(&mut self, top: Name, us: &[Level], params: &[Expr], f: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
+        let tf = self.m.st().names.append(top, f);
+        let dflt = self.m.st().names.str(tf, "_default");
+        let inherited = self.m.st().names.str(tf, "_inherited_default");
+        let Some(dfn) = [dflt, inherited].into_iter().find(|&n| self.m.find(n).is_some()) else { return Ok(None) };
+        let c = self.m.st().cnst(dfn, us);
         let E::Const(_, us) = self.m.st().get(c) else { unreachable!() };
         let Some(mut v) = self.m.instantiate_value(dfn, us) else { return Ok(None) };
+        for &p in params {
+            let E::Lam(_, _, _, b) = self.m.st().get(v) else { return Ok(None) };
+            v = self.m.st().instantiate1(b, p);
+        }
         loop {
             match self.m.st().get(v) {
-                E::Lam(x, bi, d, b) => {
-                    let arg = if bi.is_explicit() {
-                        match self.field_value(x, values, holes)? {
-                            Some(a) => {
-                                let at = self.m.infer(a)?;
-                                if !self.m.is_def_eq(at, d)? {
-                                    return Ok(None);
-                                }
-                                a
-                            }
-                            None => return Ok(None),
-                        }
-                    } else {
-                        self.m.new_mvar(d, MKind::Natural)
-                    };
-                    v = self.m.st().instantiate1(b, arg);
+                E::Lam(x, _, d, b) => {
+                    let Some(a) = self.field_value(x, values, holes)? else { return Ok(None) };
+                    let at = self.m.infer(a)?;
+                    if !self.m.is_def_eq(at, d)? {
+                        return Ok(None);
+                    }
+                    v = self.m.st().instantiate1(b, a);
                 }
                 // The `id` the structure command wraps a default value in (`instantiateStructDefaultValueFn?`).
                 _ => {
