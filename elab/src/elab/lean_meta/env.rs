@@ -2057,6 +2057,14 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
 /// Keep the states extensions `idxs` (without records) have in environment `env` (borrowed), which a command of the
 /// current module made, as the module's.
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
+    take_states(rt, env, idxs)?;
+    rt.host.exts.carried.extend(idxs.iter().copied());
+    Ok(())
+}
+
+/// The states extensions `idxs` have in environment `env` (borrowed), made from the current module's, as the
+/// module's.
+fn take_states<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     let v = exts_version(env_exts(env)?)?;
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
@@ -2066,9 +2074,40 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
         if let Some(old) = rt.host.exts.base.insert(i, s) {
             dec(old);
         }
-        rt.host.exts.carried.insert(i);
     }
     Ok(())
+}
+
+/// A scope operation on every scoped extension of the current module's environment, as Lean's `pushScope` (`section`,
+/// `namespace`), `popScope` (`end`), `activateScoped ns` (`namespace`, `open`) and `setDelimitsLocal depth` (`in`) make
+/// it: their states the module's from now on.
+pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) -> R<()> {
+    let module = rt.host.elab().module;
+    let env = environment(rt, module)?;
+    let (code, ns, depth) = match op {
+        ScopeOp::Push => (0, Name::ANON, 0),
+        ScopeOp::Pop => (1, Name::ANON, 0),
+        ScopeOp::Activate(ns) => (2, ns, 0),
+        ScopeOp::DelimitsLocal(depth) => (3, Name::ANON, depth),
+    };
+    let ns = super::syntax::lean_name(&mut rt.host, ns);
+    inc(env);
+    let out = rt.call(rt.host.fns.scope_op, &[env as u64, bx(code) as u64, ns as u64, bx(depth) as u64, bx(0) as u64])? as O;
+    let env1 = est_value(rt, out, "a scope operation")?;
+    let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
+    let exts = unsafe { *cell_val(r) };
+    let idxs: Vec<usize> = (0..unsafe { array_size(exts) }).map(|k| ext_idx(unsafe { ctor_get(ctor_get(array_get(exts, k), 1), 0) })).collect();
+    let r = take_states(rt, env1, &idxs);
+    dec(env1);
+    r
+}
+
+/// A scope operation of [`scope_op`].
+pub enum ScopeOp {
+    Push,
+    Pop,
+    Activate(Name),
+    DelimitsLocal(usize),
 }
 
 /// What the current module exports to the extensions whose states it carries, as `.olean` stores it: the pair of
