@@ -1535,6 +1535,18 @@ impl<H: Host> Rt<H> {
                     let value = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, value);
                 }
+                Op::RefWrite { x, reference, value, a, f: g } => {
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline {
+                        crate::prims::sys::ref_set(self, rd!(reference), rd!(value))?;
+                        wr!(x, bx(0) as u64);
+                        continue;
+                    }
+                    #[cfg(feature = "rc-check")]
+                    let _ = (reference, value);
+                    let value = self.invoke(g, fp, sl!(a, 5))?;
+                    wr!(x, value);
+                }
                 Op::ArrayGet { x, erased, array, index, owned, usize, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
@@ -1897,11 +1909,11 @@ mod tests {
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
     }
 
-    fn named(rt: &mut Rt<TestHost>, s: &str) -> u32 {
+    fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
         rt.fun_id(crate::name::mk_name_str(bx(0), s))
     }
 
-    fn ir(rt: &mut Rt<TestHost>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
+    fn ir<H: Host>(rt: &mut Rt<H>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
         let f = named(rt, name);
         let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars: 2, np, erased: false }));
         rt.fns[f as usize].head = Some(DeclHead {
@@ -1983,6 +1995,67 @@ mod tests {
                     assert_eq!((*value).rc, if take { 1 } else { 2 });
                 }
                 dec(result); dec(cell);
+            }
+        }
+    }
+
+    #[test]
+    fn reference_writes_retain_escaped_values_and_propagate_retention_errors() {
+        struct Retaining { calls: usize, fail: bool }
+        impl Host for Retaining {
+            fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+            fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+            fn cell_context(_: &mut Rt<Self>) -> usize { 7 }
+            fn retain_value(rt: &mut Rt<Self>, value: O) -> R<O> {
+                rt.host.calls += 1;
+                if rt.host.fail { return trap("retaining escaped value"); }
+                inc(value); Ok(value)
+            }
+        }
+        for trace in [false, true] {
+            for escaped in [false, true] {
+                for fail in [false, true] {
+                    let mut rt = Rt::new(Retaining { calls: 0, fail });
+                    rt.trace = trace;
+                    rt.prim("ST.Prim.Ref.put", crate::prims::sys::ref_put, Own::Decl);
+                    let put = named(&mut rt, "ST.Prim.Ref.put");
+                    rt.fns[put as usize].head = Some(DeclHead {
+                        name: rt.fns[put as usize].name,
+                        params: (0..5).map(|x| Param { x, borrow: x != 3,
+                            ty: if matches!(x, 2 | 3) { Ty::Object } else { Ty::Erased } }).collect(),
+                        ret: Ty::Object, ext: None, body: bx(0),
+                    });
+                    let f = ir(&mut rt, "write_reference", 2, vec![], vec![]);
+                    rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
+                    rt.fns[f as usize].head.as_mut().unwrap().params[1].ty = Ty::Object;
+                    let code = Code { params: vec![0, 1], nvars: 3, jps: vec![], body: Block {
+                        instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(put,
+                            vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Erased]))],
+                        term: Box::new(Term::Ret(Arg::Var(2))),
+                    }};
+                    let p = Box::leak(Box::new(flatten(f, code, &|g| rt.builtin(g))));
+                    assert!(matches!(p.ops[0], Op::RefWrite { .. }));
+                    rt.fns[f as usize].code = Some(p);
+                    rt.entry[f as usize] = Entry::Ir(p);
+                    let (old, value) = (mk_string("old"), mk_string("new"));
+                    inc(old); inc(value);
+                    let cell = unsafe { alloc_cell(REF, old, bx(0)) };
+                    unsafe { set_cell_context(cell, if escaped { ESCAPED_CONTEXT } else { 7 }); }
+                    let result = rt.call(f, &[cell as u64, value as u64]);
+                    assert_eq!(result.is_err(), escaped && fail);
+                    if let Ok(result) = result { assert_eq!(result, bx(0) as u64); }
+                    assert_eq!(rt.host.calls, usize::from(escaped));
+                    unsafe {
+                        assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
+                        assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
+                    }
+                    dec(cell);
+                    assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
+                    dec(old); dec(value);
+                    assert!(rt.frames.is_empty());
+                    assert_eq!(rt.stack.top, 0);
+                }
             }
         }
     }
