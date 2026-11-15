@@ -593,7 +593,8 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let environment = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let environment_root = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let environment = environment_root.0;
             let add = super::super::super::fun(rt, "Lean.Meta.Match.Extension.addMatcherInfo");
             let default = super::super::super::fun(rt, "Lean.Meta.Match.instInhabitedMatcherInfo");
             let info = rt.call(default, &[]).unwrap() as O;
@@ -770,7 +771,8 @@ mod tests {
             };
             let meta_ctx_fn = rt.find(lean_rt::images::mk_name("Lean.Meta.instInhabitedContext")).unwrap();
             let meta_ctx = rt.call(meta_ctx_fn, &[]).unwrap() as O;
-            let env = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env_root = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env = env_root.0;
             let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
             let core_state = unsafe {
                 let cache = alloc_ctor(0, 2, 0);

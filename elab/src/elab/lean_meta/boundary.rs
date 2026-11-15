@@ -531,7 +531,8 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `env` (borrowed), as `classical` and `open … in` do, when that extension differs from the module environment's.
 fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
     let module = rt.host.elab().module;
-    let env0 = super::env::environment(rt, module)?;
+    let env0_root = super::env::environment(rt, module)?;
+    let env0 = env0_root.0;
     if !super::instances::changed(rt, env0, env)? {
         return Ok(Vec::new());
     }
@@ -1947,7 +1948,8 @@ mod expression_tests {
             let ax = mk(&[cv], 1);
             unsafe { *ctor_scalar(ax, 1, 0) = 0; }
             let info = mk(&[ax], 0);
-            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env = env_root.0;
             inc(env);
             let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
             let cfg = mk(&[], 16);
@@ -1986,7 +1988,8 @@ mod expression_tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env = env_root.0;
             let projection = lean_rt::images::mk_name("ProjectionQuery.field");
             let ctor = lean_rt::images::mk_name("ProjectionQuery.mk");
             let add = super::super::fun(rt, "Lean.addProjectionFnInfo");

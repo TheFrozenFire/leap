@@ -38,7 +38,7 @@ struct Context {
 #[derive(Clone, Default)]
 struct View {
     base: FxHashMap<usize, O>,
-    envs: FxHashMap<u32, O>,
+    envs: FxHashMap<u32, State>,
     epoch: usize,
     added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     consts: FxHashMap<u32, O>,
@@ -100,6 +100,7 @@ pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O
 }
 
 impl Scopes {
+    pub(super) fn retained_contexts(&self) -> usize { self.contexts.len() }
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
@@ -113,7 +114,7 @@ pub(super) fn epoch(data: usize) -> usize { data & EPOCH_MASK }
 fn scope(env: O) -> usize {
     unsafe {
         let kernel = if ctor_num_objs(env) == 6 { env } else { ctor_get(ctor_get(env, 0), 0) };
-        external_data(ctor_get(kernel, 0)) >> SCOPE_BITS
+        constants_data(ctor_get(kernel, 0)) >> SCOPE_BITS
     }
 }
 
@@ -192,7 +193,7 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         let kenv = ctor_get(ctor_get(env, 0), 0);
         let kcopy = copy_ctor(kenv);
         dec(ctor_get(kcopy, 0));
-        ctor_set(kcopy, 0, alloc_external(K_CONSTS, id << SCOPE_BITS | epoch));
+        ctor_set(kcopy, 0, constants_object(rt, id << SCOPE_BITS | epoch));
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, alloc_external(K_MODULES, id));
         dec(ctor_get(kcopy, 3));
@@ -209,7 +210,7 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     };
     // The header and inherited contexts are lasting; only the extension states above can hold local handles.
     mark_persistent(frozen);
-    view.envs.insert(module.0, frozen);
+    view.envs.insert(module.0, State::retain(frozen));
     let context = Rc::new(Context { module, module_file, native, records, view });
     rt.host.exts.realizations.contexts.push(context);
     Ok(frozen)
@@ -276,7 +277,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
 }
 
 pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    with_scope(rt, unsafe { external_data(consts) } >> SCOPE_BITS, f)
+    with_scope(rt, constants_data(consts) >> SCOPE_BITS, f)
 }
 
 pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
@@ -314,6 +315,7 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: O) -> R<
     let f = rt.host.fns.realization_helpers[1];
     let map = helper(rt, f, &[bx(0)])?;
     let env = unsafe { let copy = copy_ctor(env); dec(ctor_get(copy, 6)); ctor_set(copy, 6, map); copy };
+    let _initial = State(env);
     // Imported contexts are shared by every branch of this module's environment.
     let context = if let Some(&ctx) = rt.host.exts.realizations.imported.get(&module.0) { ctx } else {
         let saved = freeze(rt, env, true)?;
@@ -451,7 +453,7 @@ mod tests {
         let mut exts = Exts::default();
         exts.epoch = 7;
         exts.added_at.insert(10, 3);
-        exts.envs.insert(1, bx(11));
+        exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         exts.found.insert(13);
         exts.checked_env = 14;
@@ -463,7 +465,7 @@ mod tests {
         assert!(captured.consts.is_empty());
         assert!(captured.found.is_empty());
         assert_eq!(captured.checked_env, 0);
-        assert_eq!(exts.envs[&1], bx(11));
+        assert_eq!(exts.envs[&1].0, bx(11));
         assert_eq!(exts.consts[&2], bx(12));
         assert!(exts.found.contains(&13));
         assert_eq!(exts.checked_env, 14);
@@ -569,7 +571,8 @@ mod tests {
                 let old = *cell_val(reference); *cell_val(reference) = bx(0); dec(old);
                 dec(copy); dec(graph);
             }
-            let env = environment(rt, Name::ANON).unwrap();
+            let env_root = environment(rt, Name::ANON).unwrap();
+            let env = env_root.0;
             let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
             rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let cached_index = usize::MAX >> 2;
@@ -698,7 +701,8 @@ mod tests {
             e.project_options.push(("maxRecDepth".into(), "321".into()));
             let module = e.module;
             enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)]);
-            let env = environment(rt, module).unwrap();
+            let env_root = environment(rt, module).unwrap();
+            let env = env_root.0;
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.imported")).unwrap();
             let out = rt.call_borrowing(f, &[env as u64, name as u64, bx(0) as u64])
                 .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));

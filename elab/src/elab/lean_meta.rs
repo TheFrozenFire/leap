@@ -16,6 +16,7 @@ mod discr_tree;
 mod handles;
 mod instances;
 mod kernel_exception;
+mod meters;
 mod options;
 pub mod parser;
 mod phm;
@@ -230,7 +231,7 @@ impl<C: Core> Host for MetaHost<C> {
     /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
         let env = match rt.host.eval_envs.last() {
-            Some(&env) => env,
+            Some(&env) => env::State::retain(env),
             // No module is being elaborated (the runtime's initializers).
             None if rt.host.elab.is_null() => return Ok(false),
             None => {
@@ -239,9 +240,8 @@ impl<C: Core> Host for MetaHost<C> {
             }
         };
         let n = rt.fns[f as usize].name;
-        inc(env);
         inc(n);
-        let d = rt.call(rt.host.fns.find_ir_decl, &[env as u64, n as u64])? as O;
+        let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
         // A declaration whose compilation an importer of its module resumed is in that importer's `.ir`.
         let decl = if is_scalar(d) {
             match env::build_ir_decl(rt, rt.fns[f as usize].name) {
@@ -666,6 +666,7 @@ impl<C: Core> Meta<C> {
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
+            meters::enable();
         }
         if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
         if std::env::var_os("LEAP_PROFILE_BUILD").is_some() {
@@ -756,7 +757,7 @@ impl<C: Core> Meta<C> {
         let module = rt.host.elab().module;
         let decls = env::environment(rt, module).and_then(|env| {
             let k = kind_name(kind);
-            rt.call(rt.host.fns.keyed_decls, &[env as u64, bx(which as usize) as u64, k as u64, bx(0) as u64])
+            rt.call(rt.host.fns.keyed_decls, &[env.argument(rt, rt.host.fns.keyed_decls, 0), bx(which as usize) as u64, k as u64, bx(0) as u64])
                 .and_then(|out| env::est_value(rt, out as O, "an attribute's entries"))
         }).unwrap_or_else(|Trap(t)| panic!("meta layer: keyedDecls: {t}"));
         let mut fs = Vec::new();
@@ -930,7 +931,8 @@ impl<C: Core> Meta<C> {
         let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
         let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
-        let env0 = env::environment(rt, module_n).map_err(tr)?;
+        let env0_root = env::environment(rt, module_n).map_err(tr)?;
+        let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
         let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
@@ -940,7 +942,7 @@ impl<C: Core> Meta<C> {
         args.extend_from_slice(mid);
         // The command's scope: an enclosing `public section`, `meta section`, `noncomputable section`.
         let (is_public, is_meta, noncomputable) = { let e = rt.host.elab(); (e.scope.public, e.scope.meta, e.scope.noncomputable) };
-        args.extend_from_slice(&[env0 as u64, opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64,
+        args.extend_from_slice(&[env0_root.argument(rt, run, lead.len() + mid.len()), opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64,
             is_public as u64, is_meta as u64, noncomputable as u64, bx(0) as u64]);
         // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
         // the engine returns to.
@@ -1022,7 +1024,7 @@ impl<C: Core> Meta<C> {
                 o
             }).collect::<Vec<_>>());
             inc(env1);
-            let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64]).map_err(tr)? as O;
+            let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64, names as u64, bx(0) as u64]).map_err(tr)? as O;
             env::carry(rt, env1, &carried).map_err(tr)?;
             dec(r);
             let arr = ctor_get(out, 0);
@@ -1080,7 +1082,7 @@ impl<C: Core> Meta<C> {
         let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
         let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
-        let env = env::environment(rt, module_n).map_err(tr)?;
+        let env_root = env::environment(rt, module_n).map_err(tr)?;
         let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
@@ -1100,7 +1102,7 @@ impl<C: Core> Meta<C> {
         }
         // `Term.Context.mayPostpone`: the elaborator may postpone unless the engine is in its last, no-postponing pass.
         let may_postpone = rt.host.elab().may_postpone;
-        let args = [elab_fn as u64, stx as u64, expected as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, may_postpone as u64, bx(0) as u64];
+        let args = [elab_fn as u64, stx as u64, expected as u64, env_root.argument(rt, rt.host.fns.run_term, 3), opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, may_postpone as u64, bx(0) as u64];
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &args);
         rt.host.term_states.end_roots(roots);
@@ -1174,13 +1176,13 @@ impl<C: Core> Meta<C> {
         let module = syntax::lean_name(&mut rt.host, qctx);
         let ns = syntax::lean_name(&mut rt.host, ns);
         let module_n = rt.host.elab().module;
-        let env = env::environment(rt, module_n).map_err(tr)?;
+        let env_root = env::environment(rt, module_n).map_err(tr)?;
         let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let traces = trace_classes();
         let opens = open_decls(&mut rt.host);
-        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let args = [tac as u64, stx as u64, env_root.argument(rt, rt.host.fns.run_tactic, 2), opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
@@ -1471,6 +1473,14 @@ pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
     serde_json::Value::Object(m)
 }
 
+/// The live handles, synchronized contexts and extension caches at a module boundary.
+pub fn memory_counts<C: Core>() -> serde_json::Value {
+    let Some(m) = Meta::<C>::get() else { return serde_json::Value::Null };
+    serde_json::json!({"handles": m.rt.host.hs.memory_counts(), "contexts": m.rt.host.sync.memory_counts(),
+        "extensions": m.rt.host.exts.memory_counts(), "functions": m.rt.fns.len(),
+        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": lean_rt::obj::small_object_reserved()})
+}
+
 /// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.
 pub fn run_instructions<C: Core>() -> [u64; 2] {
     let Some(m) = Meta::<C>::get() else { return [0; 2] };
@@ -1496,6 +1506,10 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         }
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
+    let [terms, environment, building] = meters::take();
+    if m.rt.profile.is_some() {
+        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
+    }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
             let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
@@ -2127,7 +2141,7 @@ impl<C: Core> Elab<C> {
         let module = rt.host.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name(&mut rt.host, n);
-            rt.call(rt.host.fns.attribute_kind, &[env as u64, ln as u64, bx(0) as u64])
+            rt.call(rt.host.fns.attribute_kind, &[env.argument(rt, rt.host.fns.attribute_kind, 0), ln as u64, bx(0) as u64])
         });
         meta.rt.host.elab = saved;
         let out = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")) as O;
@@ -2149,7 +2163,7 @@ impl<C: Core> Elab<C> {
         let module = rt.host.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name(&mut rt.host, n);
-            rt.call(rt.host.fns.attribute_after_compilation, &[env as u64, ln as u64, bx(0) as u64])
+            rt.call(rt.host.fns.attribute_after_compilation, &[env.argument(rt, rt.host.fns.attribute_after_compilation, 0), ln as u64, bx(0) as u64])
                 .and_then(|out| env::est_value(rt, out as O, "an attribute's application time"))
         });
         meta.rt.host.elab = saved;
