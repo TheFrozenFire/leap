@@ -235,16 +235,20 @@ def FrameSpec.options (s : FrameSpec) : BaseIO Options := do
 def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let opts ← s.options
   let (fileName, fileMap) ← fileRef.get
-  return { fileName, fileMap, options := opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
+  let ctx : Core.Context := {
+    fileName, fileMap, options := opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := maxRecDepth.get opts, ref := s.ref, maxHeartbeats := Core.getMaxHeartbeats opts,
     initHeartbeats := initHeartbeats (), quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
+  return ctx
 
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
-  return { env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix },
-    auxDeclNGen := ← auxDeclNGen }
+  let auxDeclNGen ← auxDeclNGen
+  let st : Core.State := {
+    env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+  return st
 
 def FrameSpec.metaContext (s : FrameSpec) : Meta.Context :=
-  { config := (metaConfigOfKey s.configKey).toConfigWithKey, lctx := s.lctx, localInstances := s.localInstances }
+  { keyedConfig := (metaConfigOfKey s.configKey).toConfigWithKey, lctx := s.lctx, localInstances := s.localInstances }
 
 /-- The term context: section variables as `runTermElabM` gives them (user name to the local's name and to the
 local), the rest the native elaborator's. -/
@@ -255,6 +259,11 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
     isMetaSection := s.isMetaSection, sectionVars, sectionFVars }
+
+/-- The let variables `whnf` unfolds below default zeta-delta (`Meta.Context.zetaDeltaSet`) of Lean code calling the
+engine. -/
+def zetaDeltaFVarIds (ctx : Meta.Context) : Array FVarId :=
+  ctx.zetaDeltaSet.foldl (init := #[]) fun acc x => acc.push x
 
 /-- What a run leaves: its value, or the exception it threw with the states it threw in, and those states. -/
 structure Out (α : Type) where
@@ -278,10 +287,12 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     setAuxDeclNGen cs.auxDeclNGen
     logMessages cs.messages cs.env coreCtx.options
     let traces ← cs.traceState.traces.toList.mapM fun t => t.msg.toString
-    return { result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
+    return {
+      result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts, traces := String.intercalate "\n" traces }
   | .error e =>
-    return { result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
+    return {
+      result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], traces := "" }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
@@ -304,7 +315,7 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
     markTermStateRoot
     let run : Tactic.TacticM (List MVarId) :=
       try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if Tactic.isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
+      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
     run.run { elaborator } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
@@ -470,13 +481,15 @@ def nativeParser (id : Nat) : Parser :=
 /-- The frame's command context and state: one scope with the frame's namespace, open declarations, options,
 universe names and visibility (`public section`, `meta section`, `noncomputable section`). -/
 def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) := do
-  let opts ← s.options
+  -- The scope's options as the command elaborator has them: its messages are the command's own.
+  let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
     fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
     snap? := none, cancelTk? := none }
   let st : Command.State := { Command.mkState s.env {} opts with
-    scopes := [{ header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
+    scopes := [{
+      header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
       isNoncomputable := s.isNoncomputableSection }]
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
@@ -499,8 +512,8 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) : IO (
     logMessages st.messages st.env st.scopes.head!.opts
     return some (st.env, st.nextMacroScope)
   | .error e =>
-    logMessages (MessageLog.empty.add { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error,
-      data := e.toMessageData }) s.env st.scopes.head!.opts
+    let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
+    logMessages (MessageLog.empty.add msg) s.env st.scopes.head!.opts
     return some (s.env, s.nextMacroScope)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records

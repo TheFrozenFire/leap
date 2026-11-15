@@ -7,6 +7,7 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod env;
+mod frame;
 mod externs;
 mod fun_ind;
 mod fresh;
@@ -82,6 +83,13 @@ pub struct HostFns {
     pexts_ref: u32,
     run_module_inits: u32,
     keyed_decls: u32,
+    mk_frame_spec: u32,
+    zeta_delta_fvars: u32,
+    whnf_imp: u32,
+    is_def_eq_imp: u32,
+    is_level_def_eq_imp: u32,
+    exception_info: u32,
+    take_logged_errors: u32,
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
@@ -598,7 +606,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instances: fun(&mut rt, "Leap.addedScopeInstances"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instances: fun(&mut rt, "Leap.addedScopeInstances"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), whnf_imp: fun(&mut rt, "Lean.Meta.whnfImp"), is_def_eq_imp: fun(&mut rt, "Lean.Meta.isExprDefEqAuxImpl"), is_level_def_eq_imp: fun(&mut rt, "Lean.Meta.isLevelDefEqAuxImpl"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), take_logged_errors: fun(&mut rt, "Leap.takeLoggedErrors"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
@@ -916,40 +924,28 @@ impl<C: Core> Meta<C> {
         let arity = self.rt.arity(f).unwrap_or(4);
         let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
         let run = self.rt.host.fns.run_command;
-        self.run_lean_command(run, &[cmd as u64, stx as u64], &[])
+        inc(stx);
+        self.run_lean_command(run, &[cmd as u64, stx as u64], stx)
     }
 
-    /// Run `LeapMeta.runCommand` or one like it (`run`), its arguments `lead`, `mid` and then the module's environment,
-    /// options, module and namespace, open declarations, next macro scope and name prefix: what `run_command` gives.
-    fn run_lean_command(&mut self, run: u32, lead: &[u64], mid: &[u64]) -> Result<Option<Vec<String>>, String> {
+    /// Run `LeapMeta.runCommand` or one like it (`run`) in the frame of the native elaborator's state, its arguments
+    /// `lead` after the frame, on the syntax `ref_stx` (consumed): what `run_command` gives. The errors it logged
+    /// (`Leap.takeLoggedErrors`) are its error, once its records are taken up.
+    fn run_lean_command(&mut self, run: u32, lead: &[u64], ref_stx: O) -> Result<Option<Vec<String>>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let opts = options::caller(rt).map_err(tr)?;
-        let e = rt.host.elab();
-        let (module_n, ns) = (e.module, e.scope.ns);
-        // Lean code's `mainModule` argument is its quotation context.
-        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
-        let module = syntax::lean_name(&mut rt.host, qctx);
-        let ns = syntax::lean_name(&mut rt.host, ns);
+        let module_n = rt.host.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        let scope = crate::elab::hygiene::next_scope() as usize;
-        rt.host.runs += 1;
-        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
-        let opens = open_decls(&mut rt.host);
-        let mut args = lead.to_vec();
-        args.extend_from_slice(mid);
-        // The command's scope: an enclosing `public section`, `meta section`, `noncomputable section`.
-        let (is_public, is_meta, noncomputable) = { let e = rt.host.elab(); (e.scope.public, e.scope.meta, e.scope.noncomputable) };
-        args.extend_from_slice(&[env0_root.argument(rt, run, lead.len() + mid.len()), opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64,
-            is_public as u64, is_meta as u64, noncomputable as u64, bx(0) as u64]);
-        // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
-        // the engine returns to.
-        // The engine's local context, which Lean code running in the command does not leave changed.
+        // The engine's local context, which Lean code running in the command does not leave changed; the engine's
+        // metavariable state becomes the frame's first version, which the command's Lean code starts from and the
+        // engine returns to.
         let lctx = rt.host.elab().m.lctx();
-        let m0 = state::initial(rt, &[]).map_err(tr)?;
-        dec(m0);
+        let spec = frame::spec(rt, frame::FrameIn { lctx, roots: &[], ref_stx }).map_err(tr)?;
+        let mut args = vec![spec as u64];
+        args.extend_from_slice(lead);
+        args.push(bx(0) as u64);
         rt.host.command = true;
         let queued = rt.host.elab().aux_decls.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
@@ -982,7 +978,7 @@ impl<C: Core> Meta<C> {
             }
         };
         unsafe {
-            // `EST.Out.ok (Option (Environment × Nat × Option String))`, `none` when the elaborator rejects the syntax.
+            // `EST.Out.ok (Option (Environment × Nat))`, `none` when the elaborator rejects the syntax.
             let o = ctor_get(r, 0);
             if is_scalar(o) {
                 dec(r);
@@ -990,9 +986,8 @@ impl<C: Core> Meta<C> {
                 return Ok(None);
             }
             let t = ctor_get(o, 0);
-            let (env1, tail) = (ctor_get(t, 0), ctor_get(t, 1));
-            let (next, errors) = (ctor_get(tail, 0), ctor_get(tail, 1));
-            let errors = (!is_scalar(errors)).then(|| str_ref(ctor_get(errors, 0)).to_string());
+            let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            let errors = take_logged_errors(rt).map_err(tr)?;
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
@@ -1030,16 +1025,14 @@ impl<C: Core> Meta<C> {
             let arr = ctor_get(out, 0);
             let recs = (0..array_size(arr)).map(|i| str_ref(array_get(arr, i)).to_string()).collect();
             dec(out);
-            match errors {
-                None => Ok(Some(recs)),
-                // The state a command that logged or threw errors leaves is kept, as Lean's command loop keeps it:
-                // its records, and the auxiliary declarations made for its Lean code.
-                Some(msg) => {
-                    let e = rt.host.elab();
-                    e.take_records(recs).and_then(|()| e.commit_aux_since(queued)).map_err(|x| format!("{x:?}"))?;
-                    Err(msg)
-                }
+            if errors.is_empty() {
+                return Ok(Some(recs));
             }
+            // The state a command that logged or threw errors leaves is kept, as Lean's command loop keeps it: its
+            // records, and the auxiliary declarations made for its Lean code.
+            let e = rt.host.elab();
+            e.take_records(recs).and_then(|()| e.commit_aux_since(queued)).map_err(|x| format!("{x:?}"))?;
+            Err(errors.join("\n"))
         }
     }
 
@@ -1059,12 +1052,8 @@ impl<C: Core> Meta<C> {
                 roots.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| m.st_ref().ex.has_any_mvar(e)));
             }
         }
-        let mctx = state::initial(rt, &roots).map_err(tr)?;
-        let lctx = state::lean_lctx(rt, c).map_err(tr)?;
-        inc(lctx);
-        // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
-        let insts = state::lean_insts(rt, c).map_err(tr)?;
-        inc(insts);
+        inc(stx);
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
             Some(t) => unsafe {
@@ -1075,77 +1064,32 @@ impl<C: Core> Meta<C> {
         };
         let arity = rt.arity(f).unwrap_or(10);
         let elab_fn = unsafe { alloc_closure(f as usize, arity as u16, 0) };
-        let opts = options::caller(rt).map_err(tr)?;
-        let e = rt.host.elab();
-        let (module_n, ns) = (e.module, e.scope.ns);
-        // Lean code's `mainModule` argument is its quotation context.
-        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
-        let module = syntax::lean_name(&mut rt.host, qctx);
-        let ns = syntax::lean_name(&mut rt.host, ns);
-        let env_root = env::environment(rt, module_n).map_err(tr)?;
-        let scope = crate::elab::hygiene::next_scope() as usize;
-        rt.host.runs += 1;
-        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
-        let traces = trace_classes();
-        let opens = open_decls(&mut rt.host);
-        // The elaborator's universe names, as `Term.State.levelNames` keeps them: the latest first.
-        let names: Vec<crate::name::Name> = rt.host.elab().level_names.clone();
-        let mut levels = bx(0);
-        for &n in &names {
-            let ln = syntax::lean_name(&mut rt.host, n);
-            levels = unsafe {
-                let c = alloc_ctor(1, 2, 0);
-                ctor_set(c, 0, ln);
-                ctor_set(c, 1, levels);
-                c
-            };
-        }
-        // `Term.Context.mayPostpone`: the elaborator may postpone unless the engine is in its last, no-postponing pass.
-        let may_postpone = rt.host.elab().may_postpone;
-        let args = [elab_fn as u64, stx as u64, expected as u64, env_root.argument(rt, rt.host.fns.run_term, 3), opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, levels as u64, may_postpone as u64, bx(0) as u64];
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_term, &args);
+        let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
-        let r = match r {
-            Ok(r) => r as O,
-            Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
+        let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
+        let ran = frame::finish(rt, r).map_err(tr)?;
+        let term = match ran.result {
+            Ok(term) => term,
+            Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
+            Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
+            Err(t) => return Err(thrown_message(rt, t)),
         };
         unsafe {
-            // `EST.Out.ok (Except String TermResult)`: `term e mctx next traces`, or `postponed` (1) and
-            // `unsupported` (2) as scalars.
-            let ex = ctor_get(r, 0);
-            if tag(ex) == 0 {
-                let msg = str_ref(ctor_get(ex, 0)).to_string();
-                dec(r);
-                return Err(msg);
-            }
-            let o = ctor_get(ex, 0);
-            if is_scalar(o) {
-                let out = if unbx(o) == 1 { TermOut::Postponed } else { TermOut::Unsupported };
-                dec(r);
-                return Ok(out);
-            }
-            let (term, m, scope, msgs) = (ctor_get(o, 0), ctor_get(o, 1), ctor_get(o, 2), ctor_get(o, 3));
-            if !str_ref(msgs).is_empty() {
-                eprintln!("[meta] traces:\n{}", str_ref(msgs));
-            }
             // The universe names after it (`mkFreshLevelParam` may have added one where it chose), the oldest first.
             let mut names = Vec::new();
-            let mut l = ctor_get(o, 4);
+            let mut l = ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES);
             while !is_scalar(l) {
                 names.push(syntax::native_name(&mut rt.host, ctor_get(l, 0)));
                 l = ctor_get(l, 1);
             }
             names.reverse();
             rt.host.elab().level_names = names;
-            state::sync(rt, m).map_err(tr)?;
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
-            register_pending(rt, ctor_get(o, 5)).map_err(tr)?;
-            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
-            let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
-            dec(r);
-            Ok(TermOut::Term(e))
+            register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
         }
+        let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
+        Ok(TermOut::Term(e))
     }
 
     /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
@@ -1154,79 +1098,81 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
-        let mctx = state::initial(rt, &roots).map_err(tr)?;
         let g0 = goals.iter().copied().find(|&g| !rt.host.elab().m.is_assigned(g));
         let c = match g0 {
             Some(g) => rt.host.elab().m.mdecl(g).lctx,
             None => rt.host.elab().m.lctx(),
         };
-        let lctx = state::lean_lctx(rt, c).map_err(tr)?;
-        inc(lctx);
-        // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
-        let insts = state::lean_insts(rt, c).map_err(tr)?;
-        inc(insts);
+        inc(stx);
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let arity = rt.arity(f).unwrap_or(10);
         let tac = unsafe { alloc_closure(f as usize, arity as u16, 0) };
-        let opts = options::caller(rt).map_err(tr)?;
-        let e = rt.host.elab();
-        let module = e.module;
-        let ns = e.scope.ns;
-        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module);
-        let module = syntax::lean_name(&mut rt.host, qctx);
-        let ns = syntax::lean_name(&mut rt.host, ns);
-        let module_n = rt.host.elab().module;
-        let env_root = env::environment(rt, module_n).map_err(tr)?;
-        let scope = crate::elab::hygiene::next_scope() as usize;
-        rt.host.runs += 1;
-        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
-        let traces = trace_classes();
-        let opens = open_decls(&mut rt.host);
-        let args = [tac as u64, stx as u64, env_root.argument(rt, rt.host.fns.run_tactic, 2), opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let elaborator = rt.name_of(f);
+        let elaborator = lean_rt::images::mk_name(&elaborator);
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_tactic, &args);
+        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
-        let r = match r {
-            Ok(r) => r as O,
-            Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
+        let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
+        let ran = frame::finish(rt, r).map_err(tr)?;
+        let gs = match ran.result {
+            Ok(gs) => gs,
+            Err(frame::Thrown::Unsupported) => return Ok(None),
+            Err(t) => return Err(thrown_message(rt, t)),
         };
-        unsafe {
-            // `EST.Out.ok (Except String (List MVarId × MetavarContext × Nat))`.
-            let ex = ctor_get(r, 0);
-            if tag(ex) == 0 {
-                let msg = str_ref(ctor_get(ex, 0)).to_string();
-                dec(r);
-                return if msg.contains("unsupported syntax") { Ok(None) } else { Err(msg) };
-            }
-            let t = ctor_get(ex, 0);
-            let (gs, rest) = (ctor_get(t, 0), ctor_get(t, 1));
-            let (m, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-            let (scope, msgs) = (ctor_get(rest, 0), ctor_get(rest, 1));
-            if !str_ref(msgs).is_empty() {
-                eprintln!("[meta] traces:\n{}", str_ref(msgs));
-            }
-            crate::elab::hygiene::set_next_scope(unbx(scope) as u64);
-            state::sync(rt, m).map_err(tr)?;
-            let out = goals_of(&mut rt.host, gs).map_err(tr)?;
-            dec(r);
-            if rt.trace_frames {
-                let e = rt.host.elab();
-                let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
-                    gs.iter().map(|&g| {
-                        let ty = e.m.mdecl(g).ty;
-                        let ty = e.m.instantiate_mvars(ty);
-                        format!("?{g}{} : {}", if e.m.is_assigned(g) { " (assigned)" } else { "" }, e.show(ty))
-                    }).collect()
-                };
-                eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
-                eprintln!("[meta] goals out: {:?}", show(e, &out));
-            }
-            Ok(Some(out))
+        let out = goals_of(&mut rt.host, gs).map_err(tr)?;
+        if rt.trace_frames {
+            let e = rt.host.elab();
+            let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
+                gs.iter().map(|&g| {
+                    let ty = e.m.mdecl(g).ty;
+                    let ty = e.m.instantiate_mvars(ty);
+                    format!("?{g}{} : {}", if e.m.is_assigned(g) { " (assigned)" } else { "" }, e.show(ty))
+                }).collect()
+            };
+            eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
+            eprintln!("[meta] goals out: {:?}", show(e, &out));
+        }
+        Ok(Some(out))
+    }
+}
+
+/// The message of what a run threw, for an entry whose errors are strings: an abort's are the errors it logged.
+fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String {
+    match t {
+        frame::Thrown::Error(m) | frame::Thrown::Internal(m) => m,
+        frame::Thrown::Postpone => "postponed".into(),
+        frame::Thrown::Stuck => "stuck".into(),
+        frame::Thrown::Unsupported => "unsupported syntax".into(),
+        frame::Thrown::Abort => {
+            let errs = take_logged_errors(rt).unwrap_or_default();
+            if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
         }
     }
+}
+
+/// The errors Lean code logged outside a Lean caller's command since the last call (`Leap.takeLoggedErrors`).
+fn take_logged_errors<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Vec<String>> {
+    let arr = rt.call(rt.host.fns.take_logged_errors, &[bx(0) as u64])? as O;
+    let errs = boundary::objs(arr).iter().map(|&s| unsafe { str_ref(s) }.to_string()).collect();
+    dec(arr);
+    Ok(errs)
+}
+
+/// The errors Lean code logged that fail the running native command (an abort's), as one message.
+pub fn logged_errors_message() -> String {
+    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return "elaboration aborted".into() };
+    let errs = take_logged_errors(&mut meta.rt).unwrap_or_default();
+    if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
+}
+
+/// The errors Lean code logged while the native elaborator ran the current top-level command, which fail it.
+pub fn command_logged_errors() -> Vec<String> {
+    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return Vec::new() };
+    take_logged_errors(&mut meta.rt).unwrap_or_default()
 }
 
 /// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
@@ -1642,7 +1588,7 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1669,7 +1615,7 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1698,7 +1644,7 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1717,7 +1663,7 @@ impl<C: Core> Elab<C> {
         let arity = meta.rt.arity(f).expect("Leap.resumeInitsCommand's arity");
         let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1773,7 +1719,7 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], &[]);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -1960,7 +1906,8 @@ impl<C: Core> Elab<C> {
             c
         });
         let run = rt.host.fns.run_attribute;
-        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind, base as u64, bx(idx) as u64, parents as u64], &[])
+        inc(stx);
+        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind, base as u64, bx(idx) as u64, parents as u64], stx)
     }
 
     /// An auxiliary declaration made for Lean code a Lean command runs (an auxiliary lemma or a matcher, which Lean's

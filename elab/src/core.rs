@@ -176,6 +176,14 @@ pub trait Core: 'static {
     fn contains_public(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
+    /// The engine's `Meta.Config` as Lean's `Config.toKey` packs it, the fields the engine has no setting for at
+    /// Lean's defaults.
+    fn meta_config_key(&self) -> u64;
+    /// Take up the Meta settings of Lean code calling the engine: the `Meta.Config` its key packs (one whose
+    /// settings the engine has, `transparency := .none` excluded), `zetaDeltaSet`, `univApprox` and
+    /// `inTypeClassResolution`, until `exit_meta_config` brings the engine's back.
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool) -> MetaConfigSaved;
+    fn exit_meta_config(&mut self, saved: MetaConfigSaved);
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
@@ -260,6 +268,15 @@ pub trait Core: 'static {
 }
 
 /// The reference core: Lean's `MetaM` on terms.
+/// The engine's Meta settings `Core::enter_meta_config` replaced.
+pub struct MetaConfigSaved {
+    transparency: Transparency,
+    cfg: crate::meta::defeq::Cfg,
+    eta: Option<crate::meta::EtaSaved>,
+    zeta: Option<crate::meta::ZetaSaved>,
+    at_matcher: bool,
+}
+
 impl Core for Meta {
     type Saved = Saved;
     type Snap = Snap;
@@ -556,6 +573,62 @@ impl Core for Meta {
     }
     fn set_transparency(&mut self, t: Transparency) {
         self.transparency = t;
+    }
+    fn meta_config_key(&self) -> u64 {
+        let t = match self.transparency {
+            Transparency::All => 0,
+            Transparency::Default => 1,
+            Transparency::Reducible => 2,
+            Transparency::Instances => 3,
+            Transparency::Implicit => 5,
+        };
+        let c = &self.cfg;
+        let b = |x: bool, i: u32| (x as u64) << i;
+        // Lean's defaults where the engine always behaves so: unificationHints, proofIrrelevance, offsetCnstrs, beta,
+        // zeta, zetaHave, zetaUnused.
+        // `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is Lean's
+        // `Meta.Context.univApprox`, the approximation running.
+        t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
+            | b(true, 8) | b(true, 9) | b(c.assign_synthetic_opaque, 10) | b(true, 11) | b(!c.no_iota, 12) | b(true, 13)
+            | b(true, 14) | b(self.zeta_delta, 15) | b(true, 16) | ((if self.eta_struct { 0 } else { 2 }) << 17)
+            | ((if c.proj_none { 0 } else if c.proj_i { 3 } else { 2 }) << 19) | b(true, 21) | b(true, 22) | b(self.at_matcher, 23)
+    }
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool) -> MetaConfigSaved {
+        let b = |i: u32| key >> i & 1 == 1;
+        let transparency = match key & 7 {
+            0 => Transparency::All,
+            1 => Transparency::Default,
+            2 => Transparency::Reducible,
+            3 => Transparency::Instances,
+            5 => Transparency::Implicit,
+            t => panic!("transparency mode {t}, which the engine does not take"),
+        };
+        let proj = key >> 19 & 3;
+        let cfg = crate::meta::defeq::Cfg {
+            fo_approx: b(3), ctx_approx: b(4), quasi_pattern_approx: b(5), const_approx: b(6), stuck_ex: b(7),
+            univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
+        };
+        let eta_on = key >> 17 & 3 == 0;
+        let zeta_on = b(15);
+        MetaConfigSaved {
+            transparency: std::mem::replace(&mut self.transparency, transparency),
+            cfg: std::mem::replace(&mut self.cfg, cfg),
+            eta: (self.eta_struct != eta_on).then(|| self.enter_eta_struct(eta_on)),
+            zeta: (self.zeta_delta != zeta_on || !zeta_set.is_empty() || !self.zeta_delta_set.is_empty())
+                .then(|| self.enter_zeta_delta(zeta_on, zeta_set)),
+            at_matcher: std::mem::replace(&mut self.at_matcher, b(23)),
+        }
+    }
+    fn exit_meta_config(&mut self, saved: MetaConfigSaved) {
+        self.at_matcher = saved.at_matcher;
+        if let Some(z) = saved.zeta {
+            self.exit_zeta_delta(z);
+        }
+        if let Some(e) = saved.eta {
+            self.exit_eta_struct(e);
+        }
+        self.cfg = saved.cfg;
+        self.transparency = saved.transparency;
     }
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)

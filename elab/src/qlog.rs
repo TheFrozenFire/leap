@@ -711,7 +711,7 @@ impl Meta {
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),
-            Ex::AutoBound(_) => unreachable!("raised by the elaborator only"),
+            Ex::AutoBound(_) | Ex::Abort => unreachable!("raised by the elaborator only"),
         };
         match a {
             Answer::Bool(r) => match r {
@@ -1645,7 +1645,7 @@ fn err_tag(x: &Ex) -> u8 {
         Ex::Error(_) => 1,
         Ex::Stuck => 2,
         Ex::Postpone => 3,
-        Ex::AutoBound(_) => unreachable!("raised by the elaborator only"),
+        Ex::AutoBound(_) | Ex::Abort => unreachable!("raised by the elaborator only"),
     }
 }
 

@@ -742,7 +742,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ Ex::AutoBound(_)) => Err(e),
+                    Err(e @ (Ex::AutoBound(_) | Ex::Abort)) => Err(e),
                     Err(e) => {
                         if postpone_on_error {
                             self.restore_elab(&s);

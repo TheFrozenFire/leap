@@ -49,6 +49,8 @@ pub enum Ex {
     Stuck,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
+    /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
+    Abort,
 }
 
 pub type R<T> = Result<T, Ex>;
@@ -87,6 +89,12 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+}
+
+/// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
+pub struct EtaSaved {
+    caches: inst::Caches,
+    memo: Box<[(u32, u32, u64, Transparency)]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1167,6 +1175,20 @@ impl Meta {
     }
     /// Run `f` with structure eta on or off. Lean keys its `whnf` and `isDefEq` caches by the configuration, so
     /// under a setting other than the current one `f` runs on fresh caches and the current ones come back after.
+    /// `with_eta_struct`'s change, made until `exit_eta_struct`: `eta_struct` set to `on` (another setting than the
+    /// current one), on caches of its own.
+    pub fn enter_eta_struct(&mut self, on: bool) -> EtaSaved {
+        assert_ne!(self.eta_struct, on, "an eta_struct change");
+        let caches = std::mem::take(&mut self.caches);
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        self.eta_struct = on;
+        EtaSaved { caches, memo }
+    }
+    pub fn exit_eta_struct(&mut self, saved: EtaSaved) {
+        self.eta_struct = !self.eta_struct;
+        self.caches = saved.caches;
+        self.whnf_memo = saved.memo;
+    }
     pub fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         if self.eta_struct == on {
             return f(self);

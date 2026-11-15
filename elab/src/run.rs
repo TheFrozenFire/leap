@@ -93,6 +93,11 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars))
             }
         })();
+        // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails.
+        let r = r.and_then(|d| match crate::elab::lean_meta::command_logged_errors() {
+            errs if errs.is_empty() => Ok(d),
+            errs => Err(Ex::Error(errs.join("\n"))),
+        });
         let i1 = crate::instr::count();
         if profiling { profile_declaration(i, false); }
         let instr = i1 - i0;
@@ -158,6 +163,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
                     Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),
+                    Ex::Abort => crate::elab::lean_meta::logged_errors_message(),
                 };
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});

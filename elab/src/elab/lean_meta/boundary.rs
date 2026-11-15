@@ -9,7 +9,6 @@ use super::handles::{self, expr, level, to_expr, to_level};
 use super::{MetaHost, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::Transparency;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::sys::io_ok;
@@ -143,36 +142,91 @@ const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
 const MCTX_LOCAL_INSTANCES: usize = 3;
 
-fn transparency(cfg_with_key: O) -> R<Transparency> {
-    let cfg = unsafe { ctor_get(cfg_with_key, 0) };
-    Ok(match unsafe { *ctor_scalar(cfg, 0, 9) } {
-        0 => Transparency::All,
-        1 => Transparency::Default,
-        2 => Transparency::Reducible,
-        3 => Transparency::Instances,
-        5 => Transparency::Implicit,
-        t => return trap(format!("transparency mode {t}")),
-    })
+/// `Meta.Context`'s scalar fields, after its seven objects: `trackZetaDelta`, `univApprox`, `inTypeClassResolution`.
+const MCTX_OBJS: usize = 7;
+const MCTX_ZETA_DELTA_SET: usize = 1;
+const MCTX_CUSTOM_CAN_UNFOLD: usize = 6;
+
+/// The key of the `Meta.Config` of Lean code's Meta context `meta_ctx` (`ConfigWithKey.key`, `Config.toKey`).
+fn config_key(meta_ctx: O) -> u64 {
+    unsafe { (ctor_scalar(ctor_get(meta_ctx, MCTX_CONFIG), 1, 0) as *const u64).read_unaligned() }
 }
 
-/// Set the engine up for a call from `MetaM`: local context, transparency, metavariable context.
-pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> {
+/// What in Lean code's Meta context `meta_ctx` the engine has no equivalent of, so that a query in it runs Lean's own
+/// implementation: a `Meta.Config` setting the engine does not take, tracking of zeta-delta unfoldings, or a custom
+/// unfolding predicate.
+pub(super) fn config_unmapped(meta_ctx: O) -> Option<&'static str> {
+    let key = config_key(meta_ctx);
+    let b = |i: u32| key >> i & 1 == 1;
+    let why = if key & 7 == 4 {
+        "transparency := .none"
+    } else if !b(9) {
+        "proofIrrelevance := false"
+    } else if !b(11) {
+        "offsetCnstrs := false"
+    } else if !b(13) {
+        "beta := false"
+    } else if !b(14) {
+        "zeta := false"
+    } else if !b(21) {
+        "zetaHave := false"
+    } else if !b(22) {
+        "zetaUnused := false"
+    } else if key >> 17 & 3 == 1 {
+        "etaStruct := .notClasses"
+    } else if key >> 19 & 3 == 1 {
+        "proj := .yes"
+    } else if unsafe { *ctor_scalar(meta_ctx, MCTX_OBJS, 0) } != 0 {
+        "trackZetaDelta"
+    } else if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_CUSTOM_CAN_UNFOLD) }) {
+        "customCanUnfoldPredicate?"
+    } else {
+        return None;
+    };
+    Some(why)
+}
+
+/// Set the engine up for a call from `MetaM`: metavariable context, local context, and every Meta setting of the
+/// caller's (`Core::enter_meta_config`), which the engine takes (`config_unmapped`).
+pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Option<crate::core::MetaConfigSaved>> {
+    if let Some(why) = config_unmapped(meta_ctx) {
+        return trap(format!("Lean code's Meta context has {why}, which the engine does not take"));
+    }
+    enter_independent(rt, meta_ctx, ms_ref)?;
+    let mut zeta_set = rustc_hash::FxHashSet::default();
+    if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
+        inc(meta_ctx);
+        let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
+        for &id in objs(ids).iter() {
+            match rt.host.hs.fvar_of.get(&lean_rt::name::NameKey(unsafe { ctor_get(id, 0) })) {
+                Some(&x) => { zeta_set.insert(x); }
+                None => { dec(ids); return trap("a zetaDeltaSet variable the engine does not know"); }
+            }
+        }
+        dec(ids);
+    }
+    let (univ_approx, in_tc) = unsafe { (*ctor_scalar(meta_ctx, MCTX_OBJS, 1) != 0, *ctor_scalar(meta_ctx, MCTX_OBJS, 2) != 0) };
+    Ok(Some(rt.host.elab().m.enter_meta_config(config_key(meta_ctx), zeta_set, univ_approx, in_tc)))
+}
+
+/// Set the engine up for a call from `MetaM` whose result its Meta settings do not bear on (binding, auxiliary
+/// theorems, match equations): metavariable context and local context.
+pub(super) fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Option<crate::core::MetaConfigSaved>> {
     // The metavariable context first: the local context's types mention its metavariables.
     let st = unsafe { *cell_val(ms_ref) };
     state::sync(rt, unsafe { ctor_get(st, 0) })?;
     let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
     let c = state::to_ctx(rt, lctx)?;
     rt.host.elab().m.set_lctx(c);
-    let t = transparency(unsafe { ctor_get(meta_ctx, MCTX_CONFIG) })?;
-    let old = rt.host.elab().m.transparency();
-    rt.host.elab().m.set_transparency(t);
-    Ok(old)
+    Ok(None)
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
 /// `Meta.State`.
-pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Transparency, roots: &[Expr]) -> R<()> {
-    rt.host.elab().m.set_transparency(old);
+pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<crate::core::MetaConfigSaved>, roots: &[Expr]) -> R<()> {
+    if let Some(old) = old {
+        rt.host.elab().m.exit_meta_config(old);
+    }
     let st = unsafe { *cell_val(ms_ref) };
     let m = unsafe { ctor_get(st, 0) };
     inc(m);
@@ -222,6 +276,9 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[1] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.whnf_imp, a);
+    }
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
@@ -395,6 +452,9 @@ fn get_unfoldable_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_u
 fn get_unfoldable_const_no_ex<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
 
 pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[1] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.infer_type_imp, a);
+    }
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let Some(e) = handles::try_expr(&mut rt.host, a[0] as O)? else {
         // A term with variables the engine does not know (grind's `introNext` takes the level of a type that
@@ -440,6 +500,9 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.call_ir(f, a)
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[2] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.is_def_eq_imp, a);
+    }
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let x = to_expr(&mut rt.host, a[0] as O)?;
     let y = to_expr(&mut rt.host, a[1] as O)?;
@@ -455,6 +518,9 @@ pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(bx(r as usize))
 }
 pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[2] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.is_level_def_eq_imp, a);
+    }
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let x = to_level(&mut rt.host, a[0] as O)?;
     let y = to_level(&mut rt.host, a[1] as O)?;
@@ -471,6 +537,9 @@ pub(super) fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[2] as O).is_some() {
+        return rt.fallback(a);
+    }
     let old = enter(rt, a[2] as O, a[3] as O)?;
     let ty = to_expr(&mut rt.host, a[0] as O)?;
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
@@ -1344,7 +1413,7 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, 
         return ok(a[1] as O);
     }
     if defaults {
-        let old = enter(rt, a[ctx] as O, a[ctx + 1] as O)?;
+        let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O)?;
         let mut all = xs.clone();
         all.push(a[1] as O);
         if state::binding_context_matches(rt, unsafe { ctor_get(a[ctx] as O, MCTX_LCTX) })?
@@ -1386,7 +1455,7 @@ fn mk_forall_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `Match.getEquationsForImpl (matchDeclName)` and the Meta and Core contexts and states: the native elaborator's
 /// equations and splitter of the matcher, realized on demand as Lean's, as Lean's `MatchEqns`.
 fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let old = enter_independent(rt, a[1] as O, a[2] as O)?;
     let n = super::syntax::native_name(&mut rt.host, a[0] as O);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
     let r = super::options::with_core(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n))?;
@@ -1418,7 +1487,7 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
 /// as the native tactics' are, applied to what it closes over.
 fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[5] as O, a[6] as O)?;
+    let old = enter_independent(rt, a[5] as O, a[6] as O)?;
     let ty = to_expr(&mut rt.host, a[0] as O)?;
     let value = to_expr(&mut rt.host, a[1] as O)?;
     let kind = match a[3] as O {
@@ -1579,6 +1648,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+    use crate::meta::Transparency;
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
