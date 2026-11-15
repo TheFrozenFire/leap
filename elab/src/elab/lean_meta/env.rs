@@ -213,6 +213,7 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
+    class_extension: Option<O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
