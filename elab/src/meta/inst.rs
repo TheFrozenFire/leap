@@ -45,27 +45,27 @@ pub struct Caches {
 }
 
 impl Caches {
-    /// Forget everything, keeping the tables' capacity for the next declaration.
+    /// Forget the declaration's entries, retaining ordinary scratch-table capacity.
     pub fn clear(&mut self) {
-        self.whnf.clear();
-        self.infer.clear();
-        self.const_type.clear();
-        self.const_value.clear();
-        self.rec_rhs.clear();
-        self.unfold.clear();
-        self.delta.clear();
-        self.matcher.clear();
-        self.is_class.clear();
-        self.sunfold.clear();
-        self.sunfold_marked.clear();
-        self.sunfold_contains.clear();
-        self.rec_arg_bound.clear();
-        self.defeq.clear();
-        self.binding.clear();
-        self.inst_pos.clear();
-        self.inst_levels.clear();
-        self.dt_key.clear();
-        self.ctor_type.clear();
+        crate::shared::clear_map(&mut self.whnf);
+        crate::shared::clear_map(&mut self.infer);
+        crate::shared::clear_map(&mut self.const_type);
+        crate::shared::clear_map(&mut self.const_value);
+        crate::shared::clear_map(&mut self.rec_rhs);
+        crate::shared::clear_map(&mut self.unfold);
+        crate::shared::clear_map(&mut self.delta);
+        crate::shared::clear_map(&mut self.matcher);
+        crate::shared::clear_map(&mut self.is_class);
+        crate::shared::clear_map(&mut self.sunfold);
+        crate::shared::clear_map(&mut self.sunfold_marked);
+        crate::shared::clear_map(&mut self.sunfold_contains);
+        crate::shared::clear_map(&mut self.rec_arg_bound);
+        crate::shared::clear_map(&mut self.defeq);
+        crate::shared::clear_map(&mut self.binding);
+        crate::shared::clear_map(&mut self.inst_pos);
+        crate::shared::clear_map(&mut self.inst_levels);
+        crate::shared::clear_map(&mut self.dt_key);
+        crate::shared::clear_map(&mut self.ctor_type);
         self.ticks = 0;
     }
 }

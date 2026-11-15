@@ -61,7 +61,10 @@ impl Objects {
         }
     }
 
-    pub(crate) fn end_declaration(&mut self) { self.clear_memo(); }
+    pub(crate) fn end_declaration(&mut self) {
+        self.clear_memo();
+        crate::shared::clear_map(&mut self.stable);
+    }
 
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
