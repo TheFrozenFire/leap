@@ -15,7 +15,7 @@ pub struct LocalInsts {
     /// The number of the environment's instances: the entries after them are the scope's.
     pub(super) base: usize,
     /// The keys of each of the scope's entries.
-    entries: Vec<Vec<Key>>,
+    pub(super) entries: Vec<Vec<Key>>,
     /// The instance entries of each constant among the environment's.
     by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
@@ -103,5 +103,37 @@ impl Meta {
 impl LocalInsts {
     pub(super) fn environment(&self) -> Self {
         Self { base: self.base, entries: self.entries.clone(), by_name: self.by_name.clone(), ..Self::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Const, Env, Kind, Store}, info::{ClassInfo, Info, InstEntry, ALWAYS}};
+
+    #[test]
+    fn candidate_cache_tracks_locals_shadowed_by_active_scoped_instances() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let instance = m.st.names.of("instance");
+        let namespace = m.st.names.of("Scoped");
+        let sort = m.st.prop();
+        let ty = m.st.cnst(class, &[]);
+        for (name, ty) in [(class, sort), (instance, ty)] {
+            m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        }
+        m.info.classes.insert(class, ClassInfo::default());
+        m.info.instances.push(InstEntry { name: instance, class, prio: 1000,
+            synth_order: Default::default(), scope: Some(namespace), module: ALWAYS });
+        m.inst_trie.insert(&[Key::Const(class, 0)], 0);
+        m.prepare_instance_indexes();
+        m.set_scope(&[], &[(instance, 1000)], &[]);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        assert_eq!(m.info.instances.len(), 2);
+        m.set_scope(&[namespace], &[(instance, 1000)], &[]);
+        assert_eq!(m.info.instances.len(), 1);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        m.set_scope(&[], &[(instance, 1000)], &[]);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
     }
 }

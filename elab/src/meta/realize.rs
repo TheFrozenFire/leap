@@ -54,12 +54,21 @@ impl Meta {
             (info, trie)
         } else {
             let mut info = self.info.clone();
-            if imported && info.instances.len() > self.local.base { info.instances.truncate(self.local.base); }
-            (info, self.inst_trie.clone())
+            let mut trie = self.inst_trie.clone();
+            if imported {
+                for (j, keys) in self.local.entries.iter().enumerate().rev() {
+                    trie.pop(keys, (self.local.base + j) as u32);
+                }
+                info.instances.truncate(self.local.base);
+            }
+            (info, trie)
         };
+        let mut local = self.local.environment();
+        if imported { local.entries.clear(); }
+        let xcands = self.xcands.environment(info.instances.len());
         Environment {
             revision: self.env.revision(), constants: self.env.len(),
-            xcache: self.xcache.environment(), xcands: self.xcands.environment(), local: self.local.environment(), info, modules: self.modules.clone(),
+            xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
             wf: self.env.wf.clone(), rank: self.import_rank.clone(), trie, visible,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
@@ -99,7 +108,7 @@ impl Meta {
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
         inner.xcache = env.xcache.environment();
-        inner.xcands = env.xcands.environment();
+        inner.xcands = env.xcands.environment(env.info.instances.len());
         inner.local = env.local.environment();
         inner
     }
@@ -128,6 +137,44 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
+
+    #[test]
+    fn imported_realization_drops_local_instance_entries_and_candidates() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let instance = m.st.names.of("instance");
+        let polymorphic = m.st.names.of("polymorphic");
+        let u = m.st.names.of("u");
+        let sort = m.st.prop();
+        let ty = m.st.cnst(class, &[]);
+        for (name, ty) in [(class, sort), (instance, ty)] {
+            m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        }
+        m.env.push(Const { name: polymorphic, lparams: vec![u], ty, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, Default::default());
+        m.prepare_instance_indexes();
+        m.set_scope(&[], &[(instance, 1000)], &[]);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        let saved = m.realization_environment(false);
+        let imported = m.realization_environment(true);
+        let mut inner = m.fork_realization(&imported);
+        assert!(inner.get_instances(ty).unwrap().is_empty());
+        inner.set_scope(&[], &[], &[]);
+        inner.set_scope(&[], &[(instance, 1000)], &[]);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 1);
+        inner.set_scope(&[], &[], &[]);
+        assert!(inner.get_instances(ty).unwrap().is_empty());
+        inner.set_scope(&[], &[(polymorphic, 1000)], &[]);
+        assert_eq!(inner.instance_lparams(0), Some(1));
+        m.restore_realization(inner);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        let mut inner = m.fork_realization(&saved);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 1);
+        inner.set_scope(&[], &[], &[]);
+        assert!(inner.get_instances(ty).unwrap().is_empty());
+        m.restore_realization(inner);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+    }
 
     #[test]
     fn realization_context_discards_assignments_constants_and_metadata() {

@@ -25,6 +25,45 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn imported_realization_scope_matches_its_module_instance_view() {
+        use crate::{info::Info, meta::Meta};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let global = m.st.names.of("global");
+        let local = m.st.names.of("local");
+        let sort = m.st.prop();
+        let ty = m.st.cnst(class, &[]);
+        for (name, ty) in [(class, sort), (global, ty), (local, ty)] {
+            m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        }
+        let mut modules = Modules { current: None, closures: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
+        let current = m.st.names.of("Current");
+        modules.add_module(current, &[(dependency, true, false, false)], true);
+        for (i, c) in m.env.since(0).iter().enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
+        m.info.classes.insert(class, Default::default());
+        let record = serde_json::json!({"instance": ["global"], "class": ["Class"], "priority": 1000,
+            "synthOrder": [], "scope": null, "keys": ["const:Class:0"]});
+        m.info.add_record(&mut m.st.names, &crate::json::J::parse(&record.to_string()), dependency);
+        m.modules = Some(modules);
+        m.enter_module(current);
+        m.set_scope(&[], &[(local, 1000)], &[]);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 2);
+        let imported = m.realization_environment(true);
+        let mut inner = m.fork_realization(&imported);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 1);
+        inner.set_scope(&[], &[], &[]);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 1);
+        inner.set_scope(&[], &[(local, 1000)], &[]);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 2);
+        inner.set_scope(&[], &[], &[]);
+        assert_eq!(inner.get_instances(ty).unwrap().len(), 1);
+        m.restore_realization(inner);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 2);
+    }
+
+    #[test]
     fn axiom_exports_share_dependencies_and_isolate_realization_branches() {
         let constant = |i| Const { name: Name(i), lparams: vec![Name(10)], ty: crate::expr::Expr(i),
             kind: Kind::Axiom, unsafe_: false };
