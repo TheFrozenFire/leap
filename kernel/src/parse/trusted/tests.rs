@@ -35,7 +35,7 @@ fn unsafe_packages_are_tainted_uninterpreted_signatures() {
     assert_eq!(ck.whnf(app).unwrap(), app, "exported iota rules are inert");
     for term in [ctor, rec, app] {
         let error = ck.infer(term, true).unwrap_err();
-        assert!(error.to_string().contains("unsafe or partial constant"));
+        assert!(error.to_string().contains("unsafe declaration"));
     }
 }
 
@@ -66,7 +66,7 @@ fn checking_rejects_unsafe_packages_and_safe_constructor_uses() {
             .flush()
             .unwrap_err()
             .to_string()
-            .contains("unsafe or partial constant")
+            .contains("unsafe declaration")
     );
 }
 

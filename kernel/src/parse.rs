@@ -253,7 +253,7 @@ impl Input {
     pub fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
         let ps = self.names(v.field("levelParams")?)?;
         if has_duplicates(&ps) {
-            return Err("duplicate universe parameters".into());
+            return Err(crate::error::duplicate_universe(&self.env, &ps));
         }
         let name = self.name(v.field("name")?)?;
         let ty = self.expr(v.field("type")?)?;
@@ -746,7 +746,7 @@ impl Input {
     pub(crate) fn mutual_definitions(&mut self, decls: Vec<(Decl, Expr)>) -> Result<()> {
         let names: Vec<Name> = decls.iter().map(|(d, _)| d.name).collect();
         if has_duplicates(&names) {
-            return Err("duplicate names in mutual definition block".into());
+            return Err(crate::error::duplicate_mutual(&self.env, &names));
         }
         let scope: Vec<(Name, usize)> =
             decls.iter().map(|(d, _)| (d.name, d.params.len())).collect();
@@ -756,8 +756,8 @@ impl Input {
                     crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
                 );
             }
-            self.check_uninterpreted_expr(d.ty, &d.params, &[])?;
-            self.check_uninterpreted_expr(*value, &d.params, &scope)?;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -782,8 +782,11 @@ impl Input {
         scope: &[(Name, usize)],
     ) -> Result<()> {
         let meta = self.t.meta[root as usize];
-        if meta.loose != 0 || meta.free != 0 {
-            return Err("declaration contains loose bound variables or free locals".into());
+        if meta.loose != 0 {
+            return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
+        }
+        if meta.free != 0 {
+            return Err("declaration contains free locals".into());
         }
         let mut seen = FxHashSet::default();
         let mut todo = vec![root];
@@ -794,7 +797,7 @@ impl Input {
             match &self.t.nodes[expr as usize] {
                 Node::Sort(level) => {
                     if !self.t.u.level_allowed(*level, params) {
-                        return Err("undeclared universe parameter".into());
+                        return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, *level, params));
                     }
                 }
                 Node::Const(name, levels) => {
@@ -806,11 +809,11 @@ impl Input {
                         None => self.env.get(*name)?.params.len(),
                     };
                     if arity != levels.len() {
-                        return Err("universe arity mismatch".into());
+                        return Err(crate::error::universe_arity(&self.env, *name, arity, levels.len()));
                     }
                     for level in levels.iter() {
                         if !self.t.u.level_allowed(*level, params) {
-                            return Err("undeclared universe parameter".into());
+                            return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, *level, params));
                         }
                     }
                 }

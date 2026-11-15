@@ -198,7 +198,7 @@ fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
                 ck.infer(constant, true)
                     .unwrap_err()
                     .to_string()
-                    .contains("unsafe or partial constant")
+                    .contains(if variant == 3 { "partial declaration" } else { "unsafe declaration" })
             );
             let (terms, _) = ck.en.into_parts();
             i.t = terms;
@@ -214,7 +214,7 @@ fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
                     i.read(text.as_bytes(), None)
                         .unwrap_err()
                         .to_string()
-                        .contains("unsafe or partial constant")
+                        .contains(if variant == 3 { "partial declaration" } else { "unsafe declaration" })
                 );
             } else {
                 i.declare(Declaration::Definition {
@@ -228,7 +228,7 @@ fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
                     i.flush()
                         .unwrap_err()
                         .to_string()
-                        .contains("unsafe or partial constant")
+                        .contains(if variant == 3 { "partial declaration" } else { "unsafe declaration" })
                 );
             }
         }
@@ -240,10 +240,10 @@ fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_
     for variant in 0..4 {
         for (ty, value, error) in [
             (2, 0, "loose bound variables"),
-            (9, 0, "undeclared universe parameter"),
+            (9, 0, "undefined universe level parameter"),
             (8, 0, "unknown constant"),
             (0, 2, "loose bound variables"),
-            (0, 9, "undeclared universe parameter"),
+            (0, 9, "undefined universe level parameter"),
         ] {
             if variant == 0 && ty == 0 {
                 continue;
@@ -304,9 +304,9 @@ fn recursive_unsafe_and_partial_bodies_are_installed_without_unfolding() {
 fn uninterpreted_signatures_require_scoped_universe_arguments_and_unique_parameters() {
     for variant in 0..4 {
         for (levels, duplicate, error) in [
-            ("[]", false, "universe arity mismatch"),
-            ("[2]", false, "undeclared universe parameter"),
-            ("[2]", true, "duplicate universe parameters"),
+            ("[]", false, "incorrect number of universe levels parameters"),
+            ("[2]", false, "undefined universe level parameter"),
+            ("[2]", true, "duplicate universe level parameter"),
         ] {
             for ndjson in [false, true] {
                 let mut i = input();
@@ -380,7 +380,7 @@ fn closed_untyped_unsafe_axioms_are_accepted_but_safe_uses_in_erased_terms_are_r
                 i.flush()
                     .unwrap_err()
                     .to_string()
-                    .contains("unsafe or partial constant")
+                    .contains(if variant == 3 { "partial declaration" } else { "unsafe declaration" })
             );
         }
     }
@@ -1117,20 +1117,20 @@ fn mutual_blocks_reject_safe_partial_presence_duplicates_and_outside_names() {
     let error = { let d = mutual(&mut i, &["A", "B"], &["B", "A"], Safety::Safe); i.declare(d) }
         .unwrap_err()
         .to_string();
-    assert!(error.contains("safe mutual definitions"), "{error}");
+    assert!(error.contains("invalid mutual definition, declaration is not tagged as unsafe/partial"), "{error}");
 
     let mut i = input();
     let error = i
         .declare(Declaration::MutualDefinitions { defs: vec![], safety: Safety::Unsafe })
         .unwrap_err()
         .to_string();
-    assert!(error.contains("empty mutual definition block"), "{error}");
+    assert!(error.contains("invalid empty mutual definition"), "{error}");
 
     let mut i = input();
     let error = { let d = mutual(&mut i, &["A", "A"], &["A", "A"], Safety::Unsafe); i.declare(d) }
         .unwrap_err()
         .to_string();
-    assert!(error.contains("duplicate names"), "{error}");
+    assert!(error.contains("duplicate declaration name"), "{error}");
 
     let mut i = input();
     let error = { let d = mutual(&mut i, &["A", "B"], &["B", "C"], Safety::Unsafe); i.declare(d) }
@@ -1185,7 +1185,7 @@ fn mutual_block_types_do_not_see_siblings_and_values_use_their_arity() {
         })
         .unwrap_err()
         .to_string();
-    assert!(error.contains("universe arity mismatch"), "{error}");
+    assert!(error.contains("incorrect number of universe levels parameters"), "{error}");
     assert_eq!((i.count, i.env.decls.len()), (0, 0));
 }
 

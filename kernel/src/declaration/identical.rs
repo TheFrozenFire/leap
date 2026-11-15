@@ -203,7 +203,7 @@ impl Input {
     fn identical_mutual_definitions(&self, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
         let names: Vec<Name> = defs.iter().map(|d| d.signature.name).collect();
         if crate::parse::has_duplicates(&names) {
-            return Err("duplicate names in mutual definition block".into());
+            return Err(crate::error::duplicate_mutual(&self.env, &names));
         }
         let occupied = defs
             .iter()

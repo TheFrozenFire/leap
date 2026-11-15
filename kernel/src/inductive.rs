@@ -153,11 +153,11 @@ fn uniform(
         && args.len() <= np
     {
         if args.len() != np || us.as_ref() != levels || depth < np as u32 {
-            return Err("nonuniform inductive occurrence".into());
+            return Err(format!("invalid occurrence of datatype '{}' being declared: it must be applied to the parameters and universe levels of the mutual declaration", env.names[*n as usize]).into());
         }
         for (i, &a) in args.iter().enumerate() {
             if t.nodes[a as usize] != Node::Bound(depth - 1 - i as u32) {
-                return Err("nonuniform inductive parameter".into());
+                return Err(format!("invalid occurrence of datatype '{}' being declared: it must be applied to the parameters and universe levels of the mutual declaration", env.names[*n as usize]).into());
             }
         }
         return Ok(());
@@ -229,6 +229,7 @@ fn positive(
     levels: &[Level],
     earlier: &[Expr],
     mut xs: Vec<Expr>,
+    argument: (Name, usize),
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
@@ -238,19 +239,21 @@ fn positive(
     }
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, ck.en.env, a, &names) {
-            return Err("negative inductive occurrence".into());
+            return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
+                argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
         }
         independent(&ck.en.t, a, earlier)?;
         let x = ck.local(a, None, Some(e));
         xs.push(x);
         let b = ck.en.t.subst(b, x);
-        return positive(ck, b, inds, params, levels, earlier, xs);
+        return positive(ck, b, inds, params, levels, earlier, xs, argument);
     }
     if ind_app(ck, e, inds, params, levels).is_some() {
         independent(&ck.en.t, e, earlier)?;
         Ok(Some((e, xs)))
     } else {
-        Err("invalid recursive occurrence".into())
+        Err(format!("arg #{} of '{}' contains a non valid occurrence of the datatypes being declared",
+            argument.1 + 1, ck.en.env.names[argument.0 as usize]).into())
     }
 }
 /// Reject `e` if it mentions one of the locals `fields`.
@@ -324,7 +327,7 @@ enum BlockRecords {
 }
 fn block_header(input: &mut Input, inds: &[Ind]) -> Result<BlockHeader> {
     if inds.is_empty() {
-        return Err("empty inductive declaration".into());
+        return Err("invalid empty (mutual) inductive datatype declaration, it must contain at least one inductive type.".into());
     }
     let names = inds.iter().map(|i| i.d.name).collect();
     let np = inds[0].params;
@@ -532,7 +535,11 @@ fn reserve_names(
         .chain(recs.iter().map(|i| i.d.name))
     {
         if input.env.decls.contains_key(&n) || !used.insert(n) {
-            return Err("inductive declaration name collision".into());
+            if !input.env.decls.contains_key(&n) && !inds.iter().any(|i| i.d.name == n)
+                && ctors.iter().filter(|c| c.d.name == n).count() > 1 {
+                return Err(format!("duplicate constructor name '{}'", input.env.names[n as usize]).into());
+            }
+            return Err(Error::structured(crate::error::KernelException::AlreadyDeclared { name: n }, "inductive declaration name collision"));
         }
     }
     Ok(used)
@@ -569,12 +576,12 @@ fn check_ctor_params(
     Ok(())
 }
 fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Result<()> {
-    for e in inds
+    for d in inds
         .iter()
-        .map(|i| i.d.ty)
-        .chain(ctors.iter().map(|c| c.d.ty))
+        .map(|i| &i.d)
+        .chain(ctors.iter().map(|c| &c.d))
     {
-        reject_nested_names(input, e)?;
+        reject_nested_names(input, d.name, d.ty)?;
     }
     Ok(())
 }
@@ -597,7 +604,7 @@ fn check_recursor_names(
             || names.contains(&rn)
             || ctors.iter().any(|c| c.d.name == rn)
         {
-            return Err("reserved recursor name collision".into());
+            return Err(Error::structured(crate::error::KernelException::AlreadyDeclared { name: rn }, "reserved recursor name collision"));
         }
     }
     Ok(())
@@ -651,7 +658,7 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     })
 }
 /// Reject references to the reserved names of nested auxiliaries in `e`.
-fn reject_nested_names(input: &Input, e: Expr) -> Result<()> {
+fn reject_nested_names(input: &Input, name: Name, e: Expr) -> Result<()> {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -660,7 +667,7 @@ fn reject_nested_names(input: &Input, e: Expr) -> Result<()> {
         }
         match input.t.nodes[e as usize] {
             Node::Const(n, _) | Node::Proj(n, _, _) if input.env.has_root(n, "_nested") => {
-                return Err("reference to reserved nested auxiliary name".into());
+                return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names[name as usize]).into());
             }
             Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                 todo.push(a);
@@ -888,14 +895,17 @@ fn check_type_formers(
     for (idx, i) in inds.iter().enumerate() {
         ck.infer_sort(i.d.ty, true)?;
         let (count, ty) = type_former_telescope(ck, i.d.ty, np, idx == 0, params)?;
-        if count < np || count - np != i.indices {
+        if count < np {
+            return Err("number of parameters mismatch in inductive datatype declaration".into());
+        }
+        if count - np != i.indices {
             return Err("inductive arity metadata mismatch".into());
         }
         let l = ck.sort(ty)?;
         if idx == 0 {
             result = l;
         } else if !ck.en.t.level_eq(l, result) {
-            return Err("mutual result universe mismatch".into());
+            return Err("mutually inductive types must live in the same universe".into());
         }
     }
     Ok(result)
@@ -1014,16 +1024,18 @@ fn check_ctor(
             let p = params[count];
             let pt = ck.infer(p, false)?;
             if !ck.defeq(a, pt)? {
-                return Err("constructor parameter type mismatch".into());
+                return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
+                    count + 1, ck.en.env.names[c.d.name as usize]).into());
             }
             opened.push(p);
             return Ok(Some(p));
         }
         let u = ck.infer_sort(a, false)?;
         if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
-            return Err("constructor field universe too large".into());
+            return Err(format!("universe level of type_of(arg #{}) of '{}' is too big for the corresponding inductive datatype",
+                count + 1, ck.en.env.names[c.d.name as usize]).into());
         }
-        let shape = positive(ck, a, inds, params, levels, &recursive_fields, Vec::new())?;
+        let shape = positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?;
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
         }
@@ -1044,7 +1056,7 @@ fn check_ctor(
     })?;
     let count = values.len();
     let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
-        return Err("invalid constructor result".into());
+        return Err(format!("invalid return type for '{}'", ck.en.env.names[c.d.name as usize]).into());
     };
     if inds[idx].d.name != c.induct
         || count < np
@@ -1104,7 +1116,7 @@ fn type_former_telescope(
                 let p = params[count];
                 let pt = ck.infer(p, false)?;
                 if !ck.defeq(a, pt)? {
-                    return Err("mutual parameter types differ".into());
+                    return Err("parameters of all inductive datatypes must match".into());
                 }
                 p
             }
@@ -1507,7 +1519,7 @@ impl RecursorApp<'_> {
         let rhs = ck.en.t.apps(rhs, &fields);
         let actual = ck.infer(rhs, true)?;
         if !ck.defeq(actual, expected)? {
-            return Err("generated computation rule does not preserve types".into());
+            return Err(format!("generated recursor computation rule for '{}' is not type-preserving", ck.en.env.names[ctor.name as usize]).into());
         }
         Ok(())
     }
@@ -1731,7 +1743,7 @@ fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Exp
     let mut params = Vec::new();
     for _ in 0..np {
         let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
-            return Err("inductive has too few parameter binders".into());
+            return Err("invalid inductive datatype declaration, incorrect number of parameters".into());
         };
         let p = ck.local(a, None, Some(ty));
         params.push(p);
@@ -1910,7 +1922,7 @@ impl Nested {
     fn instantiate_params(&self, input: &mut Input, mut e: Expr, params: &[Expr]) -> Result<Expr> {
         for &p in params {
             let Node::Pi(_, b) = input.t.nodes[e as usize] else {
-                return Err("nested type has fewer parameters than declared".into());
+                return Err("invalid nested inductive datatype, ill-formed declaration".into());
             };
             e = input.t.subst(b, p);
         }
@@ -2006,7 +2018,7 @@ impl Nested {
                 })
             {
                 if args[..np].iter().any(|&a| input.t.meta[a as usize].loose > 0) {
-                    return Err("nested parameters contain local variables".into());
+                    return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names[n as usize]).into());
                 }
                 let nested = input.t.apps(f, &args[..np]);
                 if let Some(&(aux, _)) = self
@@ -2195,7 +2207,8 @@ impl Nested {
             };
             if aux != 0 {
                 if args.len() < self.np {
-                    return Err("auxiliary nested occurrence missing parameters".into());
+                    let what = if self.mapping.iter().any(|(name, _)| *name == n) { "type" } else { "constructor" };
+                    return Err(format!("failed to restore nested inductive types, auxiliary {what} is not applied to all parameters").into());
                 }
                 // Mapping values use the global parameters; bind then instantiate with this occurrence's arguments.
                 let template = self.bind(input, nf, true);
@@ -2313,7 +2326,7 @@ impl Nested {
         for &p in &self.params {
             let body = match input.t.nodes[e as usize] {
                 Node::Pi(_, b) | Node::Lam(_, b) => b,
-                _ => return Err("nested restoration missing binder".into()),
+                _ => return Err("failed to restore nested inductive types, fewer binders than parameters".into()),
             };
             e = input.t.subst(body, p);
         }
@@ -2673,7 +2686,7 @@ mod tests {
             r#"{"il":1,"param":2}"#,
             concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
         );
-        rejected(&stray, "undeclared universe parameter");
+        rejected(&stray, "undefined universe level parameter");
     }
 
     #[test]
@@ -2711,13 +2724,13 @@ mod tests {
         let constant = ck.en.t.node(Node::Lam(ty, prop));
         let reduced = ck.en.t.app(constant, r);
         for (field, recursive) in [(uses_r, false), (domain, true)] {
-            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[], Vec::new()).unwrap().is_some(), recursive);
-            let found = positive(&mut ck, field, &inds, &[], &[], &earlier, Vec::new()).unwrap_err();
+            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[], Vec::new(), (0, 0)).unwrap().is_some(), recursive);
+            let found = positive(&mut ck, field, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap_err();
             assert!(found.to_string().contains(error), "{found}");
         }
-        assert!(positive(&mut ck, reduced, &inds, &[], &[], &earlier, Vec::new()).unwrap().is_none());
+        assert!(positive(&mut ck, reduced, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_none());
         // The recursive field `N` itself mentions no field.
-        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new()).unwrap().is_some());
+        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_some());
     }
 
     #[test]
@@ -2760,9 +2773,9 @@ mod tests {
                     vec![],
                 );
                 let error =
-                    positive(&mut ck, field, &[ind.clone()], &[], &[], &[], vec![]).unwrap_err();
+                    positive(&mut ck, field, &[ind.clone()], &[], &[], &[], vec![], (nm, 0)).unwrap_err();
                 assert!(
-                    error.to_string().contains("negative inductive occurrence"),
+                    error.to_string().contains("has a non positive occurrence of the datatypes being declared"),
                     "{text}: {error}"
                 );
                 ind.indices = 1;
