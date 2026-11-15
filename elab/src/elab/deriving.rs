@@ -102,7 +102,8 @@ impl<C: Core> Elab<C> {
                 "Hashable" => self.derive_hashable(t)?,
                 "ReflBEq" => self.derive_lawful_class(t, "ReflBEq")?,
                 "LawfulBEq" => self.derive_lawful_class(t, "LawfulBEq")?,
-                _ => return err(format!("deriving {name} not supported yet")),
+                // Lean's own handlers of a class without a native port, a project's.
+                _ => return self.lean_meta_derive(class, types),
             }
         }
         Ok(())

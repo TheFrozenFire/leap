@@ -87,7 +87,8 @@ impl Objects {
         let mut pending: Vec<(usize, Node)> = Vec::new();
         let mut stack = vec![(root, false)];
         let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
-            if is_scalar(o) || o.is_null() { (o, true) } else { values[&(o as usize)] }
+            // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
+            if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&(o as usize)).copied().unwrap_or((o, true)) }
         };
         let result = (|| {
             while let Some((o, ready)) = stack.pop() {
@@ -100,10 +101,9 @@ impl Objects {
                         continue;
                     }
                     if self.images.contains(key) {
-                        inc(o); values.insert(key, (o, true)); continue;
+                        continue;
                     }
                     if self.persistent.contains(key) {
-                        values.insert(key, (o, true));
                         continue;
                     }
                     if let Some(&(_, output)) = self.stable.get(&key) {

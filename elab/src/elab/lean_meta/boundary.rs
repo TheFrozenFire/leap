@@ -442,7 +442,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);
     }
-    // The local instances Lean code added in a scope it pushed (`classical`).
+    // The instances Lean code brought into force in a scope it pushed (`classical`, `open … in`).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     let added = env_local_instances(rt, env)?;
     let outer = (!added.is_empty()).then(|| {
@@ -476,8 +476,8 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     ok(v)
 }
-/// The local instances (with priorities) Lean code added in a scope it pushed on the instance extension in `env`
-/// (borrowed), as `classical` does, when that extension differs from the module environment's.
+/// The instances (with priorities) Lean code brought into force in a scope it pushed on the instance extension in
+/// `env` (borrowed), as `classical` and `open … in` do, when that extension differs from the module environment's.
 fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
     let module = rt.host.elab().module;
     let env0 = super::env::environment(rt, module)?;
@@ -1138,7 +1138,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // The messages other than errors the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
     let start = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
+    let epoch0 = rt.host.exts.epoch;
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    // What the command added stays, whatever environment the Lean code around it ends with.
+    super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on

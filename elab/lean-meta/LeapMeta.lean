@@ -306,14 +306,15 @@ it; the body uses every argument so that the compiler keeps them all. -/
 def nativeMethods : Simp.Methods :=
   { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
 
-/-- The local instances Lean code added in a scope it pushed on `env`'s instance extension (`classical`: `pushScope`,
-then `addInstance Classical.propDecidable .local 10`), with their priorities: those of the innermost level of its
-state stack that the level below lacks. -/
-def addedLocalInstances (env : Environment) : Array (Name × Nat) :=
+/-- The instances Lean code brought into force in a scope it pushed on `env`'s instance extension, with their
+priorities: local ones (`classical`: `pushScope`, then `addInstance Classical.propDecidable .local 10`) and scoped
+ones it activated (`open Classical in`: `pushScope`, then `activateScoped`). Those of the innermost level of its state
+stack that the level below lacks: a global instance reaches every level. -/
+def addedScopeInstances (env : Environment) : Array (Name × Nat) :=
   match (Meta.instanceExtension.ext.getState env).stateStack with
   | top :: below :: _ =>
     top.state.instanceNames.foldl (init := #[]) fun acc n e =>
-      if e.attrKind == .local && !below.state.instanceNames.contains n then acc.push (n, e.priority) else acc
+      if !below.state.instanceNames.contains n then acc.push (n, e.priority) else acc
   | _ => #[]
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
@@ -1275,6 +1276,11 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
 def sourceText : String := include_str "LeapMeta.lean"
 
 /-! Code generation: Lean's compiler on the build's own declarations, and the IR the interpreter runs. -/
+
+/-- Lean's deriving handlers for class `className` on the types `typeNames` (`applyDerivingHandlers`), as a command:
+those of a class without a native port, a project's own among them. -/
+def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
+  Lean.Elab.applyDerivingHandlers className typeNames
 
 /-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`), then Lean's
 `compileDecls` on each group of `groups` in turn, as a command (run by `runCommand`): a group in a
