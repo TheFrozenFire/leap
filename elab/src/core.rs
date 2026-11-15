@@ -675,8 +675,8 @@ impl Core for Meta {
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        (0..self.env.len().min(self.environment_limit))
-            .filter(|&i| modules.of_const(i) == m)
+        modules.constants(m)
+            .take_while(|&i| i < self.env.len().min(self.environment_limit))
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
             .map(|i| self.env.since(i)[0].name)
             .collect()
