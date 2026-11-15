@@ -185,6 +185,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
+        let memory_before = super::memory::capture();
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
@@ -238,6 +239,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        line["memory"] = json!({"before": memory_before, "after": super::memory::capture()});
+        if profiling {
+            line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
+            line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
+        }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
@@ -253,6 +259,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(cx);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
+    if profiling {
+        let (reserved, live) = lean_rt::obj::small_object_memory();
+        eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
+    }
 }
 
 fn startup_phase(name: &str, start: &mut u64) {

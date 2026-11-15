@@ -261,6 +261,16 @@ pub struct Exts {
 }
 
 impl Exts {
+    pub(super) fn memory_counts(&self) -> serde_json::Value {
+        serde_json::json!({"baseStates": self.base.len(), "versions": self.versions.len(), "freeVersions": self.free_versions.len(),
+            "environments": self.envs.len(), "constants": self.consts.len(), "importedConstants": self.imported_consts.len(),
+            "dependencyStates": self.dependency_states.len(), "importedStates": self.imported_states.len(),
+            "scopedStates": self.scoped_imports.values().map(|i| i.states.len()).sum::<usize>(),
+            "scopedFinalized": self.scoped_imports.values().map(|i| i.finalized.len()).sum::<usize>(),
+            "orderedEntries": self.ordered_entries.len(), "irStates": self.ir_states.len(),
+            "entrySources": self.entry_sources.len(), "sourceEntries": self.source_entries.len(),
+            "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
+    }
     /// Retain the immutable dependency folds. Live environments own any project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
     fn forget_project_imports(&mut self) {
@@ -616,10 +626,12 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
 
 // `Environment.getModuleIdx? (env) (moduleName)`: its position among the environment's imports.
 fn module_idx_of_name<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     realize::with_environment(rt, a[0] as O, |rt| module_idx_of_name_active(rt, a))
 }
 
 fn module_idx_of_name_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     check_env(a[0] as O)?;
     let module = rt.host.elab().module;
     let name = lean_rt::name::name_string(a[1] as O);
@@ -1006,6 +1018,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             some(c.into_object()) as u64
@@ -1018,6 +1031,7 @@ fn constant_val(ci: O) -> O {
     unsafe { ctor_get(ctor_get(ci, 0), 0) }
 }
 pub(super) fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(match lookup_constant(rt, a[0] as O, a[1] as O)? {
         Some(c) => {
             inc(constant_val(c.0));
@@ -1027,11 +1041,13 @@ pub(super) fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     })
 }
 fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let r = find(rt, a)? as O;
     Ok(unsafe { alloc_cell(TASK, r, bx(0)) } as u64)
 }
 /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some(constant) = lookup_constant(rt, a[0] as O, a[1] as O)? else { return Ok(bx(0) as u64) };
     let c = constant.0;
     let kind = match unsafe { tag(c) } {
@@ -1123,6 +1139,7 @@ fn constants_find_active<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Optio
 }
 // `SMap.find? (m) (k)` and `SMap.find?' (m) (k)`, each specialization, on the engine's constant map.
 fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     Ok(match constants_find(rt, consts, key)? {
         Some(c) => {
@@ -1133,6 +1150,7 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 // `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
@@ -1150,10 +1168,12 @@ fn is_imported_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 // `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     realize::with_environment(rt, a[0] as O, |rt| contains_active(rt, a))
 }
 
 fn contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     if a[2] & 1 == 0 {
         return contains_any(rt, a[0] as O, a[1] as O);
     }
@@ -1203,10 +1223,12 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 // `getModuleIdxFor? (env) (declName)`: the module that declares a constant, by which Lean code finds the constant's
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     realize::with_environment(rt, a[0] as O, |rt| module_idx_active(rt, a))
 }
 
 fn module_idx_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     check_env(a[0] as O)?;
     Ok(match lean_module_idx(rt, a[1] as O)? {
         Some(k) => some(bx(k)) as u64,
@@ -1649,6 +1671,7 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
 }
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
+    let _meter = super::meters::enter(super::meters::Kind::ExtensionBuild);
     let scope = realize::extension_scope(rt, version);
     // Saved state roots are immutable and already own their handles. Reading one needs no fresh meta state.
     if version != 0 && (version & (1 << 63) == 0 || rt.host.exts.realizations.active() != scope)
@@ -2300,6 +2323,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 
 // `getStateImpl (σ) (inst : @& Inhabited σ) (ext : @&) (exts : @&)`.
 fn get_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let exts = a[3] as O;
     if !is_scalar(exts) && unsafe { tag(exts) == EXTERNAL && external_kind(exts) == K_IR_EXTS } {
         let s = ir_state(rt, a[2] as O)?;
@@ -2354,6 +2378,7 @@ fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: O, s: O) -> R
 // `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
 // environment's extension states, whatever the extension's async mode.
 fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     if !is_scalar(a[4] as O) { return rt.fallback(a); }
     let env = a[3] as O;
     let checked = unbx(a[4] as O) == 0;
@@ -2366,6 +2391,7 @@ fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `PersistentEnvExtension.getState._redArg`: the persistent state's payload, at this environment version.
 fn persistent_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     if a.len() != 5 || !is_scalar(a[3] as O) { return rt.fallback(a); }
     let ext = unsafe { ctor_get(a[1] as O, 0) };
     let checked = unbx(a[3] as O) == 0;
@@ -2379,6 +2405,7 @@ fn persistent_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn simple_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     if a.len() != 5 || !is_scalar(a[3] as O) { return rt.fallback(a); }
     let pair = persistent_state(rt, a)? as O;
     let value = unsafe { ctor_get(pair, 1) };
@@ -2478,6 +2505,7 @@ fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
 
 /// `TagAttribute.hasTag`: imported tags are sorted names; local tags use the extension's state.
 fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     realize::with_environment(rt, a[1] as O, |rt| {
         let ext = unsafe { ctor_get(a[0] as O, 1) };
         match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
@@ -2507,6 +2535,7 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     let (ext, exts, f) = (a[1] as O, State(a[2] as O), a[3] as O);
     let v = exts_version(exts.0)?;
     // `Array.modify` transfers a unique array's element into the callback. Removing the map entry
@@ -2515,11 +2544,15 @@ fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         rt.host.exts.versions[v - 1].remove(&ext_idx(ext))
     } else { None };
     let s = match s { Some(s) => s, None => state(rt, ext, v)? };
-    let s2 = rt.apply(f, &[s.into_object()])?;
+    let s2 = {
+        let _callback = super::meters::pause();
+        rt.apply(f, &[s.into_object()])?
+    };
     Ok(set_owned_version(rt, exts, ext, s2)? as u64)
 }
 // `setStateImpl (σ) (ext : @&) (exts) (s)`.
 fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
     Ok(set_owned_version(rt, State(a[2] as O), a[1] as O, a[3] as O)? as u64)
 }
 

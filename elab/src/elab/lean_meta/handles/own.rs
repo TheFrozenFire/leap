@@ -64,6 +64,7 @@ impl Objects {
     pub(crate) fn end_declaration(&mut self) { self.clear_memo(); }
 
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }

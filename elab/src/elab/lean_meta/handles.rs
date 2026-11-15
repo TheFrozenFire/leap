@@ -104,6 +104,13 @@ pub struct Handles {
 }
 
 impl Handles {
+    pub(super) fn memory_counts(&self) -> serde_json::Value {
+        serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
+            "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
+            "lastingSlots": self.slots.len(), "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
+            "converted": self.conv_held.len(), "durable": self.durable.len(), "localDurable": self.local_durable.len(),
+            "fvarNames": self.fvar_name.len(), "mvarNames": self.mvar_name.len(), "levelNames": self.lmvar_name.len()})
+    }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
@@ -117,6 +124,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
+        let _meter = super::meters::enter(super::meters::Kind::Terms);
         self.local_durable.clear();
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
             if unsafe { external_data(o) & LOCAL != 0 } {
@@ -172,12 +180,14 @@ impl Handles {
     }
 
     pub fn release_conversions(&mut self) {
+        let _meter = super::meters::enter(super::meters::Kind::Terms);
         for o in self.conv_held.drain(..) {
             dec(o);
         }
         self.conv.clear();
     }
     fn collect_unused(&mut self) {
+        let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).copied()
             .filter(|&o| unsafe { (*o).rc == 1 && external_data(o) & LOCAL != 0 })
             .map(|o| unsafe { external_data(o) } & !LOCAL).collect();
@@ -277,6 +287,7 @@ fn persistent(o: O) -> O {
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
 /// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
     if h.hs.image_generation != h.im.generation {
@@ -329,6 +340,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
 }
 
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
@@ -346,6 +358,7 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
 }
 
 pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
@@ -443,6 +456,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
 
 /// `proj[i]` on a handle.
 pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     let (k, d) = live(o)?;
     // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
     // ones, is not.
@@ -635,6 +649,7 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
 /// Lean's own object for a handle (an `Expr` or a `Level`): its constructor applied to the handle's fields, which may
 /// be handles still.
 pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<O> {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     let (k, _) = live(o)?;
     let t = case_tag(rt, o)?;
     let (nobj, f) = match k {
@@ -671,6 +686,7 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
 /// The store term of a Lean `Expr` (a handle or Lean's object, borrowed). `mdata` is dropped: the engine
 /// has no metadata, and Lean's `whnf`, `isDefEq` and `inferType` look through it.
 pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Expr> {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     // The converted objects are kept for the declaration, up to a bound.
     if h.hs.conv_held.len() > 1 << 20 {
         h.hs.release_conversions();
@@ -866,6 +882,7 @@ unsafe fn mk1(t: u8, x: O) -> O {
 }
 
 pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
     if is_scalar(o) {
         // `Level.zero`, the only constructor without fields.
         return Ok(crate::level::LevelStore::ZERO);

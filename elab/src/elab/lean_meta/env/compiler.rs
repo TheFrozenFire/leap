@@ -40,6 +40,7 @@ fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: O, module: usize, name: O, si
 }
 
 fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
+    let _meter = super::super::meters::enter(super::super::meters::Kind::Environment);
     let original = a;
     let a = &a[a.len() - 3..];
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
