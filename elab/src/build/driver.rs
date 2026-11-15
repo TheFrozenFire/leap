@@ -200,6 +200,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if let Status::Failed { .. } = s {
+            let i0 = crate::instr::count_with_workers();
+            if let Some(kernel) = &mut cx.e.m.kernel {
+                kernel.rollback_module().expect("rollback the kernel module transaction");
+            }
+            stages.check += crate::instr::count_with_workers() - i0;
             let parse = cx.stock_parse.remove(m).unwrap_or_default();
             let visibility = cx.visibility[layout.stock[k]].clone();
             let i0 = crate::instr::count_with_workers();
@@ -348,6 +353,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        if let Err(reason) = kernel.begin_module() {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     let e = &mut cx.e;
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
@@ -453,6 +465,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             }
         }
         e.leave_top_level_command(e.m.project_opts);
+        if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
@@ -488,6 +503,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        if let Err(reason) = kernel.commit_module() {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     if let Err(reason) = written {
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
@@ -496,6 +518,21 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
+}
+
+/// Send the completed command's declarations while the next command elaborates. The module transaction
+/// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
+fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
+    if m.kernel_pending.is_empty() { return Ok(()) }
+    let i0 = crate::instr::count_with_workers();
+    let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(n)).collect();
+    let result = match &mut m.kernel {
+        Some(kernel) => kernel.submit(&m.st, &pending),
+        None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
+    };
+    stages.check += crate::instr::count_with_workers() - i0;
+    if result.is_ok() { m.kernel_pending.clear(); }
+    result
 }
 
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
