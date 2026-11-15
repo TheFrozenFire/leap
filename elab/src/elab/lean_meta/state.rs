@@ -86,6 +86,9 @@ pub struct Version<S> {
     /// Lean assigned a metavariable a term with a local the engine does not know (Lean code's `withLocalDecl` with no
     /// engine step in its context): the engine leaves it unassigned, and Lean's code instantiates.
     pub lean_only: bool,
+    /// The elaborator's pending synthetic metavariables at this version and the term state they are of: Lean's
+    /// `Term.State` goes back with the context it restores (`SavedState.restore`).
+    pub pending: (usize, crate::elab::Pending),
 }
 
 pub struct Sync<C: Core> {
@@ -519,7 +522,8 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let mut skipped = Skipped::default();
     skipped.insert_range(0, n as u32);
     inc(m);
-    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false });
+    let pending = pending_of(rt);
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false, pending });
     rt.host.sync.scanned_revision = None;
     write_back(rt, m, roots)
 }
@@ -759,11 +763,21 @@ fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
     }
 }
 
-/// Restore a version's engine state, depth and names, including after an interrupted synchronization.
+/// The elaborator's pending synthetic metavariables and the term state they are of, for a version.
+fn pending_of<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, crate::elab::Pending) {
+    (rt.host.term_states.current, rt.host.elab().pending.clone())
+}
+
+/// Restore a version's engine state, depth and names, including after an interrupted synchronization, and the
+/// pending synthetic metavariables of its term state.
 pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let v = &rt.host.sync.versions[i];
     let (saved, depth, renamed) = (v.saved.as_ref().expect("a live synchronized context").clone(), v.depth, v.renamed);
+    let (owner, pending) = v.pending.clone();
     rt.host.elab().m.restore(saved);
+    if owner == rt.host.term_states.current {
+        rt.host.elab().pending = pending;
+    }
     set_depth(rt, depth);
     unrename(rt, renamed);
     truncate(rt, i + 1);
@@ -985,7 +999,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
         let renamed = rt.host.hs.renamed.len();
-        rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+        let pending = pending_of(rt);
+        rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
         rt.host.sync.scanned_revision = None;
         return Ok(());
     }
@@ -1021,7 +1036,8 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let saved = rt.host.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    let pending = pending_of(rt);
+    rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
     rt.host.sync.scanned_revision = None;
     Ok(c)
 }
@@ -1106,7 +1122,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let saved = rt.host.elab().m.save();
     inc(m);
     let renamed = rt.host.hs.renamed.len();
-    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only });
+    let pending = pending_of(rt);
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }

@@ -50,6 +50,8 @@ impl Drop for Reducibility {
 pub(super) struct TermStates {
     roots: Vec<O>,
     own: rustc_hash::FxHashMap<usize, (O, crate::elab::Pending)>,
+    /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
+    pub current: usize,
 }
 
 impl TermStates {
@@ -85,7 +87,7 @@ fn term_state_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Make the engine's pending list that of the term state `r` for a call from Lean code: what `leave_term_state`
 /// restores after it.
-fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<crate::elab::Pending> {
+fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(crate::elab::Pending, usize)> {
     if rt.host.term_states.roots.contains(&r) {
         return None;
     }
@@ -96,10 +98,12 @@ fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<crate::elab::Pen
         }
         None => Default::default(),
     };
-    Some(std::mem::replace(&mut rt.host.elab().pending, own))
+    let current = std::mem::replace(&mut rt.host.term_states.current, r as usize);
+    Some((std::mem::replace(&mut rt.host.elab().pending, own), current))
 }
-fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<crate::elab::Pending>) {
-    let Some(outer) = outer else { return };
+fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(crate::elab::Pending, usize)>) {
+    let Some((outer, current)) = outer else { return };
+    rt.host.term_states.current = current;
     let own = std::mem::replace(&mut rt.host.elab().pending, outer);
     if !own.is_empty() {
         inc(r);
