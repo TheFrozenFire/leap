@@ -946,14 +946,15 @@ impl<C: Core> Meta<C> {
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        // The constants Lean code added that the command's environment does not keep: the environment a command
-        // that fails or declines leaves is discarded (the one it started from is kept), and one that succeeds drops
-        // what it restored away (`withoutModifyingEnv`).
+        // The constants Lean code added that the command's environment does not keep: the environment of a command
+        // that declines or traps is discarded (the one it started from is kept), and the one a command leaves, with
+        // or without errors, drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             for n in env::dropped_constants(rt, epoch0, env) {
                 let e = rt.host.elab();
                 e.m.forget_const(n)?;
                 e.effects.consts.retain(|c| c.name != n);
+                e.aux_decls.retain(|a| a.name != n);
             }
             Ok(())
         };
@@ -965,22 +966,17 @@ impl<C: Core> Meta<C> {
             }
         };
         unsafe {
-            // `EST.Out.ok (Except String (Option (Environment × Nat)))`, `none` when the elaborator rejects the syntax.
-            let ex = ctor_get(r, 0);
-            if tag(ex) == 0 {
-                let msg = str_ref(ctor_get(ex, 0)).to_string();
-                dec(r);
-                drop(rt, env0)?;
-                return Err(msg);
-            }
-            let o = ctor_get(ex, 0);
+            // `EST.Out.ok (Option (Environment × Nat × Option String))`, `none` when the elaborator rejects the syntax.
+            let o = ctor_get(r, 0);
             if is_scalar(o) {
                 dec(r);
                 drop(rt, env0)?;
                 return Ok(None);
             }
             let t = ctor_get(o, 0);
-            let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            let (env1, tail) = (ctor_get(t, 0), ctor_get(t, 1));
+            let (next, errors) = (ctor_get(tail, 0), ctor_get(tail, 1));
+            let errors = (!is_scalar(errors)).then(|| str_ref(ctor_get(errors, 0)).to_string());
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
@@ -1018,7 +1014,16 @@ impl<C: Core> Meta<C> {
             let arr = ctor_get(out, 0);
             let recs = (0..array_size(arr)).map(|i| str_ref(array_get(arr, i)).to_string()).collect();
             dec(out);
-            Ok(Some(recs))
+            match errors {
+                None => Ok(Some(recs)),
+                // The state a command that logged or threw errors leaves is kept, as Lean's command loop keeps it:
+                // its records, and the auxiliary declarations made for its Lean code.
+                Some(msg) => {
+                    let e = rt.host.elab();
+                    e.take_records(recs).and_then(|()| e.commit_aux_since(queued)).map_err(|x| format!("{x:?}"))?;
+                    Err(msg)
+                }
+            }
         }
     }
 
@@ -1889,6 +1894,19 @@ impl<C: Core> Elab<C> {
         });
         let run = rt.host.fns.run_attribute;
         meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind, base as u64, bx(idx) as u64, parents as u64], &[])
+    }
+
+    /// An auxiliary declaration made for Lean code a Lean command runs (an auxiliary lemma or a matcher, which Lean's
+    /// `addDecl` puts in that code's environment): a constant of the environment the code runs in, dropped with it.
+    pub(crate) fn lean_code_aux(&mut self, n: crate::name::Name) {
+        let Some(meta) = Meta::<C>::get() else { return };
+        let rt = &mut meta.rt;
+        if !rt.host.command || !rt.host.realizing.is_empty() {
+            return;
+        }
+        if let Some(state) = rt.host.core_state {
+            env::added_constants(rt, &[n], state);
+        }
     }
 
     /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
