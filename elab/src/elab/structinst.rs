@@ -713,7 +713,7 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top, lifted)?;
-                self.elab_by(&by, Some(d))?
+                self.mk_tactic_mvar(&by, d, false)
             } else {
                 let d = self.normalize_field_type(d, top, lifted)?;
                 let mv = self.m.new_mvar(d, MKind::Natural);
