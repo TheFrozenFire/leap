@@ -130,6 +130,7 @@ impl Drop for State {
 struct Version {
     index: usize,
     dead: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+    _scope: Option<realize::Lease>,
 }
 
 unsafe fn drop_version(data: usize) {
@@ -141,6 +142,7 @@ unsafe fn drop_version(data: usize) {
 
 struct Constants {
     epoch_scope: usize,
+    _scope: Option<realize::Lease>,
     materialized: std::cell::Cell<O>,
     retired: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
 }
@@ -152,7 +154,7 @@ unsafe fn drop_constants(data: usize) {
 }
 
 fn constants_object<C: Core>(rt: &Rt<H<C>>, epoch_scope: usize) -> O {
-    let constants = Constants { epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: rt.host.exts.retired_objects.clone() };
+    let constants = Constants { epoch_scope, _scope: rt.host.exts.realizations.lease(epoch_scope >> 32), materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: rt.host.exts.retired_objects.clone() };
     unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(constants)) as usize, drop_constants) }
 }
 
@@ -350,7 +352,9 @@ impl Exts {
         })
     }
     fn version_object(&self, index: usize) -> O {
-        let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone() }));
+        let scope = if index & (1 << 63) != 0 { index & !(1 << 63) }
+            else if index == 0 { 0 } else { self.version_scopes[index - 1] };
+        let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone(), _scope: self.realizations.lease(scope) }));
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
@@ -2102,6 +2106,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     }
     rt.host.grind_simprocs.clear();
     rt.host.exts.envs.clear();
+    rt.host.exts.realizations.forget_environments();
     rt.host.exts.module_constant_map = None;
     rt.host.exts.ordered_entries.clear();
     // Frozen realization environments and returned states own their references. Lookup tables for an
@@ -3112,7 +3117,7 @@ mod import_tests {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
         let map = mk(0, &[version], 0);
-        let payload = Constants { epoch_scope: 7, materialized: std::cell::Cell::new(map), retired: exts.retired_objects.clone() };
+        let payload = Constants { epoch_scope: 7, _scope: None, materialized: std::cell::Cell::new(map), retired: exts.retired_objects.clone() };
         let consts = unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(payload)) as usize, drop_constants) };
         let saved = State(mk(0, &[consts], 0));
         exts.envs.insert(0, saved.clone());
