@@ -1,5 +1,8 @@
-//! Lean.Json.Parser.strCore, including its input positions and surrogate recovery.
+//! Lean JSON string parsing and compact printing.
 use crate::obj::*;
+
+mod printer;
+pub use printer::register;
 
 #[derive(Debug, PartialEq)]
 enum Error { Eof, Other(&'static str) }
@@ -93,7 +96,7 @@ pub fn string_body(acc: O, input: O) -> O {
 mod tests {
     use super::*;
 
-    struct NoHost;
+    pub(super) struct NoHost;
     impl crate::interp::Host for NoHost {
         fn ext_tag(_: &mut crate::interp::Rt<Self>, _: O) -> crate::interp::R<usize> {
             crate::interp::trap("external object")
