@@ -6,7 +6,7 @@
 //! definitions it does not expose, its private declarations) when every import on the way is `import all`.
 use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use std::path::Path;
 
@@ -212,6 +212,35 @@ mod tests {
             (lib, false, true, true, IrPhases::All),
             (tac, true, false, true, IrPhases::Comptime),
         ]);
+    }
+
+    #[test]
+    fn compile_time_union_matches_each_roots_effective_imports() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        // Every combination of public, all and meta edges, in both module-file import levels.
+        let base = modules.add_module(st.names.of("Base"), &[], true);
+        let mut roots = Vec::new();
+        for flags in 0..8 {
+            let mid = modules.add_module(st.names.of(&format!("Mid{flags}")),
+                &[(base, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0)], true);
+            for root_flags in 0..16 {
+                roots.push(modules.add_module(st.names.of(&format!("Root{flags}_{root_flags}")),
+                    &[(mid, root_flags & 1 != 0, root_flags & 2 != 0, root_flags & 4 != 0)], root_flags & 8 != 0));
+            }
+        }
+        let reference = |roots: &[u32]| roots.iter().flat_map(|&m| modules.effective_imports(m))
+            .filter(|e| e.needs_ir_trans).map(|e| modules.name(e.module)).collect::<FxHashSet<_>>();
+        for (i, &root) in roots.iter().enumerate() {
+            assert_eq!(modules.compile_time_imports([root]), reference(&[root]));
+            assert_eq!(modules.compile_time_imports(roots[..=i].iter().copied()), reference(&roots[..=i]));
+        }
+        let root = modules.add_module(st.names.of("Shared"), &[
+            (roots[5], true, false, true), (roots[12], true, true, false), (roots[5], false, true, false),
+        ], true);
+        let expected = modules.effective_imports(root).into_iter().filter(|e| e.needs_ir_trans).map(|e| modules.name(e.module)).collect();
+        assert_eq!(modules.compile_time_imports([root]), expected);
     }
 
     #[test]
@@ -699,11 +728,16 @@ impl Modules {
     pub fn is_module(&self, m: u32) -> bool {
         self.is_module[m as usize]
     }
+    /// Module `m`'s direct imports, retaining their order and flags.
+    pub fn direct_imports(&self, m: u32) -> (bool, Vec<(Name, bool, bool, bool)>) {
+        (self.is_module[m as usize], self.imports[m as usize].iter().map(|i| (self.names[i.module as usize], i.public, i.all, i.meta)).collect())
+    }
     /// Module `m`'s header (`ModuleHeader`).
     pub fn header(&self, m: u32) -> ModuleHeader {
+        let (is_module, imports) = self.direct_imports(m);
         ModuleHeader {
-            is_module: self.is_module[m as usize],
-            imports: self.imports[m as usize].iter().map(|i| (self.names[i.module as usize], i.public, i.all, i.meta)).collect(),
+            is_module,
+            imports,
             modules: self.effective_imports(m).into_iter().map(|e| (self.names[e.module as usize], e)).collect(),
         }
     }
@@ -714,6 +748,27 @@ impl Modules {
         let mut out: Vec<EffectiveImport> = Vec::new();
         let mut at: FxHashMap<u32, usize> = FxHashMap::default();
         self.import_go(m, true, !private_level, true, false, private_level, &mut out, &mut at);
+        out
+    }
+    /// Modules whose IR is transitively needed at compile time by any root. The import flags are
+    /// propagated independently along each path, with shared suffixes visited once per flag combination.
+    pub fn compile_time_imports(&self, roots: impl IntoIterator<Item = u32>) -> FxHashSet<Name> {
+        let mut seen = vec![0u16; self.imports.len()];
+        let mut out = FxHashSet::default();
+        let mut pending: Vec<_> = roots.into_iter().map(|m| (m, !self.is_module[m as usize], true, true, false)).collect();
+        while let Some((from, private, all, data, trans)) = pending.pop() {
+            let state = u32::from(private) | u32::from(all) << 1 | u32::from(data) << 2 | u32::from(trans) << 3;
+            if seen[from as usize] & (1 << state) != 0 { continue; }
+            seen[from as usize] |= 1 << state;
+            for i in &self.imports[from as usize] {
+                let data = data && (i.public || all);
+                let all = private || all && i.all;
+                let trans = trans || data && i.meta;
+                if !data && !trans && !all { continue; }
+                if trans { out.insert(self.name(i.module)); }
+                pending.push((i.module, private, all, data, trans));
+            }
+        }
         out
     }
     #[allow(clippy::too_many_arguments)]

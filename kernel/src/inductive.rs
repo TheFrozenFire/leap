@@ -677,9 +677,45 @@ fn reject_nested_names(input: &Input, e: Expr) -> Result<()> {
     }
     Ok(())
 }
+/// Identify constructor fields from their source telescope before diagnostic
+/// binders are mapped back from nested auxiliary syntax.
+#[cold]
+fn constructor_field_origins(t: &Terms, c: &Ctor, error: &mut Error) {
+    let Some(context) = error.local_context_mut() else { return; };
+    let mut origins = FxHashMap::default();
+    let mut ty = c.d.ty;
+    let mut position = 0u32;
+    while let Node::Pi(_, body) = t.nodes[ty as usize] {
+        if position as usize >= c.params {
+            origins.insert(ty, (c.d.name, position));
+        }
+        ty = body;
+        position += 1;
+    }
+    let mut index = 0;
+    while index < context.locals.len() {
+        if context.locals[index].binder_origin.is_none() {
+            if let Some(binder) = context.locals[index].binder {
+                context.locals[index].binder_origin = origins.get(&binder).copied();
+            }
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    while index < context.bound.len() {
+        if context.bound[index].binder_origin.is_none() {
+            if let Some(binder) = context.bound[index].binder {
+                context.bound[index].binder_origin = origins.get(&binder).copied();
+            }
+        }
+        index += 1;
+    }
+}
+
 /// Retain exactly the declarations installed at a failed generation checkpoint.
 #[cold]
-fn generation_error(input: &Input, inds: &[Ind], ctors: &[Ctor], recnames: &[Name], error: Error) -> Error {
+fn generation_error(input: &Input, inds: &[Ind], ctors: &[Ctor], recnames: &[Name], mut error: Error) -> Error {
+    for c in ctors { constructor_field_origins(&input.t, c, &mut error); }
     let mut constants = Vec::new();
     for i in inds {
         if let Some(d) = input.env.decls.get(&i.d.name) {
@@ -942,7 +978,13 @@ fn check_ctors(
     let mut reflexive = false;
     let mut shapes = Vec::new();
     for c in ctors {
-        let (r, s) = check_ctor(ck, c, inds, params, levels, result, names)?;
+        let (r, s) = match check_ctor(ck, c, inds, params, levels, result, names) {
+            Ok(checked) => checked,
+            Err(mut error) => {
+                constructor_field_origins(&ck.en.t, c, &mut error);
+                return Err(error);
+            }
+        };
         if r {
             reflexive = true;
         }
@@ -1895,6 +1937,9 @@ impl Nested {
         if let Some(context) = error.local_context_mut() {
             let mut index = 0;
             while index < context.locals.len() {
+                if let Some(origin) = context.locals[index].binder_origin {
+                    context.locals[index].binder_origin = Some(self.constructor_origin(input, origin));
+                }
                 if let Some(binder) = context.locals[index].binder {
                     if let Some(original) = origins.get(&binder) { context.locals[index].binder = *original; }
                 }
@@ -1902,6 +1947,9 @@ impl Nested {
             }
             let mut index = 0;
             while index < context.bound.len() {
+                if let Some(origin) = context.bound[index].binder_origin {
+                    context.bound[index].binder_origin = Some(self.constructor_origin(input, origin));
+                }
                 if let Some(binder) = context.bound[index].binder {
                     if let Some(original) = origins.get(&binder) { context.bound[index].binder = *original; }
                 }
@@ -1909,6 +1957,28 @@ impl Nested {
             }
         }
         error.refresh_storage(&input.t, &input.env)
+    }
+    /// Specialization replaces the container's parameters by the block's;
+    /// field positions retain their offset within the original constructor.
+    #[cold]
+    fn constructor_origin(&self, input: &Input, origin: (Name, u32)) -> (Name, u32) {
+        let mut name = origin.0;
+        let mut position = origin.1;
+        let mut index = 0;
+        while index < self.ctor_mapping.len() {
+            let (auxiliary, original, _) = self.ctor_mapping[index];
+            if auxiliary == origin.0 {
+                if let Some(declaration) = input.env.decls.get(&original) {
+                    if let Kind::Constructor { params, .. } = declaration.kind {
+                        name = original;
+                        position = (params + origin.1 as usize - self.np) as u32;
+                        break;
+                    }
+                }
+            }
+            index += 1;
+        }
+        (name, position)
     }
     fn replace(&mut self, input: &mut Input, e: Expr) -> Result<Expr> {
         if let Some(&r) = self.replaced.get(&e) {
@@ -2404,7 +2474,10 @@ fn check_ctor_types(input: &mut Input, ps: Vec<Name>, ctors: &[Ctor]) -> Result<
 }
 fn ctor_types(ck: &mut Checker<'_>, ctors: &[Ctor]) -> Result<()> {
     for c in ctors {
-        ck.infer_sort(c.d.ty, true)?;
+        if let Err(mut error) = ck.infer_sort(c.d.ty, true) {
+            constructor_field_origins(&ck.en.t, c, &mut error);
+            return Err(error);
+        }
     }
     Ok(())
 }

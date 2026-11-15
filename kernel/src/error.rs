@@ -24,6 +24,8 @@ pub struct LocalDeclaration {
     pub value: Option<Expr>,
     /// The source Π/λ/let opened for this local, or `None` for internal locals.
     pub binder: Option<Expr>,
+    /// Original constructor and zero-based binder position in its full type telescope.
+    pub binder_origin: Option<(Name, u32)>,
 }
 
 impl LocalContext {
@@ -50,7 +52,7 @@ impl LocalDeclaration {
             Some(binder) => Some(importer.expr(binder)),
             None => None,
         };
-        Self { index: self.index, ty, value, binder }
+        Self { index: self.index, ty, value, binder, binder_origin: self.binder_origin }
     }
 }
 
@@ -588,6 +590,7 @@ mod tests {
                         ty,
                         value: Some(prop),
                         binder: Some(fn_type),
+                        binder_origin: Some((name, 1)),
                     }],
                     bound: vec![],
                 },
@@ -617,6 +620,7 @@ mod tests {
         assert_eq!(input.u.levels[level as usize], Univ::Succ(0));
         assert_eq!(lctx.locals[0].ty, *arg_type);
         assert_eq!(lctx.locals[0].binder, Some(*fn_type));
+        assert_eq!(lctx.locals[0].binder_origin, Some((name, 1)));
         let provisional = error.provisional_constants();
         assert_eq!(provisional.len(), 1);
         assert_eq!(provisional[0].name, name);

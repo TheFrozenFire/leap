@@ -65,7 +65,7 @@ impl Engine<'_> {
                     break;
                 }
             }
-            LocalDeclaration { index, ty, value, binder }
+            LocalDeclaration { index, ty, value, binder, binder_origin: None }
         }).collect();
         LocalContext { locals, bound: Vec::new() }
     }
@@ -313,6 +313,7 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
                                         ty,
                                         value: None,
                                         binder,
+                                        binder_origin: None,
                                     },
                                 );
                                 Ok(error)

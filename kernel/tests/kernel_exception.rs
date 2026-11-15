@@ -67,15 +67,21 @@ fn type0(input: &mut Input) -> Expr {
 /// still expects List (ListN 0), exactly the ListN diagnostic from Lean.
 #[test]
 fn listn_nested_application_exports_full_function_type_and_local_context() {
-    listn_nested_error(false);
+    listn_nested_error(false, false);
 }
 
 #[test]
 fn listn_parameterized_nested_error_retains_original_field_binder() {
-    listn_nested_error(true);
+    listn_nested_error(true, false);
 }
 
-fn listn_nested_error(parameterized: bool) {
+#[test]
+fn listn_nested_error_retains_existing_constructor_field_origin() {
+    listn_nested_error(true, true);
+    listn_nested_error(false, true);
+}
+
+fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     let mut input = Input::new(NonZeroUsize::MIN);
     let ty = type0(&mut input);
     let nat = input.env.name("Nat");
@@ -120,6 +126,25 @@ fn listn_nested_error(parameterized: bool) {
     let lengtht = input.t.node(Node::Pi(l0, nt));
     let lengtht = input.t.node(Node::Pi(ty, lengtht));
     axiom(&mut input, length, lengtht);
+    let bad_slice = input.env.name("BadSlice");
+    let bad_slice_mk = input.env.name("BadSlice.mk");
+    let bad_slice_type = input.t.constant(bad_slice, &[]);
+    if existing_constructor {
+        let predicate = input.env.name("P");
+        let predicate_type = input.t.node(Node::Pi(nt, ty));
+        axiom(&mut input, predicate, predicate_type);
+        let predicate = input.t.constant(predicate, &[]);
+        let lengthf = input.t.constant(length, &[]);
+        let lengthf = input.t.app(lengthf, b1);
+        let lengthapp = input.t.app(lengthf, b0);
+        let evidence = input.t.app(predicate, lengthapp);
+        let result = input.t.app(bad_slice_type, b2);
+        let ctor_type = input.t.node(Node::Pi(evidence, result));
+        let ctor_type = input.t.node(Node::Pi(l0, ctor_type));
+        let ctor_type = input.t.node(Node::Pi(ty, ctor_type));
+        inductive(&mut input, bad_slice, lt, 1, 0,
+            vec![constructor(bad_slice_mk, ctor_type, 2)]).unwrap();
+    }
     // Lean's fresh-name search skips occupied suffixes.
     let occupied = input.env.name("_nested.List_1");
     axiom(&mut input, occupied, ty);
@@ -136,11 +161,11 @@ fn listn_nested_error(parameterized: bool) {
     let family_inner = if parameterized { input.t.app(family, b1) } else { family };
     let element = input.t.app(family_outer, z);
     let inner_element = input.t.app(family_inner, z);
-    let field = input.t.app(lf, element);
+    let field = input.t.app(if existing_constructor { bad_slice_type } else { lf }, element);
     let lengthf = input.t.constant(length, &[]);
     let lengthf = input.t.app(lengthf, inner_element);
     let lengthapp = input.t.app(lengthf, b0);
-    let result = input.t.app(family_inner, lengthapp);
+    let result = input.t.app(family_inner, if existing_constructor { z } else { lengthapp });
     let field_binder = input.t.node(Node::Pi(field, result));
     let cty = if parameterized { input.t.node(Node::Pi(ty, field_binder)) } else { field_binder };
     let error = input.declare(Declaration::Inductive(InductiveBlock {
@@ -187,20 +212,30 @@ fn listn_nested_error(parameterized: bool) {
         Node::Free(index) => {
             let local = lctx.locals.iter().find(|local| local.index == index).unwrap();
             assert_eq!(local.ty, if parameterized { input.t.app(arg_head, b0) } else { *arg_type });
-            assert_eq!(local.binder, Some(field_binder));
+            assert_eq!(local.binder, if existing_constructor { None } else { Some(field_binder) });
+            assert_eq!(local.binder_origin, Some(if existing_constructor {
+                (bad_slice_mk, 1)
+            } else { (mk, u32::from(parameterized)) }));
         }
         Node::Bound(index) => {
             let local = &lctx.bound[lctx.bound.len() - 1 - index as usize];
             assert_eq!(local.ty, if parameterized { input.t.app(arg_head, b0) } else { *arg_type });
-            assert_eq!(local.binder, Some(field_binder));
+            assert_eq!(local.binder, if existing_constructor { None } else { Some(field_binder) });
+            assert_eq!(local.binder_origin, Some(if existing_constructor {
+                (bad_slice_mk, 1)
+            } else { (mk, u32::from(parameterized)) }));
         }
         ref other => panic!("field local: {other:?}"),
     }
     let provisional = error.provisional_constants();
-    assert_eq!(provisional.iter().map(|d| d.name).collect::<Vec<_>>(), [listn, aux]);
+    let expected_names = if existing_constructor {
+        let bad_aux = input.env.name("_nested.BadSlice_1");
+        vec![listn, bad_aux, aux]
+    } else { vec![listn, aux] };
+    assert_eq!(provisional.iter().map(|d| d.name).collect::<Vec<_>>(), expected_names);
     assert_eq!(provisional[0].ty, familyt);
     assert!(provisional.iter().all(|d| d.params == universe_params));
-    assert_eq!(provisional[1].ty, input.env.decls.get(&aux).unwrap().ty);
+    assert_eq!(provisional.last().unwrap().ty, input.env.decls.get(&aux).unwrap().ty);
     // This signature lets Lean print `List E2 → Nat` using its exception environment.
     let Node::App(_, element) = input.t.nodes[domain as usize] else { unreachable!() };
     let (element_head, _) = input.t.spine(element);

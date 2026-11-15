@@ -113,9 +113,7 @@ unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) ->
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
         let mut b = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
-        for (d, &a) in b.iter_mut().zip(a) {
-            d.write(unsafe { val(fp, a) });
-        }
+        unsafe { copy_args(b.as_mut_ptr().cast(), fp, a); }
         k(unsafe { &*(&b[..a.len()] as *const [std::mem::MaybeUninit<u64>] as *const [u64]) })
     } else {
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
@@ -147,6 +145,17 @@ unsafe fn copy_args(nfp: *mut u64, fp: *mut u64, a: &[u32]) {
                 }
             }
         }
+    }
+}
+
+/// Transfer frame variables into a constructor's object fields.
+#[inline(always)]
+unsafe fn copy_fields(o: O, fp: *mut u64, a: &[u32]) {
+    #[cfg(not(feature = "rc-check"))]
+    unsafe { copy_args(ctor_objs(o).cast(), fp, a); }
+    #[cfg(feature = "rc-check")]
+    for (i, &x) in a.iter().enumerate() {
+        unsafe { ctor_set(o, i, val(fp, x) as O); }
     }
 }
 
@@ -1469,16 +1478,12 @@ impl<H: Host> Rt<H> {
                 }
                 Op::CtorRet { cidx, size, scalar, a } => {
                     let o = unsafe { alloc_ctor(cidx as u8, size as usize, scalar as usize) };
-                    for i in 0..size as usize {
-                        unsafe { ctor_set(o, i, val(fp, *args.add(a as usize + i)) as O); }
-                    }
+                    unsafe { copy_fields(o, fp, sl!(a, size)); }
                     return_value!(o as u64);
                 }
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
                     let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
-                    for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, *args.add(a as usize + i)) as O);
-                    }
+                    copy_fields(o, fp, sl!(a, size));
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
@@ -1612,9 +1617,7 @@ impl<H: Host> Rt<H> {
                     } else if upd {
                         (*o).tag = cidx as u8;
                     }
-                    for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, *args.add(a as usize + i)) as O);
-                    }
+                    copy_fields(o, fp, sl!(a, size));
                     wr!(x, o as u64);
                 },
                 Op::UProj { x, i, y } => wr!(x, unsafe { *((rd!(y) as *mut u8).add(8 + 8 * i as usize) as *const u64) }),
@@ -2002,45 +2005,47 @@ mod tests {
 
     #[test]
     fn constructor_returns_preserve_owned_fields_and_nested_return_frames() {
-        for fused in [false, true] {
-            for nested in [false, true] {
-                for through_join in [false, true] {
-                    let mut rt = Rt::new(TestHost);
-                    let leaf = ir(&mut rt, "constructor_return", 1, vec![Op::Inc { x: 0, n: 2 },
-                        Op::Ctor { x: 1, cidx: 7, size: 2, scalar: 0, a: 0 }, Op::Ret { y: 1 }], vec![0, 0]);
-                    if fused {
-                        let code = Code { params: vec![0], nvars: 3,
-                            body: Block { instrs: vec![Instr::Inc(0, 2, false),
-                                Instr::VDecl(1, Ty::Object, Expr::Ctor(CtorInfo { name: bx(0), cidx: 7,
-                                    size: 2, usize: 0, ssize: 0 }, vec![Arg::Var(0), Arg::Var(0)]))],
-                                term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
-                                    else { Term::Ret(Arg::Var(1)) }) },
-                            jps: vec![JoinPoint { params: vec![Param { x: 2, borrow: false, ty: Ty::Object }],
-                                body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) } }] };
-                        let p = Box::leak(Box::new(flatten(leaf, code, &|_| None)));
-                        assert_eq!(p.ops.len(), 2);
-                        assert!(matches!(p.ops[1], Op::CtorRet { cidx: 7, size: 2, .. }));
-                        rt.fns[leaf as usize].code = Some(p);
-                        rt.entry[leaf as usize] = Entry::Ir(p);
+        for fields in [1, 2, 3, 8, 9, 12] {
+            for fused in [false, true] {
+                for nested in [false, true] {
+                    for through_join in [false, true] {
+                        let mut rt = Rt::new(TestHost);
+                        let leaf = ir(&mut rt, "constructor_return", 1, vec![Op::Inc { x: 0, n: fields },
+                            Op::Ctor { x: 1, cidx: 7, size: fields, scalar: 0, a: 0 }, Op::Ret { y: 1 }], vec![0; fields as usize]);
+                        if fused {
+                            let code = Code { params: vec![0], nvars: 3,
+                                body: Block { instrs: vec![Instr::Inc(0, fields, false),
+                                    Instr::VDecl(1, Ty::Object, Expr::Ctor(CtorInfo { name: bx(0), cidx: 7,
+                                        size: fields, usize: 0, ssize: 0 }, vec![Arg::Var(0); fields as usize]))],
+                                    term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
+                                        else { Term::Ret(Arg::Var(1)) }) },
+                                jps: vec![JoinPoint { params: vec![Param { x: 2, borrow: false, ty: Ty::Object }],
+                                    body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) } }] };
+                            let p = Box::leak(Box::new(flatten(leaf, code, &|_| None)));
+                            assert_eq!(p.ops.len(), 2);
+                            assert!(matches!(p.ops[1], Op::CtorRet { cidx: 7, size, .. } if size == fields));
+                            rt.fns[leaf as usize].code = Some(p);
+                            rt.entry[leaf as usize] = Entry::Ir(p);
+                        }
+                        let caller = ir(&mut rt, "constructor_caller", 1, vec![
+                            Op::Fap { x: 1, f: leaf, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
+                        for f in [leaf, caller] {
+                            let head = rt.fns[f as usize].head.as_mut().unwrap();
+                            head.ret = Ty::Object; head.params[0].ty = Ty::Object;
+                        }
+                        let input = mk_string("shared child");
+                        let result = rt.call_borrowing(if nested { caller } else { leaf }, &[input as u64]).unwrap() as O;
+                        unsafe {
+                            assert_eq!(tag(result), 7);
+                            for i in 0..fields as usize { assert_eq!(ctor_get(result, i), input); }
+                            assert_eq!((*input).rc, fields as i32 + 1);
+                        }
+                        assert!(rt.frames.is_empty());
+                        assert_eq!(rt.stack.top, 0);
+                        dec(result);
+                        unsafe { assert_eq!((*input).rc, 1); }
+                        dec(input);
                     }
-                    let caller = ir(&mut rt, "constructor_caller", 1, vec![
-                        Op::Fap { x: 1, f: leaf, a: 0, n: 1 }, Op::Ret { y: 1 }], vec![0]);
-                    for f in [leaf, caller] {
-                        let head = rt.fns[f as usize].head.as_mut().unwrap();
-                        head.ret = Ty::Object; head.params[0].ty = Ty::Object;
-                    }
-                    let input = mk_string("shared child");
-                    let result = rt.call_borrowing(if nested { caller } else { leaf }, &[input as u64]).unwrap() as O;
-                    unsafe {
-                        assert_eq!(tag(result), 7);
-                        assert_eq!(ctor_get(result, 0), input); assert_eq!(ctor_get(result, 1), input);
-                        assert_eq!((*input).rc, 3);
-                    }
-                    assert!(rt.frames.is_empty());
-                    assert_eq!(rt.stack.top, 0);
-                    dec(result);
-                    unsafe { assert_eq!((*input).rc, 1); }
-                    dec(input);
                 }
             }
         }
