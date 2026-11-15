@@ -1,7 +1,7 @@
 //! Structured kernel failures. Expression handles belong to the returning input;
 //! rollback invalidates them just like any other handles allocated in a transaction.
 use crate::{
-    declaration::Declaration,
+    declaration::{Declaration, Signature},
     env::Environment,
     term::{Expr, Name, Node, Terms, Univ},
 };
@@ -190,12 +190,14 @@ struct Storage {
     names: Vec<Arc<str>>,
     exception: KernelException,
     legacy_nodes: FxHashMap<Expr, Node>,
+    provisional_constants: Vec<Signature>,
 }
 struct Details {
     exception: KernelException,
     presentation: Presentation,
     contexts: Vec<String>,
     storage: Option<Storage>,
+    provisional_constants: Vec<Signature>,
 }
 /// A structured exception and its deferred CLI presentation.
 pub struct Diagnostic(Box<Details>);
@@ -225,6 +227,7 @@ impl Diagnostic {
             presentation,
             contexts: Vec::new(),
             storage: None,
+            provisional_constants: Vec::new(),
         }))
     }
     pub(crate) fn resource(exception: KernelException, message: &str) -> Self {
@@ -244,6 +247,10 @@ impl Diagnostic {
             levels: FxHashMap::default(),
         };
         let exception = self.0.exception.clone().import_exprs(&mut importer);
+        let mut provisional_constants = self.0.provisional_constants.clone();
+        for signature in &mut provisional_constants {
+            signature.ty = importer.expr(signature.ty);
+        }
         let mut legacy_nodes = FxHashMap::default();
         if let Presentation::Application {
             app,
@@ -280,12 +287,32 @@ impl Diagnostic {
             names: (0..env.names.len()).map(|i| env.names[i].clone()).collect(),
             exception,
             legacy_nodes,
+            provisional_constants,
         });
     }
 }
 impl Error {
     pub fn exception(&self) -> &KernelException {
         &self.diagnostic().0.exception
+    }
+    /// Constants provisionally installed for the failing declaration, in kernel
+    /// installation order. Their type handles belong to the returning input.
+    pub fn provisional_constants(&self) -> &[Signature] {
+        &self.diagnostic().0.provisional_constants
+    }
+    #[cold]
+    pub(crate) fn with_provisional_constants(mut self, constants: Vec<Signature>, terms: &Terms, env: &Environment) -> Self {
+        let details = &mut self.diagnostic_mut().0;
+        details.provisional_constants = constants;
+        details.storage = None;
+        self.attach(terms, env);
+        self
+    }
+    #[cold]
+    pub(crate) fn refresh_storage(mut self, terms: &Terms, env: &Environment) -> Self {
+        self.diagnostic_mut().0.storage = None;
+        self.attach(terms, env);
+        self
     }
     pub(crate) fn is_unknown_local(&self) -> bool {
         matches!(self.exception(), KernelException::Other(message) if message == "unknown local")
@@ -349,6 +376,10 @@ impl Error {
             };
             details.exception = storage.exception.clone();
             details.exception = details.exception.clone().import_exprs(&mut importer);
+            details.provisional_constants = storage.provisional_constants.clone();
+            for signature in &mut details.provisional_constants {
+                signature.ty = importer.expr(signature.ty);
+            }
             *terms = importer.target;
         }
     }
@@ -560,7 +591,8 @@ mod tests {
             },
             "application type mismatch",
         );
-        error.attach(&mut worker, &env);
+        error = error.with_provisional_constants(
+            vec![Signature { name, params: vec![parameter], ty }], &worker, &env);
         error.import(&mut input);
         let KernelException::AppTypeMismatch {
             lctx,
@@ -579,6 +611,11 @@ mod tests {
         assert_eq!(input.u.levels[level as usize], Univ::Succ(0));
         assert_eq!(lctx.locals[0].ty, *arg_type);
         assert_eq!(lctx.locals[0].binder, Some(*fn_type));
+        let provisional = error.provisional_constants();
+        assert_eq!(provisional.len(), 1);
+        assert_eq!(provisional[0].name, name);
+        assert_eq!(provisional[0].params, [parameter]);
+        assert_eq!(provisional[0].ty, *arg_type);
         assert_eq!(
             input.nodes[*fn_type as usize],
             Node::Pi(*arg_type, *arg_type)
