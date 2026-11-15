@@ -120,7 +120,8 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         layer.rt.host.elab = &mut elab;
         let rt = &mut layer.rt;
-        let env = environment(rt, Name::ANON).unwrap();
+        let env_root = environment(rt, Name::ANON).unwrap();
+        let env = env_root.0;
         let f = super::super::fun(rt, "Lean.TagAttribute.hasTag");
         let srcs = imported(rt, Name::ANON).unwrap().srcs.clone();
         let absent = lean_rt::images::mk_name("TagAttributeTest.absent");
@@ -193,7 +194,8 @@ fn check_attribute_declarations() {
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty)], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value), bx(0)], 0);
     let decl = mk(2, &[val], 0);
-    let env = environment(rt, Name(0)).unwrap();
+    let env_root = environment(rt, Name(0)).unwrap();
+    let env = env_root.0;
     inc(env);
     let state = unsafe { alloc_cell(REF, mk(0, &[env], 0), bx(0)) };
     let args = [decl as u64, bx(0) as u64, bx(0) as u64, state as u64, bx(0) as u64];
@@ -307,7 +309,8 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         layer.rt.host.elab = &mut elab;
         let rt = &mut layer.rt;
-        let env = environment(rt, Name::ANON).unwrap();
+        let env_root = environment(rt, Name::ANON).unwrap();
+        let env = env_root.0;
         let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
         let full = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?");
         let reduced = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?._redArg");

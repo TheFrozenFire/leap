@@ -135,3 +135,20 @@ mod tests {
         assert_eq!(saved[4097], 4097);
     }
 }
+
+/// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
+/// when their entries are discarded. This bounds retained capacity without limiting a live computation.
+pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
+    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    else { map.clear(); }
+}
+
+pub(crate) fn clear_vec<T>(values: &mut Vec<T>) {
+    if values.capacity() > 1 << 16 { *values = Vec::new(); }
+    else { values.clear(); }
+}
+
+pub(crate) fn clear_set<T>(values: &mut rustc_hash::FxHashSet<T>) {
+    if values.capacity() > 1 << 16 { *values = Default::default(); }
+    else { values.clear(); }
+}

@@ -114,7 +114,8 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let initial = super::super::environment(rt, Name::ANON).unwrap();
+            let initial_root = super::super::environment(rt, Name::ANON).unwrap();
+            let initial = initial_root.0;
             let extension = rt.find_str("Lean.classExtension").unwrap();
             let p = rt.call(extension, &[]).unwrap() as O;
             let ext = unsafe { ctor_get(p, 0) };

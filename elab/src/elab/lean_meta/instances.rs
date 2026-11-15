@@ -100,7 +100,7 @@ mod tests {
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let env = State(super::super::env::environment(rt, crate::name::Name::ANON).unwrap());
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[]).unwrap() as O);
             let get_state = rt.host.fns.local_instance_helpers[1];
             let set_state = super::super::fun(rt, "Lean.PersistentEnvExtension.setState._redArg");

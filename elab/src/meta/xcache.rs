@@ -77,10 +77,11 @@ impl Meta {
     pub fn prepare_instance_indexes(&mut self) {
         for i in self.info.instances.iter().skip(self.local.base) {
             let mut n = i.name;
-            while n != Name::ANON && self.xcache.inst_prefixes.insert(n) {
+            while n != Name::ANON && !self.xcache.inst_prefixes.contains(&n) {
+                self.xcache.inst_prefixes.insert(n);
                 n = self.st.names.prefix(n);
             }
-            if let Some(ns) = i.scope { self.xcache.scoped.insert(ns); }
+            if let Some(ns) = i.scope && !self.xcache.scoped.contains(&ns) { self.xcache.scoped.insert(ns); }
         }
         self.prepare_instance_lparams();
         self.info.prepare_instance_priorities();
@@ -90,7 +91,8 @@ impl Meta {
     /// Count `n` and its prefixes among the instances' names, for a local instance.
     pub(super) fn note_instance_name(&mut self, n: Name) {
         let mut n = n;
-        while n != Name::ANON && self.xcache.inst_prefixes.insert(n) {
+        while n != Name::ANON && !self.xcache.inst_prefixes.contains(&n) {
+            self.xcache.inst_prefixes.insert(n);
             n = self.st.names.prefix(n);
         }
         self.xcache.hidden_inst = None;

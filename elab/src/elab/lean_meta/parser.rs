@@ -173,7 +173,8 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, 
     let cc = cacheable(rt, ctx)?;
     let s = encode_state(rt, inp, st)?;
     let module = rt.host.elab().module;
-    let env = super::env::environment(rt, module)?;
+    let env_root = super::env::environment(rt, module)?;
+    let env = env_root.into_object();
     let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
     let ns = rt.host.elab().scope.ns;
     let ns = lean_name(&mut rt.host, ns);

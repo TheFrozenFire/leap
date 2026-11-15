@@ -184,18 +184,22 @@ impl<C: Core> Sync<C> {
         for v in self.versions.drain(..) {
             dec(v.obj);
         }
+        crate::shared::clear_vec(&mut self.versions);
         for (_, o) in self.lctx_of.drain() {
             dec(o);
         }
+        crate::shared::clear_map(&mut self.lctx_of);
         for c in self.converted.drain(..) {
             dec(c.lctx);
         }
-        self.converted_step.clear();
-        self.converted_ctx.clear();
+        crate::shared::clear_vec(&mut self.converted);
+        crate::shared::clear_map(&mut self.converted_step);
+        crate::shared::clear_map(&mut self.converted_ctx);
         for (_, o) in self.insts_of.drain() {
             dec(o);
         }
-        self.ctx_of.clear();
+        crate::shared::clear_map(&mut self.insts_of);
+        crate::shared::clear_map(&mut self.ctx_of);
     }
 }
 
