@@ -533,6 +533,7 @@ impl<C: Core> Meta<C> {
             fresh::register(rt);
             config::register(rt);
             options::register(rt);
+            syntax::register(rt);
             instances::register(rt);
             grind::register(rt);
             parser::register(rt);

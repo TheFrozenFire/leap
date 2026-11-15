@@ -307,6 +307,8 @@ pub enum Kind<H: Host> {
 
 pub struct Fun<H: Host> {
     pub name: O,
+    /// Name-based primitive classification, independent of the declaration's ownership ABI.
+    primitive_builtin: std::cell::OnceCell<Option<Bi>>,
     pub head: Option<DeclHead>,
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
@@ -683,7 +685,7 @@ impl<H: Host> Rt<H> {
             None => Kind::Missing,
         };
         let host = over.is_some();
-        self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, cval: None, host });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
@@ -802,7 +804,7 @@ impl<H: Host> Rt<H> {
         if h.params.len() > INLINE_ARGS {
             return None;
         }
-        let bi = builtin(&name_string(fun.name))?;
+        let bi = (*fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name))))?;
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
         if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp) {
             return None;
@@ -837,7 +839,7 @@ impl<H: Host> Rt<H> {
                 }
             }
         }
-        self.call(f, args)
+        self.call_applied(f, args)
     }
 
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
