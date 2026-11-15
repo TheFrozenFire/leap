@@ -365,24 +365,28 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
-        let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
+        // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
+        let mut targets: Vec<Vec<Name>> = Vec::new();
+        for i in c.arg(4).args() {
+            let Some(n) = i.ident_name() else { continue };
+            let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
+                crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
+                _ => None,
+            }).collect();
+            targets.push(if pre.is_empty() { self.resolve_global(n).into_iter().map(|(d, _)| d).collect() } else { pre });
+        }
         for a in c.arg(2).args() {
             let a = &if a.kind() == self.k.attr_instance { self.expand_attr_instance(a)? } else { a.clone() };
             if a.kind() == self.k.erase_attr {
                 let what = a.text(&self.m.st().names);
                 if what.contains("simp") {
-                    for &t in &targets {
-                        for (n, _) in self.resolve_global(t) {
-                            self.scope.erased_simp.push(n);
-                        }
+                    for &n in targets.iter().flatten() {
+                        self.scope.erased_simp.push(n);
                     }
                 }
                 if what.contains("instance") {
-                    for &t in &targets {
-                        let rs = self.resolve_global(t);
-                        for (n, _) in rs {
-                            self.scope.erased_instances.push(n);
-                        }
+                    for &n in targets.iter().flatten() {
+                        self.scope.erased_instances.push(n);
                     }
                 }
                 continue;
@@ -391,13 +395,11 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.in_file {
-                for &t in &targets {
+                for &n in targets.iter().flatten() {
                     // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
-                    for (n, _) in self.resolve_global(t) {
-                        self.realize_reserved(n)?;
-                        // `applyAttributes` under `withDeclName`.
-                        self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
-                    }
+                    self.realize_reserved(n)?;
+                    // `applyAttributes` under `withDeclName`.
+                    self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
                 }
                 continue;
             }
@@ -408,11 +410,8 @@ impl<C: Core> Elab<C> {
                 "instance" => {
                     if local {
                         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
-                        for &t in &targets {
-                            let rs = self.resolve_global(t);
-                            for (n, _) in rs {
-                                self.scope.local_instances.push((n, prio));
-                            }
+                        for &n in targets.iter().flatten() {
+                            self.scope.local_instances.push((n, prio));
                         }
                     }
                     continue;
@@ -425,11 +424,8 @@ impl<C: Core> Elab<C> {
                 _ => continue,
             };
             if local {
-                for &t in &targets {
-                    let rs = self.resolve_global(t);
-                    for (n, _) in rs {
-                        self.scope.local_red.push((n, red));
-                    }
+                for &n in targets.iter().flatten() {
+                    self.scope.local_red.push((n, red));
                 }
             }
         }
