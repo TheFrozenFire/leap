@@ -17,6 +17,7 @@ mod handles;
 mod info;
 mod instances;
 mod kernel_exception;
+mod meters;
 mod options;
 pub mod parser;
 mod phm;
@@ -677,6 +678,7 @@ impl<C: Core> Meta<C> {
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
+            meters::enable();
         }
         if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
         if std::env::var_os("LEAP_PROFILE_BUILD").is_some() {
@@ -1485,6 +1487,14 @@ pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
     serde_json::Value::Object(m)
 }
 
+/// The live handles, synchronized contexts and extension caches at a module boundary.
+pub fn memory_counts<C: Core>() -> serde_json::Value {
+    let Some(m) = Meta::<C>::get() else { return serde_json::Value::Null };
+    serde_json::json!({"handles": m.rt.host.hs.memory_counts(), "contexts": m.rt.host.sync.memory_counts(),
+        "extensions": m.rt.host.exts.memory_counts(), "functions": m.rt.fns.len(),
+        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": lean_rt::obj::small_object_reserved()})
+}
+
 /// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.
 pub fn run_instructions<C: Core>() -> [u64; 2] {
     let Some(m) = Meta::<C>::get() else { return [0; 2] };
@@ -1510,6 +1520,10 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         }
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
+    let [terms, environment, building] = meters::take();
+    if m.rt.profile.is_some() {
+        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
+    }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
             let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();

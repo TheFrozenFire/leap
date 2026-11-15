@@ -369,6 +369,7 @@ impl Storage {
                 return false;
             }
             self.hints.clear_local();
+            self.free_names.retain_below(length);
             return true;
         }
         let Some(mut removed) = self.nodes.drain_from(length) else {
@@ -377,6 +378,7 @@ impl Storage {
         if !self.meta.truncate(length) {
             return false;
         }
+        self.free_names.retain_below(length);
         while let Some(node) = removed.pop() {
             let hash = crate::verified_node_eq::fingerprint(&node);
             match self

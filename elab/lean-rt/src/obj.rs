@@ -127,12 +127,34 @@ struct Free {
     end: *mut u8,
     /// Lean's heartbeats: the small objects allocated, as `lean_alloc_small` counts them, and what the host adds.
     beats: u64,
+    /// Bytes in the small-object arena and the unused tails of its completed chunks.
+    reserved: usize,
+    tails: usize,
 }
 
 thread_local! {
     static FREE: std::cell::UnsafeCell<Free> = const {
-        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0 })
+        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0 })
     };
+}
+
+/// Bytes reserved by this thread's small-object allocator.
+pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { (*f.get()).reserved }) }
+
+/// Reserved bytes and live bytes, excluding free-list cells and unused chunk tails. Scans the free lists.
+pub fn small_object_memory() -> (usize, usize) {
+    FREE.with(|f| unsafe {
+        let f = &*f.get();
+        let mut unused = f.tails + (f.end as usize - f.next as usize);
+        for (class, &head) in f.heads.iter().enumerate() {
+            let mut cell = head;
+            while !cell.is_null() {
+                unused += class * 8;
+                cell = *(cell as *const *mut u8);
+            }
+        }
+        (f.reserved, f.reserved - unused)
+    })
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
@@ -170,6 +192,8 @@ unsafe fn raw_alloc(sz: usize) -> O {
 unsafe fn carve(f: &mut Free, sz: usize) -> O {
     unsafe {
         if (f.end as usize) - (f.next as usize) < sz {
+            f.tails += (f.end as usize) - (f.next as usize);
+            f.reserved += CHUNK;
             f.next = big_alloc(CHUNK) as *mut u8;
             f.end = f.next.add(CHUNK);
         }

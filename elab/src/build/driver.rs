@@ -185,6 +185,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
+        let memory_before = super::memory::capture();
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
@@ -238,6 +239,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        line["memory"] = json!({"before": memory_before, "after": super::memory::capture()});
+        if profiling {
+            line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
+            line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
+        }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
@@ -253,6 +259,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(cx);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
+    if profiling {
+        let (reserved, live) = lean_rt::obj::small_object_memory();
+        eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
+    }
 }
 
 fn startup_phase(name: &str, start: &mut u64) {
@@ -539,25 +549,20 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
 }
 
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
-/// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index, and a
-/// stand-in module (`Modules::stand_in`) gets ours of them the kernel has already declared (an inductive block, at
-/// its command), stock's other constants, the safe ones checked by the kernel (which declines unsafe ones, and no
-/// safe constant mentions an unsafe one), its elaboration-data records, its parser entries (`parse`) and the persistent
-/// extension entries of stock's `.olean` of it.
+/// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index (the
+/// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
+/// constants, the safe ones checked by the kernel (which declines unsafe ones, and no safe constant mentions an unsafe
+/// one), its elaboration-data records, its parser entries (`parse`) and the persistent extension entries of stock's
+/// `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
     crate::elab::lean_meta::drop_records(m);
     let meta = &mut cx.e.m;
-    let partial: Vec<crate::env::Const> = meta.env.since(start).to_vec();
-    let mut kept = Vec::new();
-    for c in partial {
-        meta.env.forget(c.name);
-        if meta.kernel.as_mut().is_some_and(|k| k.declared(&meta.st, c.name)) {
-            kept.push(c);
-        }
+    let partial: Vec<crate::name::Name> = meta.env.since(start).iter().map(|c| c.name).collect();
+    for n in partial {
+        meta.env.forget(n);
     }
-    let kept_names: rustc_hash::FxHashSet<crate::name::Name> = kept.iter().map(|c| c.name).collect();
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
@@ -572,10 +577,6 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         for n in v[key].as_array().into_iter().flatten() {
             form.insert(crate::info::name(&mut meta.st.names, n), f);
         }
-    }
-    for c in kept {
-        let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        meta.add_const(c, f);
     }
     let first = meta.env.len();
     // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
@@ -593,7 +594,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         }
     }
     let meta = &mut cx.e.m;
-    for c in consts.into_iter().filter(|c| !kept_names.contains(&c.name)) {
+    for c in consts {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
         if let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone())) {

@@ -133,6 +133,10 @@ pub struct Fns {
 }
 
 impl<C: Core> Sync<C> {
+    pub(super) fn memory_counts(&self) -> serde_json::Value {
+        serde_json::json!({"versions": self.versions.len(), "localContexts": self.lctx_of.len(),
+            "convertedContexts": self.converted.len(), "contextSteps": self.converted_step.len(), "instanceArrays": self.insts_of.len()})
+    }
     pub fn new(f: Fns) -> Self {
         Sync {
             versions: Vec::new(),

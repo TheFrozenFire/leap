@@ -593,7 +593,7 @@ pub struct Info {
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use.
     #[serde(skip)]
-    namespace_modules: FxHashMap<Name, Vec<u32>>,
+    namespace_modules: SharedMap<Name, crate::shared::Shared<Vec<u32>>>,
     #[serde(skip)]
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
@@ -984,6 +984,32 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn namespace_index_retains_order_and_isolates_environment_branches() {
+        let n = Name(1);
+        let other = Name(2);
+        let mut info = Info::default();
+        info.added.push((10, Added::Namespace(n)));
+        info.added.push((11, Added::Namespace(other)));
+        let encoded = bincode::serialize(&info).unwrap();
+        let original = info.namespace_modules(n).as_ptr();
+        assert_eq!(info.namespace_modules(n), &[10]);
+        assert_eq!(bincode::serialize(&info).unwrap(), encoded);
+        let mut saved = info.clone();
+        let mut branch = info.clone();
+        assert_eq!(saved.namespace_modules(n).as_ptr(), original);
+        assert_eq!(branch.namespace_modules(n).as_ptr(), original);
+        branch.added.push((12, Added::Namespace(n)));
+        saved.added.push((13, Added::Namespace(n)));
+        assert_eq!(branch.namespace_modules(n), &[10, 12]);
+        assert_eq!(saved.namespace_modules(n), &[10, 13]);
+        assert_eq!(info.namespace_modules(n), &[10]);
+        assert_eq!(branch.namespace_modules(other).as_ptr(), info.namespace_modules(other).as_ptr());
+        let mut restored: Info = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
+        assert_eq!(restored.namespace_modules(n), &[10, 12]);
+        assert_eq!(restored.namespace_modules(other), &[11]);
+    }
 
     #[test]
     fn reducibility_memo_follows_mutations_and_view_forks() {
