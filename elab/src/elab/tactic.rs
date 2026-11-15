@@ -23,7 +23,10 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(et, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name });
+        // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
+        // private data back into it.
+        let delay_on_mvars = self.module_file && self.exporting && !self.m.opts().proofs_in_public;
+        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
         Ok(mv)
     }
 

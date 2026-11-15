@@ -154,7 +154,8 @@ pub enum SynthKind {
     Postponed { stx: Syntax, lctx: Ctx },
     /// A `by` block: its tactic sequence, the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads).
-    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name },
+    /// A `by` block; `delay_on_mvars`: it runs only once its goal has no unassigned metavariables.
+    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -699,9 +700,16 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, decl_name } => {
+            SynthKind::Tactic { stx, lctx, decl_name, delay_on_mvars } => {
                 if !self.run_tactics {
                     return Ok(false);
+                }
+                if delay_on_mvars {
+                    let ty = self.m.mdecl(id).ty;
+                    let ty = self.m.instantiate_mvars(ty);
+                    if self.m.st_ref().ex.has_mvar(ty) {
+                        return Ok(false);
+                    }
                 }
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
@@ -950,9 +958,13 @@ impl<C: Core> Elab<C> {
                         eprintln!("stuck pending ?m{} assigned={} : {}", p, a, self.show(ty));
                     }
                 }
-                let id = self.pending[0];
+                // Lean's `reportStuckSyntheticMVars`: the latest pending problem first.
+                let id = *self.pending.last().expect("pending problems");
                 let ty = self.m.mdecl(id).ty;
                 let ty = self.m.instantiate_mvars(ty);
+                if matches!(self.synth.get(&id), Some(SynthKind::Tactic { delay_on_mvars: true, .. })) {
+                    return err(format!("tactic execution is stuck, goal contains metavariables {}", self.show(ty)));
+                }
                 return err(format!("typeclass instance problem is stuck: {}", self.show(ty)));
             }
             break;

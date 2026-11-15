@@ -149,6 +149,8 @@ pub struct Opts {
     pub hygiene: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `backward.proofsInPublic`
+    pub proofs_in_public: bool,
 }
 
 impl Default for Opts {
@@ -165,6 +167,7 @@ impl Default for Opts {
             synth_max_heartbeats: 20000,
             hygiene: true,
             cleanup_let_to_have: true,
+            proofs_in_public: false,
         }
     }
 }
@@ -183,6 +186,7 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
+            "backward.proofsInPublic" => self.proofs_in_public = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             _ => {}
