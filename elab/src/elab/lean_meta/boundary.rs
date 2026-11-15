@@ -196,7 +196,7 @@ fn ok(v: O) -> R<u64> {
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
-    if std::env::var_os("LEAP_TRACE_META").is_some() {
+    if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
     let f = rt.host.fns.mk_error;

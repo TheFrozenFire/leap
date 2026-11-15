@@ -1203,7 +1203,7 @@ impl<C: Core> Meta<C> {
             state::sync(rt, m).map_err(tr)?;
             let out = goals_of(&mut rt.host, gs).map_err(tr)?;
             dec(r);
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if rt.trace_frames {
                 let e = rt.host.elab();
                 let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
                     gs.iter().map(|&g| {

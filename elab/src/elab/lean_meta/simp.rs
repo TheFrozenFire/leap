@@ -406,17 +406,10 @@ fn native_simproc(name: &str) -> bool {
     matches!(name, "reduceIte" | "reduceDIte")
 }
 
-fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapped, String> {
+fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
     let (lctx_ctx, methods) = (a[1] as O, a[3] as O);
     let env = unsafe { ctor_get(*cell_val(a[7] as O), 0) };
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
-    unsafe {
-        if *ctor_scalar(lctx_ctx, 10, 8) != 0 {
-            return unmapped("inDSimp");
-        }
-    }
-    let max_discharge = unsafe { *(ctor_scalar(lctx_ctx, 10, 0) as *const u32) };
-    let cfg = config(unsafe { ctor_get(lctx_ctx, 0) }, max_discharge)?;
     // `Simp.mkMethods`: the default procedures over one simprocs array, and a discharger.
     let pre = closure_of(rt, unsafe { ctor_get(methods, 0) }, 1);
     let post = closure_of(rt, unsafe { ctor_get(methods, 1) }, 1);
@@ -643,8 +636,33 @@ unsafe fn trie_entries(root: O, out: &mut Vec<O>) {
     }
 }
 
+fn main_ir<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], why: String) -> R<u64> {
+    for i in 0..4 { inc(a[i] as O); }
+    let f = rt.current();
+    let t = crate::instr::count();
+    let r = rt.call_ir(f, a);
+    let d = crate::instr::count() - t;
+    if rt.trace_frames {
+        eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
+    }
+    let c = rt.host.simp_counts.fallback.entry(why).or_default();
+    c.0 += 1;
+    c.1 += d;
+    r
+}
+
 // `mainCore (e) (ctx) (s) (methods)` in `MetaM` (all borrowed: the interpreter releases the owned ones).
 fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    // Configuration checks need no native state. Unsupported runs enter their original IR directly.
+    let context = a[1] as O;
+    if unsafe { *ctor_scalar(context, 10, 8) } != 0 {
+        return main_ir(rt, a, "inDSimp".into());
+    }
+    let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
+    let cfg = match config(unsafe { ctor_get(context, 0) }, max_discharge) {
+        Ok(cfg) => cfg,
+        Err(why) => return main_ir(rt, a, why),
+    };
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
     let sref = unsafe {
         inc(a[2] as O);
@@ -673,28 +691,14 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inc(mctx);
     let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx });
     let t0 = crate::instr::count();
-    let mapped = map(rt, a, &senv);
+    let mapped = map(rt, a, &senv, cfg);
     rt.host.simp_counts.mapping += crate::instr::count() - t0;
     let mut m = match mapped {
         Ok(m) => m,
         Err(why) => {
             drop(senv);
             rt.host.elab().m.set_transparency(old);
-            for i in 0..4 {
-                inc(a[i] as O);
-            }
-            let f = rt.current();
-            let t = crate::instr::count();
-            let r = rt.call_ir(f, a);
-            let d = crate::instr::count() - t;
-
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
-                eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
-            }
-            let c = rt.host.simp_counts.fallback.entry(why).or_default();
-            c.0 += 1;
-            c.1 += d;
-            return r;
+            return main_ir(rt, a, why);
         }
     };
     let t = crate::instr::count();
@@ -723,7 +727,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
-    if std::env::var_os("LEAP_TRACE_META").is_some() {
+    if rt.trace_frames {
         eprintln!("[simp] native {}: {:.1} M ({:.1} M in the native simp)", if r.is_ok() { "ok" } else { "error" }, d as f64 / 1e6, (t_simp - t) as f64 / 1e6);
     }
     match r {
@@ -1010,7 +1014,7 @@ impl<C: Core> Elab<C> {
                 };
                 add_simprocs(ctx, &s);
             }
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if rt.trace_frames {
                 let names = &rt.host.elab().m.st_ref().names;
                 let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
                 eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
@@ -1046,7 +1050,7 @@ impl<C: Core> Elab<C> {
         let rt = get::<C>();
         let saved = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if rt.trace_frames {
                 eprintln!("[simp] simproc {}", rt.host.elab().m.st_ref().names.display(h.name));
             }
             let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
@@ -1084,7 +1088,7 @@ impl<C: Core> Elab<C> {
         let rt = get::<C>();
         let saved = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if rt.trace_frames {
                 eprintln!("[simp] dsimproc {}", rt.host.elab().m.st_ref().names.display(h.name));
             }
             let r = engine::<C, _>(callback(rt, &h.h, ctx, e))?;
