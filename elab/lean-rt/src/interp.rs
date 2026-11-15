@@ -1387,6 +1387,13 @@ impl<H: Host> Rt<H> {
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
                 }
+                Op::Constant { x, f: g } => {
+                    let value = match unsafe { *self.entry.get_unchecked(g as usize) } {
+                        Entry::Const(value) => value,
+                        _ => self.invoke(g, fp, &[])?,
+                    };
+                    wr!(x, value);
+                }
                 Op::Proj { x, i, y } => {
                     let o = rd!(y);
                     let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
@@ -2749,6 +2756,28 @@ mod tests {
         assert_eq!(rt.call(root, &[]).unwrap(), 42);
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);
+    }
+
+    #[test]
+    fn nullary_calls_keep_ir_constants_lazy_and_invoke_native_functions_each_time() {
+        fn native(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
+            rt.init_order.push(rt.current());
+            Ok(rt.init_order.len() as u64)
+        }
+        for profiled in [false, true] {
+            let mut rt = Rt::new(TestHost);
+            if profiled { rt.profile = Some(Profile::new(1, || 0)); }
+            let constant = ir(&mut rt, "lazy_value", 0, vec![Op::ValRet { v: 42 }], vec![]);
+            let native_id = named(&mut rt, "native_nullary");
+            rt.fns[native_id as usize].kind = Kind::Prim(native, Own::Decl);
+            for (callee, expected) in [(constant, [42, 42]), (native_id, [1, 2])] {
+                let caller = ir(&mut rt, "nullary_caller", 1, vec![Op::Constant { x: 1, f: callee }, Op::Ret { y: 1 }], vec![]);
+                for value in expected { assert_eq!(rt.call(caller, &[0]).unwrap(), value); }
+                assert!(rt.frames.is_empty());
+                assert_eq!(rt.stack.top, 0);
+            }
+            assert!(matches!(rt.entry[constant as usize], Entry::Const(42)));
+        }
     }
 
     #[test]

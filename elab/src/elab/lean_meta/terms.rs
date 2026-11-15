@@ -410,15 +410,15 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<O> {
 
 /// `hasLooseBVar e i`.
 pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
-    let mut found = false;
+    if i >= range(rt, e)? { return Ok(false); }
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![(e, 0u32)];
     while let Some((m, off)) = todo.pop() {
-        if found || !seen.insert((m as usize, off)) || i + off >= range(rt, m)? {
+        if !seen.insert((m as usize, off)) || i + off >= range(rt, m)? {
             continue;
         }
         match tag_of(rt, m)? {
-            BVAR => found = unbx(field(rt, m, 0)?) as u32 == i + off,
+            BVAR => if unbx(field(rt, m, 0)?) as u32 == i + off { return Ok(true); },
             APP => { let x = field(rt, m, 0)?; let y = field(rt, m, 1)?; todo.extend([(x, off), (y, off)]) },
             LAM | FORALL => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; todo.extend([(x, off), (y, off + 1)]) },
             LET => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; let z = field(rt, m, 3)?; todo.extend([(x, off), (y, off), (z, off + 1)]) },
@@ -427,7 +427,7 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
             _ => {}
         }
     }
-    Ok(found)
+    Ok(false)
 }
 
 /// The tag and fields of a level (scalar `zero`, handle or Lean's object).
