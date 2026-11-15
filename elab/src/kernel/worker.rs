@@ -104,7 +104,7 @@ impl BuildKernel {
         }
     }
 
-    /// Queue a module check while its entries and output are written. `finish` is required before accepting it.
+    /// Queue completed declarations while elaboration continues. `finish` is required before accepting the module.
     pub fn submit(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
@@ -218,9 +218,7 @@ pub struct Worker {
 impl Worker {
     fn submit(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        // The binary format writes an inductive block as a unit, including its constructors and recursors.
-        let cs: Vec<_> = cs.iter().copied().filter(|c| !self.confirmed.contains(&c.name)
-            || matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })).collect();
+        let cs = unchecked(cs, &self.confirmed);
         if cs.is_empty() { return Ok(()) }
         send(&mut self.input, &Request::Check(Writer::transport(st, &cs)))?;
         self.pending = Some(cs.iter().map(|c| c.name).collect());
@@ -238,6 +236,26 @@ impl Worker {
         self.confirmed.extend(names);
         Ok(())
     }
+}
+
+/// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
+/// packet's binary encoding. A block already checked at its inductive command needs no second packet.
+fn unchecked<'a>(cs: &[&'a Const], confirmed: &FxHashSet<Name>) -> Vec<&'a Const> {
+    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed.contains(&c.name)).collect();
+    if pending.iter().all(|c| !matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })) {
+        return pending;
+    }
+    let by_name: FxHashMap<_, _> = cs.iter().map(|&c| (c.name, c)).collect();
+    let block = |c: &Const| match &c.kind {
+        Kind::Induct { all, .. } | Kind::Rec { all, .. } => all.first().copied(),
+        Kind::Ctor { induct, .. } => match by_name.get(induct).map(|c| &c.kind) {
+            Some(Kind::Induct { all, .. }) => all.first().copied(),
+            _ => Some(*induct),
+        },
+        _ => None,
+    };
+    let needed: FxHashSet<_> = pending.iter().filter_map(|c| block(c)).collect();
+    cs.iter().copied().filter(|c| !confirmed.contains(&c.name) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
 impl Drop for Worker {
@@ -326,6 +344,37 @@ pub fn serve(path: &Path) {
 mod tests {
     use super::*;
     use crate::expr::BI;
+
+    #[test]
+    fn completed_inductive_blocks_are_not_resent_with_later_declarations() {
+        let mut st = Store::empty();
+        let root = st.names.of("Unit");
+        let ctor = st.names.str(root, "mk");
+        let instance = st.names.of("unit");
+        let level = st.lv.succ(crate::level::LevelStore::ZERO);
+        let sort = st.sort(level);
+        let ty = st.cnst(root, &[]);
+        let block = Const { name: root, lparams: vec![], ty: sort,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false };
+        let constructor = Const { name: ctor, ty,
+            kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..block.clone() };
+        let value = Const { name: instance, ty, kind: Kind::Axiom, ..block.clone() };
+        let cs = [&block, &constructor, &value];
+        let confirmed = [root, ctor].into_iter().collect();
+        let pending = unchecked(&cs, &confirmed);
+        assert_eq!(pending.iter().map(|c| c.name).collect::<Vec<_>>(), [instance]);
+        assert!(unchecked(&cs[..2], &confirmed).is_empty());
+
+        // An incomplete confirmation still has to transmit a decodable, whole inductive block.
+        let partial = unchecked(&cs, &[root].into_iter().collect());
+        let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
+        assert_eq!(decoded.len(), 3);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        kernel.check(&st, &cs[..2]).unwrap();
+        kernel.check(&st, &pending).unwrap();
+        assert!(kernel.declared(&st, instance));
+    }
 
     #[test]
     fn request_terms_are_reclaimed_and_declarations_checked_once() {
