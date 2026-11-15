@@ -1,15 +1,17 @@
 use super::*;
 use std::sync::Arc;
 
-/// An accepted input prefix. A checkpoint belongs to one input and cannot be
-/// nested. Close it with `commit_checkpoint` after successful checking, or
-/// consume it with `rollback` after failure. Do not retain storage forks or
-/// environment snapshots across these operations.
+/// An accepted input prefix. Checkpoints belong to one input and close in
+/// innermost-first order. Commit retains changes in the enclosing transaction;
+/// rollback restores this prefix and leaves the enclosing transaction active.
+/// Do not retain storage forks or environment snapshots across these operations.
 pub struct Checkpoint {
     owner: Arc<()>,
+    parent: Option<Arc<()>>,
     terms: (usize, usize),
     names: usize,
     dependencies: usize,
+    dependency_undo: usize,
     count: usize,
 }
 
@@ -179,6 +181,141 @@ mod tests {
         assert_eq!(i.names.sparse.len(), 1);
         assert_eq!(i.names.get(&Index::Small(5)), Some(&50));
     }
+
+    #[test]
+    fn nested_commit_remains_covered_by_outer_rollback() {
+        let mut i = input();
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        i.names.insert(Index::Small(9), 90);
+        let outer = i.checkpoint().unwrap();
+        let a = i.env.name("A");
+        i.declare(definition(a, ty, prop)).unwrap();
+        i.names.insert(Index::Small(1), 10);
+        let inner = i.checkpoint().unwrap();
+        assert!(i.commit_checkpoint(&outer).is_err(), "tokens close innermost first");
+        let b = i.env.name("B");
+        let at = i.t.constant(a, &[]);
+        i.declare(definition(b, ty, at)).unwrap();
+        i.names.insert(Index::Small(1), 11);
+        i.names.insert(Index::Small(9), 99);
+        i.levels.insert(Index::Small(0), 50);
+        i.exprs.insert(Index::Small(0), prop);
+        i.commit_checkpoint(&inner).unwrap();
+        assert!(i.commit_checkpoint(&inner).is_err(), "closed tokens cannot be reused");
+        assert_eq!(i.count, 2);
+        assert!(i.env.get(a).is_ok() && i.env.get(b).is_ok());
+        i.rollback(outer).unwrap();
+        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!(i.count, 0);
+        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.names.dense, vec![0]);
+        assert_eq!(i.names.get(&Index::Small(9)), Some(&90));
+        assert_eq!(i.levels.dense, vec![0]);
+        assert!(i.exprs.dense.is_empty());
+        assert!(i.transaction.is_none());
+    }
+
+    #[test]
+    fn inner_rollback_restores_its_prefix_and_outer_continues() {
+        let mut i = input();
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let outer = i.checkpoint().unwrap();
+        let a = i.env.name("A");
+        i.declare(definition(a, ty, prop)).unwrap();
+        i.names.insert(Index::Small(1), 10);
+        let inner = i.checkpoint().unwrap();
+        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        let b = i.env.name("B");
+        i.declare(definition(b, ty, prop)).unwrap();
+        i.names.insert(Index::Small(1), 11);
+        i.names.insert(Index::Small(2), 20);
+        i.rollback(inner).unwrap();
+        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!(i.names.dense, vec![0, 10]);
+        assert!(i.env.name_map.get("B").is_none());
+        let c = i.env.name("C");
+        i.declare(definition(c, ty, prop)).unwrap();
+        i.commit_checkpoint(&outer).unwrap();
+        assert_eq!(i.count, 2);
+        assert!(i.env.get(a).is_ok() && i.env.get(c).is_ok());
+        assert!(i.transaction.is_none());
+    }
+
+    #[test]
+    fn inner_failure_requires_inner_rollback_before_outer_can_continue() {
+        let mut i = input();
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let outer = i.checkpoint().unwrap();
+        let a = i.env.name("A");
+        i.declare(definition(a, ty, prop)).unwrap();
+        let inner = i.checkpoint().unwrap();
+        let bad = i.env.name("Bad");
+        i.declare(definition(bad, prop, prop)).unwrap();
+        let error = i.flush().unwrap_err();
+        let displayed = error.to_string();
+        assert!(i.checkpoint().is_err());
+        assert!(i.commit_checkpoint(&inner).is_err());
+        assert!(i.commit_checkpoint(&outer).is_err());
+        i.rollback(inner).unwrap();
+        assert_eq!(error.to_string(), displayed, "diagnostics own their read-back syntax");
+        assert!(i.jobs.is_empty() && i.pending.is_empty() && i.stores.is_empty());
+        assert!(i.env.get(a).is_ok());
+        assert!(i.env.name_map.get("Bad").is_none());
+        let c = i.env.name("C");
+        i.declare(definition(c, ty, prop)).unwrap();
+        i.commit_checkpoint(&outer).unwrap();
+        assert_eq!(i.count, 2);
+    }
+
+    #[test]
+    fn inductive_and_query_inner_transactions_do_not_commit_the_module() {
+        let mut i = input();
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let prefix = (i.t.checkpoint(), i.env.names.len());
+        let module = i.checkpoint().unwrap();
+        let a = i.env.name("A");
+        i.declare(definition(a, ty, prop)).unwrap();
+        let block = i.checkpoint().unwrap();
+        let n = i.env.name("N");
+        let ctor = i.env.str_name(n, "mk");
+        let nt = i.t.constant(n, &[]);
+        i.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: n, params: vec![], ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: ctor, params: vec![], ty: nt },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        i.commit_checkpoint(&block).unwrap();
+        let query = i.checkpoint().unwrap();
+        let mut checker = crate::check::Checker::new(
+            std::mem::take(&mut i.t), &i.env, Store::default(), vec![],
+        );
+        checker.infer(nt, true).unwrap();
+        (i.t, i.checks) = checker.into_parts();
+        i.commit_checkpoint(&query).unwrap();
+        assert!(i.env.get(n).is_ok() && i.env.get(ctor).is_ok());
+        assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
+        i.rollback(module).unwrap();
+        assert_eq!((i.t.checkpoint(), i.env.names.len()), prefix);
+        assert_eq!(i.count, 0);
+        assert_eq!(i.env.decls.len(), 0);
+    }
 }
 
 impl Input {
@@ -199,9 +336,6 @@ impl Input {
     /// terms, universes and NDJSON index maps. Existing handles stay valid.
     /// Journals record changes; the environment and term base are not copied.
     pub fn checkpoint(&mut self) -> Result<Checkpoint> {
-        if self.transaction.is_some() {
-            return Err("an input checkpoint is already active".into());
-        }
         self.flush()?;
         self.t.freeze();
         let names = self.env.begin_transaction()?;
@@ -209,12 +343,14 @@ impl Input {
         self.levels.begin();
         self.exprs.begin();
         let owner = Arc::new(());
-        self.transaction = Some(owner.clone());
+        let parent = self.transaction.replace(owner.clone());
         Ok(Checkpoint {
             owner,
+            parent,
             terms: self.t.checkpoint(),
             names,
             dependencies: self.dependencies.len(),
+            dependency_undo: self.dependency_undo.len(),
             count: self.count,
         })
     }
@@ -231,7 +367,7 @@ impl Input {
         }
     }
 
-    /// Check and retain the transaction. On error the checkpoint remains
+    /// Check and retain changes in the enclosing transaction. On error the checkpoint remains
     /// active: call `rollback(checkpoint)`. On success it is closed and the
     /// token must be dropped. No public handle is invalidated by committing.
     pub fn commit_checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<()> {
@@ -241,14 +377,17 @@ impl Input {
         self.names.commit();
         self.levels.commit();
         self.exprs.commit();
-        self.dependency_undo.clear();
-        self.transaction = None;
+        self.transaction = checkpoint.parent.clone();
+        if self.transaction.is_none() {
+            self.dependency_undo.clear();
+        }
         self.transaction_failed = false;
         Ok(())
     }
 
-    /// Join all workers, discard queued checks and restore the accepted
-    /// prefix. All post-checkpoint declarations and handles are discarded.
+    /// Join all workers, discard queued checks and restore this checkpoint's
+    /// accepted prefix, leaving its parent transaction active. All
+    /// post-checkpoint declarations and handles are discarded.
     /// Earlier handles keep their exact meaning, including handles created
     /// immediately before the checkpoint. Removed numeric IDs may be reused;
     /// callers must discard memo entries created inside the transaction.
@@ -267,14 +406,14 @@ impl Input {
         self.names.rollback();
         self.levels.rollback();
         self.exprs.rollback();
-        for i in self.dependency_undo.drain(..) {
+        for i in self.dependency_undo.drain(checkpoint.dependency_undo..) {
             if i < checkpoint.dependencies {
                 self.dependencies[i] = false;
             }
         }
         self.dependencies.truncate(checkpoint.dependencies);
         self.count = checkpoint.count;
-        self.transaction = None;
+        self.transaction = checkpoint.parent;
         self.transaction_failed = false;
         Ok(())
     }

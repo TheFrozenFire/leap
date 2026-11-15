@@ -21,6 +21,7 @@ struct IndexUndo {
     dense: usize,
     replacements: Vec<(usize, u32)>,
     sparse: Vec<(Index, Option<u32>)>,
+    checkpoints: Vec<(usize, usize, usize)>,
 }
 impl IndexMap {
     fn get(&self, index: &Index) -> Option<&u32> {
@@ -62,19 +63,42 @@ impl IndexMap {
         }
     }
     fn begin(&mut self) {
-        assert!(self.undo.is_none(), "nested index checkpoint");
-        self.undo = Some(IndexUndo { dense: self.dense.len(), ..IndexUndo::default() });
+        if let Some(undo) = &mut self.undo {
+            undo.checkpoints.push((undo.dense, undo.replacements.len(), undo.sparse.len()));
+            undo.dense = self.dense.len();
+        } else {
+            self.undo = Some(IndexUndo { dense: self.dense.len(), ..IndexUndo::default() });
+        }
     }
-    fn commit(&mut self) { self.undo = None; }
+    fn commit(&mut self) {
+        let undo = self.undo.as_mut().expect("missing index checkpoint");
+        if let Some((dense, _, _)) = undo.checkpoints.pop() {
+            undo.dense = dense;
+        } else {
+            self.undo = None;
+        }
+    }
     fn rollback(&mut self) {
-        let mut undo = self.undo.take().expect("missing index checkpoint");
-        self.dense.truncate(undo.dense);
-        while let Some((n, value)) = undo.replacements.pop() { self.dense[n] = value; }
-        while let Some((key, old)) = undo.sparse.pop() {
+        let undo = self.undo.as_mut().expect("missing index checkpoint");
+        let dense = undo.dense;
+        let checkpoint = undo.checkpoints.pop();
+        let (parent_dense, replacements, sparse) = checkpoint.unwrap_or((0, 0, 0));
+        while undo.replacements.len() > replacements {
+            let (n, value) = undo.replacements.pop().unwrap();
+            self.dense[n] = value;
+        }
+        self.dense.truncate(dense);
+        while undo.sparse.len() > sparse {
+            let (key, old) = undo.sparse.pop().unwrap();
             match old {
                 Some(value) => { self.sparse.insert(key, value); }
                 None => { self.sparse.remove(&key); }
             }
+        }
+        if checkpoint.is_some() {
+            undo.dense = parent_dense;
+        } else {
+            self.undo = None;
         }
     }
 }
