@@ -253,6 +253,7 @@ pub struct Map<K, V> {
 struct MapUndo<K, V> {
     len: usize,
     entries: Vec<(K, Option<V>, bool)>,
+    checkpoints: Vec<(usize, usize)>,
 }
 impl<K, V> Default for Map<K, V> {
     fn default() -> Self {
@@ -459,15 +460,24 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         true
     }
     pub(crate) fn begin(&mut self) {
-        assert!(self.undo.is_none(), "nested map checkpoint");
-        self.undo = Some(MapUndo { len: self.len, entries: Vec::new() });
+        if let Some(undo) = &mut self.undo {
+            undo.checkpoints.push((self.len, undo.entries.len()));
+        } else {
+            self.undo = Some(MapUndo { len: self.len, entries: Vec::new(), checkpoints: Vec::new() });
+        }
     }
     pub(crate) fn commit(&mut self) {
-        assert!(self.undo.take().is_some(), "missing map checkpoint");
+        let undo = self.undo.as_mut().expect("missing map checkpoint");
+        if undo.checkpoints.pop().is_none() {
+            self.undo = None;
+        }
     }
     pub(crate) fn rollback(&mut self) where K: Clone {
-        let mut undo = self.undo.take().expect("missing map checkpoint");
-        while let Some((key, old, removed)) = undo.entries.pop() {
+        let undo = self.undo.as_mut().expect("missing map checkpoint");
+        let checkpoint = undo.checkpoints.pop();
+        let (len, start) = checkpoint.unwrap_or((undo.len, 0));
+        while undo.entries.len() > start {
+            let (key, old, removed) = undo.entries.pop().unwrap();
             if removed { self.removed.insert(key.clone()); }
             else { self.removed.remove(&key); }
             match old {
@@ -475,7 +485,10 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
                 None => { self.local.remove(&key); }
             }
         }
-        self.len = undo.len;
+        self.len = len;
+        if checkpoint.is_none() {
+            self.undo = None;
+        }
     }
 
 }
@@ -555,5 +568,36 @@ mod tests {
         assert_eq!(actual, expected);
         assert_eq!(fork.len(), expected.len());
         assert!(Arc::ptr_eq(map.flat.as_ref().unwrap(), fork.flat.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn nested_journals_restore_repeated_writes_and_flat_tombstones() {
+        let mut base = Base::new();
+        base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
+        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        map.begin();
+        map.insert(Key(1), 11);
+        map.begin();
+        map.remove(&Key(1));
+        map.insert(Key(2), 22);
+        map.begin();
+        map.insert(Key(1), 111);
+        map.remove(&Key(3));
+        map.commit();
+        assert_eq!(map.get(&Key(1)), Some(&111));
+        map.rollback();
+        assert_eq!(map.get(&Key(1)), Some(&11));
+        assert_eq!(map.get(&Key(2)), Some(&20));
+        assert_eq!(map.get(&Key(3)), Some(&30));
+        map.begin();
+        map.remove(&Key(2));
+        map.insert(Key(4), 40);
+        map.commit();
+        map.rollback();
+        assert_eq!(map.len(), 3);
+        assert_eq!(map.get(&Key(1)), Some(&10));
+        assert_eq!(map.get(&Key(2)), Some(&20));
+        assert_eq!(map.get(&Key(3)), Some(&30));
+        assert_eq!(map.get(&Key(4)), None);
     }
 }
