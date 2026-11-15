@@ -1,4 +1,4 @@
-//! Local instance entries added by an extension scope, skipping the maps' shared branches.
+//! Instance entries added by an extension scope, skipping the maps' shared branches.
 use super::{MetaHost, env::State};
 use crate::core::Core;
 use lean_rt::{interp::{Own, R, Rt}, obj::*};
@@ -12,7 +12,7 @@ fn added_names(top: O, below: O) -> O {
         super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
         let mut pairs = Vec::new();
         for (name, entry, old) in changes {
-            if old.is_some() || *ctor_scalar(entry, 5, 0) != 1 { continue; }
+            if old.is_some() { continue; }
             let priority = ctor_get(entry, 2);
             let pair = alloc_ctor(0, 2, 0);
             inc(name); inc(priority);
@@ -48,7 +48,7 @@ fn local_instances<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Leap.addedLocalInstances", local_instances, Own::Borrow);
+    rt.over("Leap.addedScopeInstances", local_instances, Own::Borrow);
 }
 
 #[cfg(test)]
