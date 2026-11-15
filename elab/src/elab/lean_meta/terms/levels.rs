@@ -2,8 +2,10 @@
 use super::*;
 use lean_rt::interp::Own;
 
+type Params = smallvec::SmallVec<[(O, O); 4]>;
+
 struct Subst<const CACHE: bool> {
-    params: Vec<(O, O)>,
+    params: Params,
     exprs: FxHashMap<usize, O>,
     updates: [Option<u32>; 4],
 }
@@ -122,7 +124,7 @@ impl<const CACHE: bool> Subst<CACHE> {
     }
 }
 
-fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: O, params: Vec<(O, O)>) -> R<u64> {
+fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: O, params: Params) -> R<u64> {
     if params.is_empty() { inc(e); return Ok(e as u64); }
     let mut subst = Subst::<CACHE> { params, exprs: FxHashMap::default(), updates: [None; 4] };
     let result = subst.expr(rt, e);
@@ -140,7 +142,10 @@ fn list_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn list_inner<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (mut ps, mut us) = (a[1] as O, a[2] as O);
-    let mut params = Vec::new();
+    if is_scalar(ps) || is_scalar(us) || (super::super::handles::expr_flags(rt, a[0] as O)? >> 43) & 1 == 0 {
+        inc(a[0] as O); return Ok(a[0]);
+    }
+    let mut params = Params::new();
     unsafe {
         while !is_scalar(ps) && !is_scalar(us) {
             params.push((ctor_get(ps, 0), ctor_get(us, 0)));
@@ -166,6 +171,10 @@ fn list_core_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ps, us) = (a[1] as O, a[2] as O);
+    if unsafe { array_size(ps).min(array_size(us)) } == 0
+        || (super::super::handles::expr_flags(rt, a[0] as O)? >> 43) & 1 == 0 {
+        inc(a[0] as O); return Ok(a[0]);
+    }
     let params = unsafe { (0..array_size(ps).min(array_size(us))).map(|j| (array_get(ps, j), array_get(us, j))).collect() };
     substitute::<C, true>(rt, a[0] as O, params)
 }

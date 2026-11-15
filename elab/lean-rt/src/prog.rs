@@ -381,6 +381,8 @@ pub enum Op {
     Unbox { x: u32, y: u32, sc: Sc },
     /// A value known when flattened: a literal, or a constructor without fields.
     Val { x: u32, v: u64 },
+    /// A nullary call: cached IR constants are read directly; unresolved or native functions are invoked.
+    Constant { x: u32, f: u32 },
     /// Two consecutive constant assignments.
     ValPair { x: u32, y: u32, first: u64, second: u64 },
     /// Return a literal or constructor without fields directly.
@@ -746,7 +748,8 @@ impl Fl<'_> {
                         Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
                     }
                     Some(bi) => Op::Bi { x, bi, a, n: ys.len() as u32, f: *g },
-                    None if tail && !ys.is_empty() => Op::Tail { x, f: *g, a, n: ys.len() as u32 },
+                    None if ys.is_empty() => Op::Constant { x, f: *g },
+                    None if tail => Op::Tail { x, f: *g, a, n: ys.len() as u32 },
                     None => Op::Fap { x, f: *g, a, n: ys.len() as u32 },
                 }
             }

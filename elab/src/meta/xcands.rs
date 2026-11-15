@@ -104,10 +104,12 @@ impl Meta {
         vars.clear();
         lvars.clear();
         toks.push(self.cfg.bits());
-        // The local instances are entries of the index.
-        toks.push(self.local_insts.len() as u32);
-        for &(n, prio) in &self.local_insts {
-            toks.extend([n.0, prio]);
+        // Scoped environment entries can suppress duplicate local entries. Key the suffix actually
+        // inserted in the tree, whose positions are the cached candidates' indices.
+        toks.push((self.info.instances.len() - self.local.base) as u32);
+        for i in self.local.base..self.info.instances.len() {
+            let entry = &self.info.instances[i];
+            toks.extend([entry.name.0, entry.prio]);
         }
         self.ser(body, toks, vars, lvars)?;
         toks.push(u32::MAX);
@@ -127,5 +129,9 @@ impl Meta {
 }
 
 impl XCands {
-    pub(super) fn environment(&self) -> Self { Self { lparams: self.lparams.clone(), ..Self::default() } }
+    pub(super) fn environment(&self, instances: usize) -> Self {
+        let mut lparams = self.lparams.clone();
+        if lparams.len() > instances { lparams.truncate(instances); }
+        Self { lparams, ..Self::default() }
+    }
 }

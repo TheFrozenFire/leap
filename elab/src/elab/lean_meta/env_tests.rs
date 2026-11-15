@@ -67,6 +67,51 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
 
 #[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let rt = &mut layer.rt;
+        let set = super::super::fun(rt, "_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl");
+        let modify = super::super::fun(rt, "_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl");
+        for f in [set, modify] {
+            let p = &rt.fns[f as usize].head.as_ref().unwrap().params;
+            assert!(p[1].borrow);
+            assert!(!p[2].borrow && !p[3].borrow);
+        }
+        let ext = mk(0, &[bx(7), bx(0), bx(0)], 0);
+        let first = mk_string("first"); inc(first);
+        let mut states = im::HashMap::new(); states.insert(7, State(first));
+        let original = rt.host.exts.push_version(states, 0);
+        let next = mk_string("next"); inc(next);
+        let unique = rt.call(set, &[bx(0) as u64, ext as u64, original as u64, next as u64]).unwrap() as O;
+        assert_eq!(unique, original);
+        assert_eq!(unsafe { (*first).rc }, 1);
+        inc(unique);
+        let branch = rt.call(set, &[bx(0) as u64, ext as u64, unique as u64, bx(19) as u64]).unwrap() as O;
+        assert_ne!(branch, unique);
+        assert_eq!(state(rt, ext, exts_version(unique).unwrap()).unwrap().0, next);
+        assert_eq!(state(rt, ext, exts_version(branch).unwrap()).unwrap().0, bx(19));
+        fn identity(_: &mut Rt<H<Native>>, args: &[u64]) -> R<u64> {
+            assert_eq!(unsafe { (*(args[0] as O)).rc }, 2);
+            Ok(args[0])
+        }
+        let identity_id = rt.fun_id(lean_rt::images::mk_name("extensionTestIdentity"));
+        rt.fns[identity_id as usize].kind = lean_rt::interp::Kind::Prim(identity, Own::Decl);
+        let closure = unsafe { alloc_closure(identity_id as usize, 1, 0) };
+        let modified = rt.call(modify, &[bx(0) as u64, ext as u64, unique as u64, closure as u64]).unwrap() as O;
+        assert_eq!(modified, unique);
+        assert_eq!(state(rt, ext, exts_version(modified).unwrap()).unwrap().0, next);
+        dec(modified); dec(branch);
+        rt.host.exts.collect_versions();
+        assert_eq!(unsafe { (*next).rc }, 1);
+        dec(next); dec(first); dec(ext);
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn tag_attributes_match_lean_for_present_absent_and_local_names() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
         type Native = crate::meta::Meta;

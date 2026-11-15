@@ -2199,6 +2199,18 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     Ok(rt.host.exts.push_version(m, scope))
 }
 
+/// Set an owned extension array, reusing a unique version as Lean's `Array.set` does.
+fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: O, s: O) -> R<O> {
+    let v = exts_version(exts.0)?;
+    if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+        let mode = unsafe { ctor_get(ext, 2) };
+        if !is_scalar(mode) || unbx(mode) == 0 { rt.host.exts.checked_extensions.insert(ext_idx(ext)); }
+        rt.host.exts.versions[v - 1].insert(ext_idx(ext), State(s));
+        return Ok(exts.into_object());
+    }
+    set_version(rt, exts.0, ext, s)
+}
+
 // `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
 // environment's extension states, whatever the extension's async mode.
 fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2355,17 +2367,20 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
-    let s = state(rt, ext, exts_version(exts)?)?;
-    inc(f);
+    let (ext, exts, f) = (a[1] as O, State(a[2] as O), a[3] as O);
+    let v = exts_version(exts.0)?;
+    // `Array.modify` transfers a unique array's element into the callback. Removing the map entry
+    // also lets a unique persistent-map path transfer its state without an extra reference.
+    let s = if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+        rt.host.exts.versions[v - 1].remove(&ext_idx(ext))
+    } else { None };
+    let s = match s { Some(s) => s, None => state(rt, ext, v)? };
     let s2 = rt.apply(f, &[s.into_object()])?;
-    Ok(set_version(rt, exts, ext, s2)? as u64)
+    Ok(set_owned_version(rt, exts, ext, s2)? as u64)
 }
 // `setStateImpl (σ) (ext : @&) (exts) (s)`.
 fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, exts, s) = (a[1] as O, a[2] as O, a[3] as O);
-    inc(s);
-    Ok(set_version(rt, exts, ext, s)? as u64)
+    Ok(set_owned_version(rt, State(a[2] as O), a[1] as O, a[3] as O)? as u64)
 }
 
 /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
@@ -2845,12 +2860,12 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.TagAttribute.hasTag", attribute_has_tag),
         ("Lean.ParametricAttribute.getParamFromExt?", parametric_attribute_get),
         ("Lean.ParametricAttribute.getParamFromExt?._redArg", parametric_attribute_get),
-        ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
-        ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
     }
+    rt.over("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl, Own::Decl);
+    rt.over("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl, Own::Decl);
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
     for (n, f) in specialized {

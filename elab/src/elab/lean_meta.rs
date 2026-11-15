@@ -524,6 +524,7 @@ impl<C: Core> Meta<C> {
             externs::register(rt);
             simp::register(rt);
             env::register(rt);
+            lean_rt::prims::json::register(rt);
             fun_ind::register(rt);
             fresh::register(rt);
             config::register(rt);
