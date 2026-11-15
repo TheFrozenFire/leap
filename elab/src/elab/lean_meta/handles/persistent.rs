@@ -5,19 +5,27 @@ use rustc_hash::FxHashMap;
 #[derive(Default)]
 pub(super) struct Persistent {
     pages: FxHashMap<usize, [u64; 8]>,
+    len: usize,
 }
 
 impl Persistent {
+    pub(super) fn len(&self) -> usize { self.len }
+
     pub(super) fn contains(&self, address: usize) -> bool {
         debug_assert_eq!(address & 7, 0);
         let bit = address >> 3 & 511;
         self.pages.get(&(address >> 12)).is_some_and(|page| page[bit >> 6] & (1 << (bit & 63)) != 0)
     }
 
-    pub(super) fn insert(&mut self, address: usize) {
+    pub(super) fn insert(&mut self, address: usize) -> bool {
         debug_assert_eq!(address & 7, 0);
         let bit = address >> 3 & 511;
-        self.pages.entry(address >> 12).or_default()[bit >> 6] |= 1 << (bit & 63);
+        let word = &mut self.pages.entry(address >> 12).or_default()[bit >> 6];
+        let mask = 1 << (bit & 63);
+        let fresh = *word & mask == 0;
+        *word |= mask;
+        self.len += usize::from(fresh);
+        fresh
     }
 }
 
@@ -37,8 +45,8 @@ mod tests {
         }
         for &address in &samples {
             assert_eq!(addresses.contains(address), expected.contains(&address));
-            addresses.insert(address);
-            expected.insert(address);
+            assert_eq!(addresses.insert(address), expected.insert(address));
+            assert_eq!(addresses.len(), expected.len());
             assert!(addresses.contains(address));
         }
         for &address in &samples {

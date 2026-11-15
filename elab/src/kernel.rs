@@ -75,9 +75,9 @@ impl ToKernel {
 
     /// Forget the declaration's own terms and levels, and the renames.
     pub fn reset(&mut self) {
-        self.local_exprs.clear();
-        self.local_levels.clear();
-        self.rename.clear();
+        crate::shared::clear_map(&mut self.local_exprs);
+        crate::shared::clear_map(&mut self.local_levels);
+        crate::shared::clear_map(&mut self.rename);
     }
     /// Start a part of a gate block: its terms are converted afresh.
     pub fn part(&mut self) {

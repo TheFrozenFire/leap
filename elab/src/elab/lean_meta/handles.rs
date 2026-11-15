@@ -48,7 +48,7 @@ mod tags {
 #[derive(Default)]
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
-    durable: rustc_hash::FxHashSet<usize>,
+    durable: persistent::Persistent,
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
     image_generation: usize,
@@ -125,32 +125,38 @@ impl Handles {
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
-        self.local_durable.clear();
+        crate::shared::clear_set(&mut self.local_durable);
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
             if unsafe { external_data(o) & LOCAL != 0 } {
                 unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
             }
             dec(o);
         }
+        crate::shared::clear_map(&mut self.local);
+        crate::shared::clear_map(&mut self.local_lv);
         for slot in self.local_slots.drain(..) {
             for field in slot.fields { if field != 0 { dec(field as O); } }
         }
-        self.free_slots.clear();
+        crate::shared::clear_vec(&mut self.local_slots);
+        crate::shared::clear_vec(&mut self.free_slots);
         self.until_collection = 0;
         self.release_conversions();
-        self.fvar_name.clear();
-        self.fvar_of.clear();
-        self.fvar_alts.clear();
+        crate::shared::clear_map(&mut self.conv);
+        crate::shared::clear_vec(&mut self.conv_held);
+        crate::shared::clear_map(&mut self.fvar_name);
+        crate::shared::clear_map(&mut self.fvar_of);
+        crate::shared::clear_map(&mut self.fvar_alts);
         for (_, d) in self.fvar_decl.drain() {
             dec(d);
         }
-        self.mvar_name.clear();
-        self.mvar_of.clear();
-        self.lmvar_name.clear();
-        self.lmvar_of.clear();
-        self.lmvar_log.clear();
-        self.renamed.clear();
-        self.retired.clear();
+        crate::shared::clear_map(&mut self.fvar_decl);
+        crate::shared::clear_map(&mut self.mvar_name);
+        crate::shared::clear_map(&mut self.mvar_of);
+        crate::shared::clear_map(&mut self.lmvar_name);
+        crate::shared::clear_map(&mut self.lmvar_of);
+        crate::shared::clear_vec(&mut self.lmvar_log);
+        crate::shared::clear_vec(&mut self.renamed);
+        crate::shared::clear_map(&mut self.retired);
     }
 }
 
@@ -305,8 +311,9 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
         // Image subgraphs contain only stock Lean objects, never native context handles.
         let address = o as usize;
         if h.hs.images.contains(address) { continue; }
-        let visited = if unsafe { is_persistent(o) } { &mut h.hs.durable } else { &mut h.hs.local_durable };
-        if !visited.insert(address) { continue; }
+        let fresh = if unsafe { is_persistent(o) } { h.hs.durable.insert(address) }
+            else { h.hs.local_durable.insert(address) };
+        if !fresh { continue; }
         unsafe {
             if tag(o) != EXTERNAL {
                 fields.clear(); prior.clear();
