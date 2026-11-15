@@ -2967,8 +2967,8 @@ impl<'a> Engine<'a> {
             .iter()
             .any(|&l| !self.s.u.level_allowed(l, &self.params))
         {
-            let level = self.view().levels(levels).iter().copied()
-                .find(|&l| !self.s.u.level_allowed(l, &self.params)).unwrap();
+            let level = *self.view().levels(levels).iter()
+                .find(|&&l| !self.s.u.level_allowed(l, &self.params)).unwrap();
             return Err(crate::error::undefined_universe(self.env, &self.s.u.levels, level, &self.params).into());
         }
         Ok(())
