@@ -1425,6 +1425,7 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
     else
       runInit env opts decl initDecl
 
+
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n
@@ -1493,6 +1494,13 @@ def commandCtx (env : Environment) (mctx : MetavarContext) (options : Options) (
   let (_, fileMap) ← fileRef.get
   return .commandCtx { env, fileMap, mctx, options, currNamespace, openDecls, ngen := { namePrefix } }
 
+/-- `s` with the trees `ts` the native elaborator recorded for Lean code running in a declaration added to its info
+state. -/
+def pushCoreInfoTrees (s : Core.State) (ts : Array Elab.InfoTree) : Core.State :=
+  if s.infoState.enabled then
+    { s with infoState := { s.infoState with trees := ts.foldl (·.push ·) s.infoState.trees } }
+  else s
+
 /-- `s` with the trees `ts` the native elaborator recorded for a command added to its info state. -/
 def pushCommandInfoTrees (s : Command.State) (ts : Array Elab.InfoTree) : Command.State :=
   if s.infoState.enabled then
@@ -1556,6 +1564,25 @@ def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : 
   let a : PersistentHashMap MVarId Elab.InfoTree := (ids.zip vals).foldl (fun m (i, t) => m.insert i t) {}
   ts.map (·.substitute a)
 
+/-- Every linter registered: the meta layer runs the initializers of all the build's modules. -/
+initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
+
+/-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
+them: Lean's own (builtin) ones and those its imports declare. -/
+def scopeLinters (env : Environment) : IO Unit := do
+  let all ← allLintersRef.get
+  let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
+  allLintersRef.set all
+  -- A private declaration's name has its module: `_private.<module>.0.<name>`.
+  let rec privateModule? : Name → Option Name
+    | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
+    | .num p _ | .str p _ => privateModule? p
+    | .anonymous => none
+  let core (m : Name) := [`Lean, `Init, `Std].contains m.getRoot
+  Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
+    | some m => core m || (env.getModuleIdx? m).isSome
+    | none => core l.name || env.contains l.name
+
 /-- The stateful linters' states after the latest top-level command (`Command.State.prevLinterStates`). -/
 initialize linterStatesRef : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
 
@@ -1571,6 +1598,12 @@ def lintCommand (trees : Array Elab.InfoTree) (stx : Syntax) : Command.CommandEl
         | none => Command.initialLinterStates
       let post ← withoutModifyingEnv <| Command.runStatefulLinters stx prev
       linterStatesRef.set (some post)
+
+/-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
+def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray
+
+def setCommandInfoTrees (s : Command.State) (ts : Array Elab.InfoTree) : Command.State :=
+  { s with infoState := { s.infoState with trees := ts.toPArray' } }
 
 /-- The metavariable context of native trees, whose terms have their metavariables instantiated. -/
 def emptyMCtx (_ : Unit) : MetavarContext := {}

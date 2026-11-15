@@ -969,7 +969,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabPatterns`.
         let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
-        let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
+        let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &pvars, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
         let mt = self.m.instantiate_mvars(mt);
         let (h, _) = self.m.st_ref().app_args(mt);
@@ -1070,7 +1070,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ToDepElimPattern.main`: the patterns normalized, their variables (explicit ones and the metavariables
     /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
-    pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
+    /// `binders`: the explicit variables' syntax, which their binders' info is recorded at (`savePatternInfo`).
+    pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], binders: &[Syntax], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
         let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new() };
         let mut ps2 = Vec::new();
         for &p in ps {
@@ -1135,6 +1136,12 @@ impl<C: Core> Elab<C> {
         let mt = self.m.instantiate_mvars(match_type);
         let mt = self.fsub_apply(&s, mt);
         let mt = self.erase_pattern_annotations(mt);
+        // `savePatternInfo`: each explicit pattern variable's binder, with its variable in the alternative.
+        for (stx, x) in binders.iter().zip(explicit) {
+            if let Some(&y) = s.get(x) {
+                self.add_local_var_info(stx, y);
+            }
+        }
         Ok((decls, pats, mt))
     }
 

@@ -43,6 +43,10 @@ pub struct Fns {
     take_trees: u32,
     substitute: u32,
     pub lint_command: u32,
+    pub scope_linters: u32,
+    push_core_trees: u32,
+    command_trees: u32,
+    set_command_trees: u32,
 }
 
 impl Fns {
@@ -71,6 +75,10 @@ impl Fns {
             take_trees: f("Leap.takeInfoTrees"),
             substitute: f("Leap.substituteInfoTrees"),
             lint_command: f("Leap.lintCommand"),
+            scope_linters: f("Leap.scopeLinters"),
+            push_core_trees: f("Leap.pushCoreInfoTrees"),
+            command_trees: f("Leap.commandInfoTrees"),
+            set_command_trees: f("Leap.setCommandInfoTrees"),
         }
     }
 }
@@ -96,8 +104,12 @@ pub struct Conv {
     lmvars_seen: rustc_hash::FxHashSet<u32>,
     insts: FxHashMap<u32, O>,
     env: O,
-    /// The conversion's metavariable context, made empty and given its declarations once the trees are made.
+    /// The conversion's metavariable context, made empty and given its declarations once the trees are made; for a
+    /// live conversion, the Lean caller's.
     mctx: O,
+    /// A conversion for Lean code running in the declaration: the engine's terms, local contexts and variables as
+    /// the meta layer gives them to Lean code, which the trees are frozen with when the declaration ends.
+    live: bool,
 }
 
 impl Drop for Conv {
@@ -142,7 +154,12 @@ impl Conv {
     }
 
     /// The conversion's name for metavariable `m`, which its context declares.
-    fn mvar(&mut self, m: u32) -> O {
+    fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
+        if self.live {
+            let n = handles::mvar_name(&mut rt.host, m);
+            inc(n);
+            return n;
+        }
         if self.mvars_seen.insert(m) {
             self.mvars.push(m);
         }
@@ -207,6 +224,9 @@ impl Conv {
     /// `e`, its metavariables instantiated first by the caller, as a Lean term: children first, with an explicit
     /// stack since terms can be very deep.
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
+        if self.live {
+            return Ok(handles::expr(&mut rt.host, e));
+        }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
             if self.exprs.contains_key(&x.0) {
@@ -234,7 +254,7 @@ impl Conv {
                 E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
                 E::FVar(i) => call(rt, ctor[tags::FVAR], &[Self::var(self.fvar_prefix, i) as u64])?,
                 E::MVar(m) => {
-                    let n = self.mvar(m);
+                    let n = self.mvar(rt, m);
                     call(rt, ctor[tags::MVAR], &[n as u64])?
                 }
                 E::Sort(l) => {
@@ -277,6 +297,9 @@ impl Conv {
 
     /// `e` with its metavariables instantiated, as a Lean term.
     fn term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
+        if self.live {
+            return self.expr(rt, e);
+        }
         let e = rt.host.elab().m.instantiate_mvars(e);
         self.expr(rt, e)
     }
@@ -322,6 +345,11 @@ impl Conv {
 
     /// The local context `c` as Lean's, built on its predecessor's.
     fn lctx<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
+        if self.live {
+            let l = super::state::lean_lctx(rt, c)?;
+            inc(l);
+            return Ok(l);
+        }
         let mut suffix = Vec::new();
         let mut prefix = c;
         while !self.lctxs.contains_key(&prefix.0) {
@@ -446,11 +474,11 @@ impl Conv {
             Info::Tactic { elaborator, stx, goals_before, goals_after } => {
                 let el = self.elaborator(rt, *elaborator)?;
                 let stx = self.syntax(rt, stx);
-                let goals = |s: &mut Self, gs: &[u32]| {
-                    let v: Vec<O> = gs.iter().map(|&m| s.mvar(m)).collect();
+                let goals = |s: &mut Self, rt: &mut Rt<H<C>>, gs: &[u32]| {
+                    let v: Vec<O> = gs.iter().map(|&m| s.mvar(rt, m)).collect();
                     lean_rt::prims::array::mk_array(&v)
                 };
-                let (before, after) = (goals(self, goals_before), goals(self, goals_after));
+                let (before, after) = (goals(self, rt, goals_before), goals(self, rt, goals_after));
                 inc(self.mctx);
                 inc(self.mctx);
                 call(rt, f.tactic_info, &[el as u64, stx as u64, self.mctx as u64, before as u64, self.mctx as u64, after as u64])
@@ -469,7 +497,14 @@ impl Conv {
             }
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
-                let (id, base) = (Self::var(self.fvar_prefix, *id), Self::var(self.fvar_prefix, *base));
+                let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
+                    let n = handles::fvar_name(&mut rt.host, x);
+                    inc(n);
+                    n
+                } else {
+                    Self::var(s.fvar_prefix, x)
+                };
+                let (id, base) = (fvar(self, rt, *id), fvar(self, rt, *base));
                 call(rt, f.fvar_alias_info, &[un as u64, id as u64, base as u64])
             }
             Info::Body { stx, value } => {
@@ -516,7 +551,7 @@ impl Conv {
         let hs = &rt.host.hs;
         let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
-            Some(&i) if mvar => self.mvar(i),
+            Some(&i) if mvar => self.mvar(rt, i),
             Some(&i) => Self::var(self.fvar_prefix, i),
             None => {
                 inc(n);
@@ -562,7 +597,10 @@ impl Conv {
     /// and of those their declarations mention in turn.
     fn declare<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<()> {
         let f = rt.host.sync.f;
-        let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+        // Each declaration's parts first (they can mention more metavariables), then the declarations in the order
+        // the metavariables were made (Lean's `MetavarDecl.index`), so that each one's context and type mention only
+        // earlier ones.
+        let mut decls = Vec::new();
         let mut i = 0;
         while i < self.mvars.len() {
             let x = self.mvars[i];
@@ -572,13 +610,20 @@ impl Conv {
             let lctx = self.lctx(rt, d.lctx)?;
             let insts = self.insts(rt, d.lctx)?;
             let ty = self.term(rt, d.ty)?;
-            let name = Self::var(self.mvar_prefix, x);
             let kind = match d.kind {
                 crate::meta::MKind::Natural => 0,
                 crate::meta::MKind::Synthetic => 1,
                 crate::meta::MKind::SyntheticOpaque => 2,
             };
-            m = call(rt, f.add_mvar_decl, &[m as u64, name as u64, un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64])?;
+            decls.push((x, [un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64]));
+        }
+        decls.sort_by_key(|(x, _)| *x);
+        let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+        for (x, parts) in decls {
+            let name = Self::var(self.mvar_prefix, x);
+            let mut args = vec![m as u64, name as u64];
+            args.extend_from_slice(&parts);
+            m = call(rt, f.add_mvar_decl, &args)?;
         }
         for &l in &self.lmvars {
             let name = Self::var(self.lmvar_prefix, l);
@@ -751,11 +796,14 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             call(rt, f.node, &[i as u64, a as u64])
         }
         Tree::Hole(m) => {
-            let m = with_conv(rt, |cv, _| Ok(cv.mvar(*m)))?;
+            let m = with_conv(rt, |cv, rt| Ok(cv.mvar(rt, *m)))?;
             call(rt, f.hole, &[m as u64])
         }
         Tree::Lean(t) => {
             inc(t.0);
+            if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
+                return Ok(t.0);
+            }
             call(rt, f.freeze_tree, &[t.0 as u64])
         }
         Tree::Frozen(t) => {
@@ -768,14 +816,20 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
 /// filled in by the trees `holes` assigns.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+    let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+    let mctx = unsafe { copy_ctor(empty) };
+    dec(empty);
+    inc(mctx);
+    rt.host.info_frozen_mctxs.insert(mctx as usize);
+    convert_with(rt, ts, holes, mctx, false)
+}
+
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>, mctx: O, live: bool) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
     let module = rt.host.elab().module;
     let env = env::environment(rt, module)?;
-    let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-    let mctx = unsafe { copy_ctor(empty) };
-    dec(empty);
     let outer = rt.host.info_conv.replace(Box::new(Conv {
         fvar_prefix: prefix("_leap_info_fvar"),
         mvar_prefix: prefix("_leap_info_mvar"),
@@ -793,8 +847,9 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap
         insts: FxHashMap::default(),
         env,
         mctx,
+        live,
     }));
-    let r = convert_all(rt, ts, holes).and_then(|ts| with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts));
+    let r = convert_all(rt, ts, holes).and_then(|ts| if live { Ok(ts) } else { with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts) });
     rt.host.info_conv = outer;
     r
 }
@@ -871,9 +926,10 @@ fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
 }
 
 fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    // A frozen tree's context stays its own.
     let o = match &rt.host.info_conv {
-        Some(c) => c.mctx,
-        None => a[0] as O,
+        Some(c) if !rt.host.info_frozen_mctxs.contains(&(a[0] as usize)) => c.mctx,
+        _ => a[0] as O,
     };
     inc(o);
     Ok(o as u64)
@@ -904,4 +960,54 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Leap.freezeMVarId", freeze_var::<true, C>, Own::Borrow);
     rt.over("Leap.frozenMCtx", frozen_mctx, Own::Borrow);
     rt.over("Leap.freezeLCtx", freeze_lctx, Own::Borrow);
+}
+
+/// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to
+/// that code's `Core.State` (in the reference `s_ref`), whose metavariable context is `mctx` (borrowed): the trees
+/// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live.
+pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree]) -> R<()> {
+    if ts.is_empty() {
+        return Ok(());
+    }
+    inc(mctx);
+    let ts = convert_with(rt, ts, &FxHashMap::default(), mctx, true)?;
+    let objs: Vec<O> = ts.iter().map(|t| {
+        inc(t.0);
+        t.0
+    }).collect();
+    let a = lean_rt::prims::array::mk_array(&objs);
+    let st = unsafe { *cell_val(s_ref) };
+    let st = call(rt, rt.host.info_fns.push_core_trees, &[st as u64, a as u64])?;
+    unsafe { *cell_val(s_ref) = st };
+    Ok(())
+}
+
+/// The trees in the info state of the command state `s_ref` (`Command.State` in a reference) of Lean code, which can
+/// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
+/// the native elaborator elaborate ends the declaration their terms are of.
+pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()> {
+    let st = unsafe { *cell_val(s_ref) };
+    inc(st);
+    let a = call(rt, rt.host.info_fns.command_trees, &[st as u64])?;
+    let ts: Vec<Tree> = unsafe {
+        (0..array_size(a)).map(|i| {
+            let t = array_get(a, i);
+            inc(t);
+            Tree::Lean(LeanTree(t))
+        }).collect()
+    };
+    dec(a);
+    if ts.is_empty() {
+        return Ok(());
+    }
+    let frozen = convert(rt, &ts, &FxHashMap::default())?;
+    let objs: Vec<O> = frozen.iter().map(|t| {
+        inc(t.0);
+        t.0
+    }).collect();
+    let a = lean_rt::prims::array::mk_array(&objs);
+    let st = unsafe { *cell_val(s_ref) };
+    let st = call(rt, rt.host.info_fns.set_command_trees, &[st as u64, a as u64])?;
+    unsafe { *cell_val(s_ref) = st };
+    Ok(())
 }

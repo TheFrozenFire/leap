@@ -161,10 +161,10 @@ impl<C: Core> Elab<C> {
         }
         let before = self.unsolved_goals(goals);
         let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = self.eval_tactic_core(stx, goals);
         let after = self.unsolved_goals(goals);
-        let children = std::mem::replace(&mut self.info.trees, saved);
+        let children = self.pop_info_frame();
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r

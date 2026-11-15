@@ -145,6 +145,8 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
+    /// The metavariable contexts of the module's frozen trees (a reference held each), which freezing again keeps.
+    info_frozen_mctxs: rustc_hash::FxHashSet<usize>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     /// Syntax kinds whose imported macro entries are all from Lean core.
@@ -509,6 +511,7 @@ impl<C: Core> Meta<C> {
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
+            info_frozen_mctxs: Default::default(),
             macros: FxHashMap::default(),
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
@@ -968,7 +971,11 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        let r = r.and_then(|r| graft_info_trees(rt).map(|()| r));
+        let trees = take_info_trees(rt);
+        let r = r.and_then(|r| trees.map(|ts| {
+            rt.host.elab().push_lean_info_trees(ts);
+            r
+        }));
         state::restore_version(rt, 0);
         rt.host.elab().m.set_lctx(lctx);
         for v in rt.host.sync.versions.drain(..) {
@@ -1118,11 +1125,13 @@ impl<C: Core> Meta<C> {
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &args);
         rt.host.term_states.end_roots(roots);
+        // The run's trees, also those of a run that trapped, which are dropped with it.
+        let trees = take_info_trees(rt);
         let r = match r {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
         };
-        graft_info_trees(rt)?;
+        rt.host.elab().push_lean_info_trees(trees?);
         unsafe {
             // `EST.Out.ok (Except String TermResult)`: `term e mctx next traces`, or `postponed` (1) and
             // `unsupported` (2) as scalars.
@@ -1202,11 +1211,13 @@ impl<C: Core> Meta<C> {
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_tactic, &args);
         rt.host.term_states.end_roots(roots);
+        // The run's trees, also those of a run that trapped, which are dropped with it.
+        let trees = take_info_trees(rt);
         let r = match r {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
         };
-        graft_info_trees(rt)?;
+        rt.host.elab().push_lean_info_trees(trees?);
         unsafe {
             // `EST.Out.ok (Except String (List MVarId × MetavarContext × Nat))`.
             let ex = ctor_get(r, 0);
@@ -1359,10 +1370,16 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
+    for m in std::mem::take(&mut rt.host.info_frozen_mctxs) {
+        dec(m as O);
+    }
     let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| env::run_initializers(rt, e.module))
-        .and_then(|()| env::environment(rt, e.module).map(|_| ()))
+        .and_then(|()| env::environment(rt, e.module))
+        // The linters of the module's imports (`Leap.scopeLinters`).
+        .and_then(|env| rt.call(rt.host.info_fns.scope_linters, &[env as u64, bx(0) as u64]))
+        .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     meta.rt.host.elab = saved;
     r
@@ -2499,12 +2516,10 @@ impl<C: Core> Elab<C> {
 }
 
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
-/// The info trees the run of Lean code that just returned recorded, taken into the native elaborator's where it
-/// called that code.
-fn graft_info_trees<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Result<(), String> {
-    let ts = info::take_lean_trees(rt).map_err(|Trap(t)| format!("meta layer: {t}"))?;
-    rt.host.elab().push_lean_info_trees(ts);
-    Ok(())
+/// The info trees the run of Lean code that just returned recorded (`Leap.takeInfoTrees`), for the native elaborator
+/// to take where it called that code.
+fn take_info_trees<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Result<Vec<crate::elab::info_tree::LeanTree>, String> {
+    info::take_lean_trees(rt).map_err(|Trap(t)| format!("meta layer: {t}"))
 }
 
 fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {

@@ -1064,6 +1064,9 @@ impl<C: Core> Elab<C> {
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
             let el = info_tree::Elaborator::Anonymous;
+            if self.in_pattern {
+                return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+            }
             return self.with_info_context(
                 |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
                 |me, &e| me.mk_term_info(el, stx, e, expected, None, false),

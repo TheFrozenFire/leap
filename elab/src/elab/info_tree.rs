@@ -93,11 +93,13 @@ pub struct State {
     pub enabled: bool,
     pub assignment: rustc_hash::FxHashMap<u32, Tree>,
     pub trees: Vec<Tree>,
+    /// The trees of the enclosing nodes being recorded, set aside for their children's.
+    pub frames: Vec<Vec<Tree>>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { enabled: true, assignment: Default::default(), trees: Vec::new() }
+        State { enabled: true, assignment: Default::default(), trees: Vec::new(), frames: Vec::new() }
     }
 }
 
@@ -133,9 +135,16 @@ pub enum Made {
 }
 
 impl<C: Core> Elab<C> {
-    /// The trees recorded so far, the state's reset to none (`getResetInfoTrees`).
-    pub(crate) fn take_info_trees(&mut self) -> Vec<Tree> {
-        std::mem::take(&mut self.info.trees)
+    /// `getResetInfoTrees`: the trees recorded so far set aside, for a node's children to be recorded.
+    pub(crate) fn push_info_frame(&mut self) {
+        let t = std::mem::take(&mut self.info.trees);
+        self.info.frames.push(t);
+    }
+
+    /// The trees recorded since `push_info_frame`, those set aside the state's again.
+    pub(crate) fn pop_info_frame(&mut self) -> Vec<Tree> {
+        let saved = self.info.frames.pop().expect("an info frame set aside");
+        std::mem::replace(&mut self.info.trees, saved)
     }
 
     /// `pushInfoTree`.
@@ -161,13 +170,13 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self);
         }
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = f(self);
         let made = match &r {
             Ok(x) => mk(self, x),
             Err(_) => Made::Node(on_err(self)),
         };
-        let children = std::mem::replace(&mut self.info.trees, saved);
+        let children = self.pop_info_frame();
         self.info.trees.push(match made {
             Made::Node(i) => Tree::Node(i, children),
             Made::Hole(m) => Tree::Hole(m),
@@ -180,9 +189,9 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self);
         }
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = f(self);
-        let children = std::mem::replace(&mut self.info.trees, saved);
+        let children = self.pop_info_frame();
         let t = mk(self, children);
         self.info.trees.push(t);
         r
@@ -202,9 +211,9 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self);
         }
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = f(self);
-        let trees = std::mem::replace(&mut self.info.trees, saved);
+        let trees = self.pop_info_frame();
         let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
         // The command's context is the declaration's: its trees are made Lean's while its terms are alive.
         let trees = match c {
@@ -224,9 +233,9 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self);
         }
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = f(self);
-        let mut trees = std::mem::replace(&mut self.info.trees, saved);
+        let mut trees = self.pop_info_frame();
         if let Some(t) = trees.pop() {
             self.info.assignment.insert(m, t);
         }
@@ -277,7 +286,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Term.withTermInfoContext'`: the trees `f` records under a node for the term it elaborates `stx` to.
+    /// In a pattern, the info is recorded once the pattern is elaborated (Lean annotates the pattern's terms with
+    /// their syntax, `mkPatternWithRef`, for `savePatternInfo`).
     pub(crate) fn with_term_info_context(&mut self, elaborator: Elaborator, stx: &Syntax, expected: Option<Expr>, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+        if self.in_pattern {
+            return f(self);
+        }
         self.with_info_context(
             f,
             |me, &e| me.mk_term_info(elaborator, stx, e, expected, None, false),
@@ -317,34 +331,45 @@ impl<C: Core> Elab<C> {
         if !self.info.enabled {
             return f(self);
         }
-        let saved = self.take_info_trees();
+        self.push_info_frame();
         let r = f(self);
         let after = if self.m.is_assigned(m) { Vec::new() } else { vec![m] };
-        let children = std::mem::replace(&mut self.info.trees, saved);
+        let children = self.pop_info_frame();
         let info = Info::Tactic { elaborator: Elaborator::Anonymous, stx: stx.clone(), goals_before: vec![m], goals_after: after };
         self.info.trees.push(Tree::Node(info, children));
         r
     }
 
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends.
+    /// Those of the nodes being recorded too, all in one conversion.
     pub(crate) fn freeze_info_trees(&mut self) {
         // The holes' trees are of the declaration too.
         let holes = std::mem::take(&mut self.info.assignment);
-        if self.info.trees.iter().all(|t| matches!(t, Tree::Frozen(_))) {
+        let frames: Vec<&Vec<Tree>> = self.info.frames.iter().chain(std::iter::once(&self.info.trees)).collect();
+        if frames.iter().all(|ts| ts.iter().all(|t| matches!(t, Tree::Frozen(_)))) {
             return;
         }
         // Term elaboration runs in `runTermElabM`, whose `withSaveInfoContext` gives its trees the declaration's
         // context.
-        let trees = std::mem::take(&mut self.info.trees);
-        let trees: Vec<Tree> = trees.into_iter().map(|t| match t {
-            t @ (Tree::Frozen(_) | Tree::Context(..)) => t.substitute(&holes),
-            t => Tree::Context(Context::Command, Box::new(t.substitute(&holes))),
-        }).collect();
-        match self.lean_meta_info_trees(&trees, &holes) {
-            Some(Ok(ts)) => self.info.trees = ts.into_iter().map(Tree::Frozen).collect(),
-            Some(Err(m)) => panic!("{m}"),
-            None => {}
+        let mut sizes = Vec::new();
+        let mut trees = Vec::new();
+        let mut all = std::mem::take(&mut self.info.frames);
+        all.push(std::mem::take(&mut self.info.trees));
+        for ts in all {
+            sizes.push(ts.len());
+            trees.extend(ts.into_iter().map(|t| match t {
+                t @ (Tree::Frozen(_) | Tree::Context(..)) => t.substitute(&holes),
+                t => Tree::Context(Context::Command, Box::new(t.substitute(&holes))),
+            }));
         }
+        let mut frozen = match self.lean_meta_info_trees(&trees, &holes) {
+            Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect::<Vec<_>>().into_iter(),
+            Some(Err(m)) => panic!("{m}"),
+            None => Vec::new().into_iter(),
+        };
+        let mut frames: Vec<Vec<Tree>> = sizes.into_iter().map(|n| frozen.by_ref().take(n).collect()).collect();
+        self.info.trees = frames.pop().expect("the current frame");
+        self.info.frames = frames;
     }
 
     /// Lean code's trees, recorded while it ran on the native elaborator's behalf.
