@@ -86,7 +86,7 @@ const RET: u32 = 4;
 const INLINE: usize = 12;
 /// Supply a saturated closure's captures and new arguments, transferring its owned captures.
 #[inline(always)]
-unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) -> T {
+unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(*mut u64), k: impl FnOnce(&[u64]) -> T) -> T {
     unsafe {
         let (arity, fixed) = (closure_arity(c), closure_fixed(c));
         let mut local = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
@@ -101,9 +101,7 @@ unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) ->
             if !unique { inc(value); }
             values.add(i).write(std::mem::MaybeUninit::new(value as u64));
         }
-        for (i, &value) in args[..arity - fixed].iter().enumerate() {
-            values.add(fixed + i).write(std::mem::MaybeUninit::new(value as u64));
-        }
+        append(values.add(fixed).cast());
         if unique { free_cell(c); } else { dec(c); }
         k(std::slice::from_raw_parts(values.cast::<u64>(), arity))
     }
@@ -1360,6 +1358,13 @@ impl<H: Host> Rt<H> {
                             pc = ops;
                             continue;
                         }
+                        if fixed + n as usize == arity {
+                            let result = unsafe { with_closure_args(cl,
+                                |values| copy_args(values, fp, sl!(a, n)),
+                                |values| self.call_applied(g, values)) }?;
+                            if tail { return_value!(result); } else { wr!(x, result); }
+                            continue;
+                        }
                     }
                 }
                 let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
@@ -1792,7 +1797,9 @@ impl<H: Host> Rt<H> {
                 let r = self.call_applied(fun, values)? as O;
                 return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
             }
-            let r = with_closure_args(c, args, |values| self.call_applied(fun, values))? as O;
+            let r = with_closure_args(c,
+                |values| std::ptr::copy_nonoverlapping(args.as_ptr().cast::<u64>(), values, take),
+                |values| self.call_applied(fun, values))? as O;
             if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
         }
     }
@@ -2794,6 +2801,58 @@ mod tests {
             dec(result);
             assert_eq!(rt.stack.top, 0);
             assert!(rt.frames.is_empty());
+        }
+    }
+
+    #[test]
+    fn native_closure_calls_transfer_shared_captures_and_frame_arguments_once() {
+        fn collect(_: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            Ok(crate::prims::array::mk_array(unsafe { std::slice::from_raw_parts(a.as_ptr().cast(), a.len()) }) as u64)
+        }
+        fn collect_borrowed(rt: &mut Rt<TestHost>, a: &[u64]) -> R<u64> {
+            for &value in a { inc(value as O); }
+            collect(rt, a)
+        }
+        for fixed in [0, 1, 8, 13] {
+            for count in [0, 1, 6, 13] {
+                for (shared, tail, trace, borrowed) in (0..16).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)) {
+                    let mut rt = Rt::new(TestHost);
+                    rt.trace = trace;
+                    let target = ir(&mut rt, "collect_closure", fixed + count, vec![], vec![]);
+                    let head = rt.fns[target as usize].head.as_mut().unwrap();
+                    head.ret = Ty::Object;
+                    for param in &mut head.params { param.ty = Ty::Object; param.borrow = false; }
+                    rt.fns[target as usize].kind = Kind::Prim(if borrowed { collect_borrowed } else { collect }, if borrowed { Own::Borrow } else { Own::Decl });
+                    rt.entry[target as usize] = Entry::Slow;
+                    let caller = ir(&mut rt, "apply_native_closure", count + 1, vec![], vec![]);
+                    let op = if tail { Op::TailAp { x: count + 1, c: 0, a: 0, n: count } }
+                        else { Op::Ap { x: count + 1, c: 0, a: 0, n: count } };
+                    let code = Box::leak(Box::new(Prog { ops: vec![op, Op::Ret { y: count + 1 }], args: (1..=count).collect(), tables: vec![], nvars: count + 2, np: count + 1, erased: false }));
+                    rt.fns[caller as usize].code = Some(code);
+                    rt.entry[caller as usize] = Entry::Ir(code);
+                    for _ in 0..2 {
+                        let values: Vec<_> = (0..fixed + count).map(|i| mk_string(&format!("value {i}"))).collect();
+                        let closure = unsafe { alloc_closure(target as usize, (fixed + count) as u16, fixed as u16) };
+                        for (i, &value) in values[..fixed as usize].iter().enumerate() {
+                            inc(value);
+                            unsafe { *closure_args(closure).add(i) = value; }
+                        }
+                        if shared { inc(closure); }
+                        let mut args = vec![closure as u64];
+                        args.extend(values[fixed as usize..].iter().map(|&value| { inc(value); value as u64 }));
+                        let result = rt.call(caller, &args).unwrap() as O;
+                        unsafe {
+                            assert_eq!(array_size(result), values.len());
+                            for (i, &value) in values.iter().enumerate() { assert_eq!(array_get(result, i), value); }
+                        }
+                        dec(result);
+                        if shared { dec(closure); }
+                        for value in values { assert!(unsafe { is_exclusive(value) }); dec(value); }
+                        assert!(rt.frames.is_empty());
+                        assert_eq!(rt.stack.top, 0);
+                    }
+                }
+            }
         }
     }
 
