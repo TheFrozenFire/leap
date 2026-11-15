@@ -347,6 +347,27 @@ pub trait Host: Sized {
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> R<u64> {
         Self::ext_sproj(rt, o, 0, 0).map(|data| data & (u64::MAX << 40))
     }
+    /// An owned application head, optionally looking through metadata on its spine.
+    fn ext_expr_app_fn(rt: &mut Rt<Self>, mut e: O, mdata: bool) -> R<O> {
+        loop {
+            match rt.expr_tag(e)? {
+                5 => e = rt.expr_field(e, 0)?,
+                10 if mdata => e = rt.expr_field(e, 1)?,
+                _ => { inc(e); return Ok(e); }
+            }
+        }
+    }
+    /// The application spine's length, optionally looking through metadata.
+    fn ext_expr_app_num_args(rt: &mut Rt<Self>, mut e: O, mdata: bool) -> R<usize> {
+        let mut n = 0;
+        loop {
+            match rt.expr_tag(e)? {
+                5 => { e = rt.expr_field(e, 0)?; n += 1; }
+                10 if mdata => e = rt.expr_field(e, 1)?,
+                _ => return Ok(n),
+            }
+        }
+    }
     /// An `IO` task's action starts (it runs at once, to completion): what the host keeps outside Lean's values on
     /// its behalf is the task's until `task_end`.
     fn task_begin(_: &mut Rt<Self>) {}
@@ -1156,7 +1177,8 @@ impl<H: Host> Rt<H> {
 
     fn expr_app_fn(&mut self, mut e: O, mdata: bool) -> R<O> {
         loop {
-            match self.expr_tag(e)? {
+            if unsafe { tag(e) } == EXTERNAL { return H::ext_expr_app_fn(self, e, mdata); }
+            match unsafe { tag(e) } {
                 5 => e = self.expr_field(e, 0)?,
                 10 if mdata => e = self.expr_field(e, 1)?,
                 _ => { inc(e); return Ok(e); }
@@ -1172,7 +1194,8 @@ impl<H: Host> Rt<H> {
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
         let mut n = 0;
         loop {
-            match self.expr_tag(e)? {
+            if unsafe { tag(e) } == EXTERNAL { return Ok(bx(n + H::ext_expr_app_num_args(self, e, mdata)?)); }
+            match unsafe { tag(e) } {
                 5 => { e = self.expr_field(e, 0)?; n += 1; }
                 10 if mdata => e = self.expr_field(e, 1)?,
                 _ => return Ok(bx(n)),

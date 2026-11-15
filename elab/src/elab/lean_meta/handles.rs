@@ -557,6 +557,22 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
     }
 }
 
+/// The application head and argument count, without materializing handles for intermediate nodes.
+pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, mdata: bool) -> R<(Expr, usize)> {
+    let (kind, slot) = live(o)?;
+    if kind != K_EXPR { return trap("application spine of a non-expression handle"); }
+    let mut e = Expr(rt.host.hs.slot(slot).id);
+    let st = rt.host.elab().m.st_ref();
+    let mut n = 0;
+    loop {
+        match st.get(e) {
+            E::App(f, _) => { e = f; n += 1; }
+            E::MData(_, body) if mdata => e = body,
+            _ => return Ok((e, n)),
+        }
+    }
+}
+
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     unsafe {
@@ -888,6 +904,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lean_rt::interp::Host;
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
         let i = h.new_slot(false, id, 0);
@@ -1052,6 +1069,25 @@ mod tests {
             for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
                 for id in ids {
                     let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    if kind == K_EXPR {
+                        for mdata in [false, true] {
+                            let slots = rt.host.hs.local.len() + rt.host.hs.lasting.len();
+                            let count = MetaHost::<Native>::ext_expr_app_num_args(rt, handle, mdata).unwrap();
+                            assert_eq!(rt.host.hs.local.len() + rt.host.hs.lasting.len(), slots);
+                            let head = MetaHost::<Native>::ext_expr_app_fn(rt, handle, mdata).unwrap();
+                            let (mut expected, mut n) = (handle, 0);
+                            loop {
+                                match case_tag(rt, expected).unwrap() {
+                                    tags::APP => { expected = proj(rt, expected, 0).unwrap(); n += 1; }
+                                    tags::MDATA if mdata => expected = proj(rt, expected, 1).unwrap(),
+                                    _ => break,
+                                }
+                            }
+                            assert_eq!(count, n);
+                            assert_eq!(head, expected);
+                            dec(head);
+                        }
+                    }
                     let flags = if kind == K_EXPR { Some(expr_flags(rt, handle).unwrap()) } else { None };
                     if kind == K_EXPR {
                         let (_, slot) = live(handle).unwrap();

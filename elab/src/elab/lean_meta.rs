@@ -272,6 +272,13 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
         handles::expr_flags(rt, o)
     }
+    fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
+        let (head, _) = handles::app_spine(rt, o, mdata)?;
+        Ok(handles::expr(&mut rt.host, head))
+    }
+    fn ext_expr_app_num_args(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<usize> {
+        handles::app_spine(rt, o, mdata).map(|(_, n)| n)
+    }
 }
 
 /// The meta layer of a thread.
