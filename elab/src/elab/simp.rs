@@ -3516,7 +3516,7 @@ impl<C: Core> Elab<C> {
         for p in self.preprocess(val, inv)? {
             let t = self.m.infer(p)?;
             let t = self.m.instantiate_mvars(t);
-            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged));
+            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged)?);
         }
         Ok(out)
     }
