@@ -99,13 +99,10 @@ pub struct Report {
 
 /// The elaborator's binder name and `BinderInfo` of a kernel binder node, read back through the translation memo.
 pub type Binders<'a> = &'a dyn Fn(kt::Expr) -> Option<(Vec<Part>, u8)>;
-/// The constructor and position of a kernel binder node on a constructor type's telescope.
-pub type Origins = FxHashMap<kt::Expr, (kt::Name, u32)>;
 
 struct Builder<'a> {
     k: &'a Input,
     binders: Binders<'a>,
-    origins: &'a Origins,
     names: FxHashMap<kt::Name, u32>,
     levels: FxHashMap<kt::Level, u32>,
     terms: FxHashMap<kt::Expr, u32>,
@@ -120,10 +117,7 @@ impl Builder<'_> {
                 self.out.names.push(parts);
                 Binder { name: Some(i), info, origin: None }
             }
-            None => {
-                let origin = self.origins.get(&x).copied().map(|(c, i)| (self.name(c), i));
-                Binder { name: None, info: 0, origin }
-            }
+            None => Binder { name: None, info: 0, origin: None },
         }
     }
 
@@ -215,58 +209,23 @@ impl Builder<'_> {
     }
 
     fn local(&mut self, d: &leap_kernel::error::LocalDeclaration) -> Local {
-        let binder = match d.binder {
+        let mut binder = match d.binder {
             Some(b) => self.binder(b),
             None => Binder { name: None, info: 0, origin: None },
         };
+        // A field of an earlier declaration's constructor (the nested-inductive translation's): that constructor and
+        // the binder's position.
+        if binder.name.is_none() {
+            binder.origin = d.binder_origin.map(|(c, i)| (self.name(c), i));
+        }
         Local { binder, ty: self.term(d.ty), value: d.value.map(|v| self.term(v)) }
     }
 }
 
-/// The binder nodes on the telescopes of the constructor types of the inductive types `roots` mention, through
-/// the constructor types of the inductive types they mention in turn: where the kernel's nested-inductive
-/// translation opens a local from an earlier declaration's constructor.
-pub fn origins(k: &Input, roots: &[kt::Expr]) -> Origins {
-    let mut out = Origins::default();
-    let mut seen_terms = rustc_hash::FxHashSet::default();
-    let mut seen_types = rustc_hash::FxHashSet::default();
-    let mut todo: Vec<kt::Expr> = roots.to_vec();
-    while let Some(x) = todo.pop() {
-        if !seen_terms.insert(x) {
-            continue;
-        }
-        match &k.t.nodes[x as usize] {
-            Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => todo.extend([*f, *a]),
-            Node::Let(t, v, b) => todo.extend([*t, *v, *b]),
-            Node::Proj(_, _, y) => todo.push(*y),
-            Node::Const(n, _) => {
-                let Ok(d) = k.env.get(*n) else { continue };
-                let leap_kernel::env::Kind::Inductive { ctors, .. } = &d.kind else { continue };
-                if !seen_types.insert(*n) {
-                    continue;
-                }
-                for &c in ctors {
-                    let Ok(cd) = k.env.get(c) else { continue };
-                    let mut t = cd.ty;
-                    let mut i = 0;
-                    while let Node::Pi(_, b) = &k.t.nodes[t as usize] {
-                        out.entry(t).or_insert((c, i));
-                        t = *b;
-                        i += 1;
-                    }
-                    todo.push(cd.ty);
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 /// The report of the refusal `e`, whose handles are `k`'s, the elaborator's binders read back by `binders`.
-pub fn of_error(k: &Input, e: &leap_kernel::error::Error, binders: Binders<'_>, origins: &Origins) -> Report {
+pub fn of_error(k: &Input, e: &leap_kernel::error::Error, binders: Binders<'_>) -> Report {
     let out = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(), locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Interrupted };
-    let mut b = Builder { k, binders, origins, names: FxHashMap::default(), levels: FxHashMap::default(), terms: FxHashMap::default(), out };
+    let mut b = Builder { k, binders, names: FxHashMap::default(), levels: FxHashMap::default(), terms: FxHashMap::default(), out };
     for s in e.provisional_constants() {
         let c = (b.name(s.name), s.params.iter().map(|&p| b.name(p)).collect(), b.term(s.ty));
         b.out.provisional.push(c);

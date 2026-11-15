@@ -308,6 +308,9 @@ pub struct Elab<C: Core> {
     /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
     /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
     pub inline_marks: Vec<(Name, u8)>,
+    /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
+    /// definitions are compiled.
+    pub implemented_by: Vec<(Name, Name)>,
     /// The parser entries Lean's parser extension takes up once the command's definitions are compiled.
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
@@ -434,6 +437,7 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             inline_marks: Vec::new(),
+            implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             compiled_at_once: Default::default(),

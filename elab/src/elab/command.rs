@@ -76,6 +76,7 @@ impl<C: Core> Elab<C> {
             self.after_compile.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
+            self.implemented_by.clear();
         }
         r
     }
@@ -95,7 +96,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
-        if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() {
+        if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
             self.reset();
         }
         self.lean_meta_compile()?;

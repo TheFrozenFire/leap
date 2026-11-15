@@ -175,6 +175,75 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `elabUnsafe` (`unsafe t`): `t` elaborated and synthesized as the auxiliary definition `D.unsafe_i`
+    /// (`mkAuxDefinitionFor`, unsafe when it mentions an unsafe constant, always inlined and compiled), and the
+    /// opaque `D.unsafe_impl_i` of its type implemented by it (`setImplementedBy`), applied to what it closes over.
+    pub(super) fn elab_unsafe(&mut self, stx: &crate::syntax::Syntax, expected: Option<Expr>) -> R<Expr> {
+        let t = self.with_synthesize(|me| me.elab_term(&stx.arg(1), expected, true, true))?;
+        let t = self.m.instantiate_mvars(t);
+        if self.m.st_ref().has_mvar(t) {
+            return err("unsafe: the term has unassigned metavariables");
+        }
+        let name = self.mk_aux_decl_name("unsafe");
+        let ty = self.m.infer(t)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let c = self.mk_value_type_closure(ty, t, false)?;
+        // `mkDefinitionValInferringUnsafe`.
+        let unsafe_ = self.mentions_unsafe(c.ty) || self.mentions_unsafe(c.value);
+        let kind = AuxKind::Def(self.regular_hints(c.value));
+        let exported = self.aux_export(name, kind);
+        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_ }, None, None);
+        self.fork_on_add(kind, false);
+        let impl_name = self.mk_aux_decl_name("unsafe_impl");
+        if self.marked_meta.contains(&self.decl_name) {
+            self.mark_meta(name);
+            self.mark_meta(impl_name);
+        }
+        // `setInlineAttribute unsafeFn .alwaysInline`, `compileDecls #[unsafeFn]`.
+        self.set_inline(name, 4);
+        self.compile_later(&[name]);
+        // `mkOfNonempty`: `Classical.ofNonempty` of the type.
+        let u = self.m.get_level(c.ty)?;
+        let nonempty = self.m.n("Nonempty");
+        let cls = self.m.st().cnst(nonempty, &[u]);
+        let cls = self.m.st().app(cls, c.ty);
+        let inst = self.m.synth_instance(cls)?.ok_or_else(|| crate::meta::Ex::Error("unsafe: failed to synthesize Nonempty".into()))?;
+        let of_nonempty = self.m.n("Classical.ofNonempty");
+        let f = self.m.st().cnst(of_nonempty, &[u]);
+        let value = self.m.st().apps(f, &[c.ty, inst]);
+        let impl_kind = AuxKind::Opaque;
+        let exported = self.aux_export(impl_name, impl_kind);
+        self.add_aux_decl(AuxDecl { name: impl_name, lparams: c.level_params.clone(), ty: c.ty, value, kind: impl_kind, exported, unsafe_: false }, None, None);
+        self.fork_on_add(impl_kind, false);
+        self.set_implemented_by(impl_name, name);
+        let f = self.m.st().cnst(impl_name, &c.level_args);
+        Ok(self.m.st().apps(f, &c.expr_args))
+    }
+
+    /// Whether `e` mentions an unsafe constant (`Environment.hasUnsafe`).
+    fn mentions_unsafe(&self, e: Expr) -> bool {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::Const(c, _) => {
+                    if self.m.find(c).is_some_and(|k| k.unsafe_) {
+                        return true;
+                    }
+                }
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Lean's `mkAuxDefinition name type value (compile := false)` with the reducibility status `red`: the closure as
     /// a definition of regular hints, applied to what it closes over; exported unless `expose` is false
     /// (`withoutExporting`).
