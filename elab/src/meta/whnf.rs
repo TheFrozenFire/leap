@@ -218,7 +218,9 @@ impl Meta {
             Matcher::Partial | Matcher::Stuck => return e,
             Matcher::NotMatcher => {}
         }
-        let E::Const(c, us) = self.st.get(f2) else { return e };
+        // The head reduced to may be an application itself: its function's constant, the new term's arguments.
+        let (h, args) = self.st.app_args(e);
+        let E::Const(c, us) = self.st.get(h) else { return e };
         let Some(ci) = self.find(c) else { return e };
         match &ci.kind {
             Kind::Rec { .. } => match self.reduce_rec(c, us, &args) {
@@ -1112,7 +1114,10 @@ impl Meta {
                 e1
             };
         }
-        let use_cache = !self.st.has_mvar(e);
+        // Lean keys its `whnf` cache by the configuration as well: results with projections or iota left alone (as
+        // simp indexes terms) are neither looked up nor kept.
+        let variant = self.cfg.proj_none || self.cfg.no_iota;
+        let use_cache = !self.st.has_mvar(e) && !variant;
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
@@ -1120,7 +1125,7 @@ impl Meta {
             }
         }
         let (k, r, ep, t) = self.whnf_memo[slot];
-        if k == e.0 && t == self.transparency && ep == self.assign_epoch {
+        if !variant && k == e.0 && t == self.transparency && ep == self.assign_epoch {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
@@ -1139,7 +1144,7 @@ impl Meta {
         self.whnf_let_mvar |= outer;
         if use_cache && !let_mvar {
             self.caches.whnf.insert((e, self.transparency), r);
-        } else {
+        } else if !variant {
             self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
         }
         r
