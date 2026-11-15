@@ -304,7 +304,31 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
     }
 }
 
+/// `Raw₀.Const.get?` for erased FVarId keys, with its derived hash and scrambled bucket index.
+fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (map, key) = (a[0] as O, a[1] as O);
+        let buckets = ctor_get(map, 1);
+        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key));
+        let fold = hash ^ (hash >> 32);
+        let index = ((fold ^ (fold >> 16)) as usize) & (array_size(buckets) - 1);
+        let mut list = array_get(buckets, index);
+        while !is_scalar(list) {
+            if name_eq(ctor_get(list, 0), key) {
+                let value = ctor_get(list, 1);
+                inc(value);
+                let some = alloc_ctor(1, 1, 0);
+                ctor_set(some, 0, value);
+                return Ok(some as u64);
+            }
+            list = ctor_get(list, 2);
+        }
+        Ok(bx(0) as u64)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg", fvar_hashmap_get, Own::Borrow);
     rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
     rt.over("Lean.Expr.isAppOfArity'", |rt, a| app_of_arity(rt, a, true), Own::Borrow);
     rt.over("Lean.NameMap.find?", name_map_find, Own::Borrow);
@@ -342,6 +366,65 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use lean_rt::images::mk_name;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn native_fvar_hashmap_lookup_matches_lean_buckets_and_collisions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = super::super::super::fun(rt, "Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg");
+            let keys: Vec<_> = (0..192).map(|i| match i {
+                0 => bx(0),
+                1 => mk_name("hashmap.λ"),
+                _ if i % 3 == 0 => lean_rt::name::mk_name_num(mk_name("hashmap"), i),
+                _ => mk_name(&format!("hashmap.key{i}")),
+            }).collect();
+            for n in [1, 2, 16, 64, 256] {
+                unsafe {
+                    let mut buckets = vec![bx(0); n];
+                    for (i, &key) in keys[..128].iter().enumerate() {
+                        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key));
+                        let fold = hash ^ (hash >> 32);
+                        let index = ((fold ^ (fold >> 16)) as usize) & (n - 1);
+                        let list = alloc_ctor(1, 3, 0);
+                        inc(key);
+                        ctor_set(list, 0, key);
+                        let value = alloc_ctor(0, 1, 0);
+                        ctor_set(value, 0, bx(i));
+                        ctor_set(list, 1, value);
+                        ctor_set(list, 2, buckets[index]);
+                        buckets[index] = list;
+                    }
+                    let map = alloc_ctor(0, 2, 0);
+                    ctor_set(map, 0, bx(128));
+                    ctor_set(map, 1, lean_rt::prims::array::mk_array(&buckets));
+                    for (i, &key) in keys.iter().enumerate() {
+                        // A distinct allocation checks structural Name equality.
+                        let query = match i {
+                            0 => bx(0),
+                            _ if i > 1 && i % 3 == 0 => lean_rt::name::mk_name_num(mk_name("hashmap"), i),
+                            _ => mk_name(&lean_rt::name::name_string(key)),
+                        };
+                        let args = [map as u64, query as u64];
+                        let expected = rt.call_ir(f, &args).unwrap() as O;
+                        let actual = fvar_hashmap_get(rt, &args).unwrap() as O;
+                        assert_eq!(is_scalar(actual), is_scalar(expected), "bucket count {n}, key {i}");
+                        assert_eq!(is_scalar(actual), i >= 128);
+                        if i < 128 {
+                            assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0));
+                            assert_eq!(unbx(ctor_get(ctor_get(actual, 0), 0)), i);
+                        }
+                        dec(actual); dec(expected); dec(query);
+                    }
+                    dec(map);
+                }
+            }
+            for key in keys { dec(key); }
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
