@@ -41,17 +41,21 @@ enum ImportSource {
 struct ImportLayers {
     edges: FxHashMap<(usize, ImportSource), usize>,
     nodes: Vec<(usize, ImportSource)>,
+    project: Vec<bool>,
 }
 
 impl ImportLayers {
     fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
         let next = self.nodes.len() + 1;
+        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
         *self.edges.entry((parent, source.clone())).or_insert_with(|| {
             self.nodes.push((parent, source));
+            self.project.push(project);
             next
         })
     }
     fn node(&self, layer: usize) -> &(usize, ImportSource) { &self.nodes[layer - 1] }
+    fn is_project(&self, layer: usize) -> bool { layer != 0 && self.project[layer - 1] }
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
@@ -202,6 +206,8 @@ pub struct Exts {
     entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     /// Each entry key's parent, immutable entry array and non-empty source depth.
     entry_sources: Vec<(usize, O, usize)>,
+    /// Entry chains containing build-module entries; dependency chains stay shared across module views.
+    project_entry_keys: rustc_hash::FxHashSet<usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
@@ -250,6 +256,29 @@ pub struct Exts {
 }
 
 impl Exts {
+    /// Retain the immutable dependency folds. Live environments own any project states they still need;
+    /// another import view can replay its project entries over the dependency prefix.
+    fn forget_project_imports(&mut self) {
+        self.dependency_states.retain(|&(layer, _), state| {
+            if !self.imports.is_project(layer) { return true; }
+            dec(*state);
+            false
+        });
+        for imports in self.scoped_imports.values_mut() {
+            imports.states.retain(|key, (state, scoped)| {
+                if !self.project_entry_keys.contains(key) { return true; }
+                dec(*state);
+                dec(*scoped);
+                false
+            });
+            imports.finalized.retain(|key, state| {
+                if !self.project_entry_keys.contains(key) { return true; }
+                dec(*state);
+                false
+            });
+        }
+    }
+
     fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
         if self.persistent_registry.as_ref().is_none_or(|r| r.input.0 != input) {
             let mut extensions = FxHashMap::default();
@@ -1325,9 +1354,10 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         let ls = &mut rt.host.exts.imports;
         if let Some(&i) = rt.host.exts.module_indices.get(&module) {
             let source = ImportSource::Image(i, private);
-            dependency = ls.extend(dependency, source.clone());
-            import = ls.extend(import, source.clone());
-            entries = ls.extend(entries, source);
+            let (d, i, e) = (dependency, import, entries);
+            dependency = ls.extend(d, source.clone());
+            import = if i == d { dependency } else { ls.extend(i, source.clone()) };
+            entries = if e == d { dependency } else if e == i { import } else { ls.extend(e, source) };
             continue;
         }
         let count = record_key(&module);
@@ -1726,6 +1756,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
             if nk == next {
                 let depth = if key == 0 { 1 } else { rt.host.exts.entry_sources[key - 1].2 + 1 };
                 rt.host.exts.entry_sources.push((key, entries, depth));
+                if !matches!(source, ImportSource::Image(..)) || rt.host.exts.project_entry_keys.contains(&key) {
+                    rt.host.exts.project_entry_keys.insert(nk);
+                }
             }
             key = nk;
         }
@@ -2001,6 +2034,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.layers_ready = false;
     ensure_import_layers(rt);
     forget_states(rt);
+    rt.host.exts.forget_project_imports();
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -3141,6 +3175,25 @@ mod import_tests {
                     dec(expected);
                 }
                 assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
+                let extension = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+                rt.host.exts.module_entries.insert("ImportTest.project".into(),
+                    [FxHashMap::from_iter([(extension, b)]), FxHashMap::default()]);
+                let project = rt.host.exts.imports.extend(second, ImportSource::Entries("ImportTest.project".into(), false));
+                let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                let dependency = rt.host.exts.dependency_states[&(second, i)];
+                for o in [a, b, b] { inc(o); }
+                let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
+                let add = unsafe { ctor_get(p, 2) };
+                for o in [add, ctx] { inc(o); }
+                let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
+                let expected = est_value(rt, out, "reference project import").unwrap();
+                rt.host.exts.forget_project_imports();
+                assert_eq!(rt.host.exts.dependency_states[&(second, i)], dependency);
+                assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
+                assert!(same(got, expected));
+                let rebuilt = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                assert!(same(rebuilt, expected));
+                for o in [got, rebuilt, expected] { dec(o); }
                 dec(dependency_entries);
                 dec(entries);
             }
