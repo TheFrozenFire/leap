@@ -31,6 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[repr(u8)]
 pub enum Transparency {
     Reducible,
     Instances,
@@ -238,6 +239,12 @@ enum Undo {
 /// Assignments made since a saved state, to re-establish it later
 /// (instance search jumps between such states).
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
+
+fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
+    // Epoch zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
+    // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
+    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Snap {
@@ -498,7 +505,7 @@ impl Meta {
             imv_memo: vec![(0, 0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             undo_epoch: 1,
             imv_done: vec![(0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
-            whnf_memo: vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            whnf_memo: empty_whnf_memo(),
             infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
@@ -1161,7 +1168,7 @@ impl Meta {
             return f(self);
         }
         let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         self.eta_struct = on;
         let r = f(self);
         self.eta_struct = !on;
@@ -1176,7 +1183,7 @@ impl Meta {
             return f(self);
         }
         let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         self.smart_unfolding = on;
         let r = f(self);
         self.smart_unfolding = !on;
@@ -1199,7 +1206,7 @@ impl Meta {
     /// empty set are kept across switches (under structure eta), those of a nonempty set dropped on exit.
     pub fn enter_zeta_delta(&mut self, on: bool, set: FxHashSet<u32>) -> ZetaSaved {
         let keep = self.eta_struct;
-        let fresh = || (inst::Caches::default(), vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let fresh = || (inst::Caches::default(), empty_whnf_memo());
         let target = match keep && set.is_empty() {
             true => self.zeta_stash[on as usize].take().unwrap_or_else(fresh),
             false => fresh(),
@@ -1237,7 +1244,7 @@ impl Meta {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
         let outer = self.zeta_tracked.replace(FxHashSet::default());
         let r = f(self);
