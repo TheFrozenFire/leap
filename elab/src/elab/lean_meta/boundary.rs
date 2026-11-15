@@ -225,6 +225,26 @@ pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r))
 }
 
+/// `whnfD`, `whnfR` and `whnfI` change only the reader's transparency before calling `whnf`.
+fn whnf_fixed<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let context = a[1] as O;
+    let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
+    if unsafe { *ctor_scalar(ctor_get(keyed, 0), 0, 9) } == MODE { return whnf(rt, a); }
+    let set = rt.host.fns.config_set_transparency;
+    let keyed = rt.call_borrowing(set, &[MODE as u64, keyed as u64])? as O;
+    let context = unsafe {
+        let copy = copy_ctor(context);
+        dec(ctor_get(copy, MCTX_CONFIG));
+        ctor_set(copy, MCTX_CONFIG, keyed);
+        copy
+    };
+    let mut args = a.to_vec();
+    args[1] = context as u64;
+    let result = whnf(rt, &args);
+    dec(context);
+    result
+}
+
 /// `Core.checkSystem`'s common case; Lean constructs cancellation and timeout exceptions.
 pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe {
@@ -1513,6 +1533,9 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     terms::register(rt);
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
+        ("Lean.Meta.whnfD", whnf_fixed::<C, 1>),
+        ("Lean.Meta.whnfR", whnf_fixed::<C, 2>),
+        ("Lean.Meta.whnfI", whnf_fixed::<C, 3>),
         ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const),
         ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
@@ -1547,6 +1570,63 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn fixed_transparency_queries_match_lean_and_preserve_the_callers_mode() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
+            let st_init = super::super::fun(rt, "Lean.Meta.instInhabitedState");
+            let context = rt.call(ctx_init, &[]).unwrap() as O;
+            let state = rt.call(st_init, &[]).unwrap() as O;
+            let initial = state::initial(rt, &[]).unwrap();
+            let state = unsafe { let s = copy_ctor(state); dec(ctor_get(s, 0)); ctor_set(s, 0, initial); s };
+            let reference = unsafe { alloc_cell(REF, state, bx(0)) };
+            let prop = elab.m.st.prop();
+            let bound = elab.m.st.bvar(0);
+            let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bound);
+            let beta = elab.m.st.app(identity, prop);
+            for mode in 0..6 {
+                let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
+                let set = rt.host.fns.config_set_transparency;
+                let keyed = rt.call_borrowing(set, &[mode, keyed as u64]).unwrap() as O;
+                let ctx = unsafe { let c = copy_ctor(context); dec(ctor_get(c, MCTX_CONFIG)); ctor_set(c, MCTX_CONFIG, keyed); c };
+                for (name, handler) in [("Lean.Meta.whnfD", whnf_fixed::<Native, 1> as Prim<H<Native>>),
+                    ("Lean.Meta.whnfR", whnf_fixed::<Native, 2>), ("Lean.Meta.whnfI", whnf_fixed::<Native, 3>)] {
+                    let f = super::super::fun(rt, name);
+                    for term in [prop, identity, beta] {
+                        let term = expr(&mut rt.host, term);
+                        let args = [term as u64, ctx as u64, reference as u64, bx(0) as u64, bx(0) as u64, 0];
+                        for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                            if p.ty.is_obj() && !p.borrow { inc(o as O); }
+                        }
+                        let expected = rt.call_ir(f, &args).unwrap() as O;
+                        let actual = handler(rt, &args).unwrap() as O;
+                        unsafe {
+                            assert_eq!(tag(expected), 0); assert_eq!(tag(actual), 0);
+                            assert!(terms::eq(rt, ctor_get(expected, 0), ctor_get(actual, 0), false).unwrap());
+                            assert_eq!(*ctor_scalar(ctor_get(keyed, 0), 0, 9) as u64, mode);
+                            assert_eq!(ctor_get(ctx, MCTX_CONFIG), keyed);
+                        }
+                        assert_eq!(elab.m.transparency(), Transparency::Default);
+                        dec(expected); dec(actual); dec(term);
+                    }
+                }
+                dec(ctx);
+            }
+            dec(context); dec(reference);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
