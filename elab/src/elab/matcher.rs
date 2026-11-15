@@ -273,115 +273,153 @@ impl<C: Core> Elab<C> {
             || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e).is_some() || self.uint_value(e).is_some()
     }
 
+    /// Lean's `getOfNatValue?`: `OfNat.ofNat T n _` with `n` a literal and `T` reducing (`whnfD`) to an application
+    /// of `decl`, as `(n, T reduced)`.
+    fn of_nat_lit_value(&mut self, e: Expr, decl: &str) -> Option<(u64, Expr)> {
+        let e = self.m.st().strip_mdata(e);
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+            return None;
+        }
+        let ty = self.whnf_default(args[0]);
+        let head = self.m.st_ref().app_fn(ty);
+        if self.m.st_ref().const_name(head) != Some(self.m.n(decl)) {
+            return None;
+        }
+        let n = self.m.st().strip_mdata(args[1]);
+        match self.m.st_ref().get(n) {
+            E::Nat(n) => Some((n, ty)),
+            _ => None,
+        }
+    }
+
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
     pub(super) fn nat_value(&mut self, e: Expr) -> Option<u64> {
         let e = self.m.st().strip_mdata(e);
         if let E::Nat(n) = self.m.st_ref().get(e) {
             return Some(n);
         }
-        let (f, args) = self.m.st_ref().app_args(e);
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
-            return None;
-        }
-        let nat = self.m.n("Nat");
-        if self.m.st_ref().const_name(args[0]) != Some(nat) {
-            return None;
-        }
-        match self.m.st_ref().get(args[1]) {
-            E::Nat(n) => Some(n),
-            _ => None,
-        }
+        self.of_nat_lit_value(e, "Nat").map(|(n, _)| n)
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
     fn int_value(&mut self, e: Expr) -> Option<i128> {
+        if let Some((n, _)) = self.of_nat_lit_value(e, "Int") {
+            return Some(n as i128);
+        }
+        let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
-        let int = self.m.n("Int");
-        let neg = self.m.n("Neg.neg");
-        if self.m.st_ref().const_name(f) == Some(neg) && args.len() == 3 && self.m.st_ref().const_name(args[0]) == Some(int) {
-            return self.int_value(args[2]).filter(|&v| v > 0).map(|v| -v);
+        if self.m.st_ref().const_name(f) != Some(self.m.n("Neg.neg")) || args.len() != 3 {
+            return None;
         }
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) == Some(ofnat) && args.len() == 3 && self.m.st_ref().const_name(args[0]) == Some(int) {
-            if let E::Nat(n) = self.m.st_ref().get(args[1]) {
-                return Some(n as i128);
-            }
-        }
-        None
+        self.of_nat_lit_value(args[2], "Int").map(|(n, _)| -(n as i128))
     }
 
-    /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` a literal, as `(n, k mod n)`.
+    fn whnf_default(&mut self, e: Expr) -> Expr {
+        self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e))
+    }
+
+    /// The argument of the type application `ty`.
+    fn type_arg(&self, ty: Expr) -> Option<Expr> {
+        match self.m.st_ref().get(ty) {
+            E::App(_, a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` reducing to a positive literal, as `(n, k mod n)`.
     fn fin_value(&mut self, e: Expr) -> Option<(u64, u64)> {
-        let (f, args) = self.m.st_ref().app_args(e);
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
-            return None;
-        }
-        let (tf, targs) = self.m.st_ref().app_args(args[0]);
-        let fin = self.m.n("Fin");
-        if self.m.st_ref().const_name(tf) != Some(fin) || targs.len() != 1 {
-            return None;
-        }
-        let ty_n = targs[0];
-        let n = self.nat_value(ty_n)?;
-        let E::Nat(k) = self.m.st_ref().get(args[1]) else { return None };
+        let (k, ty) = self.of_nat_lit_value(e, "Fin")?;
+        let n = self.type_arg(ty)?;
+        let n = self.whnf_default(n);
+        let n = self.nat_value(n)?;
         if n == 0 {
             return None;
         }
         Some((n, k % n))
     }
 
-    /// Lean's `getBitVecValue?`: `OfNat.ofNat (BitVec w) k _` with `w` a literal.
+    /// Lean's `getBitVecValue?`: `BitVec.ofNat w k`, `BitVec.ofNatLT w k _` or `OfNat.ofNat (BitVec w) k _` with `w`
+    /// reducing to a literal, as `(w, k mod 2^w)`.
     fn bitvec_value(&mut self, e: Expr) -> Option<(u64, u64)> {
+        let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
-            return None;
-        }
-        let (tf, targs) = self.m.st_ref().app_args(args[0]);
-        let bv = self.m.n("BitVec");
-        if self.m.st_ref().const_name(tf) != Some(bv) || targs.len() != 1 {
-            return None;
-        }
-        let w = targs[0];
-        let w = self.nat_value(w)?;
-        let E::Nat(k) = self.m.st_ref().get(args[1]) else { return None };
+        let head = self.m.st_ref().const_name(f);
+        let (w, k) = if head == Some(self.m.n("BitVec.ofNat")) && args.len() == 2
+            || head == Some(self.m.n("BitVec.ofNatLT")) && args.len() == 3
+        {
+            (self.nat_value(args[0])?, self.nat_value(args[1])?)
+        } else {
+            let (k, ty) = self.of_nat_lit_value(e, "BitVec")?;
+            let w = self.type_arg(ty)?;
+            let w = self.whnf_default(w);
+            (self.nat_value(w)?, k)
+        };
         Some((w, if w >= 64 { k } else { k % (1u64 << w) }))
     }
 
     /// Lean's `getCharValue?`: `Char.ofNat n`.
     fn char_value(&mut self, e: Expr) -> Option<u64> {
+        let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
         let c = self.m.n("Char.ofNat");
         if self.m.st_ref().const_name(f) != Some(c) || args.len() != 1 {
             return None;
         }
-        let a = args[0];
-        self.nat_value(a)
+        self.nat_value(args[0])
     }
 
-    /// Lean's `getUIntNValue?`: `OfNat.ofNat UIntN k _`.
-    fn uint_value(&mut self, e: Expr) -> Option<u64> {
-        let (f, args) = self.m.st_ref().app_args(e);
-        let ofnat = self.m.n("OfNat.ofNat");
-        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
-            return None;
-        }
-        let t = self.m.st_ref().const_name(args[0])?;
-        let ts = self.m.st_ref().names.display(t);
-        if !matches!(ts.as_str(), "UInt8" | "UInt16" | "UInt32" | "UInt64") {
-            return None;
-        }
-        match self.m.st_ref().get(args[1]) {
-            E::Nat(n) => Some(n),
-            _ => None,
-        }
+    /// Lean's `getUIntNValue?`: `OfNat.ofNat UIntN k _`, with the type's name.
+    fn uint_value(&mut self, e: Expr) -> Option<(&'static str, u64)> {
+        ["UInt8", "UInt16", "UInt32", "UInt64"].into_iter().find_map(|t| self.of_nat_lit_value(e, t).map(|(n, _)| (t, n)))
     }
 
-    /// Lean's `normLitValue`: a value with its instance in normal form (`OfNat.ofNat T n inst` as elaborated).
-    fn norm_lit_value(&mut self, e: Expr) -> Expr {
-        self.m.instantiate_mvars(e)
+    /// Lean's `normLitValue`: a literal value as its type's `toExpr` gives it.
+    pub(super) fn norm_lit_value(&mut self, e: Expr) -> Expr {
+        let z = crate::level::LevelStore::ZERO;
+        let e = self.m.instantiate_mvars(e);
+        if let Some(n) = self.nat_value(e) {
+            return self.mk_nat_lit(n);
+        }
+        if let Some(i) = self.int_value(e) {
+            let int = self.mk_const_app("Int", &[], &[]);
+            let r = self.m.st().nat_lit(i.unsigned_abs() as u64);
+            let inst = self.mk_const_app("instOfNat", &[], &[r]);
+            let n = self.mk_const_app("OfNat.ofNat", &[z], &[int, r, inst]);
+            if i >= 0 {
+                return n;
+            }
+            let neg = self.mk_const_app("Int.instNegInt", &[], &[]);
+            return self.mk_const_app("Neg.neg", &[z], &[int, neg, n]);
+        }
+        if let Some((n, k)) = self.fin_value(e) {
+            let ne = self.mk_nat_lit(n);
+            let fin = self.mk_const_app("Fin", &[], &[ne]);
+            let r = self.m.st().nat_lit(k);
+            let pred = self.mk_nat_lit(n - 1);
+            let nz = self.mk_const_app("Nat.instNeZeroSucc", &[], &[pred]);
+            let inst = self.mk_const_app("Fin.instOfNat", &[], &[ne, nz, r]);
+            return self.mk_const_app("OfNat.ofNat", &[z], &[fin, r, inst]);
+        }
+        if let Some((w, k)) = self.bitvec_value(e) {
+            let (we, ke) = (self.mk_nat_lit(w), self.mk_nat_lit(k));
+            return self.mk_const_app("BitVec.ofNat", &[], &[we, ke]);
+        }
+        if let E::Str(_) = self.m.st_ref().get(e) {
+            return e;
+        }
+        if let Some(c) = self.char_value(e) {
+            let r = self.m.st().nat_lit(c);
+            return self.mk_const_app("Char.ofNat", &[], &[r]);
+        }
+        if let Some((t, n)) = self.uint_value(e) {
+            let ty = self.mk_const_app(t, &[], &[]);
+            let r = self.m.st().nat_lit(n);
+            let inst = self.mk_const_app(&format!("{t}.instOfNat"), &[], &[r]);
+            return self.mk_const_app("OfNat.ofNat", &[z], &[ty, r, inst]);
+        }
+        e
     }
 
     // Moves.
@@ -1711,7 +1749,7 @@ impl<C: Core> Elab<C> {
             };
         }
         if self.is_match_value(e) {
-            return Ok(Pattern::Val(e));
+            return Ok(Pattern::Val(self.norm_lit_value(e)));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
             return Ok(Pattern::Var(x));

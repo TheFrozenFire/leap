@@ -211,8 +211,8 @@ impl<C: Core> Elab<C> {
         Some(self.apply_out(out))
     }
 
-    /// The attribute instance `attrKind macro k` of a macro in force as `kind` says.
-    fn macro_attr_instance(&mut self, k: crate::name::Name, kind: Kind) -> crate::syntax::Syntax {
+    /// The attribute instance `$kind $attr $arg`.
+    fn attr_instance(&mut self, attr: &str, arg: crate::name::Name, kind: Kind) -> crate::syntax::Syntax {
         use crate::syntax::Syntax;
         let mut n = |s: &str| self.m.st().names.of(s);
         let null = n("null");
@@ -222,7 +222,7 @@ impl<C: Core> Elab<C> {
             Kind::Local => vec![Syntax::node(n("Lean.Parser.Term.local"), vec![Syntax::atom("local")])],
         };
         let attr_kind = Syntax::node(n("Lean.Parser.Term.attrKind"), vec![Syntax::node(null, modifier)]);
-        let simple = Syntax::node(n("Lean.Parser.Attr.simple"), vec![Syntax::ident(n("macro")), Syntax::node(null, vec![Syntax::ident(k)])]);
+        let simple = Syntax::node(n("Lean.Parser.Attr.simple"), vec![Syntax::ident(n(attr)), Syntax::node(null, vec![Syntax::ident(arg)])]);
         Syntax::node(n("Lean.Parser.Term.attrInstance"), vec![attr_kind, simple])
     }
 
@@ -253,7 +253,7 @@ impl<C: Core> Elab<C> {
         }
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
-            let inst = self.macro_attr_instance(k, kind);
+            let inst = self.attr_instance("macro", k, kind);
             self.defer_attribute(decl, &inst, "macro");
             let names = &self.m.st_ref().names;
             let scope = match kind {
@@ -264,6 +264,11 @@ impl<C: Core> Elab<C> {
             let rec = serde_json::json!({ "macro": crate::run::name_json(names, k), "decl": crate::run::name_json(names, decl), "scope": scope });
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
+        }
+        // `@[app_unexpander c] decl`, Lean's entry the pretty printer reads, once `decl` is compiled.
+        for (c, decl, kind) in out.unexpanders {
+            let inst = self.attr_instance("app_unexpander", c, kind);
+            self.defer_attribute(decl, &inst, "app_unexpander");
         }
         for (decl, attrs) in out.attrs {
             // The attributes as `attribute [...] decl` gives them.

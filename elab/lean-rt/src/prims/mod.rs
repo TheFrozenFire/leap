@@ -1,6 +1,7 @@
 //! Lean's C runtime, as primitives of the interpreter.
 pub mod array;
 pub mod io;
+pub mod json;
 pub mod num;
 pub mod string;
 pub mod sys;

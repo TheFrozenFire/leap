@@ -358,7 +358,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     mark_persistent(ir_exts);
     let kenv = mk(0, &[consts, diag, unsafe { alloc_external(realize::K_MODULES, 0) }, exts, ir_exts, header], 1);
     unsafe { *ctor_scalar(kenv, 6, 0) = 1 };
-    let f = rt.find(lean_rt::images::mk_name("Lean.Environment.ofKernelEnv")).expect("empty asynchronous environment");
+    let f = rt.find_str("Lean.Environment.ofKernelEnv").expect("empty asynchronous environment");
     let env = rt.call_borrowing(f, &[kenv as u64])? as O;
     dec(kenv);
     mark_persistent(env);
@@ -737,7 +737,7 @@ fn checked_exts<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<O> {
         inc(exts);
         return Ok(exts);
     }
-    let get = rt.find(lean_rt::images::mk_name("Task.get")).expect("Task.get");
+    let get = rt.find_str("Task.get").expect("Task.get");
     let kernel = rt.call_borrowing(get, &[bx(0) as u64, task as u64])? as O;
     let exts = unsafe { ctor_get(kernel, 3) };
     inc(exts);
@@ -920,7 +920,7 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, epoch: usize) -> R
         return Ok(o);
     }
     let names = rt.host.elab().m.module_constants(module, true);
-    let find = |rt: &Rt<H<C>>, n: &str| rt.find(lean_rt::images::mk_name(n)).unwrap_or_else(|| panic!("{n}"));
+    let find = |rt: &Rt<H<C>>, n: &str| rt.find_str(n).unwrap_or_else(|| panic!("{n}"));
     let (beq, hashable) = (rt.call(find(rt, "Lean.Name.instBEq"), &[])? as O, rt.call(find(rt, "Lean.instHashableName"), &[])? as O);
     let insert = find(rt, "Lean.PersistentHashMap.insert._redArg");
     let mut map = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, beq as u64, hashable as u64])? as O;
@@ -1434,6 +1434,16 @@ fn exts_version(exts: O) -> R<usize> {
     }
 }
 
+/// Whether one extension's state differs between environments, using the same version guards as
+/// `changed_extensions` without enumerating the persistent-extension registry.
+pub(super) fn extension_changed<C: Core>(rt: &Rt<H<C>>, ext: O, env0: O, env: O) -> R<bool> {
+    let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
+    if v == v0 || v == 0 || v & (1 << 63) != 0 { return Ok(false); }
+    let i = ext_idx(ext);
+    Ok(rt.host.exts.versions[v - 1].contains_key(&i)
+        && realize::version_state(rt, v, i) != realize::version_state(rt, v0, i))
+}
+
 /// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
@@ -1580,7 +1590,7 @@ fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
         }
         dec(arr);
         for registry in ["Leap.simpSets", "Leap.grindExtensions"] {
-            let f = rt.find(lean_rt::images::mk_name(registry)).expect("record extension registry");
+            let f = rt.find_str(registry).expect("record extension registry");
             let out = rt.call(f, &[bx(0) as u64])? as O;
             let entries = est_value(rt, out, "the record extension registry")?;
             for j in 0..unsafe { array_size(entries) } {
@@ -1642,7 +1652,7 @@ fn helper<C: Core>(rt: &mut Rt<H<C>>, f: u32, values: &[O]) -> R<O> {
 
 fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     if rt.host.exts.scoped_descrs.is_none() {
-        let f = rt.find(lean_rt::images::mk_name("Lean.scopedEnvExtensionsRef")).expect("scoped extension registry");
+        let f = rt.find_str("Lean.scopedEnvExtensionsRef").expect("scoped extension registry");
         let r = rt.call(f, &[])? as O;
         let registered = unsafe { *cell_val(r) };
         let mut descrs = FxHashMap::default();
@@ -1677,7 +1687,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         return Ok(state);
     }
     if !rt.host.exts.scoped_imports.contains_key(&i) {
-        let f = rt.find(lean_rt::images::mk_name("Lean.ScopedEnvExtension.mkInitial")).expect("scoped extension initialization");
+        let f = rt.find_str("Lean.ScopedEnvExtension.mkInitial").expect("scoped extension initialization");
         inc(descr);
         let out = helper(rt, f, &[descr, bx(0)])?;
         let template = est_value(rt, out, "scoped extension initial state")?;
@@ -1685,7 +1695,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
         inc(state);
         inc(scoped);
         inc(descr);
-        let insert = rt.find(lean_rt::images::mk_name("Lean.ScopedEnvExtension.ScopedEntries.insert")).expect("scoped entry insertion");
+        let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
         rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states, finalized: FxHashMap::default() });
@@ -2026,7 +2036,7 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
 /// `ModuleData.entries` arrays (extension name and its non-empty entries) of the exported and the private level.
 /// A module outside the module system has one level, the private one.
 pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
-    let f = rt.find(lean_rt::images::mk_name("Leap.exportEntriesUnsafe")).expect("Leap.exportEntriesUnsafe");
+    let f = rt.find_str("Leap.exportEntriesUnsafe").expect("Leap.exportEntriesUnsafe");
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
@@ -2226,6 +2236,18 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     Ok(rt.host.exts.push_version(m, scope))
 }
 
+/// Set an owned extension array, reusing a unique version as Lean's `Array.set` does.
+fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: O, s: O) -> R<O> {
+    let v = exts_version(exts.0)?;
+    if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+        let mode = unsafe { ctor_get(ext, 2) };
+        if !is_scalar(mode) || unbx(mode) == 0 { rt.host.exts.checked_extensions.insert(ext_idx(ext)); }
+        rt.host.exts.versions[v - 1].insert(ext_idx(ext), State(s));
+        return Ok(exts.into_object());
+    }
+    set_version(rt, exts.0, ext, s)
+}
+
 // `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
 // environment's extension states, whatever the extension's async mode.
 fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2382,17 +2404,20 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
-    let s = state(rt, ext, exts_version(exts)?)?;
-    inc(f);
+    let (ext, exts, f) = (a[1] as O, State(a[2] as O), a[3] as O);
+    let v = exts_version(exts.0)?;
+    // `Array.modify` transfers a unique array's element into the callback. Removing the map entry
+    // also lets a unique persistent-map path transfer its state without an extra reference.
+    let s = if v != 0 && v & (1 << 63) == 0 && unsafe { is_exclusive(exts.0) } {
+        rt.host.exts.versions[v - 1].remove(&ext_idx(ext))
+    } else { None };
+    let s = match s { Some(s) => s, None => state(rt, ext, v)? };
     let s2 = rt.apply(f, &[s.into_object()])?;
-    Ok(set_version(rt, exts, ext, s2)? as u64)
+    Ok(set_owned_version(rt, exts, ext, s2)? as u64)
 }
 // `setStateImpl (σ) (ext : @&) (exts) (s)`.
 fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ext, exts, s) = (a[1] as O, a[2] as O, a[3] as O);
-    inc(s);
-    Ok(set_version(rt, exts, ext, s)? as u64)
+    Ok(set_owned_version(rt, State(a[2] as O), a[1] as O, a[3] as O)? as u64)
 }
 
 /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
@@ -2523,7 +2548,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     }
     // `updateEnvAttributes`: the attributes they registered join `attributeExtension`'s state, which its
     // `addImportedFn` takes from `attributeMapRef`.
-    let attrs = rt.find(lean_rt::images::mk_name("Lean.attributeExtension")).expect("attributeExtension");
+    let attrs = rt.find_str("Lean.attributeExtension").expect("attributeExtension");
     let p = rt.call(attrs, &[])? as O;
     let i = ext_idx(unsafe { ctor_get(p, 0) });
     rt.host.exts.dependency_states.retain(|&(_, j), s| {
@@ -2872,12 +2897,12 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.TagAttribute.hasTag", attribute_has_tag),
         ("Lean.ParametricAttribute.getParamFromExt?", parametric_attribute_get),
         ("Lean.ParametricAttribute.getParamFromExt?._redArg", parametric_attribute_get),
-        ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
-        ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
     }
+    rt.over("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl, Own::Decl);
+    rt.over("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl, Own::Decl);
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
     for (n, f) in specialized {

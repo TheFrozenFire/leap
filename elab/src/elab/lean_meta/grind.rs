@@ -312,7 +312,47 @@ fn register_parent<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// The grind annotations tested by its expression traversals are exact application spines; metadata
+/// is not transparent to `Expr.isAppOfArity`.
+fn annotation<C: Core, const KIND: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (name, arity): (&[u8], _) = match KIND {
+        0 => (b"simpMatchDiscrsOnly", 2),
+        1 => (b"PreMatchCond", 1),
+        2 => (b"MatchCond", 1),
+        _ => unreachable!(),
+    };
+    let mut head = a[0] as O;
+    let mut matches = true;
+    for _ in 0..arity {
+        if terms::tag_of(rt, head)? != 5 { matches = false; break; }
+        head = terms::field(rt, head, 0)?;
+    }
+    if matches {
+        matches = terms::tag_of(rt, head)? == 4;
+        if matches {
+            let mut n = terms::field(rt, head, 0)?;
+            unsafe {
+                for component in [name, b"Grind", b"Lean"] {
+                    if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != component {
+                        matches = false;
+                        break;
+                    }
+                    n = ctor_get(n, 0);
+                }
+            }
+            matches &= n == bx(0);
+        }
+    }
+    Ok(if BOXED { bx(usize::from(matches)) as u64 } else { u64::from(matches) })
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly", annotation::<C, 0, false>, Own::Borrow);
+    rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed", annotation::<C, 0, true>, Own::Borrow);
+    rt.over("Lean.Meta.Grind.isPreMatchCond", annotation::<C, 1, false>, Own::Borrow);
+    rt.over("Lean.Meta.Grind.isPreMatchCond._boxed", annotation::<C, 1, true>, Own::Borrow);
+    rt.over("Lean.Meta.Grind.isMatchCond", annotation::<C, 2, false>, Own::Borrow);
+    rt.over("Lean.Meta.Grind.isMatchCond._boxed", annotation::<C, 2, true>, Own::Borrow);
     rt.over("Lean.Meta.Grind.getSimprocs._redArg", get_simprocs, Own::Borrow);
     rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", match_arg, Own::Borrow);
     rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?", match_args, Own::Borrow);
@@ -344,6 +384,46 @@ mod tests {
                 for j in 0..ctor_num_objs(a) { same(ctor_get(a, j), ctor_get(b, j)); }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn annotation_predicates_match_lean_on_exact_partial_and_metadata_spines() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let names = ["isSimpMatchDiscrsOnly", "isPreMatchCond", "isMatchCond"];
+            let callbacks: [[lean_rt::interp::Prim<H<Native>>; 2]; 3] = [
+                [annotation::<Native, 0, false>, annotation::<Native, 0, true>],
+                [annotation::<Native, 1, false>, annotation::<Native, 1, true>],
+                [annotation::<Native, 2, false>, annotation::<Native, 2, true>],
+            ];
+            let functions = names.map(|name| ["", "._boxed"].map(|suffix|
+                super::super::fun(rt, &format!("Lean.Meta.Grind.{name}{suffix}"))));
+            let argument = super::super::env::State(rt.call(rt.host.hs.expr_ctor[0], &[bx(0) as u64]).unwrap() as O);
+            for name in ["Lean.Grind.simpMatchDiscrsOnly", "Lean.Grind.PreMatchCond", "Lean.Grind.MatchCond",
+                "Other.Grind.PreMatchCond", "Lean.Other.MatchCond", "Lean.Grind.PreMatchCond.child"] {
+                let name = lean_rt::images::mk_name(name);
+                let mut nodes = vec![super::super::env::State(rt.call(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O)];
+                for _ in 0..5 {
+                    let head = nodes.last().unwrap().0;
+                    nodes.push(super::super::env::State(rt.call_borrowing(rt.host.hs.expr_ctor[5], &[head as u64, argument.0 as u64]).unwrap() as O));
+                }
+                for node in nodes {
+                    let metadata = super::super::env::State(rt.call_borrowing(rt.host.hs.expr_ctor[10], &[bx(0) as u64, node.0 as u64]).unwrap() as O);
+                    for input in [node.0, metadata.0] {
+                        for i in 0..3 { for j in 0..2 {
+                            let f = functions[i][j];
+                            if !rt.fns[f as usize].head.as_ref().unwrap().params[0].borrow { inc(input); }
+                            let expected = rt.call_ir(f, &[input as u64]).unwrap();
+                            assert_eq!(callbacks[i][j](rt, &[input as u64]).unwrap(), expected, "{}", names[i]);
+                        } }
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]

@@ -110,6 +110,34 @@ pub unsafe fn name_quick_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
     }
 }
 
+/// Lean's `Name.cmp`: equal constructor kinds compare their prefixes before their components.
+/// A deeper unequal prefix replaces the component's ordering, so no traversal stack is needed.
+pub unsafe fn name_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let mut order = Equal;
+    unsafe {
+        loop {
+            if a == b { return order; }
+            if is_scalar(a) { return Less; }
+            if is_scalar(b) { return Greater; }
+            let next = match (tag(a), tag(b)) {
+                (1, 1) => str_bytes(ctor_get(a, 1)).cmp(str_bytes(ctor_get(b, 1))),
+                (2, 2) => {
+                    let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
+                    if is_scalar(x) && is_scalar(y) { x.cmp(&y) }
+                    else { crate::prims::num::big(x).cmp(&crate::prims::num::big(y)) }
+                }
+                (2, 1) => return Less,
+                (1, 2) => return Greater,
+                _ => unreachable!("a name component"),
+            };
+            if next != Equal { order = next; }
+            a = ctor_get(a, 0);
+            b = ctor_get(b, 0);
+        }
+    }
+}
+
 /// The components of a name, outermost last.
 pub enum Comp<'a> {
     Str(&'a str),
@@ -260,6 +288,41 @@ pub fn mk_name_num(p: O, k: usize) -> O {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_comparison_matches_recursive_lean_order() {
+        unsafe fn reference(a: O, b: O) -> std::cmp::Ordering {
+            use std::cmp::Ordering::*;
+            unsafe {
+                if is_scalar(a) { return if is_scalar(b) { Equal } else { Less }; }
+                if is_scalar(b) { return Greater; }
+                match (tag(a), tag(b)) {
+                    (1, 2) => Greater,
+                    (2, 1) => Less,
+                    (kind, _) => reference(ctor_get(a, 0), ctor_get(b, 0)).then_with(|| {
+                        let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
+                        if kind == 1 { str_bytes(x).cmp(str_bytes(y)) }
+                        else { crate::prims::num::big(x).cmp(&crate::prims::num::big(y)) }
+                    }),
+                }
+            }
+        }
+        let mut names = vec![bx(0)];
+        for i in 0..128 {
+            let parent = names[i / 4];
+            inc(parent);
+            names.push(match i % 4 {
+                0 => mk_name_str(parent, "α"),
+                1 => mk_name_str(parent, "a"),
+                2 => mk_name_num(parent, i),
+                _ => name_node(parent, crate::prims::num::mk_nat(num_bigint::BigInt::from(i) << 96), 2),
+            });
+        }
+        for &a in &names {
+            for &b in &names { assert_eq!(unsafe { name_cmp(a, b) }, unsafe { reference(a, b) }); }
+        }
+        for name in names { dec(name); }
+    }
 
     #[test]
     fn name_text_matches_component_formatting() {

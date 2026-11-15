@@ -69,15 +69,28 @@ fn insert_new(t: O, key: O, value: O) -> O {
 
 /// Consume the tree, key and value with Lean's exclusive-node reuse.
 fn insert(t: O, key: O, value: O, replace: bool) -> O {
-    if !replace {
-        let mut current = t;
-        while !is_scalar(current) {
-            let order = unsafe { lean_rt::name::name_quick_cmp(key, ctor_get(current, 1)) };
-            if order == Ordering::Equal { dec(key); dec(value); return t; }
-            current = unsafe { ctor_get(current, if order == Ordering::Less { 3 } else { 4 }) };
+    if replace { insert_new(t, key, value) }
+    else { insert_if_new(t, key, value, true).unwrap_or(t) }
+}
+
+/// Delay mutation until a missing leaf is found. A shared ancestor makes its path borrowed, even when a
+/// descendant has a single reference; unchanged paths retain their original nodes on a duplicate.
+fn insert_if_new(t: O, key: O, value: O, owned: bool) -> Option<O> {
+    if is_scalar(t) { return Some(node(bx(0), key, value, bx(1), bx(1))); }
+    unsafe {
+        let (k, v, l, r) = (ctor_get(t, 1), ctor_get(t, 2), ctor_get(t, 3), ctor_get(t, 4));
+        let order = lean_rt::name::name_quick_cmp(key, k);
+        if order == Ordering::Equal { dec(key); dec(value); return None; }
+        let exclusive = owned && is_exclusive(t);
+        let child = insert_if_new(if order == Ordering::Less { l } else { r }, key, value, exclusive)?;
+        if !exclusive {
+            inc(k); inc(v); inc(if order == Ordering::Less { r } else { l });
+            if owned { dec(t); }
         }
+        let cell = if exclusive { t } else { bx(0) };
+        Some(if order == Ordering::Less { balance(cell, k, v, child, r) }
+            else { balance(cell, k, v, l, child) })
     }
-    insert_new(t, key, value)
 }
 
 fn map_insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -145,9 +158,11 @@ mod tests {
             }
             for &f in &functions[1..] {
                 let (mut expected, mut actual) = (bx(1), bx(1));
+                let mut retained = Vec::new();
                 for i in 0..512 {
                     let name = lean_rt::images::mk_name(&format!("set{}", (i * 113) % 257));
                     let next = rt.call_borrowing(f, &[expected as u64, name as u64]).unwrap() as O;
+                    if i % 19 == 0 { inc(expected); inc(actual); retained.push((expected, actual)); }
                     inc(name);
                     let native = insert(actual, name, bx(0), false);
                     assert!(unsafe { equal(next, native) });
@@ -155,6 +170,7 @@ mod tests {
                     dec(expected); dec(name);
                     (expected, actual) = (next, native);
                 }
+                for (old, native) in retained { assert!(unsafe { equal(old, native) }); dec(old); dec(native); }
                 dec(expected); dec(actual);
             }
             let f = super::super::super::fun(rt, "Std.DTreeMap.Internal.Impl.insert._at_.Lean.instSingletonFVarIdFVarIdSet.spec_1._redArg");

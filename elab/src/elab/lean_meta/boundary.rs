@@ -42,6 +42,71 @@ impl Drop for Reducibility {
     fn drop(&mut self) { self.clear(); }
 }
 
+/// The pending synthetic metavariables of Lean's term states (`Term.State.pendingMVars`), as Lean keeps them
+/// apart: the engine's pending list is that of the term state of the Lean code calling it. The term state of a
+/// `runTerm` or `runTactic` (a root) shares the native caller's list; another one, which Lean code starts
+/// (`TermElabM.run'`), has its own, kept here between calls and gone with it. The references are held.
+#[derive(Default)]
+pub(super) struct TermStates {
+    roots: Vec<O>,
+    own: rustc_hash::FxHashMap<usize, (O, crate::elab::Pending)>,
+}
+
+impl TermStates {
+    /// The roots' mark before a `runTerm` or `runTactic`, for `end_roots` after it.
+    pub fn roots(&self) -> usize {
+        self.roots.len()
+    }
+    pub fn end_roots(&mut self, mark: usize) {
+        for r in self.roots.drain(mark..) {
+            dec(r);
+        }
+    }
+    pub fn clear(&mut self) {
+        for (_, (r, _)) in self.own.drain() {
+            dec(r);
+        }
+    }
+}
+
+impl Drop for TermStates {
+    fn drop(&mut self) {
+        self.end_roots(0);
+        self.clear();
+    }
+}
+
+/// `Leap.termStateRoot (r)`: `r` is the term state of the `runTerm` or `runTactic` running.
+fn term_state_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    inc(a[0] as O);
+    rt.host.term_states.roots.push(a[0] as O);
+    ok(bx(0))
+}
+
+/// Make the engine's pending list that of the term state `r` for a call from Lean code: what `leave_term_state`
+/// restores after it.
+fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<crate::elab::Pending> {
+    if rt.host.term_states.roots.contains(&r) {
+        return None;
+    }
+    let own = match rt.host.term_states.own.remove(&(r as usize)) {
+        Some((r, own)) => {
+            dec(r);
+            own
+        }
+        None => Default::default(),
+    };
+    Some(std::mem::replace(&mut rt.host.elab().pending, own))
+}
+fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<crate::elab::Pending>) {
+    let Some(outer) = outer else { return };
+    let own = std::mem::replace(&mut rt.host.elab().pending, outer);
+    if !own.is_empty() {
+        inc(r);
+        rt.host.term_states.own.insert(r as usize, (r, own));
+    }
+}
+
 /// `Meta.Context`'s fields.
 const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
@@ -416,7 +481,7 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
     let module = rt.host.elab().module;
     let env0 = super::env::environment(rt, module)?;
-    if env == env0 || !super::env::changed_extensions(rt, env0, env)?.iter().any(|c| c.0 == "Lean.Meta.instanceExtension") {
+    if !super::instances::changed(rt, env0, env)? {
         return Ok(Vec::new());
     }
     inc(env);
@@ -699,6 +764,10 @@ pub(super) fn abstract_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    if d == 0 || s >= handles::expr_range(rt, a[0] as O)? as usize {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
             let r = rt.host.elab().m.st().lift_loose(e, s as u32, d as u32);
@@ -709,6 +778,10 @@ pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    if d == 0 || s >= handles::expr_range(rt, a[0] as O)? as usize {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
             let r = rt.host.elab().m.st().lower_loose(e, s as u32, d as u32);
@@ -719,6 +792,7 @@ pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let i = nat(a[1] as O)?;
+    if i >= handles::expr_range(rt, a[0] as O)? as usize { return Ok(0); }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
         None => Ok(terms::has_loose_bvar(rt, a[0] as O, i as u32)? as u64),
@@ -1001,7 +1075,10 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
-    let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals))?;
+    let outer = enter_term_state(rt, a[4] as O);
+    let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
+    leave_term_state(rt, a[4] as O, outer);
+    let r = r?;
     if rt.trace_frames
         && let Err(e) = &r
     {
@@ -1113,7 +1190,9 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Term.Context.mayPostpone` (its first `Bool`): the caller's, as Lean's `elabTerm` runs under it.
     let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let pending = enter_term_state(rt, a[5] as O);
     let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
+    leave_term_state(rt, a[5] as O, pending);
     rt.host.elab().may_postpone = outer;
     let r = r?;
     if rt.trace_frames {
@@ -1130,6 +1209,26 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Err(e) => ex_error(rt, e),
     }
 }
+/// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
+/// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.
+fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
+    let old = enter(rt, meta_ctx, ms_ref)?;
+    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
+    let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
+    let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let pending = enter_term_state(rt, a[3] as O);
+    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
+    leave_term_state(rt, a[3] as O, pending);
+    rt.host.elab().may_postpone = outer;
+    let r = r?;
+    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
+    match r {
+        Ok(e) => ok(expr(&mut rt.host, e)),
+        Err(e) => ex_error(rt, e),
+    }
+}
 fn postpone(b: u64) -> crate::elab::Postpone {
     match b {
         0 => crate::elab::Postpone::Yes,
@@ -1139,18 +1238,31 @@ fn postpone(b: u64) -> crate::elab::Postpone {
 }
 // `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` and its contexts: the native synthesis loop.
 fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[4] as O, a[5] as O)?;
-    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.synthesize_stuck_tc(postpone(a[0]), a[1] & 1 != 0))?;
-    leave(rt, a[5] as O, old, &[])?;
-    match r {
-        Ok(()) => ok(bx(0)),
-        Err(e) => ex_error(rt, e),
-    }
+    synthesize_in(rt, &a[2..9], postpone(a[0]), a[1] & 1 != 0)
 }
 fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[3] as O, a[4] as O)?;
-    let r = super::options::with_core(rt, a[5] as O, a[6] as O, |e| e.synthesize(crate::elab::Postpone::No))?;
-    leave(rt, a[4] as O, old, &[])?;
+    synthesize_in(rt, &a[1..8], crate::elab::Postpone::No, false)
+}
+/// The native synthesis loop on the pending synthetic metavariables of the term state, with the term, meta and
+/// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it
+/// (`Leap.takePending`).
+fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::Postpone, ignore_stuck_tc: bool) -> R<u64> {
+    for &x in &c[..6] {
+        inc(x as O);
+    }
+    let f = rt.host.fns.take_pending;
+    let out = rt.call(f, c)? as O;
+    if unsafe { tag(out) } != 0 {
+        return Ok(out as u64);
+    }
+    let old = enter(rt, c[2] as O, c[3] as O)?;
+    let outer = enter_term_state(rt, c[1] as O);
+    let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
+    dec(out);
+    let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    leave_term_state(rt, c[1] as O, outer);
+    let r = r?;
+    leave(rt, c[3] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),
@@ -1222,7 +1334,7 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
-    let f = rt.find(lean_rt::images::mk_name("Leap.matchEqnsOf")).expect("Leap.matchEqnsOf");
+    let f = rt.find_str("Leap.matchEqnsOf").expect("Leap.matchEqnsOf");
     let out = rt.call(f, &[names as u64, splitter as u64, mk_string(&record) as u64])? as O;
     let value = unsafe { ctor_get(out, 0) };
     inc(value);
@@ -1271,6 +1383,25 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     leave(rt, a[6] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
+}
+
+/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher the native elaborator made in the
+/// declaration it runs, which joins Lean's matcher extension as the declaration ends, the native one: Lean code the
+/// declaration runs sees it, as Lean's matcher creation adds it at once.
+fn matcher_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let r = rt.fallback(a)? as O;
+    if !is_scalar(r) {
+        return Ok(r as u64);
+    }
+    let n = super::syntax::native_name(&mut rt.host, a[1] as O);
+    let e = rt.host.elab();
+    if !e.aux_restore.iter().any(|x| matches!(x, crate::elab::decl::AuxRestore::Matcher(m, _) if *m == n)) {
+        return Ok(r as u64);
+    }
+    let Some(mi) = e.m.info().matchers.get(&n).cloned() else { return Ok(r as u64) };
+    let record = e.matcher_record(n, &mi).to_string();
+    let f = rt.find_str("Leap.matcherInfoOfRecord").expect("Leap.matcherInfoOfRecord");
+    rt.call(f, &[mk_string(&record) as u64])
 }
 
 /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
@@ -1340,6 +1471,8 @@ fn projection_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Leap.termStateRoot", term_state_root, Own::Borrow);
+    rt.over("Lean.Meta.Match.Extension.getMatcherInfo?", matcher_info, Own::Borrow);
     if super::file_build() { rt.over("Lean.Environment.getProjectionFnInfo?", projection_info, Own::Borrow); }
     rt.over("Lean.Core.checkSystem", check_system, Own::Borrow);
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
@@ -1365,6 +1498,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.mkAppN", mk_app_n),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
         ("Lean.Elab.Term.elabTerm", elab_term),
+        ("Lean.Elab.Term.elabDo", elab_do),
         ("Lean.Elab.Command.elabCommand", elab_command),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing),
@@ -1442,6 +1576,20 @@ mod expression_tests {
                 let term = expr(&mut rt.host, term);
                 let range = handles::expr_range(rt, term).unwrap();
                 assert_eq!(range, (handles::expr_data(rt, term).unwrap() >> 44) as u32);
+                for start in 0..=range + 1 {
+                    let args = [term as u64, bx(start as usize) as u64, bx(1) as u64];
+                    assert_eq!(has_loose_bvar(rt, &args[..2]).unwrap(), terms::has_loose_bvar(rt, term, start).unwrap() as u64);
+                    for (handler, delta, expected) in [
+                        (lift_loose::<Native> as Prim<H<Native>>, 1, terms::lift(rt, term, start, 1).unwrap()),
+                        (lower_loose::<Native>, usize::from(start > 0), terms::lower(rt, term, start, u32::from(start > 0)).unwrap()),
+                    ] {
+                        let mut args = args;
+                        args[2] = bx(delta) as u64;
+                        let result = handler(rt, &args).unwrap() as O;
+                        assert!(terms::eq(rt, result, expected, true).unwrap());
+                        dec(result); dec(expected);
+                    }
+                }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
                         let args = [term as u64, bx(begin) as u64, bx(end) as u64, values as u64];
@@ -1455,6 +1603,18 @@ mod expression_tests {
                     }
                 }
             }
+            let name = lean_rt::images::mk_name("closedObject");
+            let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
+            dec(name);
+            let before = rt.host.elab().m.st.ex.local_len();
+            assert_eq!(has_loose_bvar(rt, &[closed_object as u64, bx(0) as u64]).unwrap(), 0);
+            for handler in [lift_loose::<Native> as Prim<H<Native>>, lower_loose::<Native>] {
+                let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
+                assert_eq!(result, closed_object);
+                dec(result);
+            }
+            assert_eq!(rt.host.elab().m.st.ex.local_len(), before);
+            dec(closed_object);
             let closed_local = inst_go(rt, locals[0], &locals[1..], false).unwrap() as O;
             assert_eq!(closed_local, locals[0]);
             dec(closed_local);

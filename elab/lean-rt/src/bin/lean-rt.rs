@@ -66,7 +66,7 @@ fn main() {
             Ok(r) => println!("{}", show(r as O)),
             Err(e) => println!("trap: {}", e.0),
         }
-        eprintln!("{} calls in {:?}", rt.calls, t.elapsed());
+        eprintln!("finished in {:?}", t.elapsed());
         return;
     }
     let args: Vec<String> = std::env::args().collect();

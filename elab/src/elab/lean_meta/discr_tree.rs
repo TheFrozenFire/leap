@@ -5,6 +5,8 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
+mod keys;
+
 struct Held(O);
 impl Held {
     fn borrowed(o: O) -> Self { inc(o); Self(o) }
@@ -127,7 +129,36 @@ fn reduce_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+fn reduce_nested<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let mut e = Held::borrowed(a[0] as O);
+    let [whnf, unfold, _, eta] = rt.host.fns.discr_tree;
+    let mut args = [0; 7];
+    args[2..].copy_from_slice(&a[1..]);
+    loop {
+        args[1] = e.0 as u64;
+        let normalized = Held(rt.call_borrowing(whnf, &args[1..])? as O);
+        unsafe {
+            if tag(normalized.0) != 0 { return Ok(normalized.result()); }
+            e = Held::borrowed(ctor_get(normalized.0, 0));
+        }
+        drop(normalized);
+        args[0] = e.0 as u64;
+        args[1] = 0;
+        let unfolded = Held(rt.call_borrowing(unfold, &args)? as O);
+        unsafe {
+            if tag(unfolded.0) != 0 { return Ok(unfolded.result()); }
+            let next = ctor_get(unfolded.0, 0);
+            if !is_scalar(next) { e = Held::borrowed(ctor_get(next, 0)); continue; }
+            let expanded = Held(rt.call_borrowing(eta, &[e.0 as u64])? as O);
+            if is_scalar(expanded.0) { inc(e.0); return Ok(lean_rt::prims::sys::io_ok(e.0) as u64); }
+            e = Held::borrowed(ctor_get(expanded.0, 0));
+        }
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.DiscrTree.reduce", reduce_nested, Own::Borrow);
+    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", keys::key_args, Own::Borrow);
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey", reduce_root, Own::Borrow);
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step", reduce_step, Own::Borrow);
     rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop", match_loop, Own::Borrow);
@@ -161,6 +192,11 @@ mod tests {
             let app = elab.m.st.app(atom, var);
             let eta = elab.m.st.lam(binder, BI::Default, prop, app);
             let mut terms = vec![atom, lambda, forall, lit, beta, sort, eta];
+            for kind in [crate::meta::MKind::Natural, crate::meta::MKind::SyntheticOpaque] {
+                let mvar = elab.m.new_mvar(prop, kind);
+                terms.push(mvar);
+                terms.push(elab.m.st.app(atom, mvar));
+            }
             for (i, body) in [atom, lambda, forall, beta, sort].into_iter().enumerate() {
                 let name = elab.m.st.names.of(&format!("RootReduction.alias{i}"));
                 let value = elab.m.st.persist(body).unwrap();
@@ -171,6 +207,7 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let reductions = [
+                (super::super::fun(rt, "Lean.Meta.DiscrTree.reduce"), reduce_nested::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
                 (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step"), reduce_step::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
                 (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"), reduce_root::<Native>),
             ];
@@ -232,6 +269,7 @@ mod tests {
                 for (step, reduce) in reductions {
                     let mut results = Vec::new();
                     let mut matches = Vec::new();
+                    let mut key_results = Vec::new();
                     for native in [false, true] {
                         let mctx = super::super::state::initial(rt, &[term]).unwrap();
                         let state = unsafe {
@@ -260,6 +298,31 @@ mod tests {
                             rt.call_ir(step, &args)
                         }.unwrap() as O;
                         unsafe { assert_eq!(tag(output), 0); let value = ctor_get(output, 0); inc(value); results.push(value); }
+                        let key_function = rt.host.fns.discr_tree[2];
+                        let mut keys = Vec::new();
+                        let stuck_context = unsafe {
+                            let ctx = copy_ctor(context.0);
+                            let keyed = copy_ctor(ctor_get(ctx, 0));
+                            let config = copy_ctor(ctor_get(keyed, 0));
+                            *ctor_scalar(config, 0, 4) = 1;
+                            *(ctor_scalar(keyed, 1, 0) as *mut u64) |= 1 << 7;
+                            dec(ctor_get(keyed, 0)); ctor_set(keyed, 0, config);
+                            dec(ctor_get(ctx, 0)); ctor_set(ctx, 0, keyed);
+                            Held(ctx)
+                        };
+                        for is_match in [0, 1] { for root in [0, 1] { for context in [context.0, stuck_context.0] {
+                            let mut key_args = vec![input.0 as u64, is_match, root];
+                            key_args.extend_from_slice(&args[1..]);
+                            key_args[3] = context as u64;
+                            let out = if native { super::keys::key_args(rt, &key_args) } else {
+                                for (p, &arg) in rt.fns[key_function as usize].head.as_ref().unwrap().params.iter().zip(&key_args) {
+                                    if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+                                }
+                                rt.call_ir(key_function, &key_args)
+                            }.unwrap() as O;
+                            keys.push(Held(out));
+                        } } }
+                        key_results.push(keys);
                         inc(input.0);
                         let todo = Held(lean_rt::prims::array::mk_array(&[input.0]));
                         let initial = Held(lean_rt::prims::array::mk_array(&[bx(100)]));
@@ -278,6 +341,17 @@ mod tests {
                     }
                     assert!(terms::eq(rt, results[0], results[1], false).unwrap());
                     assert_eq!(matches[0], matches[1]);
+                    for (left, right) in key_results[0].iter().zip(&key_results[1]) { unsafe {
+                        assert_eq!(tag(left.0), tag(right.0));
+                        assert_eq!(tag(left.0), 0);
+                        let (left, right) = (ctor_get(left.0, 0), ctor_get(right.0, 0));
+                        let (a, b) = (ctor_get(left, 0), ctor_get(right, 0));
+                        assert!(!super::super::simp::trie::key_lt(a, b) && !super::super::simp::trie::key_lt(b, a));
+                        let (a, b) = (ctor_get(left, 1), ctor_get(right, 1));
+                        assert_eq!(array_size(a), array_size(b));
+                        for i in 0..array_size(a) { assert!(terms::eq(rt, array_get(a, i), array_get(b, i), false).unwrap()); }
+                    } }
+
                     for value in results { dec(value); }
                 }
             }

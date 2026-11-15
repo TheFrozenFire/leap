@@ -80,6 +80,8 @@ pub struct Out {
     pub errors: Vec<String>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
+    /// The unexpanders the command declares, `@[app_unexpander c] decl`, as `(c, decl, kind)`.
+    pub unexpanders: Vec<(Name, Name, Kind)>,
     /// Those of them whose alternatives' right sides are syntax quotations, for native expansion.
     pub native_macros: Vec<(Kind, native_macro::NativeMacro)>,
     /// The `meta def`s among the constants: the command's own definitions, not the auxiliary declarations
