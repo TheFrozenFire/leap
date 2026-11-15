@@ -29,15 +29,40 @@ unsafe fn local(map: O, key: O, hash: u64) -> Option<O> {
     }
 }
 
-fn find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+unsafe fn lookup(map: O, key: O) -> Option<O> {
     unsafe {
-        let (map, key) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
         let hash = name_hash(key);
-        let value = if *ctor_scalar(map, 2, 0) != 0 {
+        if *ctor_scalar(map, 2, 0) != 0 {
             imported(ctor_get(map, 0), key, hash)
         } else {
             local(ctor_get(map, 1), key, hash).or_else(|| imported(ctor_get(map, 0), key, hash))
-        };
+        }
+    }
+}
+
+/// Lean's class queries read the state of this environment, including local extension versions.
+fn class_query<C: Core, const QUERY: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let p = if let Some(p) = rt.host.exts.class_extension { p } else {
+        let f = rt.find_str("Lean.classExtension").expect("class extension");
+        let p = rt.call(f, &[])? as O;
+        rt.host.exts.class_extension = Some(p);
+        p
+    };
+    let mode = unsafe { ctor_get(ctor_get(p, 0), 2) };
+    let s = State(super::simple_state(rt, &[bx(0) as u64, p as u64, a[0], mode as u64, bx(0) as u64])? as O);
+    let map = unsafe { ctor_get(s.0, usize::from(QUERY == 2)) };
+    let value = unsafe { lookup(map, a[1] as O) };
+    if QUERY == 1 || QUERY == 2 {
+        return Ok(value.map_or(bx(0), |value| { inc(value); some(value) }) as u64);
+    }
+    let result = value.is_some_and(|value| QUERY == 0 || unsafe { array_size(value) != 0 });
+    Ok(if BOXED { bx(result as usize) as u64 } else { result as u64 })
+}
+
+fn find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (map, key) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
+        let value = lookup(map, key);
         Ok(value.map_or(bx(0), |value| { inc(value); some(value) }) as u64)
     }
 }
@@ -53,6 +78,12 @@ fn contains<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.isClass", class_query::<C, 0, false>, Own::Borrow);
+    rt.over("Lean.isClass._boxed", class_query::<C, 0, true>, Own::Borrow);
+    rt.over("Lean.getOutParamPositions?", class_query::<C, 1, false>, Own::Borrow);
+    rt.over("Lean.getOutLevelParamPositions?", class_query::<C, 2, false>, Own::Borrow);
+    rt.over("Lean.hasOutParams", class_query::<C, 3, false>, Own::Borrow);
+    rt.over("Lean.hasOutParams._boxed", class_query::<C, 3, true>, Own::Borrow);
     for suffix in ["", "._redArg"] {
         for name in FIND { rt.over(&format!("{name}{suffix}"), find, Own::Borrow); }
         rt.over(&format!("{CONTAINS}{suffix}"), contains::<C, false>, Own::Borrow);
@@ -71,6 +102,82 @@ mod tests {
         type Error = std::convert::Infallible;
         fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { name_hash(key) }) }
         fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { name_eq(a, b) }) }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn class_queries_follow_saved_extension_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let initial = super::super::environment(rt, Name::ANON).unwrap();
+            let extension = rt.find_str("Lean.classExtension").unwrap();
+            let p = rt.call(extension, &[]).unwrap() as O;
+            let ext = unsafe { ctor_get(p, 0) };
+            let base = super::super::state(rt, ext, 0).unwrap();
+            let payload = unsafe { ctor_get(base.0, 1) };
+            let add = super::super::super::fun(rt, "Lean.ClassState.addEntry");
+            let name = lean_rt::images::mk_name("ClassTest.C");
+            let mut branches = Vec::new();
+            for out_params in [vec![], vec![bx(0), bx(2)]] {
+                inc(name);
+                let entry = mk(0, &[name, lean_rt::prims::array::mk_array(&out_params), lean_rt::prims::array::mk_array(&[bx(1)])], 0);
+                let value = rt.call_borrowing(add, &[unsafe { ctor_get(payload, 1) } as u64, entry as u64]).unwrap() as O;
+                dec(entry);
+                let (imported, entries) = unsafe { (ctor_get(base.0, 0), ctor_get(payload, 0)) };
+                inc(imported); inc(entries);
+                let updated = State(mk(0, &[imported, mk(0, &[entries, value], 0)], 0));
+                let mut states = im::HashMap::new();
+                states.insert(super::super::ext_idx(ext), updated);
+                let version = rt.host.exts.push_version(states, 0);
+                unsafe {
+                    let kernel = copy_ctor(ctor_get(ctor_get(initial, 0), 0));
+                    dec(ctor_get(kernel, 3)); ctor_set(kernel, 3, version);
+                    inc(kernel); inc(kernel);
+                    let env = copy_ctor(initial);
+                    dec(ctor_get(env, 0)); ctor_set(env, 0, mk(0, &[kernel, kernel], 0));
+                    dec(ctor_get(env, 2)); ctor_set(env, 2, alloc_cell(TASK, kernel, bx(0)));
+                    branches.push(env);
+                }
+            }
+            let queries: [(&str, Prim<H<Native>>); 6] = [
+                ("Lean.isClass", class_query::<Native, 0, false>),
+                ("Lean.isClass._boxed", class_query::<Native, 0, true>),
+                ("Lean.getOutParamPositions?", class_query::<Native, 1, false>),
+                ("Lean.getOutLevelParamPositions?", class_query::<Native, 2, false>),
+                ("Lean.hasOutParams", class_query::<Native, 3, false>),
+                ("Lean.hasOutParams._boxed", class_query::<Native, 3, true>),
+            ];
+            let names = [name, lean_rt::images::mk_name("Inhabited"), lean_rt::images::mk_name("ClassTest.absent")];
+            for (query, native) in queries {
+                let f = super::super::super::fun(rt, query);
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
+                for source in [initial, branches[0], branches[1], branches[0], initial] {
+                    for n in names {
+                        let args = [source as u64, n as u64];
+                        let expected = rt.call_borrowing(f, &args).unwrap();
+                        let actual = native(rt, &args).unwrap();
+                        if query.ends_with('?') {
+                            assert_eq!(is_scalar(actual as O), is_scalar(expected as O), "{query}");
+                            if is_scalar(expected as O) { assert_eq!(actual, expected); } else { unsafe {
+                                let (a, e) = (ctor_get(actual as O, 0), ctor_get(expected as O, 0));
+                                assert_eq!(array_size(a), array_size(e));
+                                for i in 0..array_size(a) { assert_eq!(array_get(a, i), array_get(e, i)); }
+                            }}
+                            dec(actual as O); dec(expected as O);
+                        } else { assert_eq!(actual, expected, "{query}"); }
+                    }
+                }
+            }
+            for branch in branches { dec(branch); }
+            for name in names { dec(name); }
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
     }
 
     #[test]
