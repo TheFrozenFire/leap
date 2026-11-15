@@ -1384,7 +1384,11 @@ impl<C: Core> Elab<C> {
         } else if k == self.k.attribute {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
-            let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
+            // `elabSetOption`: the option's name with its macro scopes erased.
+            let name = c.arg(1).ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st().names.display(n)
+            }).unwrap_or_default();
             // The value is the node's last part (`set_option` ident ppSpace optionValue).
             let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
             self.m.opts_mut().set(&name, &value);
