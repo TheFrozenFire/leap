@@ -113,9 +113,7 @@ unsafe fn with_closure_args<T>(c: O, args: &[O], k: impl FnOnce(&[u64]) -> T) ->
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
         let mut b = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
-        for (d, &a) in b.iter_mut().zip(a) {
-            d.write(unsafe { val(fp, a) });
-        }
+        unsafe { copy_args(b.as_mut_ptr().cast(), fp, a); }
         k(unsafe { &*(&b[..a.len()] as *const [std::mem::MaybeUninit<u64>] as *const [u64]) })
     } else {
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
