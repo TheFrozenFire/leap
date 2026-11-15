@@ -280,7 +280,7 @@ pub struct Meta<C: Core> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct RecordKey { count: usize, revision: usize }
 #[derive(Clone, Default)]
-struct RecordLog { key: RecordKey, entries: im::Vector<(usize, String)> }
+struct RecordLog { key: RecordKey, entries: im::Vector<String> }
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
 thread_local! {
@@ -315,9 +315,9 @@ pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
         RECORDS.with(|r| {
             let mut records = r.borrow_mut();
             let log = records.entry(module()).or_default();
+            log.entries.push_back(v.to_string());
             let revision = RECORD_REVISION.get() + 1;
             RECORD_REVISION.set(revision);
-            log.entries.push_back((revision, v.to_string()));
             log.key = RecordKey { count: log.entries.len(), revision };
         });
     }
@@ -357,7 +357,7 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
 
 /// The records `take_record` kept of `module`, from the `from`-th on.
 fn records_of(module: &str, from: usize) -> Vec<String> {
-    RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).map(|(_, r)| r.clone()).collect()).unwrap_or_default())
+    RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).cloned().collect()).unwrap_or_default())
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
