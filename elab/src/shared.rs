@@ -147,3 +147,8 @@ pub(crate) fn clear_vec<T>(values: &mut Vec<T>) {
     if values.capacity() > 1 << 16 { *values = Vec::new(); }
     else { values.clear(); }
 }
+
+pub(crate) fn clear_set<T>(values: &mut rustc_hash::FxHashSet<T>) {
+    if values.capacity() > 1 << 16 { *values = Default::default(); }
+    else { values.clear(); }
+}
