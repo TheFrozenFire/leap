@@ -173,6 +173,8 @@ pub struct MetaHost<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     /// Whether a command elaborator runs: `addDecl` adds the module's constants.
     command: bool,
+    /// Where the auxiliary declarations the running command's Lean code has the native elaborator make start.
+    command_aux: usize,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
     /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
@@ -505,6 +507,7 @@ impl<C: Core> Meta<C> {
             core_state: None,
             realizing: Vec::new(),
             command: false,
+            command_aux: 0,
             record_exts: None,
             adds_native: None,
             realizations_off: Default::default(),
@@ -932,7 +935,10 @@ impl<C: Core> Meta<C> {
         let m0 = state::initial(rt, &[]).map_err(tr)?;
         dec(m0);
         rt.host.command = true;
+        let queued = rt.host.elab().aux_decls.len();
+        let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let r = rt.call(run, &args);
+        rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         state::restore_version(rt, 0);
@@ -1722,7 +1728,8 @@ impl<C: Core> Elab<C> {
         } else if let Some(e) = &meta.rt.host.exts.module_error {
             Some(err(e.clone()))
         } else {
-            Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es, core))
+            let before = self.aux_decls.len();
+            Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es, core).and_then(|()| self.commit_aux_since(before)))
         };
         meta.rt.host.elab = saved;
         out

@@ -2682,6 +2682,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
+        // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
+        // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
+        let mark = rt.host.command_aux;
+        if let Err(e) = rt.host.elab().commit_aux_since(mark) {
+            return super::boundary::meta_error(rt, &format!("{e:?}"));
+        }
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
