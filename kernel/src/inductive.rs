@@ -1962,16 +1962,23 @@ impl Nested {
     /// field positions retain their offset within the original constructor.
     #[cold]
     fn constructor_origin(&self, input: &Input, origin: (Name, u32)) -> (Name, u32) {
-        for &(auxiliary, original, _) in &self.ctor_mapping {
+        let mut name = origin.0;
+        let mut position = origin.1;
+        let mut index = 0;
+        while index < self.ctor_mapping.len() {
+            let (auxiliary, original, _) = self.ctor_mapping[index];
             if auxiliary == origin.0 {
                 if let Some(declaration) = input.env.decls.get(&original) {
                     if let Kind::Constructor { params, .. } = declaration.kind {
-                        return (original, (params + origin.1 as usize - self.np) as u32);
+                        name = original;
+                        position = (params + origin.1 as usize - self.np) as u32;
+                        break;
                     }
                 }
             }
+            index += 1;
         }
-        origin
+        (name, position)
     }
     fn replace(&mut self, input: &mut Input, e: Expr) -> Result<Expr> {
         if let Some(&r) = self.replaced.get(&e) {
