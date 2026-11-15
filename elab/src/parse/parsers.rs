@@ -456,7 +456,7 @@ impl Parsers {
             for (ns, e) in self.module_entries(src, export, &scope, m).iter() {
                 match ns {
                     None => scope.apply(e),
-                    Some(ns) => scope.scoped.entry(*ns).or_default().push(e.clone()),
+                    Some(ns) => scope.scoped.entry(*ns).or_default().push_back(e.clone()),
                 }
             }
             layer = self.layers.len();
