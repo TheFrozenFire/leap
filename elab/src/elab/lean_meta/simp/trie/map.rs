@@ -379,17 +379,88 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// `SimpEntry` updates the theorem trie, unfold set, or equation-name map.
+fn add_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (mut state, entry) = (a[0] as O, a[1] as O);
+        let kind = tag(entry);
+        if kind == 0 {
+            let (cell, theorem) = take_one(entry);
+            dec(cell);
+            return add_theorem(rt, &[state as u64, theorem as u64]);
+        }
+        let (cell, name, value) = if kind == 1 {
+            let (cell, name) = take_one(entry);
+            (cell, name, bx(0))
+        } else { split(entry) };
+        dec(cell);
+        if !is_exclusive(state) { let copy = copy_ctor(state); dec(state); state = copy; }
+        let field = if kind == 1 { 3 } else { 5 };
+        let map = ctor_get(state, field);
+        ctor_set(state, field, bx(0));
+        let map = map_insert::<NameKey>(map, NameKey::hash(name) as usize, 1, name, value);
+        ctor_set(state, field, map);
+        Ok(state as u64)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.Simp.Simprocs.addCore", add_simproc, Own::Decl);
     rt.over(INSTANCE_ALTER, alter_aux::<C, InstanceEntry>, Own::Decl);
     rt.over(ALTER, alter_aux::<C, SimpTheorem>, Own::Decl);
     rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, Simproc>, Own::Decl);
     rt.over("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem, Own::Decl);
+    rt.over("Lean.Meta.SimpTheorems.addSimpEntry", add_entry, Own::Decl);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn simp_entry_unfold_maps_match_lean_with_collisions_and_saved_versions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = rt.find_str("Lean.Meta.SimpTheorems.addSimpEntry").unwrap();
+            rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+            rt.fns[f as usize].host = false;
+            let default = rt.find_str("Lean.Meta.instInhabitedSimpTheorems").unwrap();
+            unsafe {
+                let mut expected = rt.call(default, &[]).unwrap() as O;
+                inc(expected);
+                let mut actual = expected;
+                let names: Vec<_> = (0..48).map(|i| {
+                    let name = mk_name(&format!("SimpEntryTest.n{i}"));
+                    if i < 16 { *(ctor_scalar(name, 2, 0) as *mut u64) = 42; }
+                    name
+                }).collect();
+                let mut saved = Vec::new();
+                for i in 0..200 {
+                    if i % 13 == 0 { inc(expected); inc(actual); saved.push((expected, actual)); }
+                    let kind = 1 + (i / 3) % 2;
+                    let entry = alloc_ctor(kind as u8, kind, 0);
+                    let name = names[i % names.len()]; inc(name);
+                    ctor_set(entry, 0, name);
+                    if kind == 2 {
+                        let eqn = names[(i + 7) % names.len()]; inc(eqn);
+                        ctor_set(entry, 1, lean_rt::prims::array::mk_array(&[eqn]));
+                    }
+                    inc(entry);
+                    expected = rt.call(f, &[expected as u64, entry as u64]).unwrap() as O;
+                    actual = add_entry(rt, &[actual as u64, entry as u64]).unwrap() as O;
+                    objects_same(actual, expected);
+                    for &(a, e) in &saved { objects_same(a, e); }
+                }
+                dec(actual); dec(expected);
+                for (a, e) in saved { dec(a); dec(e); }
+                for name in names { dec(name); }
+            }
+        }).unwrap().join().unwrap();
+    }
     use lean_rt::images::mk_name;
 
     unsafe fn same(a: O, b: O) {
@@ -543,7 +614,9 @@ mod tests {
                     *ctor_scalar(theorem, 5, 0) = (j % 2) as u8;
                     inc(theorem);
                     a = rt.call(f, &[a as u64, theorem as u64]).unwrap() as O;
-                    b = add_theorem(rt, &[b as u64, theorem as u64]).unwrap() as O;
+                    let entry = alloc_ctor(0, 1, 0);
+                    ctor_set(entry, 0, theorem);
+                    b = add_entry(rt, &[b as u64, entry as u64]).unwrap() as O;
                     objects_same(a, b);
                     for field in [2, 4] {
                         let (mut av, mut bv) = (Vec::new(), Vec::new());
