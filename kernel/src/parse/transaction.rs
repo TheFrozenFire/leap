@@ -40,6 +40,69 @@ mod tests {
     }
 
     #[test]
+    fn rollback_preserves_free_names_with_retained_generation_scratch() {
+        let mut i = input();
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let name = i.env.name("Box");
+        let ctor = i.env.str_name(name, "mk");
+        let former = i.t.constant(name, &[]);
+        let ctor_ty = i.t.node(Node::Pi(prop, former));
+        i.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name, params: vec![], ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: ctor, params: vec![], ty: ctor_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        i.flush().unwrap();
+        let (old, var) = (0..i.t.nodes.len()).find_map(|index| {
+            match i.t.nodes[index] {
+                Node::Free(var) => Some((index, var)),
+                _ => None,
+            }
+        }).expect("constructor checking retains opened local syntax");
+        let saved = i.t.checkpoint();
+        let checkpoint = i.checkpoint().unwrap();
+        i.rollback(checkpoint).unwrap();
+        assert_eq!(i.t.checkpoint(), saved);
+        assert!(matches!(i.t.nodes[old], Node::Free(found) if found == var));
+        assert_eq!(i.t.free_names.get(&(var, 0, 0)), Some(old as u32));
+        let fresh = i.t.node(Node::Free(var));
+        assert_eq!(fresh as usize, old);
+        assert_eq!(i.t.checkpoint(), saved);
+        assert!(matches!(i.t.nodes[old], Node::Free(found) if found == var));
+        assert!(matches!(i.t.nodes[fresh as usize], Node::Free(found) if found == var));
+        assert!(i.env.get(name).is_ok() && i.env.get(ctor).is_ok());
+    }
+
+    #[test]
+    fn nested_rollback_retains_only_prefix_free_names() {
+        let mut i = input();
+        let retained = i.t.free_variable(100).unwrap();
+        let outer = i.checkpoint().unwrap();
+        let outer_local = i.t.free_variable(1).unwrap();
+        let inner = i.checkpoint().unwrap();
+        let inner_local = i.t.free_variable(2).unwrap();
+        i.commit_checkpoint(&inner).unwrap();
+        i.rollback(outer).unwrap();
+        assert_eq!(i.t.free_variable(100).unwrap(), retained);
+        assert_eq!(i.t.nodes.len(), 1);
+        assert_eq!(i.t.free_names.get(&(1, 0, 0)), None);
+        assert_eq!(i.t.free_names.get(&(2, 0, 0)), None);
+        assert_eq!(i.t.free_variable(3).unwrap(), outer_local);
+        assert_eq!(i.t.free_variable(2).unwrap(), inner_local);
+        assert!(matches!(i.t.nodes[inner_local as usize], Node::Free(2)));
+    }
+
+    #[test]
     fn failed_flush_requires_rollback_and_preserves_earlier_handles() {
         let mut i = input();
         let name = i.env.name("D");
@@ -401,7 +464,6 @@ impl Input {
         // the remaining suffix before rewinding the exclusive owner.
         self.t.freeze();
         self.t.rewind(checkpoint.terms);
-        self.t.free_names.release();
         self.env.rollback_transaction(checkpoint.names);
         self.names.rollback();
         self.levels.rollback();
