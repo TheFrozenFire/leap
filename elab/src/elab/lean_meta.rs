@@ -1704,30 +1704,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `addDecl` of `d`, an auxiliary declaration the native elaborator makes for Lean code a Lean command
-    /// runs (`mkAuxLemma` in a `Simp.main` on the native simp, outside any native declaration): a constant of the
-    /// environment of that Lean code, kept or dropped with it as one Lean code adds. `d` back otherwise (the current
-    /// native declaration's auxiliary).
-    pub(crate) fn lean_command_aux(&mut self, d: super::decl::AuxDecl) -> Result<R<()>, super::decl::AuxDecl> {
-        let Some(meta) = Meta::<C>::get() else { return Err(d) };
-        let rt = &mut meta.rt;
-        if !rt.host.command || !rt.host.realizing.is_empty() {
-            return Err(d);
-        }
-        let Some(state) = rt.host.core_state else { return Err(d) };
-        let saved = rt.host.elab;
-        rt.host.elab = self as *mut Elab<C>;
-        let env = unsafe { ctor_get(*cell_val(state), 0) };
-        let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
-        let name = d.name;
-        let r = self.add_lean_const(d, exporting, false);
-        if r.is_ok() {
-            env::added_constants(rt, &[name], state);
-        }
-        rt.host.elab = saved;
-        Ok(r)
-    }
-
     /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare, else
     /// Lean's own for a kind the native elaborator does not elaborate (Lean core's code, run from its IR): the latest
     /// macro that does not reject the command expands it (a native expansion when there is one), and the expansion is

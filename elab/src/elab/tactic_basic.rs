@@ -614,7 +614,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
-            let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
+            let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false);
             let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
             v = self.m.st().cnst(n, &us);
         }

@@ -182,7 +182,7 @@ impl<C: Core> Elab<C> {
     /// the variables it abstracts.
     pub(crate) fn mk_aux_theorem_kind(&mut self, ty: Expr, proof: Expr, zeta_delta: bool, kind: &str, base: Name, cache: bool) -> R<Expr> {
         let c = self.mk_value_type_closure(ty, proof, zeta_delta)?;
-        let name = self.with_aux_name_base(base, |me| me.mk_aux_lemma_kind(c.level_params.clone(), c.ty, c.value, kind, cache, false, false))?;
+        let name = self.with_aux_name_base(base, |me| me.mk_aux_lemma_kind(c.level_params.clone(), c.ty, c.value, kind, cache, false, false));
         let f = self.cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
     }
@@ -191,25 +191,20 @@ impl<C: Core> Elab<C> {
     /// module's lemma of the same key (statement, whether made outside the exporting context, `defeq`; a private
     /// context also reuses a public one) when it has the same universe parameters. A `_simp` lemma is exposed
     /// (`forceExpose`); `defeq` tags it `@[defeq]`, `infer_rfl` when `inferDefEqAttr` gives the tag.
-    pub(crate) fn mk_aux_lemma_kind(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, kind: &str, cache: bool, infer_rfl: bool, defeq: bool) -> crate::meta::R<Name> {
+    pub(crate) fn mk_aux_lemma_kind(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, kind: &str, cache: bool, infer_rfl: bool, defeq: bool) -> Name {
         let private = !(self.module_file && self.exporting);
         if cache && let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
-            return Ok(n);
+            return n;
         }
         let n = self.mk_aux_decl_name(kind);
         let aux_kind = if kind == "_simp" { super::super::decl::AuxKind::ExposedThm } else { super::super::decl::AuxKind::Thm };
-        let d = super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported: self.aux_export(n, aux_kind), unsafe_: false };
-        // For Lean code a Lean command runs, a constant of that code's environment (`mkAuxLemma`'s `addDecl`).
-        match self.lean_command_aux(d) {
-            Ok(r) => r?,
-            Err(d) => self.add_aux_decl(d, None, None),
-        }
+        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported: self.aux_export(n, aux_kind), unsafe_: false }, None, None);
         self.fork_on_add(aux_kind, false);
         if defeq || (infer_rfl && self.infers_defeq(ty, value)) {
             self.tag_defeq(n);
         }
         self.module_aux_lemmas.push(super::super::AuxLemma { name: n, private, defeq });
-        Ok(n)
+        n
     }
 
     /// The `auxLemmasExt` lookup: the latest lemma of the key, with the given universe parameters; for a private
