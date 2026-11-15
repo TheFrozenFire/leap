@@ -40,6 +40,27 @@ impl XCands {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_instance_preparation_preserves_saved_environment_storage() {
+        let mut m = Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default());
+        let class = m.st.names.of("Class");
+        let instance = m.st.names.of("instance");
+        let ty = m.st.prop();
+        m.env.push(crate::env::Const { name: instance, lparams: vec![class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
+        m.info.instances.push(crate::info::InstEntry { name: instance, class, prio: 1000,
+            synth_order: Rc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
+        m.prepare_instance_indexes();
+        let saved = m.xcands.environment(m.info.instances.len());
+        m.prepare_instance_indexes();
+        assert!(std::ptr::eq(&*saved.lparams, &*m.xcands.lparams));
+        assert_eq!(m.instance_lparams(0), Some(1));
+    }
+}
+
 impl Meta {
     /// `dt_get_unify` on the instance tree, by priority (a stable sort), from an earlier declaration when it
     /// retrieved the same.
@@ -74,7 +95,9 @@ impl Meta {
 
     pub(super) fn prepare_instance_lparams(&mut self) {
         let from = self.xcands.lparams.len();
-        self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
+        if from < self.info.instances.len() {
+            self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
+        }
     }
 
     pub(super) fn push_instance_lparams(&mut self, n: Name) {
