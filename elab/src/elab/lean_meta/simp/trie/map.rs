@@ -103,6 +103,15 @@ impl MapKey for DiscrKey {
     }
 }
 
+/// The borrowed trie at a discrimination key in a persistent root map.
+pub(in crate::elab::lean_meta) fn find(root: O, key: O) -> Option<O> {
+    unsafe {
+        super::super::super::phm::phm_find(root, DiscrKey::hash(key), |other| {
+            Ok::<_, std::convert::Infallible>(DiscrKey::eq(key, other))
+        }).unwrap().map(|(_, value)| value)
+    }
+}
+
 struct NameKey;
 impl MapKey for NameKey {
     fn eq(a: O, b: O) -> bool { unsafe { lean_rt::name::name_eq(a, b) } }

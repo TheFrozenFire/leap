@@ -41,17 +41,21 @@ enum ImportSource {
 struct ImportLayers {
     edges: FxHashMap<(usize, ImportSource), usize>,
     nodes: Vec<(usize, ImportSource)>,
+    project: Vec<bool>,
 }
 
 impl ImportLayers {
     fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
         let next = self.nodes.len() + 1;
+        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
         *self.edges.entry((parent, source.clone())).or_insert_with(|| {
             self.nodes.push((parent, source));
+            self.project.push(project);
             next
         })
     }
     fn node(&self, layer: usize) -> &(usize, ImportSource) { &self.nodes[layer - 1] }
+    fn is_project(&self, layer: usize) -> bool { layer != 0 && self.project[layer - 1] }
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
@@ -202,8 +206,12 @@ pub struct Exts {
     entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     /// Each entry key's parent, immutable entry array and non-empty source depth.
     entry_sources: Vec<(usize, O, usize)>,
+    /// Entry chains containing build-module entries; dependency chains stay shared across module views.
+    project_entry_keys: rustc_hash::FxHashSet<usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
+    /// Full record-log versions borrow the entry arrays owned by `source_prefix_entries`.
     source_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
+    source_prefix_entries: FxHashMap<(usize, String, bool, super::RecordKey), O>,
     image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
@@ -250,6 +258,29 @@ pub struct Exts {
 }
 
 impl Exts {
+    /// Retain the immutable dependency folds. Live environments own any project states they still need;
+    /// another import view can replay its project entries over the dependency prefix.
+    fn forget_project_imports(&mut self) {
+        self.dependency_states.retain(|&(layer, _), state| {
+            if !self.imports.is_project(layer) { return true; }
+            dec(*state);
+            false
+        });
+        for imports in self.scoped_imports.values_mut() {
+            imports.states.retain(|key, (state, scoped)| {
+                if !self.project_entry_keys.contains(key) { return true; }
+                dec(*state);
+                dec(*scoped);
+                false
+            });
+            imports.finalized.retain(|key, state| {
+                if !self.project_entry_keys.contains(key) { return true; }
+                dec(*state);
+                false
+            });
+        }
+    }
+
     fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
         if self.persistent_registry.as_ref().is_none_or(|r| r.input.0 != input) {
             let mut extensions = FxHashMap::default();
@@ -1325,9 +1356,10 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         let ls = &mut rt.host.exts.imports;
         if let Some(&i) = rt.host.exts.module_indices.get(&module) {
             let source = ImportSource::Image(i, private);
-            dependency = ls.extend(dependency, source.clone());
-            import = ls.extend(import, source.clone());
-            entries = ls.extend(entries, source);
+            let (d, i, e) = (dependency, import, entries);
+            dependency = ls.extend(d, source.clone());
+            import = if i == d { dependency } else { ls.extend(i, source.clone()) };
+            entries = if e == d { dependency } else if e == i { import } else { ls.extend(e, source) };
             continue;
         }
         let count = record_key(&module);
@@ -1672,9 +1704,32 @@ fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
 fn source_entries<C: Core>(rt: &mut Rt<H<C>>, p: O, env: O, module: &str, private: bool, count: super::RecordKey) -> R<O> {
     let key = (ext_idx(unsafe { ctor_get(p, 0) }), module.to_string(), private, count);
     if let Some(&entries) = rt.host.exts.source_entries.get(&key) { return Ok(entries); }
-    let mut records = super::records_of(module, 0);
-    records.truncate(count.count);
-    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, false, &records)?;
+    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    decoded(rt, &name)?;
+    let decoder = &rt.host.exts.decoded.as_ref().unwrap()[&name];
+    let (prefix, records) = super::RECORDS.with(|logs| {
+        let logs = logs.borrow();
+        let mut prefix = super::RecordKey::default();
+        let mut records = Vec::new();
+        if let Some(log) = logs.get(module) {
+            for (revision, record) in log.entries.iter().take(count.count) {
+                if decoder.accepts(record) {
+                    prefix.count += 1;
+                    prefix.revision = *revision;
+                    records.push(record.clone());
+                }
+            }
+        }
+        (prefix, records)
+    });
+    // An unrelated extension's records do not change this entry array. Revisions distinguish branches
+    // even when a failed module is replaced by a different record log with the same length.
+    let prefix_key = (key.0, module.to_string(), private, prefix);
+    let entries = if let Some(&entries) = rt.host.exts.source_prefix_entries.get(&prefix_key) { entries } else {
+        let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, false, &records)?;
+        rt.host.exts.source_prefix_entries.insert(prefix_key, entries);
+        entries
+    };
     rt.host.exts.source_entries.insert(key, entries);
     Ok(entries)
 }
@@ -1726,6 +1781,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, env: O, ctx: O, depe
             if nk == next {
                 let depth = if key == 0 { 1 } else { rt.host.exts.entry_sources[key - 1].2 + 1 };
                 rt.host.exts.entry_sources.push((key, entries, depth));
+                if !matches!(source, ImportSource::Image(..)) || rt.host.exts.project_entry_keys.contains(&key) {
+                    rt.host.exts.project_entry_keys.insert(nk);
+                }
             }
             key = nk;
         }
@@ -2001,6 +2059,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.layers_ready = false;
     ensure_import_layers(rt);
     forget_states(rt);
+    rt.host.exts.forget_project_imports();
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -3140,6 +3199,25 @@ mod import_tests {
                     dec(expected);
                 }
                 assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
+                let extension = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+                rt.host.exts.module_entries.insert("ImportTest.project".into(),
+                    [FxHashMap::from_iter([(extension, b)]), FxHashMap::default()]);
+                let project = rt.host.exts.imports.extend(second, ImportSource::Entries("ImportTest.project".into(), false));
+                let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                let dependency = rt.host.exts.dependency_states[&(second, i)];
+                for o in [a, b, b] { inc(o); }
+                let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
+                let add = unsafe { ctor_get(p, 2) };
+                for o in [add, ctx] { inc(o); }
+                let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
+                let expected = est_value(rt, out, "reference project import").unwrap();
+                rt.host.exts.forget_project_imports();
+                assert_eq!(rt.host.exts.dependency_states[&(second, i)], dependency);
+                assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
+                assert!(same(got, expected));
+                let rebuilt = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                assert!(same(rebuilt, expected));
+                for o in [got, rebuilt, expected] { dec(o); }
                 dec(dependency_entries);
                 dec(entries);
             }
@@ -3209,6 +3287,51 @@ mod import_tests {
                 }
                 dec(reference);
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn source_entry_prefixes_share_unrelated_updates_and_distinguish_replacements() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            decoded(rt, "").unwrap();
+            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
+            let registered = unsafe { *cell_val(r) };
+            let p = (0..unsafe { array_size(registered) }).map(|i| unsafe { array_get(registered, i) }).find(|&p| {
+                let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+                rt.host.exts.decoded.as_ref().unwrap().get(&name).is_some_and(|d| d.kinds[0] == "simp" && !d.attributes.is_empty())
+            }).expect("simp extension");
+            let ext = unsafe { ctor_get(p, 1) };
+            let name = lean_rt::name::name_string(ext);
+            let attr = &rt.host.exts.decoded.as_ref().unwrap()[&name].attributes[0];
+            let first = format!("{{\"simp\":{attr},\"unfold\":[\"RecordTest\",\"f\"],\"scope\":null}}");
+            let other = format!("{{\"simp\":{attr},\"unfold\":[\"RecordTest\",\"g\"],\"scope\":null}}");
+            let unrelated = "{\"reducibility\":null}".to_string();
+            let module = "RecordTest.source";
+            let env = environment(rt, Name::ANON).unwrap();
+            for private in [false, true] {
+                let mut previous = None;
+                for entries in [vec![(1, first.clone())], vec![(1, first.clone()), (2, unrelated.clone())],
+                    vec![(1, first.clone()), (2, unrelated.clone()), (3, other.clone())], vec![(4, other.clone())], vec![(1, first.clone())]] {
+                    let key = super::super::RecordKey { count: entries.len(), revision: entries.last().unwrap().0 };
+                    let records: Vec<_> = entries.iter().map(|(_, r)| r.clone()).collect();
+                    super::super::RECORDS.with(|logs| logs.borrow_mut().insert(module.into(),
+                        super::super::RecordLog { key, entries: entries.into_iter().collect() }));
+                    let actual = source_entries(rt, p, env, module, private, key).unwrap();
+                    let expected = record_entries(rt, env, ext, private, false, &records).unwrap();
+                    assert!(same(actual, expected));
+                    if key.revision == 2 { assert_eq!(Some(actual), previous); }
+                    previous = Some(actual);
+                    dec(expected);
+                }
+            }
+            rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
 

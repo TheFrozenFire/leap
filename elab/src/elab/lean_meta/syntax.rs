@@ -8,9 +8,25 @@ use crate::name::{Name, Part};
 use crate::syntax::{Info, Node, Pre, Syntax as Stx};
 use lean_rt::name::{mk_name_num, mk_name_str};
 use lean_rt::obj::*;
+use lean_rt::interp::{Own, R, Rt};
 use std::rc::Rc;
 
 const NO_INFO: usize = 2;
+
+pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over("Lean.FileMap.ofString", file_map::<C>, Own::Borrow);
+}
+
+/// Lean strings contain UTF-8: every newline byte is a complete character, and its successor is a raw position.
+fn file_map<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    let source = a[0] as O;
+    let bytes = unsafe { str_bytes(source) };
+    let mut positions = vec![bx(0)];
+    positions.extend(bytes.iter().enumerate().filter_map(|(i, &b)| (b == b'\n').then(|| bx(i + 1))));
+    positions.push(bx(bytes.len()));
+    inc(source);
+    Ok(mk(0, &[source, lean_rt::prims::array::mk_array(&positions)]) as u64)
+}
 
 /// The Lean name of a native name (persistent, cached).
 pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
@@ -181,5 +197,40 @@ pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> Stx {
             }
             _ => Stx::missing(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn file_maps_match_lean_for_unicode_and_line_endings() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = super::super::fun(rt, "Lean.FileMap.ofString");
+            for text in ["", "abc", "\n", "\r\n", "α🙂\nβ\n", "\0\n", "\n\n\n", "αβγ"] {
+                let input = mk_string(text);
+                let args = [input as u64];
+                for (p, &a) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                    if p.ty.is_obj() && !p.borrow { inc(a as O); }
+                }
+                let expected = rt.call_ir(f, &args).unwrap() as O;
+                let actual = file_map(rt, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(str_bytes(ctor_get(actual, 0)), str_bytes(ctor_get(expected, 0)));
+                    let positions = |map| {
+                        let a = ctor_get(map, 1);
+                        (0..array_size(a)).map(|i| unbx(array_get(a, i))).collect::<Vec<_>>()
+                    };
+                    assert_eq!(positions(actual), positions(expected), "{text:?}");
+                }
+                for o in [actual, expected, input] { dec(o); }
+            }
+        }).unwrap().join().unwrap();
     }
 }

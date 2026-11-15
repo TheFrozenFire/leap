@@ -388,6 +388,8 @@ pub enum Op {
     /// Return a literal or constructor without fields directly.
     ValRet { v: u64 },
     IsShared { x: u32, y: u32 },
+    /// Compute `isShared` and branch on its Boolean result, keeping the result variable live.
+    SharedCase { x: u32, y: u32, t: u32 },
     Set { x: u32, i: u32, y: u32 },
     SetTag { x: u32, c: u32 },
     USet { x: u32, i: u32, y: u32 },
@@ -613,6 +615,10 @@ impl Fl<'_> {
                 let t = self.tables.len() as u32;
                 self.tables.resize(self.tables.len() + max + 1, NONE);
                 let fused = match self.last(start) {
+                    Some(Op::IsShared { x: value, y }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) => {
+                        self.replace_last(Op::SharedCase { x: value, y, t });
+                        true
+                    }
                     Some(Op::Bi2 { x: value, bi, y, z, n, f }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) && bi.bool_args() == Some(n as usize) => {
                         self.replace_last(Op::BiCase { x: value, bi, y, z, f, t });
                         true
