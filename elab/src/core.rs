@@ -724,8 +724,9 @@ impl Core for Meta {
             // Without module records every import is a public one.
             return self.info.namespaces.contains(&n);
         };
-        let exported: rustc_hash::FxHashSet<u32> = modules.effective_imports(current).iter().filter(|e| e.is_exported).map(|e| e.module).collect();
-        self.info.namespace_modules(n).iter().any(|&m| m == crate::info::ALWAYS || exported.contains(&m))
+        let exported = modules.visible(current);
+        self.info.namespace_modules(n).iter().any(|&m| m == crate::info::ALWAYS
+            || (modules.is_module(current) && m != current && exported.exports(m)))
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;
