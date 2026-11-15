@@ -70,6 +70,9 @@ public structure State where
   /-- In module mode, the module and its transitive imports: a constant the module's constants mention from a module
   outside them (one realized in an asynchronous proof, which the module's data lacks) is written with the module's. -/
   closure : Std.HashSet Nat := {}
+  /-- In module mode, for each constant several modules' data have (realized by each), the modules besides the one
+  `getModuleIdxFor?` names: a module whose import closure has any of them sees the constant from there. -/
+  alsoIn : NameMap (Array Nat) := {}
   /-- Maps the name of an inductive type to a list of names of corresponding recursors.
   This is used to facilitate exporting of related inductives, constructors, and recursors as a unit. -/
   recursorMap : NameMap NameSet := {}
@@ -324,7 +327,9 @@ public partial def dumpConstant (c : Name) : M Unit := do
   if let some m := (← get).module? then
     if own.isNone then
       match ((← read).env.getModuleIdxFor? c).map ModuleIdx.toNat with
-      | some j => if j == m || (← get).closure.contains j then return
+      | some j =>
+        let closure := (← get).closure
+        if j == m || closure.contains j || ((← get).alsoIn.find? c).any (·.any closure.contains) then return
       | none => return
   modify fun st => { st with visitedConstants := st.visitedConstants.insert c }
   match declar with
@@ -638,7 +643,14 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
     let _ ← initState env cliOptions
     -- The environment holds every constant, unsafe ones too (`implemented_by` targets, `unsafe def`s, the
     -- `_unsafe_rec` copies of `partial` definitions).
-    modify fun st => { st with binary := true, exportUnsafe := true }
+    let alsoIn := Id.run do
+      let mut alsoIn : NameMap (Array Nat) := {}
+      for i in [0:modules.size] do
+        for c in env.header.moduleData[i]!.constNames do
+          if (env.getModuleIdxFor? c).map ModuleIdx.toNat != some i then
+            alsoIn := alsoIn.insert c ((alsoIn.find? c).getD #[] |>.push i)
+      return alsoIn
+    modify fun st => { st with binary := true, exportUnsafe := true, alsoIn }
     for i in [0:modules.size] do
       if only?.any (!·.contains modules[i]!) then continue
       modify fun st => { st with
