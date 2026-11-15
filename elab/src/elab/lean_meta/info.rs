@@ -829,7 +829,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, 
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
     let module = rt.host.elab().module;
-    let env = env::environment(rt, module)?;
+    let env = env::environment(rt, module)?.into_object();
     let outer = rt.host.info_conv.replace(Box::new(Conv {
         fvar_prefix: prefix("_leap_info_fvar"),
         mvar_prefix: prefix("_leap_info_mvar"),

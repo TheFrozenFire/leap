@@ -1378,7 +1378,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).
-        .and_then(|env| rt.call(rt.host.info_fns.scope_linters, &[env as u64, bx(0) as u64]))
+        .and_then(|env| rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64]))
         .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     meta.rt.host.elab = saved;
