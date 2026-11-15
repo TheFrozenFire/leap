@@ -59,6 +59,21 @@ verified_impl! {
         pub fn clear(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
         {self.data.clear();}
+        // Keep canonical nodes belonging to the retained arena prefix.
+        pub fn retain_below(&mut self,length:usize) -> (_done:())
+        []
+        {
+            let mut retained=CacheMap::default();
+            let mut remaining=self.data.len();
+            let mut entries=self.data.iter();
+            verified_while! {(remaining>0) [decreases remaining,] {
+                if let Some((key,value))=entries.next() {
+                    if (*value as usize)<length {retained.insert(*key,*value);}
+                } else {break;}
+                remaining-=1;
+            }}
+            self.data=retained;
+        }
         pub fn release(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
         {if self.data.capacity()<=16384 {self.data.clear();} else {self.data=CacheMap::default();}}
