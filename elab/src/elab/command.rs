@@ -569,9 +569,21 @@ impl<C: Core> Elab<C> {
         } else {
             crate::modules::Exported::AsIs
         };
+        // `addDeclCore` registers the namespaces of the block's names (`Declaration.getNames`: each type, its `rec` and
+        // its constructors) before the kernel checks it, so they stay when the kernel refuses the block.
+        for k in &block {
+            self.register_name_prefixes(k.name)?;
+            if matches!(k.kind, crate::env::Kind::Induct { .. }) {
+                let rec = self.m.st().names.str(k.name, "rec");
+                self.register_name_prefixes(rec)?;
+            }
+        }
         // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
         // Private derived definitions use the declaration context above.
-        self.m.declare_inductive(&block, crate::modules::Exported::AsIs).map_err(Ex::Error)?;
+        if let Err(e) = self.m.declare_inductive(&block, crate::modules::Exported::AsIs) {
+            self.add_as_axiom(&block);
+            return Err(Ex::Error(e));
+        }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
         if cmds.iter().any(|c| c.arg(0).has_atom("meta")) || self.scope.meta {
@@ -599,7 +611,6 @@ impl<C: Core> Elab<C> {
             rec_names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
         }
         for n in rec_names {
-            self.register_name_prefixes(n)?;
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
@@ -631,6 +642,28 @@ impl<C: Core> Elab<C> {
             applied?;
         }
         Ok(())
+    }
+
+    /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
+    /// block's names (`Declaration.getNames`) the kernel accepts as an axiom of type `sorryAx Prop true`, which is the
+    /// first one not declared.
+    fn add_as_axiom(&mut self, block: &[crate::env::Const]) {
+        let mut names = Vec::new();
+        for k in block.iter().filter(|k| matches!(k.kind, crate::env::Kind::Induct { .. })) {
+            names.push(k.name);
+            names.push(self.m.st().names.str(k.name, "rec"));
+            names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
+        }
+        let Some(name) = names.into_iter().find(|&n| self.m.find(n).is_none()) else { return };
+        let st = self.m.st();
+        let (sorry, true_) = (st.names.of("sorryAx"), st.names.of("Bool.true"));
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let (f, p, t) = (st.cnst(sorry, &[one]), st.sort(crate::level::LevelStore::ZERO), st.cnst(true_, &[]));
+        let ty = st.app(f, p);
+        let ty = st.app(ty, t);
+        self.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
     }
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
