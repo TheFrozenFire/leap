@@ -415,9 +415,10 @@ fn check_block(
     match recursors {
         BlockRecords::Export(recs) => {
             if inds.iter().any(|i| i.recursive != recursive || i.reflexive != reflexive) {
-                return Err("recursion metadata mismatch".into());
+                return Err(package_error(input, &inds, &ctors, &generated, "recursion metadata mismatch".into()));
             }
-            verify_recs(input, &recs, &generated, &names)?;
+            verify_recs(input, &recs, &generated, &names)
+                .map_err(|error| package_error(input, &inds, &ctors, &generated, error))?;
         }
         BlockRecords::Generated => {
             for d in &generated {
@@ -427,6 +428,7 @@ fn check_block(
     }
     install_inductive_metadata(input, &inds, recursive, reflexive, nested);
     validate_all(input, used)
+        .map_err(|error| package_error(input, &inds, &ctors, &generated, error))
 }
 
 fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
@@ -675,7 +677,45 @@ fn reject_nested_names(input: &Input, e: Expr) -> Result<()> {
     }
     Ok(())
 }
+/// Retain exactly the declarations installed at a failed generation checkpoint.
+#[cold]
+fn generation_error(input: &Input, inds: &[Ind], ctors: &[Ctor], recnames: &[Name], error: Error) -> Error {
+    let mut constants = Vec::new();
+    for i in inds {
+        if let Some(d) = input.env.decls.get(&i.d.name) {
+            constants.push(crate::declaration::Signature { name: d.name, params: d.params.clone(), ty: d.ty });
+        }
+    }
+    for c in ctors {
+        if let Some(d) = input.env.decls.get(&c.d.name) {
+            constants.push(crate::declaration::Signature { name: d.name, params: d.params.clone(), ty: d.ty });
+        }
+    }
+    for name in recnames {
+        if let Some(d) = input.env.decls.get(name) {
+            constants.push(crate::declaration::Signature { name: d.name, params: d.params.clone(), ty: d.ty });
+        }
+    }
+    error.with_provisional_constants(constants, &input.t, &input.env)
+}
+
+#[cold]
+fn package_error(input: &Input, inds: &[Ind], ctors: &[Ctor], generated: &[Decl], error: Error) -> Error {
+    let recnames = generated.iter().map(|d| d.name).collect::<Vec<_>>();
+    generation_error(input, inds, ctors, &recnames, error)
+}
+
 fn generate(
+    input: &mut Input,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    recnames: &[Name],
+) -> Result<(Vec<Decl>, bool, bool)> {
+    generate_inner(input, inds, ctors, recnames)
+        .map_err(|error| generation_error(input, inds, ctors, recnames, error))
+}
+
+fn generate_inner(
     input: &mut Input,
     inds: &[Ind],
     ctors: &[Ctor],
@@ -1657,6 +1697,59 @@ fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Exp
     }
     Ok(params)
 }
+/// Pair binder nodes before and after nested replacement. A hidden signature
+/// has no submitted binder; shared source nodes take precedence over that case.
+#[cold]
+fn signature_binder_origins(t: &Terms, original: Option<Expr>, translated: Expr,
+    origins: &mut FxHashMap<Expr, Option<Expr>>) {
+    let mut todo = vec![(original, translated)];
+    let mut seen = FxHashSet::default();
+    while let Some((original, translated)) = todo.pop() {
+        if !seen.insert((original, translated)) { continue; }
+        let node = t.nodes[translated as usize].clone();
+        let source = match original {
+            Some(e) => Some(t.nodes[e as usize].clone()),
+            None => None,
+        };
+        match (node, source) {
+            (Node::Pi(a, b), Some(Node::Pi(x, y)))
+            | (Node::Lam(a, b), Some(Node::Lam(x, y))) => {
+                origins.insert(translated, original);
+                todo.push((Some(x), a));
+                todo.push((Some(y), b));
+            }
+            (Node::Let(a, v, b), Some(Node::Let(x, w, y))) => {
+                origins.insert(translated, original);
+                todo.push((Some(x), a));
+                todo.push((Some(w), v));
+                todo.push((Some(y), b));
+            }
+            (Node::App(a, b), Some(Node::App(x, y))) => {
+                todo.push((Some(x), a));
+                todo.push((Some(y), b));
+            }
+            (Node::Proj(_, _, a), Some(Node::Proj(_, _, x))) => todo.push((Some(x), a)),
+            (Node::Pi(a, b) | Node::Lam(a, b), _) => {
+                if !origins.contains_key(&translated) { origins.insert(translated, None); }
+                todo.push((None, a));
+                todo.push((None, b));
+            }
+            (Node::Let(a, v, b), _) => {
+                if !origins.contains_key(&translated) { origins.insert(translated, None); }
+                todo.push((None, a));
+                todo.push((None, v));
+                todo.push((None, b));
+            }
+            (Node::App(a, b), _) => {
+                todo.push((None, a));
+                todo.push((None, b));
+            }
+            (Node::Proj(_, _, a), _) => todo.push((None, a)),
+            _ => {}
+        }
+    }
+}
+
 struct Nested {
     params: Vec<Expr>,
     locals: Vec<(Expr, Option<Expr>)>,
@@ -1781,34 +1874,37 @@ impl Nested {
         }
         Ok(e)
     }
+    /// Diagnostic binders refer to the corresponding original signature nodes.
     #[cold]
-    fn source_binder(&self, binder: Option<Expr>) -> Option<Expr> {
-        let binder = binder?;
-        let mut source = None;
-        for (&original, &replaced) in self.replaced.iter() {
-            if replaced == binder {
-                match source {
-                    None => source = Some(original),
-                    Some(previous) => if original < previous { source = Some(original); },
+    fn source_error(&self, input: &Input, inds: &[Ind], ctors: &[Ctor], mut error: Error) -> Error {
+        let mut origins = FxHashMap::default();
+        for translated in &self.inds {
+            let mut original = None;
+            for i in inds {
+                if i.d.name == translated.d.name { original = Some(i.d.ty); break; }
+            }
+            signature_binder_origins(&input.t, original, translated.d.ty, &mut origins);
+        }
+        for translated in &self.ctors {
+            let mut original = None;
+            for c in ctors {
+                if c.d.name == translated.d.name { original = Some(c.d.ty); break; }
+            }
+            signature_binder_origins(&input.t, original, translated.d.ty, &mut origins);
+        }
+        if let Some(context) = error.local_context_mut() {
+            for local in &mut context.locals {
+                if let Some(binder) = local.binder {
+                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
+                }
+            }
+            for local in &mut context.bound {
+                if let Some(binder) = local.binder {
+                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
                 }
             }
         }
-        Some(source.unwrap_or(binder))
-    }
-    /// Diagnostic binders refer to the source before nested replacement.
-    #[cold]
-    fn source_error(&self, mut error: Error) -> Error {
-        if let Some(context) = error.local_context_mut() {
-            for index in 0..context.locals.len() {
-                let binder = self.source_binder(context.locals[index].binder);
-                context.locals[index].binder = binder;
-            }
-            for index in 0..context.bound.len() {
-                let binder = self.source_binder(context.bound[index].binder);
-                context.bound[index].binder = binder;
-            }
-        }
-        error
+        error.refresh_storage(&input.t, &input.env)
     }
     fn replace(&mut self, input: &mut Input, e: Expr) -> Result<Expr> {
         if let Some(&r) = self.replaced.get(&e) {
@@ -2196,19 +2292,26 @@ fn generate_nested(
     let original = input.env.decls.clone();
     let (generated, recursive, reflexive) =
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)
-            .map_err(|error| nested.source_error(error))?;
-    let restored = nested.restore_recursors(input, generated, &recmap)?;
+            .map_err(|error| nested.source_error(input, inds, ctors, error))?;
+    let restored = nested.restore_recursors(input, generated, &recmap)
+        .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
     // The group's recursors are declared again, with their own types. The
     // constructor types, whose nested parameters no earlier stage checks, are
     // checked before the recursors exist, so they cannot mention them.
     input.checks = Store::default();
-    declare_inductives(input, inds, recursive)?;
-    declare_constructors(input, ctors, inds[0].params)?;
-    check_ctor_types(input, inds[0].d.params.clone(), ctors)?;
-    declare(input, &without_rules(&restored))?;
-    check_all_restored(input, &restored)?;
-    check_computation_rules(input, &restored)?;
+    declare_inductives(input, inds, recursive)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    declare_constructors(input, ctors, inds[0].params)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    check_ctor_types(input, inds[0].d.params.clone(), ctors)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    declare(input, &without_rules(&restored))
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    check_all_restored(input, &restored)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    check_computation_rules(input, &restored)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     install_rules(input, &restored);
     Ok((restored, recursive, reflexive, nnested))
 }
@@ -2354,6 +2457,21 @@ mod tests {
 {"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}
 {"inductive":{"types":[{"name":1,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[1],"ctors":[2,3],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":1,"induct":1,"cidx":0,"numParams":0,"numFields":0,"isUnsafe":false},{"name":3,"levelParams":[],"type":2,"induct":1,"cidx":1,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[{"name":4,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"numMotives":1,"numMinors":2,"all":[1],"k":false,"rules":[],"isUnsafe":false}]}}
 "#;
+
+    #[test]
+    fn supplied_recursor_failure_retains_provisional_installation_order() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let error = input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
+        let constants = error.provisional_constants();
+        let names = constants.iter().map(|d| &*input.env.names[d.name as usize]).collect::<Vec<_>>();
+        assert_eq!(names, ["N", "N.z", "N.s", "N.rec"]);
+        for constant in constants {
+            let installed = input.env.decls.get(&constant.name).unwrap();
+            assert_eq!(constant.params, installed.params);
+            assert_eq!(constant.ty, installed.ty);
+        }
+        assert_eq!(constants[3].params.len(), 1);
+    }
 
     #[test]
     fn rules_are_checked_without_reducing_by_their_own_recursor() {

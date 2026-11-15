@@ -282,7 +282,10 @@ fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<()
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
-    let mut store = Some(Store::empty());
+    let mut initial = Store::empty();
+    // The decoder's zero level and empty level list survive request-local arena resets.
+    initial.lv.checkpoint();
+    let mut store = Some(initial);
     loop {
         let request = receive(input)?;
         if matches!(request, Request::Quit) { return Ok(()) }
@@ -328,11 +331,16 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             }
             _ => return Err("unexpected kernel request".into()),
         };
-        kernel.to.reset();
-        store.as_mut().unwrap().ex.rewind();
-        store.as_mut().unwrap().ex.release_unused_pages();
+        reset_request_terms(kernel, store.as_mut().unwrap());
         send(output, &Response::Done { result, instructions: crate::instr::count_with_threads() - start })?;
     }
+}
+
+fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
+    kernel.to.reset();
+    store.ex.rewind();
+    store.ex.release_unused_pages();
+    store.lv.rewind();
 }
 
 pub fn serve(path: &Path) {
@@ -344,6 +352,29 @@ pub fn serve(path: &Path) {
 mod tests {
     use super::*;
     use crate::expr::BI;
+
+    #[test]
+    fn request_universes_are_reclaimed_without_reusing_kernel_memos() {
+        let mut source = Store::empty();
+        let mut decoded = Store::empty();
+        decoded.lv.checkpoint();
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        for i in 1..64 {
+            let u = source.names.num(Name::ANON, i);
+            let level = source.lv.param(u);
+            let level = source.lv.succ(level);
+            let ty = source.sort(level);
+            let c = Const { name: source.names.num(Name::ANON, i + 64), lparams: vec![u], ty, kind: Kind::Axiom, unsafe_: false };
+            let (store, cs) = crate::ingest::read_module(decoded, &Writer::transport(&source, &[&c]));
+            decoded = store;
+            kernel.check(&decoded, &cs.iter().collect::<Vec<_>>()).unwrap();
+            reset_request_terms(&mut kernel, &mut decoded);
+            assert_eq!(decoded.lv.len(), 1);
+            assert_eq!(decoded.lv.list_len(), 1);
+            assert!(kernel.declared(&decoded, cs[0].name));
+        }
+        assert_eq!(kernel.input.count, 63);
+    }
 
     #[test]
     fn completed_inductive_blocks_are_not_resent_with_later_declarations() {

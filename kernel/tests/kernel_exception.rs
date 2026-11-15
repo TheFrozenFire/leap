@@ -67,6 +67,15 @@ fn type0(input: &mut Input) -> Expr {
 /// still expects List (ListN 0), exactly the ListN diagnostic from Lean.
 #[test]
 fn listn_nested_application_exports_full_function_type_and_local_context() {
+    listn_nested_error(false);
+}
+
+#[test]
+fn listn_parameterized_nested_error_retains_original_field_binder() {
+    listn_nested_error(true);
+}
+
+fn listn_nested_error(parameterized: bool) {
     let mut input = Input::new(NonZeroUsize::MIN);
     let ty = type0(&mut input);
     let nat = input.env.name("Nat");
@@ -118,24 +127,35 @@ fn listn_nested_application_exports_full_function_type_and_local_context() {
     let listn = input.env.name("ListN");
     let mk = input.env.name("ListN.mk");
     let familyt = input.t.node(Node::Pi(nt, ty));
-    let family = input.t.constant(listn, &[]);
+    let familyt = if parameterized { input.t.node(Node::Pi(ty, familyt)) } else { familyt };
+    let universe_params = if parameterized { vec![input.env.name("u")] } else { vec![] };
+    let universe_levels = input.t.param_levels(&universe_params);
+    let family = input.t.constant(listn, &universe_levels);
     let z = input.t.constant(zero, &[]);
-    let element = input.t.app(family, z);
+    let family_outer = if parameterized { input.t.app(family, b0) } else { family };
+    let family_inner = if parameterized { input.t.app(family, b1) } else { family };
+    let element = input.t.app(family_outer, z);
+    let inner_element = input.t.app(family_inner, z);
     let field = input.t.app(lf, element);
     let lengthf = input.t.constant(length, &[]);
-    let lengthf = input.t.app(lengthf, element);
+    let lengthf = input.t.app(lengthf, inner_element);
     let lengthapp = input.t.app(lengthf, b0);
-    let result = input.t.app(family, lengthapp);
-    let cty = input.t.node(Node::Pi(field, result));
-    let error = inductive(
-        &mut input,
-        listn,
-        familyt,
-        0,
-        1,
-        vec![constructor(mk, cty, 1)],
-    )
-    .unwrap_err();
+    let result = input.t.app(family_inner, lengthapp);
+    let field_binder = input.t.node(Node::Pi(field, result));
+    let cty = if parameterized { input.t.node(Node::Pi(ty, field_binder)) } else { field_binder };
+    let error = input.declare(Declaration::Inductive(InductiveBlock {
+        params: u32::from(parameterized),
+        types: vec![Inductive {
+            signature: Signature { name: listn, params: universe_params.clone(), ty: familyt },
+            indices: 1,
+            constructors: vec![Constructor {
+                signature: Signature { name: mk, params: universe_params.clone(), ty: cty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    })).unwrap_err();
     let KernelException::AppTypeMismatch {
         app,
         fn_type,
@@ -157,7 +177,8 @@ fn listn_nested_application_exports_full_function_type_and_local_context() {
     };
     assert!(matches!(input.t.nodes[domain as usize], Node::App(f, _) if f == lf));
     assert_eq!(codomain, nt);
-    let Node::Const(aux, _) = input.t.nodes[*arg_type as usize] else {
+    let (arg_head, _) = input.t.spine(*arg_type);
+    let Node::Const(aux, _) = input.t.nodes[arg_head as usize] else {
         panic!("auxiliary type")
     };
     assert_eq!(&*input.env.names[aux as usize], "_nested.List_2");
@@ -165,16 +186,25 @@ fn listn_nested_application_exports_full_function_type_and_local_context() {
     match input.t.nodes[arg as usize] {
         Node::Free(index) => {
             let local = lctx.locals.iter().find(|local| local.index == index).unwrap();
-            assert_eq!(local.ty, *arg_type);
-            assert_eq!(local.binder, Some(cty));
+            assert_eq!(local.ty, if parameterized { input.t.app(arg_head, b0) } else { *arg_type });
+            assert_eq!(local.binder, Some(field_binder));
         }
         Node::Bound(index) => {
             let local = &lctx.bound[lctx.bound.len() - 1 - index as usize];
-            assert_eq!(local.ty, *arg_type);
-            assert_eq!(local.binder, Some(cty));
+            assert_eq!(local.ty, if parameterized { input.t.app(arg_head, b0) } else { *arg_type });
+            assert_eq!(local.binder, Some(field_binder));
         }
         ref other => panic!("field local: {other:?}"),
     }
+    let provisional = error.provisional_constants();
+    assert_eq!(provisional.iter().map(|d| d.name).collect::<Vec<_>>(), [listn, aux]);
+    assert_eq!(provisional[0].ty, familyt);
+    assert!(provisional.iter().all(|d| d.params == universe_params));
+    assert_eq!(provisional[1].ty, input.env.decls.get(&aux).unwrap().ty);
+    // This signature lets Lean print `List E2 → Nat` using its exception environment.
+    let Node::App(_, element) = input.t.nodes[domain as usize] else { unreachable!() };
+    let (element_head, _) = input.t.spine(element);
+    assert!(matches!(input.t.nodes[element_head as usize], Node::Const(n, _) if n == listn));
     assert_eq!(error.exit_code(), 1);
     assert!(error.to_string().contains("application type mismatch"));
 }

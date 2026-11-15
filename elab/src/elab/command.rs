@@ -313,7 +313,20 @@ impl<C: Core> Elab<C> {
     /// each, elaborated together in the quotation context of their names' hash, added, then each one's attributes.
     fn file_mutual(&mut self, c: &Syntax) -> R<()> {
         let cmds: Vec<Syntax> = c.arg(1).args().to_vec();
-        let defs = [self.k.definition, self.k.theorem, self.k.abbrev];
+        // Lean's `expandMutualPreamble`: the block's leading `variable`, `universe`, `#check`, `set_option` and `open`
+        // commands, then the rest of the block, in a section of their own.
+        let preamble = [self.k.variable, self.k.universe, self.k.check_cmd, self.k.set_option, self.k.open];
+        let n = cmds.iter().take_while(|d| preamble.contains(&d.kind())).count();
+        if n > 0 && n < cmds.len() {
+            let ns = self.scope.ns;
+            self.push_scope(Name::ANON, ns)?;
+            let rest = Syntax::node(c.kind(), vec![c.arg(0), Syntax::node(c.arg(1).kind(), cmds[n..].to_vec()), c.arg(2)]);
+            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&Stx::of_syntax(p)));
+            let ended = self.end_scopes(None);
+            return r.and(ended);
+        }
+        // Lean's `isDefLike`.
+        let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
         let inductives = [self.k.inductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
@@ -346,6 +359,9 @@ impl<C: Core> Elab<C> {
                 me.scope = scope;
                 me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
                 for (i, d) in cmds.iter().enumerate().skip(1) {
+                    if d.arg(1).kind() == me.k.instance {
+                        me.instance_command(d, names[i])?;
+                    }
                     me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
                 }
                 Ok(())

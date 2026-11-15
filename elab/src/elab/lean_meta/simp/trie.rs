@@ -6,7 +6,7 @@ use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::name::name_quick_cmp;
 
-mod map;
+pub(in crate::elab::lean_meta) mod map;
 
 const INSTANCE_INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_0";
 

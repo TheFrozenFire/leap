@@ -199,6 +199,7 @@ kinds! {
     variable = "Lean.Parser.Command.variable",
     universe = "Lean.Parser.Command.universe",
     set_option = "Lean.Parser.Command.set_option",
+    check_cmd = "Lean.Parser.Command.check",
     include = "Lean.Parser.Command.include",
     omit = "Lean.Parser.Command.omit",
     attribute = "Lean.Parser.Command.attribute",

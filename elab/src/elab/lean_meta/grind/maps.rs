@@ -78,14 +78,139 @@ fn theorem_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// Imported theorem arrays are scanned in import order, including later entries shadowed by a
+/// partially activated theorem reinserted into the first element.
+fn retrieve<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (states, name) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
+        let hash = Names.hash(name).unwrap();
+        let mut result = Vec::new();
+        let mut updated = states;
+        inc(updated);
+        for i in 0..array_size(states) {
+            let state = array_get(states, i);
+            let smap = ctor_get(state, 0);
+            if let Some((_, mut list)) = phm::phm_find(smap, hash, |key| Names.equal(name, key)).unwrap() {
+                while !is_scalar(list) {
+                    let thm = ctor_get(list, 0); inc(thm); result.push(thm);
+                    list = ctor_get(list, 1);
+                }
+                inc(smap);
+                let smap = phm::phm_erase(&mut Names, smap, hash, name).unwrap();
+                let state = copy_ctor(state);
+                dec(ctor_get(state, 0)); ctor_set(state, 0, smap);
+                updated = lean_rt::prims::array::exclusive(updated, 0);
+                dec(array_get(updated, i)); *array_data(updated).add(i) = state;
+            }
+        }
+        if result.is_empty() { dec(updated); return Ok(bx(0) as u64); }
+        let mut list = bx(0);
+        for thm in result.into_iter().rev() {
+            let cons = alloc_ctor(1, 2, 0);
+            ctor_set(cons, 0, thm); ctor_set(cons, 1, list); list = cons;
+        }
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, list); ctor_set(pair, 1, updated);
+        let some = alloc_ctor(1, 1, 0); ctor_set(some, 0, pair);
+        Ok(some as u64)
+    }
+}
+
+fn is_erased<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    unsafe {
+        let (states, origin) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
+        let hash = Origins.hash(origin).unwrap();
+        let found = (0..array_size(states)).any(|i| {
+            phm::phm_find(ctor_get(array_get(states, i), 2), hash, |key| Origins.equal(origin, key)).unwrap().is_some()
+        });
+        Ok(if BOXED { bx(found as usize) as u64 } else { found as u64 })
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for name in INSERT { rt.over(name, insert, Own::Decl); }
     for name in THEOREMS_INSERT { rt.over(name, theorem_insert, Own::Borrow); }
+    for suffix in ["", "._redArg"] {
+        rt.over(&format!("Lean.Meta.Grind.TheoremsArray.retrieve?{suffix}"), retrieve, Own::Borrow);
+        rt.over(&format!("Lean.Meta.Grind.TheoremsArray.isErased{suffix}"), is_erased::<C, false>, Own::Borrow);
+        rt.over(&format!("Lean.Meta.Grind.TheoremsArray.isErased{suffix}._boxed"), is_erased::<C, true>, Own::Borrow);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn imported_theorem_arrays_match_lean_with_shadowing_erasure_and_shared_states() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let retrieve_fn = super::super::super::fun(rt, "Lean.Meta.Grind.TheoremsArray.retrieve?");
+            let erased_fn = super::super::super::fun(rt, "Lean.Meta.Grind.TheoremsArray.isErased");
+            for name in ["retrieve?", "isErased"] {
+                for suffix in ["", "._redArg"] {
+                    let f = super::super::super::fun(rt, &format!("Lean.Meta.Grind.TheoremsArray.{name}{suffix}"));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                    rt.fns[f as usize].host = false;
+                }
+            }
+            unsafe {
+                let empty = || {
+                    let o = alloc_ctor(0, 1, 0);
+                    ctor_set(o, 0, lean_rt::prims::array::mk_array(&[bx(2); 32])); o
+                };
+                let names: Vec<_> = (0..64).map(|i| lean_rt::images::mk_name(&format!("symbols.k{i}"))).collect();
+                let origins: Vec<_> = names.iter().enumerate().map(|(i, &name)| {
+                    let o = alloc_ctor((i % 4) as u8, if i % 4 == 2 { 2 } else { 1 }, 0);
+                    inc(name); ctor_set(o, 0, name);
+                    if i % 4 == 2 { ctor_set(o, 1, bx(0)); } o
+                }).collect();
+                let states: Vec<_> = (0..5).map(|branch| {
+                    let (mut smap, mut erased) = (empty(), empty());
+                    for (i, &name) in names.iter().enumerate().take(48) {
+                        if i % 3 == branch % 3 { continue; }
+                        let mut list = bx(0);
+                        for value in [i, i + 64 * branch].into_iter().rev() {
+                            let cons = alloc_ctor(1, 2, 0);
+                            ctor_set(cons, 0, bx(value)); ctor_set(cons, 1, list); list = cons;
+                        }
+                        inc(name);
+                        smap = phm::phm_insert(&mut Names, smap, Names.hash(name).unwrap(), 1, name, list).unwrap();
+                        if i % 5 == branch {
+                            let origin = origins[i]; inc(origin);
+                            erased = phm::phm_insert(&mut Origins, erased, Origins.hash(origin).unwrap(), 1, origin, bx(0)).unwrap();
+                        }
+                    }
+                    let state = alloc_ctor(0, 4, 0);
+                    for (i, field) in [smap, empty(), erased, empty()].into_iter().enumerate() { ctor_set(state, i, field); }
+                    state
+                }).collect();
+                let states = lean_rt::prims::array::mk_array(&states);
+                for (i, &name) in names.iter().enumerate() {
+                    let args = [bx(0) as u64, states as u64, name as u64];
+                    let expected = rt.call_borrowing(retrieve_fn, &args).unwrap() as O;
+                    let actual = retrieve(rt, &args).unwrap() as O;
+                    assert!(same(expected, actual), "retrieval {i}");
+                    if !is_scalar(actual) {
+                        let updated = ctor_get(ctor_get(actual, 0), 1);
+                        let again = retrieve(rt, &[updated as u64, name as u64]).unwrap() as O;
+                        assert_eq!(again, bx(0));
+                    }
+                    dec(expected); dec(actual);
+                    let args = [bx(0) as u64, states as u64, origins[i] as u64];
+                    let expected = rt.call_borrowing(erased_fn, &args).unwrap();
+                    assert_eq!(is_erased::<_, false>(rt, &args).unwrap(), expected, "erasure {i}");
+                    assert_eq!(is_erased::<_, true>(rt, &args).unwrap(), bx(expected as usize) as u64);
+                }
+                dec(states);
+                for o in origins.into_iter().chain(names) { dec(o); }
+            }
+        }).unwrap().join().unwrap();
+    }
 
     unsafe fn same(a: O, b: O) -> bool {
         unsafe {

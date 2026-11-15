@@ -38,14 +38,23 @@ impl<C: Core> Elab<C> {
             DeclKind::Def
         } else if k == self.k.abbrev {
             DeclKind::Abbrev
+        } else if k == self.k.instance {
+            DeclKind::Instance
         } else {
             return err(format!("mutual: declaration not supported: {}", self.m.st_ref().names.display(k)));
         };
-        let (decl_id, sig, val) = (d.arg(1), d.arg(2), d.arg(3));
-        if decl_id.arg(1).nargs() > 0 {
+        // `instance attrKind prio? declId? sig val`.
+        let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
+        if !decl_id.is_missing() && decl_id.arg(1).nargs() > 0 {
             return err("mutual: explicit universe parameters are not supported yet");
         }
-        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        // An anonymous instance's identifier is the name `mkInstanceName` gave it (`mkDefViewOfInstance`).
+        let id = if decl_id.is_missing() {
+            let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
+            self.m.n(&last)
+        } else {
+            decl_id.arg(0).ident_name().unwrap_or(Name::ANON)
+        };
         let id = self.m.st().names.erase_macro_scopes(id);
         // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
         // last component under the namespace's last.
@@ -173,11 +182,12 @@ impl<C: Core> Elab<C> {
         // Lean's `finishElab`: the bodies and the additions run outside the exporting context unless some
         // definition of the block is exposed (an `abbrev`, `@[expose]`, or a definition in an `@[expose] section`,
         // an explicit `meta def` only in a `meta section`).
-        let exposed = views.iter().any(|v| match v.attr_expose {
+        let exposed = views.iter().zip(&headers).any(|(v, &(header, _))| match v.attr_expose {
             Some(e) => e,
             None => match v.kind {
                 DeclKind::Abbrev => true,
                 DeclKind::Def => self.scope.expose && (!v.modifiers.meta || self.scope.meta),
+                DeclKind::Instance => !self.m.is_prop(header),
                 _ => false,
             },
         });

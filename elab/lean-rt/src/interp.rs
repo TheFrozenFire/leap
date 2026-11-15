@@ -307,6 +307,8 @@ pub enum Kind<H: Host> {
 
 pub struct Fun<H: Host> {
     pub name: O,
+    /// Name-based primitive classification, independent of the declaration's ownership ABI.
+    primitive_builtin: std::cell::OnceCell<Option<Bi>>,
     pub head: Option<DeclHead>,
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
@@ -683,7 +685,7 @@ impl<H: Host> Rt<H> {
             None => Kind::Missing,
         };
         let host = over.is_some();
-        self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, cval: None, host });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
@@ -802,7 +804,7 @@ impl<H: Host> Rt<H> {
         if h.params.len() > INLINE_ARGS {
             return None;
         }
-        let bi = builtin(&name_string(fun.name))?;
+        let bi = (*fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name))))?;
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
         if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp) {
             return None;
@@ -837,7 +839,7 @@ impl<H: Host> Rt<H> {
                 }
             }
         }
-        self.call(f, args)
+        self.call_applied(f, args)
     }
 
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
@@ -1656,6 +1658,13 @@ impl<H: Host> Rt<H> {
                 Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, rd!(y))),
                 Op::ValPair { x, y, first, second } => { wr!(x, first); wr!(y, second); }
                 Op::IsShared { x, y } => wr!(x, unsafe { is_shared(rd!(y)) } as u64),
+                Op::SharedCase { x, y, t } => {
+                    let value = unsafe { is_shared(rd!(y)) } as u64;
+                    wr!(x, value);
+                    let next = unsafe { *tables.add(t as usize + value as usize) };
+                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    pc = next as *const Op;
+                }
                 Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, val(fp, y) as O) },
                 Op::SetTag { x, c } => unsafe { (*rd!(x)).tag = c as u8 },
                 Op::USet { x, i, y } => unsafe {
@@ -2440,6 +2449,38 @@ mod tests {
                     }
                 }
                 dec(external); dec(root);
+            }
+        }
+    }
+
+    #[test]
+    fn sharing_branches_preserve_results_default_order_and_reference_counts() {
+        let mut rt = Rt::new(TestHost);
+        for default_first in [false, true] {
+            for explicit in 0..=1 {
+                let f = ir(&mut rt, "sharing_branch", 1, vec![], vec![]);
+                let selected = Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) };
+                let default = Block { instrs: vec![Instr::VDecl(2, Ty::U64, Expr::Lit(Lit::Num(bx(17))))],
+                    term: Box::new(Term::Ret(Arg::Var(2))) };
+                let mut alts = vec![(Some(explicit), selected), (None, default)];
+                if default_first { alts.reverse(); }
+                let code = Code { params: vec![0], nvars: 3, jps: vec![], body: Block {
+                    instrs: vec![Instr::VDecl(1, Ty::U8, Expr::IsShared(0))],
+                    term: Box::new(Term::Case(bx(0), 1, Ty::U8, alts)),
+                } };
+                let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+                assert!(matches!(p.ops[0], Op::SharedCase { .. }));
+                rt.fns[f as usize].code = Some(p);
+                rt.entry[f as usize] = Entry::Ir(p);
+                let value = mk_string("shared input");
+                for shared in [false, true] {
+                    if shared { inc(value); }
+                    let result = rt.call(f, &[value as u64]).unwrap();
+                    assert_eq!(result, if !default_first && u32::from(shared) == explicit { u64::from(shared) } else { 17 });
+                    unsafe { assert_eq!((*value).rc, if shared { 2 } else { 1 }); }
+                    if shared { dec(value); }
+                }
+                dec(value);
             }
         }
     }
