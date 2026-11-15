@@ -215,12 +215,7 @@ impl<C: Core> Elab<C> {
         let exported = self.aux_export(impl_name, impl_kind);
         self.add_aux_decl(AuxDecl { name: impl_name, lparams: c.level_params.clone(), ty: c.ty, value, kind: impl_kind, exported, unsafe_: false }, None, None);
         self.fork_on_add(impl_kind, false);
-        // `setImplementedBy implName unsafeFn`: Lean's `implemented_by` attribute, once the constants are compiled.
-        let null = self.k.null;
-        let attr_kind = crate::syntax::Syntax::node(self.m.n("Lean.Parser.Term.attrKind"), vec![crate::syntax::Syntax::node(null, vec![])]);
-        let simple = crate::syntax::Syntax::node(self.m.n("Lean.Parser.Attr.simple"), vec![crate::syntax::Syntax::ident(self.m.n("implemented_by")), crate::syntax::Syntax::node(null, vec![crate::syntax::Syntax::ident(name)])]);
-        let inst = crate::syntax::Syntax::node(self.m.n("Lean.Parser.Term.attrInstance"), vec![attr_kind, simple]);
-        self.defer_attribute(impl_name, &inst, "implemented_by");
+        self.set_implemented_by(impl_name, name);
         let f = self.m.st().cnst(impl_name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
     }

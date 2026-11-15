@@ -1044,6 +1044,12 @@ impl<C: Core> Elab<C> {
         self.inline_marks.push((n, kind));
     }
 
+    /// Lean's `setImplementedBy n imp`: the compiler runs `imp` for `n`, from before the command's definitions are
+    /// compiled.
+    pub(in crate::elab) fn set_implemented_by(&mut self, n: Name, imp: Name) {
+        self.implemented_by.push((n, imp));
+    }
+
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
         self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
