@@ -130,6 +130,36 @@ fn constructor_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     out
 }
 
+/// `isOffset?` matches only successor and addition applications. Annotation heads use Lean's
+/// `match_expr` cleanup before matching, and recognized offsets retain its evaluation and instance checks.
+fn offset<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (mut head, mut arity) = (a[0] as O, 0usize);
+    loop {
+        match tag_of(rt, head)? {
+            APP => { head = field(rt, head, 0)?; arity += 1; }
+            MDATA => head = field(rt, head, 1)?,
+            _ => break,
+        }
+    }
+    let candidate = if tag_of(rt, head)? == CONST {
+        let name = field(rt, head, 0)?;
+        unsafe {
+            if !is_scalar(name) && tag(name) == 1 {
+                let parent = ctor_get(name, 0);
+                let leaf = str_bytes(ctor_get(name, 1));
+                if is_scalar(parent) {
+                    matches!(leaf, b"outParam" | b"semiOutParam" | b"optParam" | b"autoParam")
+                } else if tag(parent) == 1 && ctor_get(parent, 0) == bx(0) {
+                    matches!((str_bytes(ctor_get(parent, 1)), leaf, arity),
+                        (b"Nat", b"succ", 1) | (b"Nat", b"add", 2) |
+                        (b"Add", b"add", 4) | (b"HAdd", b"hAdd", 6))
+                } else { false }
+            } else { false }
+        }
+    } else { false };
+    if candidate { rt.fallback(a) } else { answer(0) }
+}
+
 /// `constructorApp'?` and `isConstructorApp'?` try offsets before literals and WHNF. Every reduction and
 /// instance comparison uses the caller's MetaM callbacks, including the exception boundary around WHNF.
 fn constructor_prime<C: Core, const ARGUMENTS: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -531,6 +561,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Meta.isMatcherAppCore", matcher_app::<C, true>, Own::Borrow);
     rt.over("Lean.Meta.litToCtor", lit_to_ctor, Own::Borrow);
     rt.over("Lean.Meta.constructorApp?", constructor_app, Own::Borrow);
+    rt.over("Lean.Meta.isOffset?", offset, Own::Borrow);
     rt.over("Lean.Meta.constructorApp'?", constructor_prime::<C, true>, Own::Borrow);
     rt.over("Lean.Meta.isConstructorApp'?", constructor_prime::<C, false>, Own::Borrow);
     rt.over("Lean.Meta.isConstructorAppCore?", is_constructor_app_core, Own::Borrow);
@@ -888,7 +919,7 @@ mod tests {
                 unsafe { ctor_set(literal, 0, value); }
                 literals.push(build(rt, 9, &[literal as u64]).unwrap());
             }
-            for text in ["Nat", "Nat.zero", "Nat.succ", "Nat.add", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
+            for text in ["Nat", "Nat.zero", "Nat.succ", "Nat.add", "outParam", "optParam", "semiOutParam", "autoParam", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
                 let n = lean_rt::images::mk_name(text);
                 let mut e = build(rt, CONST, &[n as u64, bx(0) as u64]).unwrap();
                 literals.push(e);
@@ -918,6 +949,25 @@ mod tests {
                     assert_eq!(tag(actual), tag(expected));
                     assert_eq!(tag(actual), 0);
                     assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                }
+                dec(expected); dec(actual);
+            }
+            let offset_fn = super::super::super::fun(rt, "Lean.Meta.isOffset?");
+            for &e in pool.iter().chain(&literals) {
+                let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
+                let expected = original(rt, offset_fn, &args).unwrap() as O;
+                let actual = rt.call_borrowing(offset_fn, &args).unwrap() as O;
+                unsafe {
+                    assert_eq!(tag(actual), tag(expected));
+                    if tag(actual) == 0 {
+                        let (a, b) = (ctor_get(actual, 0), ctor_get(expected, 0));
+                        assert_eq!(is_scalar(a), is_scalar(b));
+                        if !is_scalar(a) {
+                            let (a, b) = (ctor_get(a, 0), ctor_get(b, 0));
+                            assert!(eq(rt, ctor_get(a, 0), ctor_get(b, 0), false).unwrap());
+                            assert_eq!(lean_rt::prims::num::big(ctor_get(a, 1)), lean_rt::prims::num::big(ctor_get(b, 1)));
+                        }
+                    }
                 }
                 dec(expected); dec(actual);
             }

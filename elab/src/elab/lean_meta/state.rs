@@ -784,7 +784,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         return Ok(());
     }
     if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj == m) {
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
+        if rt.trace_frames {
             eprintln!("[sync] restore version {i} of {top}");
         }
         // A context Lean restored.
@@ -824,7 +824,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         skipped.insert_range(rt.host.sync.versions[i].mvars as u32, rt.host.elab().m.num_mvars() as u32);
         let depth = depth_of(m);
         set_depth(rt, depth);
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
+        if rt.trace_frames {
             eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
         for (k, d, _) in ldecls {

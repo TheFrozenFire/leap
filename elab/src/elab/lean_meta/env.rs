@@ -896,7 +896,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
     }
     if !dropped.is_empty() {
         rt.host.exts.envs.clear();
-        if std::env::var_os("LEAP_TRACE_META").is_some() {
+        if rt.trace_frames {
             let epoch = rt.host.exts.epoch;
             let names = &rt.host.elab().m.st_ref().names;
             eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
@@ -1841,7 +1841,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         return est_value(rt, out, "the initial state of an environment extension");
     };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-    if std::env::var_os("LEAP_TRACE_META").is_some() {
+    if rt.trace_frames {
         eprintln!("[ext] building {name} (extension {i})");
     }
     ensure_import_layers(rt);
