@@ -93,10 +93,13 @@ go to a Lean caller's log. -/
 def runOptions (opts : Options) : BaseIO Options := do
   return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
 
-/-- The messages other than errors `s` logged, kept for the Lean caller when a command runs on its behalf. -/
-def forwardMessages (s : Core.State) : BaseIO Unit := do
+/-- The messages other than errors in `log`, kept for the Lean caller when a command runs on its behalf. They are
+formatted now, in the environment they were logged in: Lean's environments are values, while the module environment
+Lean code sees changes with the native scope (`end` deactivates scoped delaborators). -/
+def forwardMessages (log : MessageLog) : IO Unit := do
   if (← forwardDepth.get) > 0 then
-    let msgs := s.messages.toList.filter (·.severity != .error)
+    let msgs ← (log.toList.filter (·.severity != .error)).mapM fun m =>
+      return { m with data := .ofFormat (← m.data.format) }
     forwarded.modify (· ++ msgs.toArray)
 
 /-- Start running a command for Lean code: the forwarded log's size, from which `endForward` takes. -/
@@ -195,7 +198,7 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
       | .error ex =>
         let msg ← runError s opts ex
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
-    forwardMessages s
+    forwardMessages s.messages
     -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
     -- anything else).
     unless s.env.contains ``Nat do
@@ -282,7 +285,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> msgString s.env opts m.data else pure none
       return .error (String.intercalate "\n" msgs)
-    forwardMessages s
+    forwardMessages s.messages
     return .ok <| match e? with
       | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames (pendingOuts ts)
       | none => .postponed
@@ -473,8 +476,7 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
   match ← (run.run ctx |>.run s).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, s) =>
-    if (← forwardDepth.get) > 0 then
-      forwarded.modify (· ++ (s.messages.toList.filter (·.severity != .error)).toArray)
+    forwardMessages s.messages
     let errors? ← if s.messages.hasErrors then
         let msgs ← s.messages.toList.filterMapM fun m =>
           if m.severity == .error then some <$> msgString s.env opts m.data else pure none
@@ -557,12 +559,21 @@ def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
 def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
   return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
 
+/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
+`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
+make them. -/
+def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
+    (ops : Array (Nat × Name × Nat)) : Environment :=
+  ops.foldl (init := env) fun env (op, ns, depth) => match op with
+    | 0 => ext.pushScope env
+    | 1 => ext.popScope env
+    | 2 => ext.activateScoped env ns
+    | _ => ext.setDelimitsLocal env depth
+
 /-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
-syntax kind `kind` in `env` with the namespaces `active` open (their scoped entries active), the latest first
-(`KeyedDeclsAttribute.getEntries`). -/
-def keyedDecls (env : Environment) (table : Nat) (kind : Name) (active : Array Name) : IO (Array Name) := do
+syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
+def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
   let decls {γ} (attr : KeyedDeclsAttribute γ) :=
-    let env := active.foldl attr.ext.activateScoped env
     (attr.getEntries env kind).toArray.map (·.declName)
   return match table with
     | 0 => decls macroAttribute
