@@ -30,7 +30,7 @@ pub const K_LEVEL: usize = 2;
 pub const K_DEAD: usize = 99;
 
 /// Lean's constructor indices of `Expr` and `Level`.
-mod tags {
+pub(super) mod tags {
     pub const BVAR: usize = 0;
     pub const FVAR: usize = 1;
     pub const MVAR: usize = 2;
@@ -414,13 +414,19 @@ fn nat_obj(k: u64) -> O {
     lean_rt::prims::num::mk_nat_u64(k)
 }
 
-fn bi_byte(b: BI) -> u64 {
+pub(super) fn bi_byte(b: BI) -> u64 {
     match b {
         BI::Default => 0,
         BI::Implicit => 1,
         BI::StrictImplicit => 2,
         BI::Inst => 3,
     }
+}
+
+/// The engine term or universe level a live handle `o` stands for: `(kind, id)`.
+pub(super) fn handle_id<C: Core>(h: &mut MetaHost<C>, o: O) -> R<(usize, u32)> {
+    let (k, d) = live(o)?;
+    Ok((k, h.hs.slot(d).id))
 }
 
 /// The kind and data of a live external object (a handle's data is its slot index).
@@ -512,7 +518,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
     }
 }
 
-fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> O {
+pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> O {
     if let Some(&o) = h.hs.lits.get(&e.0) {
         return o;
     }
@@ -829,7 +835,7 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> Option<KV> {
 }
 
 /// The store's metadata map as Lean's `KVMap`.
-fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> O {
+pub(super) fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> O {
     let es = h.elab().m.st_ref().kv_entries(kv).to_vec();
     let mut l = bx(0);
     for (k, v) in es.into_iter().rev() {

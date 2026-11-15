@@ -27,6 +27,7 @@ pub mod grind_attr;
 pub mod hygiene;
 pub mod induction;
 pub mod initialize;
+pub mod info_tree;
 pub mod injective;
 pub mod instances;
 pub mod match_elab;
@@ -288,6 +289,8 @@ pub struct Elab<C: Core> {
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
+    /// The info trees of the command being elaborated.
+    pub info: info_tree::State,
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
@@ -429,6 +432,7 @@ impl<C: Core> Elab<C> {
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
+            info: Default::default(),
             fixed_elabs: Vec::new(),
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
@@ -487,6 +491,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn reset(&mut self) {
+        // The info trees recorded so far outlive the declaration's terms as Lean's.
+        self.freeze_info_trees();
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
@@ -1055,7 +1061,12 @@ impl<C: Core> Elab<C> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
-            return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+            let el = info_tree::Elaborator::Anonymous;
+            return self.with_info_context(
+                |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+                |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
+                |me| me.mk_partial_term_info(el, stx, expected, None),
+            );
         }
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
     }
@@ -1106,7 +1117,7 @@ impl<C: Core> Elab<C> {
             );
         }
         self.depth += 1;
-        let r = self.elab_dispatch(stx, expected);
+        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(stx.kind()), stx, expected, |me| me.elab_dispatch(stx, expected));
         self.depth -= 1;
         if self.trace {
             match &r {

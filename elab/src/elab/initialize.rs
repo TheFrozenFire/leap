@@ -182,6 +182,8 @@ impl<C: Core> Elab<C> {
         // The command's term elaboration starts with no postponed problems (`runTermElabM`'s fresh `Term.State`): a
         // failed command's are dropped with it.
         self.pending = super::Pending::new();
+        // Messages and info trees are per command.
+        self.info = super::info_tree::State { enabled: self.info.enabled, ..Default::default() };
         let span = source_span(stx);
         let hint = span.and_then(|(a, b)| text.get(a as usize..b as usize))
             .map(|src| lean_rt::name::string_hash(src.trim_matches([' ', '\t', '\r', '\n']).as_bytes()));

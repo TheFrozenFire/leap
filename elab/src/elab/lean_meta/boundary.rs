@@ -1196,7 +1196,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let epoch0 = rt.host.exts.epoch;
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
+    let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
+    let trees = rt.host.elab().info.trees.split_off(trees0);
+    super::info::push_command_trees(rt, s_ref, &trees)?;
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;

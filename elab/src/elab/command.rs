@@ -69,8 +69,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
+        // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
+        let s = stx.to_syntax();
+        let el = super::info_tree::Elaborator::CommandKind(s.kind());
+        let r = self.with_info_tree_context(
+            |me| me.elab_command_core(stx).and_then(|()| me.finish_command()),
+            |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
+        );
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
-        let r = self.elab_command_core(stx).and_then(|()| self.finish_command());
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
@@ -304,9 +310,12 @@ impl<C: Core> Elab<C> {
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
         // Outside the header and body (`withDeclName`), on the command's name generator.
         self.with_command_aux_names(|me| {
-            let r = me.elab_declaration(c, &vars);
-            me.scope = scope;
-            me.file_declaration_add(c, name, private, r)?;
+            // `runTermElabM`'s `withSaveInfoContext`.
+            me.with_save_info_context(|me| {
+                let r = me.elab_declaration(c, &vars);
+                me.scope = scope;
+                me.file_declaration_add(c, name, private, r)
+            })?;
             me.def_deriving(c, name)
         })
     }

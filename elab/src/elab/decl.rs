@@ -797,14 +797,14 @@ impl<C: Core> Elab<C> {
         };
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
-        let ((bfvars, ty), autos) = self.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
-            let bfvars = me.elab_binders(&binders)?;
+        let (((binder_ids, bfvars), ty), autos) = self.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
+            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
             };
             me.synthesize(Postpone::No)?;
-            Ok((bfvars, ty))
+            Ok(((binder_ids, bfvars), ty))
         }))?;
         let mut bfvars = self.add_auto_bound(autos, bfvars)?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -872,6 +872,11 @@ impl<C: Core> Elab<C> {
                 rest = b;
             }
             ty = self.m.st().instantiate_rev(rest, &xs);
+            // The parameters' info nodes again, for their new variables, after the auto-bound ones.
+            let skip = xs.len() - binder_ids.len();
+            for (id, &x) in binder_ids.iter().zip(&xs[skip..]) {
+                self.add_local_var_info(id, x);
+            }
             bfvars = xs;
             f.map(|f| self.m.fvar_id(f))
         };
@@ -896,9 +901,12 @@ impl<C: Core> Elab<C> {
                 let ty = me.m.instantiate_mvars(ty);
                 // `declValToTerm`, as the value is elaborated (its scopes after the header's).
                 let body_stx = me.decl_value_term(kind, val, unsafe_)?;
-                let v = me.elab_ensuring(&body_stx, Some(ty))?;
-                me.synthesize(Postpone::No)?;
-                Ok(me.m.instantiate_mvars(v))
+                // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
+                me.with_body_info(&body_stx, |me| {
+                    let v = me.elab_ensuring(&body_stx, Some(ty))?;
+                    me.synthesize(Postpone::No)?;
+                    Ok(me.m.instantiate_mvars(v))
+                })
             })();
             (me.async_branch, me.async_proof) = saved;
             r

@@ -379,6 +379,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         e("lean_task_get_own", "Task.get", Definition, sys::task_get_own, D),
         e("lean_task_map", "Task.map", Definition, sys::task_map, D),
         e("lean_task_pure", "Task.pure", Constructor, sys::task_pure, D),
+        e("lean_task_spawn", "Task.spawn", Definition, sys::task_spawn, D),
         e("lean_thunk_get_own", "Thunk.get", Definition, sys::thunk_get, D),
         e("lean_mk_thunk", "Thunk.mk", Constructor, sys::thunk_mk, D),
         e("lean_thunk_pure", "Thunk.pure", Definition, sys::thunk_pure, D),

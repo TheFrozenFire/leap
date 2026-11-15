@@ -212,9 +212,11 @@ impl<C: Core> Elab<C> {
             let body = self.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
-                let b = me.elab_ensuring(&body_stx, Some(ty))?;
-                me.synthesize(Postpone::No)?;
-                Ok(me.m.instantiate_mvars(b))
+                me.with_body_info(&body_stx, |me| {
+                    let b = me.elab_ensuring(&body_stx, Some(ty))?;
+                    me.synthesize(Postpone::No)?;
+                    Ok(me.m.instantiate_mvars(b))
+                })
             }))?;
             let value = self.m.mk_lambda(&xs, body)?;
             values.push(self.m.instantiate_mvars(value));

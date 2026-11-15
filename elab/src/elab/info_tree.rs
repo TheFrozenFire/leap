@@ -1,0 +1,332 @@
+//! Info trees (Lean's `InfoTree`, `Lean.Elab.InfoTree`): what elaborating each piece of syntax produced (the term it
+//! elaborated to, the variables it bound, tactic goals, macro expansions), recorded where Lean records it. They are
+//! an output of elaboration, read by Lean's linters and the language server; Lean code reads them as Lean
+//! `InfoTree`s (`lean_meta::info`).
+//!
+//! A tree refers to the terms, local contexts and metavariables of the declaration being elaborated; Lean code's
+//! own trees, recorded while it runs on the native elaborator's behalf, are grafted in as Lean objects.
+use super::{Elab, R};
+use crate::core::Core;
+use crate::expr::{E, Expr};
+use crate::meta::Ctx;
+use crate::name::Name;
+use crate::syntax::Syntax;
+use lean_rt::obj::{O, dec};
+
+/// The elaborator an `ElabInfo` names: Lean's elaborator declaration for a syntax kind the native elaborator ran,
+/// read from Lean's elaborator tables when the tree reaches Lean code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Elaborator {
+    Anonymous,
+    Decl(Name),
+    /// The first term elaborator of the kind (`elabUsingElabFns`'s `elabFn.declName`).
+    TermKind(Name),
+    /// The first command elaborator of the kind.
+    CommandKind(Name),
+    /// The first tactic elaborator of the kind.
+    TacticKind(Name),
+}
+
+/// `Lean.Elab.Info`, for the kinds the native elaborator records.
+#[derive(Clone, Debug)]
+pub enum Info {
+    /// `TermInfo`.
+    Term { elaborator: Elaborator, stx: Syntax, lctx: Ctx, expected: Option<Expr>, expr: Expr, is_binder: bool, displayable: bool },
+    /// `PartialTermInfo`: a term that failed to elaborate.
+    PartialTerm { elaborator: Elaborator, stx: Syntax, lctx: Ctx, expected: Option<Expr> },
+    /// `CommandInfo`.
+    Command { elaborator: Elaborator, stx: Syntax },
+    /// `TacticInfo`: the goals before and after the tactic (metavariables).
+    Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
+    /// `MacroExpansionInfo`.
+    MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
+    /// `FieldInfo`.
+    Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
+    /// `FVarAliasInfo`: free variable `id` stands for `base`.
+    FVarAlias { user_name: Name, id: u32, base: u32 },
+    /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
+    Body { stx: Syntax, value: Option<Expr> },
+}
+
+/// `PartialContextInfo`.
+#[derive(Clone, Debug)]
+pub enum Context {
+    /// `commandCtx`: the command's context, its metavariables as they are when its trees are read.
+    Command,
+    ParentDecl(Name),
+    AutoImplicit(Vec<Expr>),
+}
+
+/// A Lean `InfoTree` object Lean code recorded, owned.
+#[derive(Debug)]
+pub struct LeanTree(pub O);
+
+impl Clone for LeanTree {
+    fn clone(&self) -> Self {
+        lean_rt::obj::inc(self.0);
+        LeanTree(self.0)
+    }
+}
+
+impl Drop for LeanTree {
+    fn drop(&mut self) {
+        dec(self.0);
+    }
+}
+
+/// `InfoTree`.
+#[derive(Clone, Debug)]
+pub enum Tree {
+    Context(Context, Box<Tree>),
+    Node(Info, Vec<Tree>),
+    /// A tree to come: the one elaborating metavariable `m` (a postponed term or tactic block) makes later.
+    Hole(u32),
+    Lean(LeanTree),
+}
+
+/// `InfoState`: the trees of the node being recorded, and the trees of holes filled in.
+#[derive(Clone, Debug)]
+pub struct State {
+    pub enabled: bool,
+    pub assignment: rustc_hash::FxHashMap<u32, Tree>,
+    pub trees: Vec<Tree>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State { enabled: true, assignment: Default::default(), trees: Vec::new() }
+    }
+}
+
+impl Tree {
+    /// `InfoTree.substitute`: holes replaced by the trees assigned to them.
+    pub fn substitute(self, a: &rustc_hash::FxHashMap<u32, Tree>) -> Tree {
+        match self {
+            Tree::Context(c, t) => Tree::Context(c, Box::new(t.substitute(a))),
+            Tree::Node(i, cs) => Tree::Node(i, cs.into_iter().map(|t| t.substitute(a)).collect()),
+            Tree::Hole(m) => match a.get(&m) {
+                Some(t) => t.clone().substitute(a),
+                None => Tree::Hole(m),
+            },
+            Tree::Lean(t) => Tree::Lean(t),
+        }
+    }
+
+    fn has_hole_for(&self, m: u32) -> bool {
+        match self {
+            Tree::Hole(x) => *x == m,
+            Tree::Context(_, t) => t.has_hole_for(m),
+            Tree::Node(_, cs) => cs.iter().any(|t| t.has_hole_for(m)),
+            Tree::Lean(_) => false,
+        }
+    }
+}
+
+/// What `withInfoContext'`'s `mkInfo` makes of a result: a node, or a hole for a metavariable elaborated later.
+pub enum Made {
+    Node(Info),
+    Hole(u32),
+}
+
+impl<C: Core> Elab<C> {
+    /// The trees recorded so far, the state's reset to none (`getResetInfoTrees`).
+    pub(crate) fn take_info_trees(&mut self) -> Vec<Tree> {
+        std::mem::take(&mut self.info.trees)
+    }
+
+    /// `pushInfoTree`.
+    pub(crate) fn push_info_tree(&mut self, t: Tree) {
+        if self.info.enabled {
+            self.info.trees.push(t);
+        }
+    }
+
+    /// `pushInfoLeaf`.
+    pub(crate) fn push_info_leaf(&mut self, i: Info) {
+        self.push_info_tree(Tree::Node(i, Vec::new()));
+    }
+
+    /// `Elab.withInfoContext'`: the trees `f` records become the children of the node `mk` makes from its result,
+    /// or of `on_err`'s when it fails; when `mk` gives a hole, they are dropped for it.
+    pub(crate) fn with_info_context<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> R<T>,
+        mk: impl FnOnce(&mut Self, &T) -> Made,
+        on_err: impl FnOnce(&mut Self) -> Info,
+    ) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        let saved = self.take_info_trees();
+        let r = f(self);
+        let made = match &r {
+            Ok(x) => mk(self, x),
+            Err(_) => Made::Node(on_err(self)),
+        };
+        let children = std::mem::replace(&mut self.info.trees, saved);
+        self.info.trees.push(match made {
+            Made::Node(i) => Tree::Node(i, children),
+            Made::Hole(m) => Tree::Hole(m),
+        });
+        r
+    }
+
+    /// `withInfoTreeContext`: the trees `f` records, made one tree by `mk`.
+    pub(crate) fn with_info_tree_context<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>, mk: impl FnOnce(&mut Self, Vec<Tree>) -> Tree) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        let saved = self.take_info_trees();
+        let r = f(self);
+        let children = std::mem::replace(&mut self.info.trees, saved);
+        let t = mk(self, children);
+        self.info.trees.push(t);
+        r
+    }
+
+    /// `withSaveInfoContext`: the trees `f` records, holes filled in, each in the command's context.
+    pub(crate) fn with_save_info_context<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_saved_partial_info_context(f, Context::Command)
+    }
+
+    /// `withSaveParentDeclInfoContext`.
+    pub(crate) fn with_save_parent_decl_info_context<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_saved_partial_info_context(f, Context::ParentDecl(decl))
+    }
+
+    fn with_saved_partial_info_context<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>, c: Context) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        let saved = self.take_info_trees();
+        let r = f(self);
+        let trees = std::mem::replace(&mut self.info.trees, saved);
+        let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
+        // The command's context is the declaration's: its trees are made Lean's while its terms are alive.
+        let trees = match c {
+            Context::Command => match self.lean_meta_info_trees(&trees) {
+                Some(Ok(ts)) => ts.into_iter().map(Tree::Lean).collect(),
+                Some(Err(m)) => return Err(crate::meta::Ex::Error(m)),
+                None => trees,
+            },
+            _ => trees,
+        };
+        self.info.trees.extend(trees);
+        r
+    }
+
+    /// `withInfoHole`: the last tree `f` records is the one hole `m` stands for; the others are dropped.
+    pub(crate) fn with_info_hole<T>(&mut self, m: u32, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        let saved = self.take_info_trees();
+        let r = f(self);
+        let mut trees = std::mem::replace(&mut self.info.trees, saved);
+        if let Some(t) = trees.pop() {
+            self.info.assignment.insert(m, t);
+        }
+        r
+    }
+
+    /// `withMacroExpansionInfo`.
+    pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let (stx, output) = (stx.clone(), output.clone());
+        self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs))
+    }
+
+    /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
+    fn tactic_or_postponed_hole(&self, e: Expr) -> Option<u32> {
+        let E::MVar(m) = self.m.st_ref().get(e) else { return None };
+        match self.synth.get(&m) {
+            Some(super::SynthKind::Tactic { .. } | super::SynthKind::Postponed { .. }) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// `mkTermInfo`: a hole for a term a tactic block or postponed elaboration fills later, unless a nested
+    /// elaboration already made that hole.
+    pub(crate) fn mk_term_info(&self, elaborator: Elaborator, stx: &Syntax, e: Expr, expected: Option<Expr>, lctx: Option<Ctx>, is_binder: bool) -> Made {
+        if let Some(m) = self.tactic_or_postponed_hole(e)
+            && !self.info.trees.iter().any(|t| t.has_hole_for(m))
+        {
+            return Made::Hole(m);
+        }
+        let e = self.remove_save_info_annotation(e);
+        Made::Node(Info::Term { elaborator, stx: stx.clone(), lctx: lctx.unwrap_or(self.m.lctx()), expected, expr: e, is_binder, displayable: false })
+    }
+
+    /// `mkPartialTermInfo`.
+    pub(crate) fn mk_partial_term_info(&self, elaborator: Elaborator, stx: &Syntax, expected: Option<Expr>, lctx: Option<Ctx>) -> Info {
+        Info::PartialTerm { elaborator, stx: stx.clone(), lctx: lctx.unwrap_or(self.m.lctx()), expected }
+    }
+
+    /// `removeSaveInfoAnnotation`.
+    fn remove_save_info_annotation(&self, mut e: Expr) -> Expr {
+        let k = self.m.st_ref().names.find_str(Name::ANON, "save_info");
+        while let Some(k) = k
+            && let Some(x) = self.annotation(k, e)
+        {
+            e = x;
+        }
+        e
+    }
+
+    /// `Term.withTermInfoContext'`: the trees `f` records under a node for the term it elaborates `stx` to.
+    pub(crate) fn with_term_info_context(&mut self, elaborator: Elaborator, stx: &Syntax, expected: Option<Expr>, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+        self.with_info_context(
+            f,
+            |me, &e| me.mk_term_info(elaborator, stx, e, expected, None, false),
+            |me| me.mk_partial_term_info(elaborator, stx, expected, None),
+        )
+    }
+
+    /// `Term.addTermInfo'`: a leaf for the term `e` that `stx` stands for, outside patterns (Lean annotates a
+    /// pattern's terms instead, recorded once the pattern is elaborated).
+    pub(crate) fn add_term_info(&mut self, stx: &Syntax, e: Expr, expected: Option<Expr>, lctx: Option<Ctx>, elaborator: Elaborator, is_binder: bool) {
+        if self.in_pattern || !self.info.enabled {
+            return;
+        }
+        let made = self.mk_term_info(elaborator, stx, e, expected, lctx, is_binder);
+        self.push_info_tree(match made {
+            Made::Node(i) => Tree::Node(i, Vec::new()),
+            Made::Hole(m) => Tree::Hole(m),
+        });
+    }
+
+    /// `Term.addLocalVarInfo`: `stx` binds the free variable `x`.
+    pub(crate) fn add_local_var_info(&mut self, stx: &Syntax, x: Expr) {
+        self.add_term_info(stx, x, None, None, Elaborator::Anonymous, true);
+    }
+
+    /// `Term.mkBodyInfo`'s node around the elaboration of a definition's body `stx`.
+    pub(crate) fn with_body_info(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+        self.with_info_context(
+            f,
+            |_, &e| Made::Node(Info::Body { stx: stx.clone(), value: Some(e) }),
+            |_| Info::Body { stx: stx.clone(), value: None },
+        )
+    }
+
+    /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends.
+    pub(crate) fn freeze_info_trees(&mut self) {
+        if !self.info.trees.iter().any(|t| !matches!(t, Tree::Lean(_))) {
+            return;
+        }
+        let trees = std::mem::take(&mut self.info.trees);
+        let trees: Vec<Tree> = trees.into_iter().map(|t| t.substitute(&self.info.assignment)).collect();
+        self.info.assignment.clear();
+        match self.lean_meta_info_trees(&trees) {
+            Some(Ok(ts)) => self.info.trees = ts.into_iter().map(Tree::Lean).collect(),
+            Some(Err(m)) => panic!("{m}"),
+            None => {}
+        }
+    }
+
+    /// Lean code's trees, recorded while it ran on the native elaborator's behalf.
+    pub(crate) fn push_lean_info_trees(&mut self, ts: impl IntoIterator<Item = LeanTree>) {
+        for t in ts {
+            self.push_info_tree(Tree::Lean(t));
+        }
+    }
+}
