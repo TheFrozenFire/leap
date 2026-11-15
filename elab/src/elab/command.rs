@@ -111,7 +111,8 @@ impl<C: Core> Elab<C> {
             let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting);
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone(), ctx.exporting);
-            let r = self.lean_attribute(decl, &inst, &name);
+            let before = self.aux_decls.len();
+            let r = self.lean_attribute(decl, &inst, &name).and_then(|()| self.commit_aux_since(before));
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
             r?;
@@ -991,6 +992,34 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
+    /// The auxiliary declarations made since `before` on behalf of Lean code that runs outside a declaration's
+    /// elaboration (an attribute after `addDecl`, a Lean command): the module's constants at once, as Lean's
+    /// `addDecl` of an auxiliary lemma or matcher puts them in the environment when it makes them.
+    pub(super) fn commit_aux_since(&mut self, before: usize) -> R<()> {
+        if self.aux_decls.len() <= before {
+            return Ok(());
+        }
+        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+        self.commit_aux_info();
+        for a in made {
+            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            let kind = match a.kind {
+                super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
+                super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
+                super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+                super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
+            };
+            let name = a.name;
+            self.m.add_const(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported);
+            if !self.branch_aux.remove(&name) {
+                self.register_name_prefixes(name)?;
+            }
+            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+            self.effects.consts.push(added);
+        }
+        Ok(())
+    }
+
     /// Lean's `applyAttributesAt` for one application time: the attributes of `attrs` applied after compilation
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
@@ -1002,7 +1031,9 @@ impl<C: Core> Elab<C> {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
+                    let before = me.aux_decls.len();
                     me.apply_attr(decl, &a)?;
+                    me.commit_aux_since(before)?;
                 }
             }
             Ok(())
