@@ -25,6 +25,41 @@ mod tests {
     use crate::env::Store;
 
     #[test]
+    fn exported_reachability_matches_effective_imports_on_branched_graphs() {
+        for seed in 0..64u64 {
+            let mut random = seed + 1;
+            let mut next = || {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                random >> 32
+            };
+            let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+                is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            for m in 0..16u32 {
+                let mut imports = Vec::new();
+                for dep in 0..m {
+                    let bits = next();
+                    if bits & 3 == 0 { imports.push((dep, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)); }
+                }
+                modules.add_module(Name(m + 1), &imports, next() & 1 != 0);
+            }
+            let check = |modules: &Modules| {
+                for m in 0..modules.names.len() as u32 {
+                    let expected: FxHashSet<_> = modules.effective_imports(m).into_iter().filter(|e| e.is_exported).map(|e| e.module).collect();
+                    let visible = modules.visible(m);
+                    for dep in 0..modules.names.len() as u32 {
+                        assert_eq!(modules.is_module(m) && dep != m && visible.exports(dep), expected.contains(&dep), "seed {seed}, root {m}, import {dep}");
+                    }
+                }
+            };
+            check(&modules);
+            let saved = modules.clone();
+            modules.stand_in(5);
+            check(&modules);
+            check(&saved);
+        }
+    }
+
+    #[test]
     fn imported_realization_scope_matches_its_module_instance_view() {
         use crate::{info::Info, meta::Meta};
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
@@ -442,6 +477,11 @@ impl ModuleSet {
     #[inline]
     pub fn private(&self, m: u32) -> bool {
         has(&self.private, m)
+    }
+    /// Whether a public import path reaches `m`, including this closure's root.
+    #[inline]
+    pub fn exports(&self, m: u32) -> bool {
+        has(&self.exported, m)
     }
 }
 
