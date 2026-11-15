@@ -674,7 +674,7 @@ impl<'a, H: Host> Q<'a, H> {
     }
     fn fun_match_alts(&mut self, stx: &Stx) -> R<Syntax> {
         let alts = arg(&arg(stx, 1), 0).args().to_vec();
-        let n = alt_pats(&alts[0])?.len();
+        let n = alt_groups(&alts[0]).first().map_or(0, |g| g.len());
         let xs: Vec<Name> = (0..n).map(|_| self.fresh("x")).collect();
         let discrs = xs.iter().map(|x| Syntax::ident(*x)).collect();
         let body = self.compile_alts(discrs, &alts)?;
@@ -728,11 +728,11 @@ impl<'a, H: Host> Q<'a, H> {
         let discrs = m.arg(3).args().iter().filter(|d| d.atom_val().is_none()).map(|d| d.arg(1)).collect();
         let mut alts = Vec::new();
         for alt in m.arg(5).arg(0).args() {
-            let gs = alt.arg(1);
-            let groups: Vec<&Syntax> = gs.args().iter().filter(|g| g.atom_val().is_none()).collect();
-            let [g] = groups.as_slice() else { return Err("match alternative with several pattern groups".into()) };
-            let pats = g.args().iter().filter(|p| p.atom_val().is_none()).map(|p| self.pat(&Stx::of_syntax(p))).collect::<R<Vec<_>>>()?;
-            alts.push((pats, alt.arg(3)));
+            // `expandMatchAlts?`: an alternative for each pattern group.
+            for g in alt.arg(1).args().iter().filter(|g| g.atom_val().is_none()) {
+                let pats = g.args().iter().filter(|p| p.atom_val().is_none()).map(|p| self.pat(&Stx::of_syntax(p))).collect::<R<Vec<_>>>()?;
+                alts.push((pats, alt.arg(3)));
+            }
         }
         self.compile(discrs, alts)
     }
@@ -875,12 +875,16 @@ impl<'a, H: Host> Q<'a, H> {
         }
     }
 
+    /// The alternatives `alts` compiled, one with several pattern groups as one alternative for each, with its
+    /// right-hand side (`elabMatch`'s `expandMatchAlts?`, before the syntax match elaborator takes them).
     fn compile_alts(&mut self, discrs: Vec<Syntax>, alts: &[Stx]) -> R<Syntax> {
         let mut out = Vec::new();
         for alt in alts {
-            let pats = alt_pats(alt)?.iter().map(|p| self.pat(p)).collect::<R<Vec<_>>>()?;
             let rhs = self.conv(&arg(alt, 3))?;
-            out.push((pats, rhs));
+            for g in alt_groups(alt) {
+                let pats = g.iter().map(|p| self.pat(p)).collect::<R<Vec<_>>>()?;
+                out.push((pats, rhs.clone()));
+            }
         }
         self.compile(discrs, out)
     }
