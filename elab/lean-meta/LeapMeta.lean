@@ -178,7 +178,7 @@ up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax)
+  | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax)
 
 /-- What `runTerm` gives: the term with the metavariable context, the next macro scope, the trace messages, the
@@ -196,7 +196,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code .. => .tactic (.mvar m) code
+    | .tactic code _ _ delayOnMVars => .tactic (.mvar m) code delayOnMVars
     | .postponed .. => .postponed (.mvar m) d.stx
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which

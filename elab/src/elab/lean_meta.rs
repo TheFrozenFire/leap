@@ -1224,7 +1224,8 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 // The `by` block's tactic sequence, as `runTactic` takes it.
                 let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
                 let decl_name = rt.host.elab().decl_name;
-                crate::elab::SynthKind::Tactic { stx: code.arg(1), lctx, decl_name }
+                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
+                crate::elab::SynthKind::Tactic { stx: code.arg(1), lctx, decl_name, delay_on_mvars }
             }
             _ => crate::elab::SynthKind::Postponed { stx: syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }), lctx },
         };

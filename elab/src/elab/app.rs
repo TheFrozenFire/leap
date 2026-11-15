@@ -1171,7 +1171,7 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(c)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let et = self.m.consume_type_annotations(pt);
-                let mv = self.elab_by(&by, Some(et))?;
+                let mv = self.mk_tactic_mvar(&by, et, false);
                 self.add_new_arg(s, mv);
                 return Ok(true);
             }

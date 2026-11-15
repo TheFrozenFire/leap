@@ -15,16 +15,24 @@ use crate::syntax::Syntax;
 pub type Goals = Vec<u32>;
 
 impl<C: Core> Elab<C> {
-    /// `by tac`: a metavariable of the expected type, solved by the tactic block later.
+    /// `by tac` (`elabByTactic`): a metavariable of the expected type, solved by the tactic block later.
     pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let Some(et) = expected else {
             self.try_postpone()?;
             return err("invalid 'by' tactic, expected type has not been provided");
         };
-        let mv = self.m.new_mvar(et, MKind::SyntheticOpaque);
+        // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
+        // private data back into it.
+        let delay_on_mvars = self.module_file && self.exporting && !self.m.opts().proofs_in_public;
+        Ok(self.mk_tactic_mvar(stx, et, delay_on_mvars))
+    }
+
+    /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
+    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
+        let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name });
-        Ok(mv)
+        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
+        mv
     }
 
     /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's

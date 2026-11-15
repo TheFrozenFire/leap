@@ -18,6 +18,7 @@ type H<C> = MetaHost<C>;
 #[path = "env/realize.rs"]
 mod realize;
 mod compiler;
+mod maps;
 pub(super) use realize::{cell_context, owned as retain_value};
 
 /// External objects standing for the parts of an environment the engine keeps.
@@ -2908,6 +2909,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for (n, f) in specialized {
         rt.over_specialized(n, *f);
     }
+    maps::register(rt);
 }
 
 #[cfg(test)]

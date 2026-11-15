@@ -1241,7 +1241,8 @@ fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     synthesize_in(rt, &a[2..9], postpone(a[0]), a[1] & 1 != 0)
 }
 fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    synthesize_in(rt, &a[1..8], crate::elab::Postpone::No, false)
+    // `synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)`.
+    synthesize_in(rt, &a[1..8], crate::elab::Postpone::No, a[0] & 1 != 0)
 }
 /// The native synthesis loop on the pending synthetic metavariables of the term state, with the term, meta and
 /// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it

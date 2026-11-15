@@ -93,10 +93,9 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// A synthetic opaque goal of type `monotone α inst_α β inst_β f'` (the goal's with another function) assigned to
-    /// `g`, or `wrap` of it.
+    /// A synthetic opaque goal of the `monotone α inst_α β inst_β f` goal type `t` with the function `f2` for `f`.
     fn mono_regoal(&mut self, t: Expr, f2: Expr) -> u32 {
-        let head = self.m.st_ref().app_fn(t);
+        let E::App(head, _) = self.m.st_ref().get(t) else { unreachable!("a `monotone` goal") };
         let ty = self.m.st().app(head, f2);
         let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         self.mvar_id(ng)

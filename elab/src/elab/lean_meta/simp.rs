@@ -548,6 +548,8 @@ pub struct SimprocsOf {
     erased: Vec<Name>,
     natives: Vec<Name>,
     procs: Vec<LeanSimproc>,
+    /// Native indexes of this immutable table, shared by contexts that take every entry.
+    indexes: std::cell::OnceCell<(crate::meta::discr::Trie, crate::meta::discr::Trie)>,
 }
 
 /// Whether `sp` extends the default set in this environment's extension registry.
@@ -589,7 +591,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool, call_env: &dyn 
         let h = Rc::new(LeanFn { f, env: call_env() });
         procs.push(LeanSimproc { name, post, dsimp, keys, h });
     }
-    Ok(SimprocsOf { default, erased, natives, procs })
+    Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
 
 /// Add the simprocs `s` gives to `ctx`, those erased so far left out (`SimprocsArray.erase` erases from every set):
@@ -601,6 +603,19 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
         if !ctx.erased_simprocs.contains(&n) {
             ctx.listed_simprocs.insert(n);
         }
+    }
+    if ctx.lean_simprocs.is_empty() && s.procs.iter().all(|sp| !ctx.erased_simprocs.contains(&sp.name)) {
+        let (pre, post) = s.indexes.get_or_init(|| {
+            let (mut pre, mut post) = (crate::meta::discr::Trie::new(), crate::meta::discr::Trie::new());
+            for (i, sp) in s.procs.iter().enumerate() {
+                if sp.post { post.insert(&sp.keys, i as u32); } else { pre.insert(&sp.keys, i as u32); }
+            }
+            (pre, post)
+        });
+        ctx.lean_simproc_pre = pre.clone();
+        ctx.lean_simproc_post = post.clone();
+        ctx.lean_simprocs.clone_from(&s.procs);
+        return;
     }
     for sp in &s.procs {
         if !ctx.erased_simprocs.contains(&sp.name) {
@@ -1267,6 +1282,44 @@ mod tests {
         assert!(default_simprocs(default, &bases));
         assert!(!default_simprocs(alias, &bases));
         for o in [default, alias, names[0], names[1]] { dec(o); }
+    }
+
+    #[test]
+    fn shared_simproc_indexes_preserve_erasures_order_and_context_additions() {
+        let make_proc = |i: u32| LeanSimproc {
+            name: Name(i + 10), post: i % 2 == 0, dsimp: false,
+            keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
+            h: Rc::new(LeanFn { f: bx(0), env: CallEnv::Native }),
+        };
+        let s = SimprocsOf { default: true, erased: vec![Name(2)], natives: vec![Name(1), Name(2)],
+            procs: (0..40).map(make_proc).collect(), indexes: Default::default() };
+        let compare = |a: &SimpCtx, b: &SimpCtx| {
+            assert_eq!(a.lean_simprocs.iter().map(|sp| sp.name).collect::<Vec<_>>(),
+                b.lean_simprocs.iter().map(|sp| sp.name).collect::<Vec<_>>());
+            assert_eq!(serde_json::to_value(&a.lean_simproc_pre).unwrap(), serde_json::to_value(&b.lean_simproc_pre).unwrap());
+            assert_eq!(serde_json::to_value(&a.lean_simproc_post).unwrap(), serde_json::to_value(&b.lean_simproc_post).unwrap());
+        };
+        for erased in [None, Some(Name(13)), None] {
+            let mut actual = SimpCtx::new(Vec::new(), SimpCfg::default());
+            let mut expected = SimpCtx::new(Vec::new(), SimpCfg::default());
+            if let Some(n) = erased { actual.erased_simprocs.insert(n); }
+            add_simprocs(&mut actual, &s);
+            for sp in &s.procs {
+                if Some(sp.name) != erased { expected.add_lean_simproc(sp.clone()); }
+            }
+            compare(&actual, &expected);
+            assert!(actual.listed_simprocs.contains(&Name(1)));
+            assert!(!actual.listed_simprocs.contains(&Name(2)));
+            actual.add_lean_simproc(make_proc(50));
+            expected.add_lean_simproc(make_proc(50));
+            // Appending a second set must keep its vector indices after those of the first set.
+            add_simprocs(&mut actual, &s);
+            for sp in &s.procs {
+                if Some(sp.name) != erased { expected.add_lean_simproc(sp.clone()); }
+            }
+            compare(&actual, &expected);
+        }
+        assert!(s.indexes.get().is_some());
     }
 
     fn key(name: &str) -> O {
