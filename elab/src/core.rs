@@ -248,6 +248,8 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
+    /// Module `module`'s direct imports in source order, when the modules are known.
+    fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
@@ -709,6 +711,10 @@ impl Core for Meta {
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
             .map(|i| self.env.since(i)[0].name)
             .collect()
+    }
+    fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)> {
+        let modules = self.modules.as_ref()?;
+        Some(modules.direct_imports(modules.index(module)?))
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;

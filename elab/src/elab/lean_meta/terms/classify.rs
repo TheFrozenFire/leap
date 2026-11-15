@@ -44,6 +44,48 @@ fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.fallback(a)
 }
 
+/// `Match.Extension.getMatcherInfo?` first erases macro scopes and requires a final `match_` string.
+fn matcher_name(mut name: O) -> bool {
+    unsafe {
+        let mut last = name;
+        while !is_scalar(last) && tag(last) == 2 { last = ctor_get(last, 0); }
+        if !is_scalar(last) && tag(last) == 1 && str_bytes(ctor_get(last, 1)) == b"_hyg" {
+            while !is_scalar(name) {
+                let parent = ctor_get(name, 0);
+                if tag(name) == 1 && str_bytes(ctor_get(name, 1)) == b"_@" {
+                    name = parent;
+                    break;
+                }
+                name = parent;
+            }
+        }
+        !is_scalar(name) && tag(name) == 1 && str_bytes(ctor_get(name, 1)).starts_with(b"match_")
+    }
+}
+
+/// Matcher queries inspect the application spine, then consult the caller's environment before testing arity.
+fn matcher_app<C: Core, const BOOLEAN: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    use super::super::env::State;
+    let (mut head, mut count) = (a[1] as O, 0usize);
+    while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; count += 1; }
+    if tag_of(rt, head)? != CONST { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
+    let name = field(rt, head, 0)?;
+    if !matcher_name(name) { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
+    let info = State(rt.call_borrowing(rt.host.fns.matcher_info_core, &[a[0], name as u64])? as O);
+    if is_scalar(info.0) { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
+    let matcher = unsafe { ctor_get(info.0, 0) };
+    let parameters = unsafe { ctor_get(matcher, 0) };
+    let discriminants = unsafe { ctor_get(matcher, 1) };
+    let alternatives = unsafe { array_size(ctor_get(matcher, 2)) };
+    // Non-scalar naturals exceed any application spine; subtraction avoids overflow of Lean's arity sum.
+    let enough = is_scalar(parameters) && is_scalar(discriminants)
+        && count.checked_sub(unbx(parameters)).and_then(|n| n.checked_sub(1))
+            .and_then(|n| n.checked_sub(unbx(discriminants))).is_some_and(|n| n >= alternatives);
+    if BOOLEAN { Ok(u64::from(enough)) }
+    else if enough { inc(info.0); Ok(info.0 as u64) }
+    else { Ok(bx(0) as u64) }
+}
+
 fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: O, state: O, arguments: bool) -> R<u64> {
     let (mut head, mut n) = (e, 0usize);
     while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; n += 1; }
@@ -485,6 +527,8 @@ fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.Meta.isMatcherAppCore?", matcher_app::<C, false>, Own::Borrow);
+    rt.over("Lean.Meta.isMatcherAppCore", matcher_app::<C, true>, Own::Borrow);
     rt.over("Lean.Meta.litToCtor", lit_to_ctor, Own::Borrow);
     rt.over("Lean.Meta.constructorApp?", constructor_app, Own::Borrow);
     rt.over("Lean.Meta.constructorApp'?", constructor_prime::<C, true>, Own::Borrow);
@@ -507,6 +551,59 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use lean_rt::interp::{Kind, Prim};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn matcher_queries_follow_environment_versions_and_exact_arity() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let environment = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let add = super::super::super::fun(rt, "Lean.Meta.Match.Extension.addMatcherInfo");
+            let default = super::super::super::fun(rt, "Lean.Meta.Match.instInhabitedMatcherInfo");
+            let info = rt.call(default, &[]).unwrap() as O;
+            let mut pool = Vec::new();
+            for n in ["MatcherTest.match_1", "MatcherTest.regular", "MatcherTest.match_1._@.Scopes._hyg.1", "MatcherTest.match_1.1", "MatcherTest.match_1._@.Scopes._hyg.1.2", "MatcherTest.match_1._hyg.1", "MatcherTest.match_"] {
+                let name = lean_rt::images::mk_name(n);
+                let updated = rt.call_borrowing(add, &[environment as u64, name as u64, info as u64]).unwrap() as O;
+                let head = rt.call(rt.host.hs.expr_ctor[CONST], &[name as u64, bx(0) as u64]).unwrap() as O;
+                let mut e = head;
+                for _ in 0..4 {
+                    for env in [environment, updated] {
+                        for (query, boolean) in [("Lean.Meta.isMatcherAppCore?", false), ("Lean.Meta.isMatcherAppCore", true)] {
+                            let f = super::super::super::fun(rt, query);
+                            let args = [env as u64, e as u64];
+                            let actual = rt.call_borrowing(f, &args).unwrap();
+                            for (p, &a) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
+                                if !p.borrow { inc(a as O); }
+                            }
+                            let expected = rt.call_ir(f, &args).unwrap();
+                            if boolean { assert_eq!(actual, expected); }
+                            else {
+                                assert_eq!(is_scalar(actual as O), is_scalar(expected as O));
+                                if !is_scalar(actual as O) {
+                                    assert_eq!(unsafe { ctor_get(actual as O, 0) }, unsafe { ctor_get(expected as O, 0) });
+                                }
+                                dec(actual as O); dec(expected as O);
+                            }
+                        }
+                    }
+                    pool.push(e);
+                    inc(e);
+                    let argument = mk_bvar(rt, 0).unwrap();
+                    e = build(rt, APP, &[e as u64, argument as u64]).unwrap();
+                }
+                dec(e); dec(updated);
+            }
+            for e in pool { dec(e); }
+            dec(info);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

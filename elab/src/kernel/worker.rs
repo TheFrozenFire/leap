@@ -43,6 +43,9 @@ fn lookup(st: &Store, n: WireName) -> Option<Name> {
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    BeginModule,
+    CommitModule,
+    RollbackModule,
     Check(Vec<u8>),
     Inductive(Vec<u8>),
     Query(Vec<u8>),
@@ -88,7 +91,8 @@ impl BuildKernel {
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
-            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, confirmed: FxHashSet::default(), report: None,
+            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None,
+            confirmed: FxHashSet::default(), report: None, module: None,
         };
         worker.done()?;
         Ok(Self::Background(worker))
@@ -133,6 +137,51 @@ impl BuildKernel {
         }
     }
 
+    pub fn begin_module(&mut self) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                assert!(w.module.is_none());
+                send(&mut w.input, &Request::BeginModule)?;
+                w.done()?;
+                w.module = Some(Vec::new());
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    pub fn commit_module(&mut self) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                send(&mut w.input, &Request::CommitModule)?;
+                w.done()?;
+                w.module.take().expect("active module");
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    pub fn rollback_module(&mut self) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                if w.module.is_none() { return Ok(()) }
+                // A failed asynchronous check is discarded together with this speculative suffix.
+                let _ = w.finish();
+                send(&mut w.input, &Request::RollbackModule)?;
+                w.done()?;
+                for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         match self {
             Self::Background(w) => {
@@ -141,7 +190,7 @@ impl BuildKernel {
                     send(&mut w.input, &Request::Declared(name(st, n)))?;
                     w.done()
                 })().expect("kernel process availability");
-                if response == [1] { w.confirmed.insert(n); true } else { false }
+                if response == [1] { w.confirm(n); true } else { false }
             }
             #[cfg(test)]
             Self::Local(k) => k.declared(st, n),
@@ -158,6 +207,8 @@ impl BuildKernel {
                         Response::Done { result, report, instructions } => {
                             crate::instr::set_background(instructions);
                             w.report = report;
+                            // An inductive command accepts its preceding declarations before its block.
+                            if let Some(module) = &mut w.module { module.clear(); }
                             break result?;
                         }
                         Response::Containers(names) => {
@@ -213,7 +264,11 @@ impl BuildKernel {
                 let mut cs: Vec<_> = aux.iter().collect();
                 cs.push(&query);
                 send(&mut w.input, &Request::Query(Writer::transport(st, &cs)))?;
-                w.done().map(|_| ())
+                let result = w.done();
+                // As in Meta::check_with_kernel, declarations preceding a query remain accepted even
+                // when the temporary query fails. Its own auxiliary declarations are rolled back.
+                if let Some(module) = &mut w.module { module.clear(); }
+                result.map(|_| ())
             }
             #[cfg(test)]
             Self::Local(k) => k.check_closed(st, value, ty, params, aux),
@@ -229,6 +284,8 @@ pub struct Worker {
     confirmed: FxHashSet<Name>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
+    /// Names confirmed since the module start or its latest inductive/query acceptance boundary.
+    module: Option<Vec<Name>>,
 }
 
 impl Worker {
@@ -253,8 +310,13 @@ impl Worker {
     fn finish(&mut self) -> Result<(), String> {
         let Some(names) = self.pending.take() else { return Ok(()) };
         self.done()?;
-        self.confirmed.extend(names);
+        for n in names { self.confirm(n); }
         Ok(())
+    }
+    fn confirm(&mut self, n: Name) {
+        if self.confirmed.insert(n) {
+            if let Some(module) = &mut self.module { module.push(n); }
+        }
     }
 }
 
@@ -306,21 +368,56 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
     let mut store = Some(initial);
+    let mut module: Option<ModuleCheckpoint> = None;
     loop {
         let request = receive(input)?;
         if matches!(request, Request::Quit) { return Ok(()) }
         let result = match request {
+            Request::BeginModule => {
+                assert!(module.is_none());
+                module = Some(ModuleCheckpoint::new(kernel)?);
+                Ok(Vec::new())
+            }
+            Request::CommitModule => {
+                let checkpoint = module.as_ref().expect("active module");
+                kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string()).map(|()| {
+                    module = None;
+                    Vec::new()
+                })
+            }
+            Request::RollbackModule => {
+                let checkpoint = module.take().expect("active module");
+                kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
+                kernel.to.rollback(checkpoint.memo);
+                Ok(Vec::new())
+            }
             Request::Check(bytes) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                kernel.check(store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+                let cs: Vec<_> = cs.iter().collect();
+                let checked = if module.is_some() {
+                    kernel.to.declare(store.as_ref().unwrap(), &mut kernel.input, &cs)
+                        .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()))
+                } else {
+                    kernel.check(store.as_ref().unwrap(), &cs)
+                };
+                checked.map(|()| Vec::new())
             }
             Request::Query(bytes) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
                 let query = cs.pop().ok_or("missing kernel query")?;
                 let Kind::Def { value, .. } = query.kind else { return Err("invalid kernel query".into()) };
-                kernel.check_closed(store.as_mut().unwrap(), value, query.ty, &query.lparams, &cs).map(|()| Vec::new())
+                // Kernel queries accept the preceding declarations and check their temporary
+                // auxiliaries in a separate checkpoint, matching Meta::check_with_kernel.
+                let active = module.is_some();
+                if let Some(checkpoint) = module.as_ref() {
+                    kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+                    module = None;
+                }
+                let checked = kernel.check_closed(store.as_mut().unwrap(), value, query.ty, &query.lparams, &cs);
+                if active { module = Some(ModuleCheckpoint::new(kernel)?); }
+                checked.map(|()| Vec::new())
             }
             Request::Declared(n) => {
                 let st = store.as_mut().unwrap();
@@ -328,10 +425,15 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 Ok(vec![u8::from(kernel.declared(st, n))])
             }
             Request::Inductive(bytes) => {
+                let active = module.is_some();
+                if let Some(checkpoint) = module.as_ref() {
+                    kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+                    module = None;
+                }
                 let block = decode(&mut store, &bytes);
                 drop(bytes);
                 let checked = kernel.check(store.as_ref().unwrap(), &block.iter().collect::<Vec<_>>());
-                checked.and_then(|()| {
+                let result = checked.and_then(|()| {
                     let mut containers = FxHashMap::<Name, Option<Const>>::default();
                     loop {
                         let missing = std::cell::RefCell::new(FxHashSet::default());
@@ -347,13 +449,27 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                         for n in missing { containers.insert(n, None); }
                         for c in decode(&mut store, &bytes) { containers.insert(c.name, Some(c)); }
                     }
-                })
+                });
+                if active { module = Some(ModuleCheckpoint::new(kernel)?); }
+                result
             }
             _ => return Err("unexpected kernel request".into()),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
         send(output, &Response::Done { result, report, instructions: crate::instr::count_with_threads() - start })?;
+    }
+}
+
+struct ModuleCheckpoint {
+    input: leap_kernel::parse::Checkpoint,
+    memo: super::Checkpoint,
+}
+
+impl ModuleCheckpoint {
+    fn new(kernel: &mut Kernel) -> Result<Self, String> {
+        let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+        Ok(Self { input, memo: kernel.to.checkpoint() })
     }
 }
 
@@ -373,6 +489,118 @@ pub fn serve(path: &Path) {
 mod tests {
     use super::*;
     use crate::expr::BI;
+
+    #[test]
+    fn module_rollback_discards_checked_commands_before_a_standin() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let sort_level = st.lv.succ(crate::level::LevelStore::ZERO);
+        let sort = st.sort(sort_level);
+        let kept = Const { name: st.names.of("kept"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let pending = Const { name: st.names.of("pending"), ..kept.clone() };
+        let standin = Const { ty: sort, ..pending.clone() };
+        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..kept.clone() };
+        let mut input = Vec::new();
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        for request in [Request::Check(packet(&kept)), Request::BeginModule, Request::Check(packet(&pending)),
+            Request::Check(packet(&bad)), Request::RollbackModule,
+            Request::Declared(name(&st, kept.name)), Request::Declared(name(&st, pending.name)), Request::Declared(name(&st, bad.name)),
+            Request::BeginModule, Request::Check(packet(&standin)), Request::CommitModule,
+            Request::Declared(name(&st, pending.name)), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for success in [true, true, true, false, true] {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            assert_eq!(result.is_ok(), success, "{result:?}");
+        }
+        for expected in [vec![1], vec![0], vec![0]] {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            assert_eq!(result.unwrap(), expected);
+        }
+        for _ in 0..3 {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in response") };
+            result.unwrap();
+        }
+        let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in declaration") };
+        assert_eq!(result.unwrap(), [1]);
+        assert!(output.is_empty());
+        assert_eq!(kernel.input.count, 2);
+    }
+
+    #[test]
+    fn queries_accept_the_prefix_and_discard_their_auxiliaries_on_success_and_failure() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let prefix = Const { name: st.names.of("prefix"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let suffix = Const { name: st.names.of("suffix"), ..prefix.clone() };
+        let aux = Const { name: st.names.of("aux"), ..prefix.clone() };
+        let value = st.cnst(aux.name, &[]);
+        let mut input = Vec::new();
+        for request in [Request::BeginModule, Request::Check(Writer::transport(&st, &[&prefix])),
+            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque }, ..prefix.clone() }])),
+            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque }, ..prefix.clone() }])),
+            Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
+            Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, suffix.name)),
+            Request::Declared(name(&st, aux.name)), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for success in [true, true, true, false, true, true] {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("query response") };
+            assert_eq!(result.is_ok(), success, "{result:?}");
+        }
+        for expected in [vec![1], vec![0], vec![0]] {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            assert_eq!(result.unwrap(), expected);
+        }
+        assert!(output.is_empty());
+        assert_eq!(kernel.input.count, 1);
+    }
+
+    #[test]
+    fn inductive_commands_accept_the_prefix_but_not_the_later_module_suffix() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let level = st.lv.succ(crate::level::LevelStore::ZERO);
+        let sort = st.sort(level);
+        let root = st.names.of("Unit");
+        let ctor = st.names.str(root, "mk");
+        let unit = st.cnst(root, &[]);
+        let prefix = Const { name: st.names.of("prefix"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let suffix = Const { name: st.names.of("suffix"), ..prefix.clone() };
+        let block = Const { name: root, ty: sort,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 }, ..prefix.clone() };
+        let constructor = Const { name: ctor, ty: unit,
+            kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..prefix.clone() };
+        let mut input = Vec::new();
+        for request in [Request::BeginModule, Request::Check(Writer::transport(&st, &[&prefix])),
+            Request::Inductive(Writer::transport(&st, &[&block, &constructor])),
+            Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
+            Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, root)),
+            Request::Declared(name(&st, ctor)), Request::Declared(name(&st, suffix.name)), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..5 {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            result.unwrap();
+        }
+        for expected in [vec![1], vec![1], vec![1], vec![0]] {
+            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            assert_eq!(result.unwrap(), expected);
+        }
+        assert!(output.is_empty());
+    }
 
     #[test]
     fn request_universes_are_reclaimed_without_reusing_kernel_memos() {
