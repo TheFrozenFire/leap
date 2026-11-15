@@ -126,6 +126,8 @@ impl<C: Core> Elab<C> {
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).
         let mut headers: Vec<(Expr, usize)> = Vec::new();
+        // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
+        let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let mut header_univs: Option<Vec<Name>> = None;
         for v in views {
             self.level_names = scope_univs.clone();
@@ -139,15 +141,16 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let ((bfvars, ty), autos) = self.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
-                let bfvars = me.elab_binders(&binders)?;
+            let (((ids, bfvars), ty), autos) = self.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
+                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
                     None => me.m.new_type_mvar(),
                 };
                 me.synthesize(Postpone::No)?;
-                Ok((bfvars, ty))
+                Ok(((ids, bfvars), ty))
             }))?;
+            binder_ids.push(ids);
             let bfvars = self.add_auto_bound(autos, bfvars)?;
             let ty = self.m.instantiate_mvars(ty);
             let mut header = self.m.mk_forall(&bfvars, ty)?;
@@ -193,7 +196,7 @@ impl<C: Core> Elab<C> {
         });
         self.exporting = self.exporting && exposed;
         let mut values = Vec::new();
-        for (v, &(header, nb)) in views.iter().zip(&headers) {
+        for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
             self.m.set_lctx(funs_lctx);
             self.decl_name = v.name;
             self.decl_short = v.short;
@@ -206,6 +209,10 @@ impl<C: Core> Elab<C> {
                 let d = self.cleanup_annotations(d);
                 xs.push(self.m.push_local(x, d, None, bi, false));
                 rest = b;
+            }
+            // The parameters' info nodes again, for their new variables, after the auto-bound ones.
+            for (id, &x) in binder_ids[i].iter().zip(&xs[nb - binder_ids[i].len()..]) {
+                self.add_local_var_info(id, x);
             }
             let ty = self.m.st().instantiate_rev(rest, &xs);
             let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);

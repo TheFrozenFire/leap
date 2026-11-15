@@ -204,7 +204,7 @@ impl<C: Core> Elab<C> {
         let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
         // The command's context is the declaration's: its trees are made Lean's while its terms are alive.
         let trees = match c {
-            Context::Command => match self.lean_meta_info_trees(&trees) {
+            Context::Command => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
                 Some(Ok(ts)) => ts.into_iter().map(Tree::Lean).collect(),
                 Some(Err(m)) => return Err(crate::meta::Ex::Error(m)),
                 None => trees,
@@ -308,15 +308,30 @@ impl<C: Core> Elab<C> {
         )
     }
 
+    /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
+    pub(crate) fn with_by_info<T>(&mut self, m: u32, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        let saved = self.take_info_trees();
+        let r = f(self);
+        let after = if self.m.is_assigned(m) { Vec::new() } else { vec![m] };
+        let children = std::mem::replace(&mut self.info.trees, saved);
+        let info = Info::Tactic { elaborator: Elaborator::Anonymous, stx: stx.clone(), goals_before: vec![m], goals_after: after };
+        self.info.trees.push(Tree::Node(info, children));
+        r
+    }
+
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends.
     pub(crate) fn freeze_info_trees(&mut self) {
+        // The holes' trees are of the declaration too.
+        let holes = std::mem::take(&mut self.info.assignment);
         if !self.info.trees.iter().any(|t| !matches!(t, Tree::Lean(_))) {
             return;
         }
         let trees = std::mem::take(&mut self.info.trees);
-        let trees: Vec<Tree> = trees.into_iter().map(|t| t.substitute(&self.info.assignment)).collect();
-        self.info.assignment.clear();
-        match self.lean_meta_info_trees(&trees) {
+        let trees: Vec<Tree> = trees.into_iter().map(|t| t.substitute(&holes)).collect();
+        match self.lean_meta_info_trees(&trees, &holes) {
             Some(Ok(ts)) => self.info.trees = ts.into_iter().map(Tree::Lean).collect(),
             Some(Err(m)) => panic!("{m}"),
             None => {}

@@ -1200,7 +1200,8 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.host.elab().info.trees.split_off(trees0);
-    super::info::push_command_trees(rt, s_ref, &trees)?;
+    let holes = std::mem::take(&mut rt.host.elab().info.assignment);
+    super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;

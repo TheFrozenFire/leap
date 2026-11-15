@@ -41,6 +41,8 @@ pub struct Fns {
     freeze_lctx_core: u32,
     push_command_trees: u32,
     take_trees: u32,
+    substitute: u32,
+    pub lint_command: u32,
 }
 
 impl Fns {
@@ -67,6 +69,8 @@ impl Fns {
             freeze_lctx_core: f("Leap.freezeLCtxCore"),
             push_command_trees: f("Leap.pushCommandInfoTrees"),
             take_trees: f("Leap.takeInfoTrees"),
+            substitute: f("Leap.substituteInfoTrees"),
+            lint_command: f("Leap.lintCommand"),
         }
     }
 }
@@ -628,8 +632,9 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
     }
 }
 
-/// The trees `ts` of the current declaration as Lean's.
-pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree]) -> R<Vec<LeanTree>> {
+/// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
+/// filled in by the trees `holes` assigns.
+pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
@@ -649,25 +654,40 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree]) -> R<Vec<LeanTree
         env,
         mctx,
     }));
-    let mut out = Vec::with_capacity(ts.len());
-    let mut r = Ok(());
-    for t in ts {
-        match tree(rt, t) {
-            Ok(o) => out.push(LeanTree(o)),
-            Err(e) => {
-                r = Err(e);
-                break;
-            }
-        }
-    }
+    let r = convert_all(rt, ts, holes);
     rt.host.info_conv = outer;
-    r.map(|()| out)
+    r
+}
+
+fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+    let mut out = Vec::with_capacity(ts.len());
+    for t in ts {
+        out.push(tree(rt, t)?);
+    }
+    if !holes.is_empty() {
+        let (mut ids, mut vals) = (Vec::with_capacity(holes.len()), Vec::with_capacity(holes.len()));
+        for (&m, t) in holes {
+            ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, m)))?);
+            vals.push(tree(rt, t)?);
+        }
+        let (ts, ids, vals) = (lean_rt::prims::array::mk_array(&out), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&vals));
+        let a = call(rt, rt.host.info_fns.substitute, &[ts as u64, ids as u64, vals as u64])?;
+        out = unsafe {
+            (0..array_size(a)).map(|i| {
+                let t = array_get(a, i);
+                inc(t);
+                t
+            }).collect()
+        };
+        dec(a);
+    }
+    Ok(out.into_iter().map(LeanTree).collect())
 }
 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
-pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree]) -> R<()> {
-    let ts = convert(rt, ts)?;
+pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<()> {
+    let ts = convert(rt, ts, holes)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
         t.0

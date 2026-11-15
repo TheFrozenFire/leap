@@ -1551,6 +1551,27 @@ partial def freezeInfoTree : Elab.InfoTree → Elab.InfoTree
   | .node i cs => .node (freezeInfo i) (cs.map freezeInfoTree)
   | .hole m => .hole (freezeMVarId m)
 
+/-- The trees `ts` with their holes filled in: hole `ids[i]` by `vals[i]` (`InfoTree.substitute`). -/
+def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : Array Elab.InfoTree) : Array Elab.InfoTree :=
+  let a : PersistentHashMap MVarId Elab.InfoTree := (ids.zip vals).foldl (fun m (i, t) => m.insert i t) {}
+  ts.map (·.substitute a)
+
+/-- The stateful linters' states after the latest top-level command (`Command.State.prevLinterStates`). -/
+initialize linterStatesRef : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
+
+/-- What `elabCommandTopLevel` does after elaborating the top-level command `stx`, whose info trees are `trees` (as
+when not asynchronous): Lean's linters, then its stateful linters from their states after the command before. -/
+def lintCommand (trees : Array Elab.InfoTree) (stx : Syntax) : Command.CommandElabM Unit := do
+  modify fun s => { s with infoState := { s.infoState with trees := trees.toPArray' } }
+  withLogging do
+    withoutModifyingEnv <| Command.runLinters stx
+    unless (← Command.statefulLintersRef.get).isEmpty do
+      let prev ← match ← linterStatesRef.get with
+        | some p => pure p
+        | none => Command.initialLinterStates
+      let post ← withoutModifyingEnv <| Command.runStatefulLinters stx prev
+      linterStatesRef.set (some post)
+
 /-- The metavariable context of native trees, whose terms have their metavariables instantiated. -/
 def emptyMCtx (_ : Unit) : MetavarContext := {}
 

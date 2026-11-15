@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
         mv
     }
 

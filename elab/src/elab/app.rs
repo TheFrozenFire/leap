@@ -363,6 +363,8 @@ impl<C: Core> Elab<C> {
             lv.extend(lvals.iter().cloned());
             let (named2, args2) = (named.to_vec(), args.to_vec());
             self.observe(base, overloaded, results, move |me| {
+                // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
+                me.add_term_info(id, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
                 let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
                 if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
             })?;

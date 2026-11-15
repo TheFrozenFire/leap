@@ -153,9 +153,9 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
-    /// A `by` block: its tactic sequence, the local context it was written in and the declaration it belongs to
-    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads).
-    /// A `by` block; `delay_on_mvars`: it runs only once its goal has no unassigned metavariables.
+    /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
+    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
+    /// no unassigned metavariables.
     Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
 }
 
@@ -724,7 +724,8 @@ impl<C: Core> Elab<C> {
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
                 let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-                let r = self.run_tactic(id, &stx);
+                // `runTactic`: the block's info, one node for the `by` itself, is the hole's.
+                let r = self.with_info_hole(id, |me| me.with_by_info(id, &stx, |me| me.run_tactic(id, &stx.arg(1))));
                 self.decl_name = saved_name;
                 self.m.set_lctx(saved);
                 r.map(|()| true)
@@ -735,12 +736,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(lctx);
                 let expected = self.m.mdecl(id).ty;
                 let expected = self.m.instantiate_mvars(expected);
-                let r = (|| {
-                    let v = self.elab_term(&stx, Some(expected), false, true)?;
-                    let v = self.ensure_has_type(Some(expected), v)?;
-                    let v = self.m.instantiate_mvars(v);
-                    Ok(self.assign_checked(id, v))
-                })();
+                // `resumePostponed`: the term's info is the hole's.
+                let r = self.with_info_hole(id, |me| {
+                    let v = me.elab_term(&stx, Some(expected), false, true)?;
+                    let v = me.ensure_has_type(Some(expected), v)?;
+                    let v = me.m.instantiate_mvars(v);
+                    Ok(me.assign_checked(id, v))
+                });
                 self.m.set_lctx(saved_lctx);
                 match r {
                     Ok(b) => Ok(b),
@@ -1117,7 +1119,16 @@ impl<C: Core> Elab<C> {
             );
         }
         self.depth += 1;
-        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(stx.kind()), stx, expected, |me| me.elab_dispatch(stx, expected));
+        // `elabUsingElabFnsAux`: a postponed term is the info node's result, its hole.
+        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(stx.kind()), stx, expected, |me| {
+            match (me.elab_dispatch(stx, expected), &s) {
+                (Err(Ex::Postpone), Some(s)) if me.may_postpone => {
+                    me.restore_elab(s);
+                    me.postpone_elab(stx, expected)
+                }
+                (r, _) => r,
+            }
+        });
         self.depth -= 1;
         if self.trace {
             match &r {
@@ -1128,14 +1139,10 @@ impl<C: Core> Elab<C> {
                 Err(x) => eprintln!("{:w$}!! {:?}", "", x, w = self.depth * 2),
             }
         }
-        match (r, s) {
-            (Err(Ex::Postpone), Some(s)) if self.may_postpone => {
-                self.restore_elab(&s);
-                self.postpone_elab(stx, expected)
-            }
+        match r {
             // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
             // goes on, as a later name may be bound and the pass restarted.
-            (Err(Ex::Error(msg)), _) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
+            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
                 self.unknown_dotted = None;
                 self.auto_bound_sorries.push(msg);
                 let ty = match expected {
@@ -1147,7 +1154,7 @@ impl<C: Core> Elab<C> {
                 let tt = self.m.st().cnst(bt, &[]);
                 Ok(self.mk_const_app("sorryAx", &[u], &[ty, tt]))
             }
-            (r, _) => r,
+            r => r,
         }
     }
 

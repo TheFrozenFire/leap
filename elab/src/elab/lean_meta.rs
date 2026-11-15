@@ -1260,11 +1260,11 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Coe { e: v, expected }
             }
             2 => {
-                // The `by` block's tactic sequence, as `runTactic` takes it.
+                // The `by` block (`tacticCode`).
                 let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
                 let decl_name = rt.host.elab().decl_name;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code.arg(1), lctx, decl_name, delay_on_mvars }
+                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, delay_on_mvars }
             }
             _ => crate::elab::SynthKind::Postponed { stx: syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }), lctx },
         };
@@ -1707,15 +1707,58 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it; `None` without
-    /// the meta layer.
-    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree]) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
+    /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
+    /// `holes` assigns filled in; `None` without the meta layer.
+    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &FxHashMap<u32, crate::elab::info_tree::Tree>) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = info::convert(&mut meta.rt, ts).map_err(|Trap(t)| format!("info trees: {t}"));
+        let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
         meta.rt.host.elab = saved;
         Some(r)
+    }
+
+    /// What `elabCommandTopLevel` does after the top-level command `stx`: Lean's linters over its info trees
+    /// (`Leap.lintCommand`), but for a command with `#guard_msgs`, which runs them itself.
+    pub(crate) fn lean_meta_lint_command(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        fn has_kind(s: &crate::parse::stx::Stx, k: crate::name::Name) -> bool {
+            s.node_kind() == Some(k) || s.args().iter().any(|a| has_kind(a, k))
+        }
+        let guard = self.m.st().names.of("Lean.guardMsgsCmd");
+        if Meta::<C>::get().is_none() || has_kind(stx, guard) {
+            self.info.trees.clear();
+            return Ok(());
+        }
+        self.freeze_info_trees();
+        let trees = std::mem::take(&mut self.info.trees);
+        let meta = Meta::<C>::get().expect("the meta layer");
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let objs: Vec<O> = trees.iter().filter_map(|t| match t {
+            crate::elab::info_tree::Tree::Lean(t) => {
+                inc(t.0);
+                Some(t.0)
+            }
+            _ => None,
+        }).collect();
+        let ts = lean_rt::prims::array::mk_array(&objs);
+        let source = meta.rt.host.source;
+        let stx_o = parser::encode_stx(&mut meta.rt.host, source, stx);
+        let f = meta.rt.host.info_fns.lint_command;
+        let arity = meta.rt.arity(f).expect("Leap.lintCommand's arity");
+        let cmd = unsafe {
+            let c = alloc_closure(f as usize, arity as u16, 1);
+            *closure_args(c) = ts;
+            c
+        };
+        let run = meta.rt.host.fns.run_command;
+        let r = meta.run_lean_command(run, &[cmd as u64, stx_o as u64], &[]);
+        meta.rt.host.elab = saved;
+        match r {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => Ok(()),
+            Err(m) => err(m),
+        }
     }
 
     /// The module's `[init]` declarations compiled before it ends, since its importers run them
