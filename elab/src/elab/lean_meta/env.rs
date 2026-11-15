@@ -158,6 +158,10 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
+    /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
+    /// them each scoped extension's state has had applied: a state takes them when it is read.
+    scope_log: Vec<ScopeOp>,
+    scope_seen: FxHashMap<usize, usize>,
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
@@ -1534,10 +1538,12 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
     }
     match rt.host.exts.base.get(&i).copied() {
         Some(s) => {
-            if !pending_records(rt, i) { return Ok(Some(s)); }
-            let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-            rt.host.exts.excluded += d;
-            r.map(Some)
+            let s = if pending_records(rt, i) {
+                let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+                rt.host.exts.excluded += d;
+                r?
+            } else { s };
+            scope_catch_up(rt, i, s).map(Some)
         }
         None => Ok(None),
     }
@@ -1656,17 +1662,19 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
     if let Some(&s) = rt.host.exts.base.get(&i) {
-        if !pending_records(rt, i) { return Ok(State::retain(s)); }
-        let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-        rt.host.exts.excluded += d;
-        return r.map(State::retain);
+        let s = if pending_records(rt, i) {
+            let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+            rt.host.exts.excluded += d;
+            r?
+        } else { s };
+        return scope_catch_up(rt, i, s).map(State::retain);
     }
     let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
     rt.host.exts.excluded += d;
     // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
     let s = r?;
     rt.host.exts.base.insert(i, s);
-    Ok(State::retain(s))
+    scope_catch_up(rt, i, s).map(State::retain)
 }
 
 /// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
@@ -2041,6 +2049,8 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
+    rt.host.exts.scope_log.clear();
+    rt.host.exts.scope_seen.clear();
     for (_, s) in rt.host.exts.base.drain() {
         dec(s);
     }
@@ -2057,14 +2067,6 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
 /// Keep the states extensions `idxs` (without records) have in environment `env` (borrowed), which a command of the
 /// current module made, as the module's.
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
-    take_states(rt, env, idxs)?;
-    rt.host.exts.carried.extend(idxs.iter().copied());
-    Ok(())
-}
-
-/// The states extensions `idxs` have in environment `env` (borrowed), made from the current module's, as the
-/// module's.
-fn take_states<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     let v = exts_version(env_exts(env)?)?;
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
@@ -2074,35 +2076,58 @@ fn take_states<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
         if let Some(old) = rt.host.exts.base.insert(i, s) {
             dec(old);
         }
+        rt.host.exts.carried.insert(i);
     }
     Ok(())
 }
 
-/// A scope operation on every scoped extension of the current module's environment, as Lean's `pushScope` (`section`,
-/// `namespace`), `popScope` (`end`), `activateScoped ns` (`namespace`, `open`) and `setDelimitsLocal depth` (`in`) make
-/// it: their states the module's from now on.
-pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) -> R<()> {
-    let module = rt.host.elab().module;
-    let env = environment(rt, module)?;
-    let (code, ns, depth) = match op {
-        ScopeOp::Push => (0, Name::ANON, 0),
-        ScopeOp::Pop => (1, Name::ANON, 0),
-        ScopeOp::Activate(ns) => (2, ns, 0),
-        ScopeOp::DelimitsLocal(depth) => (3, Name::ANON, depth),
-    };
-    let ns = super::syntax::lean_name(&mut rt.host, ns);
-    inc(env);
-    let out = rt.call(rt.host.fns.scope_op, &[env as u64, bx(code) as u64, ns as u64, bx(depth) as u64, bx(0) as u64])? as O;
-    let env1 = est_value(rt, out, "a scope operation")?;
-    let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
-    let exts = unsafe { *cell_val(r) };
-    let idxs: Vec<usize> = (0..unsafe { array_size(exts) }).map(|k| ext_idx(unsafe { ctor_get(ctor_get(array_get(exts, k), 1), 0) })).collect();
-    let r = take_states(rt, env1, &idxs);
-    dec(env1);
-    r
+/// A scope change of the current module, for every scoped extension of its environment, as Lean's `pushScope`
+/// (`section`, `namespace`), `popScope` (`end`), `activateScoped ns` (`namespace`, `open`) and `setDelimitsLocal depth`
+/// (`in`) make it: each extension's state takes it when it is next read ([`scope_catch_up`]).
+pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
+    rt.host.exts.scope_log.push(op);
 }
 
-/// A scope operation of [`scope_op`].
+/// The module state `s` of extension `i` with the scope changes it has not had applied, through Lean's own
+/// operations on scoped extensions (an extension of another kind takes none), as the module's state from now on.
+fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
+    let n = rt.host.exts.scope_log.len();
+    let seen = rt.host.exts.scope_seen.insert(i, n).unwrap_or(0);
+    if seen == n {
+        return Ok(s);
+    }
+    let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
+    let exts = unsafe { *cell_val(r) };
+    let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
+        .find(|&e| ext_idx(unsafe { ctor_get(ctor_get(e, 1), 0) }) == i) else { return Ok(s) };
+    let ops: Vec<O> = rt.host.exts.scope_log[seen..].to_vec().into_iter().map(|op| {
+        let (code, ns, depth) = match op {
+            ScopeOp::Push => (0, Name::ANON, 0),
+            ScopeOp::Pop => (1, Name::ANON, 0),
+            ScopeOp::Activate(ns) => (2, ns, 0),
+            ScopeOp::DelimitsLocal(depth) => (3, Name::ANON, depth),
+        };
+        let ns = super::syntax::lean_name(&mut rt.host, ns);
+        mk(0, &[bx(code), mk(0, &[ns, bx(depth)], 0)], 0)
+    }).collect();
+    let ops = lean_rt::prims::array::mk_array(&ops);
+    let module = rt.host.elab().module;
+    let env = environment(rt, module)?;
+    inc(env);
+    inc(ext);
+    let env1 = rt.call(rt.host.fns.scope_ops, &[env as u64, ext as u64, ops as u64])? as O;
+    let v = exts_version(env_exts(env1)?)?;
+    let s = rt.host.exts.versions[v - 1][&i].0;
+    inc(s);
+    if let Some(old) = rt.host.exts.base.insert(i, s) {
+        dec(old);
+    }
+    dec(env1);
+    Ok(s)
+}
+
+/// A scope change of [`scope_op`].
+#[derive(Clone, Copy)]
 pub enum ScopeOp {
     Push,
     Pop,

@@ -174,7 +174,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
-                self.scope_effect(ParserEffect::EndLocalScope(1))?;
+                self.scope_effect(ParserEffect::EndLocalScope(1));
                 let before = self.scope.local_attrs_len();
                 self.elab_command_core(&stx.args()[2])?;
                 // Lean compiles the command's definitions with the scope's options (`set_option … in`).
@@ -1239,7 +1239,7 @@ impl<C: Core> Elab<C> {
                 let header = self.m.st().names.mk(Name::ANON, p);
                 let ns = self.m.st().names.mk(self.scope.ns, p);
                 self.push_scope(header, ns)?;
-                self.activate_scoped(ns)?;
+                self.activate_scoped(ns);
             }
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
@@ -1273,7 +1273,7 @@ impl<C: Core> Elab<C> {
             let before = self.scope.active.len();
             self.process_open(&c.arg(1))?;
             for i in before..self.scope.active.len() {
-                self.scope_effect(ParserEffect::Activate(self.scope.active[i]))?;
+                self.scope_effect(ParserEffect::Activate(self.scope.active[i]));
             }
         } else if k == self.k.variable {
             let first_new = self.scope.vars.len();
@@ -1359,7 +1359,8 @@ impl<C: Core> Elab<C> {
         let saved = self.scope.clone();
         self.scopes.push(OuterScope { header, saved });
         self.scope.ns = ns;
-        self.scope_effect(ParserEffect::PushScope)
+        self.scope_effect(ParserEffect::PushScope);
+        Ok(())
     }
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
@@ -1372,14 +1373,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
-    pub(super) fn activate_scoped(&mut self, ns: Name) -> R<()> {
+    pub(super) fn activate_scoped(&mut self, ns: Name) {
         self.scope.active.push(ns);
-        self.scope_effect(ParserEffect::Activate(ns))
+        self.scope_effect(ParserEffect::Activate(ns));
     }
 
     /// A change of scopes, for the parser and, through the meta layer, for the scoped extensions of Lean's
     /// environment, which Lean code reads.
-    fn scope_effect(&mut self, e: ParserEffect) -> R<()> {
+    fn scope_effect(&mut self, e: ParserEffect) {
         use super::lean_meta::ScopeOp;
         let op = match &e {
             ParserEffect::PushScope => ScopeOp::Push,
@@ -1388,9 +1389,8 @@ impl<C: Core> Elab<C> {
             ParserEffect::EndLocalScope(depth) => ScopeOp::DelimitsLocal(*depth),
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };
-        self.lean_meta_scope(op)?;
+        self.lean_meta_scope(op);
         self.effects.parser.push(e);
-        Ok(())
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
@@ -1416,7 +1416,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             self.scope = outer.saved;
-            self.scope_effect(ParserEffect::PopScope)?;
+            self.scope_effect(ParserEffect::PopScope);
         }
         Ok(())
     }

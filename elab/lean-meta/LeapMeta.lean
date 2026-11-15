@@ -559,11 +559,12 @@ def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
 def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
   return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
 
-/-- `env` after a scope operation on every scoped extension: `pushScope` (`op` 0), `popScope` (1), `activateScoped ns`
-(2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in` make them. -/
-def scopeOp (env : Environment) (op : Nat) (ns : Name) (depth : Nat) : IO Environment := do
-  let exts ← scopedEnvExtensionsRef.get
-  return exts.foldl (init := env) fun env ext => match op with
+/-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
+`activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
+make them. -/
+def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
+    (ops : Array (Nat × Name × Nat)) : Environment :=
+  ops.foldl (init := env) fun env (op, ns, depth) => match op with
     | 0 => ext.pushScope env
     | 1 => ext.popScope env
     | 2 => ext.activateScoped env ns
