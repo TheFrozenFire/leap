@@ -107,6 +107,33 @@ fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<crate::elab:
     }
 }
 
+/// For the Lean code of a running command (not a native declaration's), the auxiliary declarations the native
+/// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
+/// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
+/// compiler finds a matcher it inlines through them).
+pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<crate::meta::R<()>> {
+    if !rt.host.command || !rt.host.realizing.is_empty() {
+        return Ok(Ok(()));
+    }
+    let mark = rt.host.command_aux;
+    let e = rt.host.elab();
+    let names: Vec<crate::name::Name> = e.aux_decls.get(mark..).unwrap_or_default().iter().map(|d| d.name).collect();
+    if names.is_empty() {
+        return Ok(Ok(()));
+    }
+    let queued = e.new_entries.len();
+    if let Err(x) = e.commit_aux_since(mark) {
+        return Ok(Err(x));
+    }
+    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once.
+    for rec in e.new_entries.split_off(queued) {
+        e.m.add_entry(&rec);
+        e.effects.entries.push(rec);
+    }
+    super::env::added_constants(rt, &names, core_ref);
+    Ok(Ok(()))
+}
+
 /// `Meta.Context`'s fields.
 const MCTX_CONFIG: usize = 0;
 const MCTX_LCTX: usize = 2;
@@ -1103,8 +1130,8 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
-        crate::meta::Ex::Stuck => {
-            let f = rt.host.fns.mk_stuck_exception;
+        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
+            let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
             let e = rt.call(f, &[bx(0) as u64])? as O;
             unsafe {
                 let r = alloc_ctor(1, 1, 0);
@@ -1193,6 +1220,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
     leave_term_state(rt, a[5] as O, pending);
+    let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     let r = r?;
     if rt.trace_frames {
@@ -1221,6 +1249,7 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
     leave_term_state(rt, a[3] as O, pending);
+    let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     let r = r?;
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
@@ -1386,9 +1415,9 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r))
 }
 
-/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher the native elaborator made in the
-/// declaration it runs, which joins Lean's matcher extension as the declaration ends, the native one: Lean code the
-/// declaration runs sees it, as Lean's matcher creation adds it at once.
+/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher of the module the native elaborator
+/// made, whose record joins Lean's matcher extension only as its command ends, the native one: Lean code sees it, as
+/// Lean's matcher creation adds it at once.
 fn matcher_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = rt.fallback(a)? as O;
     if !is_scalar(r) {
@@ -1396,9 +1425,6 @@ fn matcher_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let n = super::syntax::native_name(&mut rt.host, a[1] as O);
     let e = rt.host.elab();
-    if !e.aux_restore.iter().any(|x| matches!(x, crate::elab::decl::AuxRestore::Matcher(m, _) if *m == n)) {
-        return Ok(r as u64);
-    }
     let Some(mi) = e.m.info().matchers.get(&n).cloned() else { return Ok(r as u64) };
     let record = e.matcher_record(n, &mi).to_string();
     let f = rt.find_str("Leap.matcherInfoOfRecord").expect("Leap.matcherInfoOfRecord");

@@ -2687,8 +2687,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.command && rt.host.realizing.is_empty() {
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        let mark = rt.host.command_aux;
-        if let Err(e) = rt.host.elab().commit_aux_since(mark) {
+        if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
             return super::boundary::meta_error(rt, &format!("{e:?}"));
         }
         let force = a[1] & 1 != 0;

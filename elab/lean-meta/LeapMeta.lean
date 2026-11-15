@@ -351,6 +351,10 @@ def mkError (msg : String) : Exception :=
 def mkStuckException (_ : Unit) : Exception :=
   .internal isDefEqStuckExceptionId
 
+/-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
+def mkPostponeException (_ : Unit) : Exception :=
+  .internal postponeExceptionId
+
 /-- The message of exception `e`. -/
 def exceptionToString (e : Exception) : IO String :=
   e.toMessageData.toString
