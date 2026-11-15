@@ -1706,45 +1706,45 @@ fn signature_binder_origins(t: &Terms, original: Option<Expr>, translated: Expr,
     let mut seen = FxHashSet::default();
     while let Some((original, translated)) = todo.pop() {
         if !seen.insert((original, translated)) { continue; }
-        let node = &t.nodes[translated as usize];
+        let node = t.nodes[translated as usize].clone();
         let source = match original {
-            Some(e) => Some(&t.nodes[e as usize]),
+            Some(e) => Some(t.nodes[e as usize].clone()),
             None => None,
         };
         match (node, source) {
             (Node::Pi(a, b), Some(Node::Pi(x, y)))
             | (Node::Lam(a, b), Some(Node::Lam(x, y))) => {
                 origins.insert(translated, original);
-                todo.push((Some(*x), *a));
-                todo.push((Some(*y), *b));
+                todo.push((Some(x), a));
+                todo.push((Some(y), b));
             }
             (Node::Let(a, v, b), Some(Node::Let(x, w, y))) => {
                 origins.insert(translated, original);
-                todo.push((Some(*x), *a));
-                todo.push((Some(*w), *v));
-                todo.push((Some(*y), *b));
+                todo.push((Some(x), a));
+                todo.push((Some(w), v));
+                todo.push((Some(y), b));
             }
             (Node::App(a, b), Some(Node::App(x, y))) => {
-                todo.push((Some(*x), *a));
-                todo.push((Some(*y), *b));
+                todo.push((Some(x), a));
+                todo.push((Some(y), b));
             }
-            (Node::Proj(_, _, a), Some(Node::Proj(_, _, x))) => todo.push((Some(*x), *a)),
+            (Node::Proj(_, _, a), Some(Node::Proj(_, _, x))) => todo.push((Some(x), a)),
             (Node::Pi(a, b) | Node::Lam(a, b), _) => {
                 if !origins.contains_key(&translated) { origins.insert(translated, None); }
-                todo.push((None, *a));
-                todo.push((None, *b));
+                todo.push((None, a));
+                todo.push((None, b));
             }
             (Node::Let(a, v, b), _) => {
                 if !origins.contains_key(&translated) { origins.insert(translated, None); }
-                todo.push((None, *a));
-                todo.push((None, *v));
-                todo.push((None, *b));
+                todo.push((None, a));
+                todo.push((None, v));
+                todo.push((None, b));
             }
             (Node::App(a, b), _) => {
-                todo.push((None, *a));
-                todo.push((None, *b));
+                todo.push((None, a));
+                todo.push((None, b));
             }
-            (Node::Proj(_, _, a), _) => todo.push((None, *a)),
+            (Node::Proj(_, _, a), _) => todo.push((None, a)),
             _ => {}
         }
     }
@@ -1893,15 +1893,19 @@ impl Nested {
             signature_binder_origins(&input.t, original, translated.d.ty, &mut origins);
         }
         if let Some(context) = error.local_context_mut() {
-            for local in &mut context.locals {
-                if let Some(binder) = local.binder {
-                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
+            let mut index = 0;
+            while index < context.locals.len() {
+                if let Some(binder) = context.locals[index].binder {
+                    if let Some(original) = origins.get(&binder) { context.locals[index].binder = *original; }
                 }
+                index += 1;
             }
-            for local in &mut context.bound {
-                if let Some(binder) = local.binder {
-                    if let Some(original) = origins.get(&binder) { local.binder = *original; }
+            let mut index = 0;
+            while index < context.bound.len() {
+                if let Some(binder) = context.bound[index].binder {
+                    if let Some(original) = origins.get(&binder) { context.bound[index].binder = *original; }
                 }
+                index += 1;
             }
         }
         error.refresh_storage(&input.t, &input.env)

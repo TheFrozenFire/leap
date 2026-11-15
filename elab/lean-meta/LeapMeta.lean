@@ -449,12 +449,14 @@ def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
 /-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls` and `opts`, public as
-the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, `none` when it rejects the syntax (`unsupportedSyntax`), or the
-error messages. Fresh names start with `namePrefix`. -/
+the native elaborator's declarations are unless `private`: the environment it leaves, the next macro scope and its error
+messages if it logged or threw any, or `none` when it rejects the syntax (`unsupportedSyntax`). Fresh names start with
+`namePrefix`. A command that throws leaves the state it threw in, its exception logged, as Lean's command loop runs it
+(`withLogging`). -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
     (isMeta isNoncomputable : Bool) :
-    IO (Except String (Option (Environment × Nat))) := do
+    IO (Option (Environment × Nat × Option String)) := do
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
     fileName, fileMap, quotContext? := mainModule, currMacroScope := nextMacroScope,
@@ -462,25 +464,24 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
   let s : Command.State := { Command.mkState env {} opts with
     scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]
     nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  -- Lean's command elaborator drops an abort, whose error is logged.
-  let run : Command.CommandElabM Unit := try cmd stx catch ex =>
+  -- `false` when the elaborator rejects the syntax, whose state `elabCommandUsing` discards.
+  let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
     if let .internal id _ := ex then
-      if Lean.Elab.isAbortExceptionId id then return
-    throw ex
-  let r ← (run.run ctx |>.run s).toBaseIO
-  match r with
-  | .ok ((), s) =>
-    if s.messages.hasErrors then
-      let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
-      return .error (String.intercalate "\n" msgs)
+      if id == unsupportedSyntaxExceptionId then return false
+    logException ex
+    pure true
+  match ← (run.run ctx |>.run s).toBaseIO with
+  | .ok (false, _) => return none
+  | .ok (true, s) =>
     if (← forwardDepth.get) > 0 then
       forwarded.modify (· ++ (s.messages.toList.filter (·.severity != .error)).toArray)
-    return .ok (some (s.env, s.nextMacroScope))
-  | .error e =>
-    if let .internal id _ := e then
-      if id == unsupportedSyntaxExceptionId then return .ok none
-    return .error (← msgString env opts e.toMessageData)
+    let errors? ← if s.messages.hasErrors then
+        let msgs ← s.messages.toList.filterMapM fun m =>
+          if m.severity == .error then some <$> msgString s.env opts m.data else pure none
+        pure (some (String.intercalate "\n" msgs))
+      else pure none
+    return some (s.env, s.nextMacroScope, errors?)
+  | .error e => return some (env, nextMacroScope, some (← msgString env opts e.toMessageData))
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -577,7 +578,7 @@ def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (a
     (auxParents : List Nat) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
     (isMeta isNoncomputable : Bool) :
-    IO (Except String (Option (Environment × Nat))) :=
+    IO (Option (Environment × Nat × Option String)) :=
   runCommand (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
       Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) do

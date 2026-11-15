@@ -134,6 +134,7 @@ impl<C: Core> Elab<C> {
             self.branch_aux.insert(d.name);
         }
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
+        self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
             self.aux_restore.push(AuxRestore::Matcher(d.name, prev));

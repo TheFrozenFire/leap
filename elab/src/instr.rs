@@ -82,7 +82,39 @@ fn read(fd: i32) -> u64 {
     let mut v: u64 = 0;
     // Perf reads need no pthread cancellation point. The libc read wrapper otherwise enables and
     // disables cancellation on every counter read once the process has created a thread.
-    // SAFETY: SYS_read writes at most 8 bytes into `v`.
+    // SAFETY: SYS_read writes at most 8 bytes into `v`. The x86-64 instruction clobbers rcx/r11;
+    // memory remains observable to the compiler because the kernel writes through the buffer pointer.
+    #[cfg(target_arch = "x86_64")]
+    let n: i64 = unsafe {
+        let n;
+        std::arch::asm!("syscall", inlateout("rax") libc::SYS_read => n,
+            in("rdi") fd as i64, in("rsi") &mut v as *mut u64, in("rdx") 8usize,
+            lateout("rcx") _, lateout("r11") _, options(nostack));
+        n
+    };
+    #[cfg(not(target_arch = "x86_64"))]
     let n = unsafe { libc::syscall(libc::SYS_read, fd, &mut v as *mut u64, 8usize) };
     if n == 8 { v } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counter_reads_match_libc_across_scheduling() {
+        let fd = open(false);
+        if fd < 0 { return; }
+        for i in 0..1000 {
+            let mut before = 0u64;
+            let mut after = 0u64;
+            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, &mut before as *mut u64, 8usize), 8); }
+            let current = read(fd);
+            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, &mut after as *mut u64, 8usize), 8); }
+            assert!(before <= current && current <= after, "{before} <= {current} <= {after}");
+            if i % 10 == 0 { std::thread::yield_now(); }
+        }
+        unsafe { libc::close(fd); }
+        assert_eq!(read(-1), 0);
+    }
 }

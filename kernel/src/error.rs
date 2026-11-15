@@ -248,8 +248,11 @@ impl Diagnostic {
         };
         let exception = self.0.exception.clone().import_exprs(&mut importer);
         let mut provisional_constants = self.0.provisional_constants.clone();
-        for signature in &mut provisional_constants {
-            signature.ty = importer.expr(signature.ty);
+        let mut index = 0;
+        while index < provisional_constants.len() {
+            let ty = provisional_constants[index].ty;
+            provisional_constants[index].ty = importer.expr(ty);
+            index += 1;
         }
         let mut legacy_nodes = FxHashMap::default();
         if let Presentation::Application {
@@ -377,8 +380,11 @@ impl Error {
             details.exception = storage.exception.clone();
             details.exception = details.exception.clone().import_exprs(&mut importer);
             details.provisional_constants = storage.provisional_constants.clone();
-            for signature in &mut details.provisional_constants {
-                signature.ty = importer.expr(signature.ty);
+            let mut index = 0;
+            while index < details.provisional_constants.len() {
+                let ty = details.provisional_constants[index].ty;
+                details.provisional_constants[index].ty = importer.expr(ty);
+                index += 1;
             }
             *terms = importer.target;
         }
