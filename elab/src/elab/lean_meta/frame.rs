@@ -65,7 +65,15 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
             c
         };
     }
-    let section: Vec<(crate::name::Name, Expr)> = rt.host.elab().section_fvars.clone();
+    // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
+    // elaborated; the engine keeps the last declaration's after it ends).
+    let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
+    let section: Vec<(crate::name::Name, Expr)> = {
+        let e = rt.host.elab();
+        e.section_fvars.iter().copied()
+            .filter(|&(_, x)| matches!(e.m.st_ref().get(x), crate::expr::E::FVar(id) if locals.contains(&id)))
+            .collect()
+    };
     let section: Vec<O> = section.into_iter().map(|(n, e)| unsafe {
         let p = alloc_ctor(0, 2, 0);
         ctor_set(p, 0, syntax::lean_name(&mut rt.host, n));

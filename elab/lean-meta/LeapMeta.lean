@@ -250,11 +250,13 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
 def FrameSpec.metaContext (s : FrameSpec) : Meta.Context :=
   { keyedConfig := (metaConfigOfKey s.configKey).toConfigWithKey, lctx := s.lctx, localInstances := s.localInstances }
 
-/-- The term context: section variables as `runTermElabM` gives them (user name to the local's name and to the
-local), the rest the native elaborator's. -/
+/-- The term context: section variables as `runTermElabM` gives them (`sectionVars` from each local's user name to
+the variable's unique name, `sectionFVars` from the unique name to the local), the rest the native elaborator's. -/
 def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
-  let sectionVars := s.sectionFVars.foldl (init := {}) fun m (n, e) =>
-    m.insert n ((s.lctx.find? e.fvarId!).map (·.userName) |>.getD n)
+  let sectionVars := s.sectionFVars.foldl (init := {}) fun m (uid, e) =>
+    match s.lctx.find? e.fvarId! with
+    | some d => m.insert d.userName uid
+    | none => m
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
