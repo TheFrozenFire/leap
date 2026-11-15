@@ -764,6 +764,10 @@ pub(super) fn abstract_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    if d == 0 || s >= handles::expr_range(rt, a[0] as O)? as usize {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
             let r = rt.host.elab().m.st().lift_loose(e, s as u32, d as u32);
@@ -774,6 +778,10 @@ pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    if d == 0 || s >= handles::expr_range(rt, a[0] as O)? as usize {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => {
             let r = rt.host.elab().m.st().lower_loose(e, s as u32, d as u32);
@@ -784,6 +792,7 @@ pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let i = nat(a[1] as O)?;
+    if i >= handles::expr_range(rt, a[0] as O)? as usize { return Ok(0); }
     match handles::try_expr(&mut rt.host, a[0] as O)? {
         Some(e) => Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
         None => Ok(terms::has_loose_bvar(rt, a[0] as O, i as u32)? as u64),
@@ -1564,6 +1573,20 @@ mod expression_tests {
                 let term = expr(&mut rt.host, term);
                 let range = handles::expr_range(rt, term).unwrap();
                 assert_eq!(range, (handles::expr_data(rt, term).unwrap() >> 44) as u32);
+                for start in 0..=range + 1 {
+                    let args = [term as u64, bx(start as usize) as u64, bx(1) as u64];
+                    assert_eq!(has_loose_bvar(rt, &args[..2]).unwrap(), terms::has_loose_bvar(rt, term, start).unwrap() as u64);
+                    for (handler, delta, expected) in [
+                        (lift_loose::<Native> as Prim<H<Native>>, 1, terms::lift(rt, term, start, 1).unwrap()),
+                        (lower_loose::<Native>, usize::from(start > 0), terms::lower(rt, term, start, u32::from(start > 0)).unwrap()),
+                    ] {
+                        let mut args = args;
+                        args[2] = bx(delta) as u64;
+                        let result = handler(rt, &args).unwrap() as O;
+                        assert!(terms::eq(rt, result, expected, true).unwrap());
+                        dec(result); dec(expected);
+                    }
+                }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
                         let args = [term as u64, bx(begin) as u64, bx(end) as u64, values as u64];
@@ -1577,6 +1600,18 @@ mod expression_tests {
                     }
                 }
             }
+            let name = lean_rt::images::mk_name("closedObject");
+            let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
+            dec(name);
+            let before = rt.host.elab().m.st.ex.local_len();
+            assert_eq!(has_loose_bvar(rt, &[closed_object as u64, bx(0) as u64]).unwrap(), 0);
+            for handler in [lift_loose::<Native> as Prim<H<Native>>, lower_loose::<Native>] {
+                let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
+                assert_eq!(result, closed_object);
+                dec(result);
+            }
+            assert_eq!(rt.host.elab().m.st.ex.local_len(), before);
+            dec(closed_object);
             let closed_local = inst_go(rt, locals[0], &locals[1..], false).unwrap() as O;
             assert_eq!(closed_local, locals[0]);
             dec(closed_local);
