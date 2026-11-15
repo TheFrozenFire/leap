@@ -482,7 +482,8 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let f = super::super::fun(rt, "Lean.Meta.Grind.getSimprocs._redArg");
-            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+            let env = env_root.0;
             let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
             unsafe {
                 let state = alloc_ctor(0, 9, 0);

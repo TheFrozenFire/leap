@@ -326,7 +326,8 @@ mod tests {
                             ctor_set(s, 0, mctx);
                             alloc_cell(REF, s, bx(0))
                         };
-                        let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+                        let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+                        let env = env_root.0;
                         let empty = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64; 4]).unwrap() as O;
                         let core = unsafe {
                             let cache = alloc_ctor(0, 2, 0);

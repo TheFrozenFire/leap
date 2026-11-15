@@ -461,7 +461,7 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
     // ones, is not.
     if k == super::env::K_CONSTS && i == 1 {
-        return super::env::module_constant_map(rt, d);
+        return super::env::module_constant_map(rt, o);
     }
     if k != K_EXPR && k != K_LEVEL {
         return trap(format!("projection of an external object of kind {k}"));

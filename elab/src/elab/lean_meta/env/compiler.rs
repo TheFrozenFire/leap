@@ -94,7 +94,7 @@ mod tests {
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let env = State(environment(rt, Name::ANON).unwrap());
+            let env = environment(rt, Name::ANON).unwrap();
             let attribute = State(rt.call(rt.host.fns.never_extract[0], &[]).unwrap() as O);
             let ext = unsafe { ctor_get(ctor_get(attribute.0, 1), 0) };
             let s = state(rt, ext, exts_version(env_exts(env.0).unwrap()).unwrap()).unwrap();
@@ -157,7 +157,8 @@ mod tests {
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let env = environment(rt, Name::ANON).unwrap();
+            let env_root = environment(rt, Name::ANON).unwrap();
+            let env = env_root.0;
             let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
             for (ext_name, sig) in [("baseExt", false), ("monoExt", false), ("impureSigExt", true)] {
                 let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));

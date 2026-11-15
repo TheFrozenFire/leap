@@ -818,13 +818,13 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
         let module = super::syntax::lean_name(&mut rt.host, qctx);
         let ns = super::syntax::lean_name(&mut rt.host, ns);
-        let env = env::environment(rt, module_n)?;
+        let env_root = env::environment(rt, module_n)?;
         let scope = crate::elab::hygiene::next_scope() as usize;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let opens = super::open_decls(&mut rt.host);
         let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
-        let args = [config as u64, env as u64, opts, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let args = [config as u64, env_root.argument(rt, rt.host.fns.simp_callback_env, 1), opts, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
         let out = rt.call(rt.host.fns.simp_callback_env, &args)? as O;
         // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State))`.
         let ex = unsafe { ctor_get(out, 0) };
@@ -958,7 +958,8 @@ impl<C: Core> Elab<C> {
         rt.host.elab = self as *mut Elab<C>;
         let r = (|| -> R<Result<(), String>> {
             let module = rt.host.elab().module;
-            let env = env::environment(rt, module)?;
+            let env_root = env::environment(rt, module)?;
+            let env = env_root.0;
             let opts = super::options::caller(rt)?;
             let names = |rt: &mut Rt<H<C>>, ns: &[Name]| -> O {
                 let ns: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
@@ -973,8 +974,7 @@ impl<C: Core> Elab<C> {
                 p
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
-            inc(env);
-            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, env as u64, opts, bx(0) as u64])? as O;
+            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, rt.host.fns.simprocs_array, 3), opts, bx(0) as u64])? as O;
             let ex = unsafe { ctor_get(out, 0) };
             if unsafe { tag(ex) } == 0 {
                 let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
@@ -1034,11 +1034,10 @@ impl<C: Core> Elab<C> {
         rt.host.elab = self as *mut Elab<C>;
         let r = (|| -> R<Result<bool, String>> {
             let module = rt.host.elab().module;
-            let env = env::environment(rt, module)?;
+            let env_root = env::environment(rt, module)?;
             let opts = super::options::caller(rt)?;
             let ln = super::syntax::lean_name(&mut rt.host, n);
-            inc(env);
-            let out = rt.call(rt.host.fns.is_simproc_decl, &[ln as u64, env as u64, opts, bx(0) as u64])? as O;
+            let out = rt.call(rt.host.fns.is_simproc_decl, &[ln as u64, env_root.argument(rt, rt.host.fns.is_simproc_decl, 1), opts, bx(0) as u64])? as O;
             let b = env::est_value(rt, out, "Simp.isSimproc")?;
             Ok(Ok(unbx(b) != 0))
         })();

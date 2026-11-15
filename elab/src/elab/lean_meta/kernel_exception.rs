@@ -193,13 +193,14 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     let lean_names: Vec<O> = name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
     rt.host.elab().m.set_lctx(saved);
     let module = rt.host.elab().module;
-    let env = env::environment(rt, module)?;
+    let env_root = env::environment(rt, module)?;
+    let env = env_root.argument(rt, rt.host.fns.log_kernel_exception, 1);
     let (exprs, names) = (lean_rt::prims::array::mk_array(&lean_exprs), lean_rt::prims::array::mk_array(&lean_names));
     inc(a[0] as O);
     inc(a[1] as O);
     inc(a[2] as O);
     let f = rt.host.fns.log_kernel_exception;
-    let out = rt.call(f, &[a[0], env as u64, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64]);
+    let out = rt.call(f, &[a[0], env, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64]);
     rt.host.elab().m.truncate_aux(aux);
     for n in provisional {
         if let Some(o) = rt.host.exts.consts.remove(&n.0) {
