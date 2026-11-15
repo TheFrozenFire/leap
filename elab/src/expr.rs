@@ -187,14 +187,21 @@ pub fn hash_node(n: &Node) -> u32 {
     (h >> 32) as u32
 }
 
-/// The declaration's part of the hash-consing table: linear probing over `(hash << 32) | (index + 1)` slots, where
-/// `index` is the node's position in the local node vector and `0` marks an empty slot.
+/// Linear probing over local node indices and hash fingerprints. Empty slots are zero; occupied slots hold
+/// `(index + 1)` above the fingerprint. Full node equality resolves fingerprint collisions.
 struct LocalTable {
-    slots: Vec<u64>,
+    slots: Vec<u32>,
     len: usize,
 }
 
+const LOCAL_HASH_BITS: u32 = 3;
+const _: () = assert!(LOCAL_CAP < 1 << (32 - LOCAL_HASH_BITS));
+
 impl LocalTable {
+    #[inline]
+    fn entry(h: u32, idx: u32) -> u32 {
+        ((idx + 1) << LOCAL_HASH_BITS) | (h >> (32 - LOCAL_HASH_BITS))
+    }
     fn new() -> LocalTable {
         LocalTable { slots: vec![0; 1 << 12], len: 0 }
     }
@@ -212,8 +219,10 @@ impl LocalTable {
             if s == 0 {
                 return Err(i);
             }
-            if (s >> 32) as u32 == h && nodes[(s as u32 - 1) as usize] == *n {
-                return Ok(s as u32 - 1);
+            if s & ((1 << LOCAL_HASH_BITS) - 1) == h >> (32 - LOCAL_HASH_BITS)
+                && nodes[((s >> LOCAL_HASH_BITS) - 1) as usize] == *n
+            {
+                return Ok((s >> LOCAL_HASH_BITS) - 1);
             }
             i = (i + 1) & mask;
         }
@@ -221,7 +230,7 @@ impl LocalTable {
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
     fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
-        self.slots[slot] = (h as u64) << 32 | (idx as u64 + 1);
+        self.slots[slot] = Self::entry(h, idx);
         self.len += 1;
         if self.len * 2 > self.slots.len() {
             self.rebuild(self.slots.len() * 2, infos);
@@ -229,6 +238,8 @@ impl LocalTable {
     }
     /// Re-insert every node of `infos` into a table of `cap` slots.
     fn rebuild(&mut self, cap: usize, infos: &[Info]) {
+        // Rebuilding uses only `infos`; release the old index before allocating its replacement.
+        drop(std::mem::take(&mut self.slots));
         self.slots = vec![0; cap];
         self.len = 0;
         let mask = cap - 1;
@@ -237,7 +248,7 @@ impl LocalTable {
             while self.slots[i] != 0 {
                 i = (i + 1) & mask;
             }
-            self.slots[i] = (inf.hash as u64) << 32 | (idx as u64 + 1);
+            self.slots[i] = Self::entry(inf.hash, idx as u32);
             self.len += 1;
         }
     }
@@ -867,6 +878,29 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_table_resolves_fingerprint_collisions_through_growth_and_rebuild() {
+        let mut table = LocalTable::new();
+        let mut nodes = Vec::new();
+        let mut infos = Vec::new();
+        for i in 0..32768 {
+            let n = Node::of(E::Nat(i));
+            // The first chain collides even in the full hash, including the zero fingerprint.
+            let h = if i < 64 { 0 } else { hash_node(&n) };
+            let slot = table.find(h, &n, &nodes).unwrap_err();
+            nodes.push(n);
+            infos.push(Info { hash: h, data: 0 });
+            table.insert(slot, h, i as u32, &infos);
+        }
+        for _ in 0..2 {
+            for (i, (n, info)) in nodes.iter().zip(&infos).enumerate() {
+                assert_eq!(table.find(info.hash, n, &nodes), Ok(i as u32));
+            }
+            assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
+            table.rebuild(table.slots.len() * 2, &infos);
+        }
+    }
 
     #[test]
     fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
