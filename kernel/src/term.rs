@@ -485,6 +485,27 @@ mod tests {
         assert_eq!(t.nodes.len(), 3);
     }
     #[test]
+    fn rewind_preserves_free_names_and_discards_removed_nodes() {
+        for frozen_worker in [false, true] {
+            let mut source = Terms::new();
+            let retained = source.free_variable(100).unwrap();
+            if frozen_worker { source.freeze(); }
+            let mut terms = if frozen_worker { source.fork() } else { source };
+            let checkpoint = terms.checkpoint();
+            let removed = terms.free_variable(1).unwrap();
+            terms.rewind(checkpoint);
+            assert_eq!(terms.free_names.get(&(100, 0, 0)), Some(retained));
+            assert_eq!(terms.free_names.get(&(1, 0, 0)), None);
+            assert_eq!(terms.free_variable(100).unwrap(), retained);
+            assert_eq!(terms.nodes.len(), checkpoint.0);
+            assert_eq!(terms.free_variable(2).unwrap(), removed);
+            assert_eq!(terms.free_names.get(&(1, 0, 0)), None);
+            let recreated = terms.free_variable(1).unwrap();
+            assert_ne!(recreated, removed);
+            assert!(matches!(terms.nodes[recreated as usize], Node::Free(1)));
+        }
+    }
+    #[test]
     fn node_layout_stays_compact() {
         if cfg!(target_pointer_width = "64") {
             assert_eq!(std::mem::size_of::<Node>(), 16);
