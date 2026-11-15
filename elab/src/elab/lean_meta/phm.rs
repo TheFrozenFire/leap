@@ -113,6 +113,69 @@ pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -
     }
 }
 
+/// Lean's `eraseAux`, consuming the map and borrowing the key. A unary child is promoted into its
+/// parent's entry; collision arrays retain the order of their remaining keys and values.
+pub unsafe fn phm_erase<K: Keys>(keys: &mut K, node: O, hash: u64, key: O) -> Result<O, K::Error> {
+    unsafe {
+        if tag(node) == 1 {
+            let ks = ctor_get(node, 0);
+            let mut found = None;
+            for i in 0..array_size(ks) {
+                if keys.equal(key, array_get(ks, i))? { found = Some(i); break; }
+            }
+            let Some(index) = found else { return Ok(node); };
+            let node = unique(node);
+            for field in 0..2 {
+                let array = lean_rt::prims::array::exclusive(ctor_get(node, field), 0);
+                ctor_set(node, field, array);
+                let n = array_size(array);
+                dec(array_get(array, index));
+                std::ptr::copy(array_data(array).add(index + 1), array_data(array).add(index), n - index - 1);
+                set_array_size(array, n - 1);
+            }
+            return Ok(node);
+        }
+        let index = (hash & 31) as usize;
+        let entry = array_get(ctor_get(node, 0), index);
+        if is_scalar(entry) { return Ok(node); }
+        if tag(entry) == 0 && !keys.equal(key, ctor_get(entry, 0))? { return Ok(node); }
+        let node = unique(node);
+        let array = lean_rt::prims::array::exclusive(ctor_get(node, 0), 0);
+        ctor_set(node, 0, array);
+        let entry = array_get(array, index);
+        *array_data(array).add(index) = bx(2);
+        if tag(entry) == 0 { dec(entry); return Ok(node); }
+        let child = ctor_get(entry, 0);
+        inc(child); dec(entry);
+        let child = phm_erase(keys, child, hash >> 5, key)?;
+        let mut unary = None;
+        if tag(child) == 1 {
+            if array_size(ctor_get(child, 0)) == 1 {
+                unary = Some((array_get(ctor_get(child, 0), 0), array_get(ctor_get(child, 1), 0)));
+            }
+        } else {
+            for i in 0..array_size(ctor_get(child, 0)) {
+                let e = array_get(ctor_get(child, 0), i);
+                if is_scalar(e) { continue; }
+                if tag(e) == 1 || unary.is_some() { unary = None; break; }
+                unary = Some((ctor_get(e, 0), ctor_get(e, 1)));
+            }
+        }
+        let entry = if let Some((k, v)) = unary {
+            inc(k); inc(v); dec(child);
+            let e = alloc_ctor(0, 2, 0);
+            ctor_set(e, 0, k); ctor_set(e, 1, v);
+            e
+        } else {
+            let e = alloc_ctor(1, 1, 0);
+            ctor_set(e, 0, child);
+            e
+        };
+        *array_data(array).add(index) = entry;
+        Ok(node)
+    }
+}
+
 pub unsafe fn phm_empty(n: O) -> bool {
     let mut v = Vec::new();
     unsafe { phm_all(n, &mut v) };

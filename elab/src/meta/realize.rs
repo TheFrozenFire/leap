@@ -19,7 +19,7 @@ pub struct Environment {
     hidden: Vec<Name>,
     hidden_instances: rustc_hash::FxHashSet<Name>,
     import_all_modules: Vec<Name>,
-    aux: super::aux::AuxDecls,
+    aux: super::aux::Snapshot,
     opts: Opts,
     active: Vec<Name>,
     local_instances: Vec<(Name, u32)>,
@@ -34,20 +34,7 @@ impl Meta {
                 visible.remove(current);
             }
         }
-        let mut aux = super::aux::AuxDecls::default();
-        if !imported {
-            for mut c in self.aux.iter().cloned().collect::<Vec<_>>() {
-                let mut persist = |e| self.st.persist(e).expect("a realization environment's closed constant");
-                c.ty = persist(c.ty);
-                match &mut c.kind {
-                    crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value }
-                        | crate::env::Kind::Opaque { value } => *value = persist(*value),
-                    crate::env::Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
-                    _ => {}
-                }
-                aux.push(c);
-            }
-        }
+        let aux = if imported { super::aux::Snapshot::default() } else { self.aux.snapshot(&mut self.st) };
         let (info, trie) = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
             let mut info = self.info.clone_module_view(&self.st.names, modules, visible, self.local.base);
             let trie = std::mem::take(&mut info.inst_trie);
@@ -89,7 +76,7 @@ impl Meta {
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();
         inner.import_all_modules = env.import_all_modules.clone();
-        inner.aux = env.aux.clone();
+        inner.aux = super::aux::AuxDecls::from_snapshot(env.aux.clone());
         inner.opts = env.opts;
         inner.project_opts = env.opts;
         inner.active_ns = env.active.clone();

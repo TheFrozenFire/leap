@@ -197,11 +197,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 module(&mut cx, project, m, layout.stock[k], exported, &mut stages)
             }
         };
-        // A command or parser failure can leave the preceding declaration's check in flight. Drain it
-        // before the stand-in asks which declarations survived the kernel's transaction.
-        let i0 = crate::instr::count_with_workers();
-        if let Some(kernel) = &mut cx.e.m.kernel { let _ = kernel.finish(); }
-        stages.check += crate::instr::count_with_workers() - i0;
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if let Status::Failed { .. } = s {
@@ -458,9 +453,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             }
         }
         e.leave_top_level_command(e.m.project_opts);
-        if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
@@ -470,15 +462,26 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     if let Err(x) = end {
         return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
     }
-    if let Err(reason) = submit_declarations(&mut cx.e.m, &cx.unloaded, stages) {
-        return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+    let refs: Vec<&crate::env::Const> = consts.iter().collect();
+    if !refs.is_empty() {
+        // The kernel checks while the caller writes the module's persistent-extension entries.
+        let i0 = crate::instr::count_with_workers();
+        let m = &mut cx.e.m;
+        let r = match (&mut m.kernel, &cx.unloaded) {
+            (Some(k), _) => k.submit(&m.st, &refs),
+            (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
+        };
+        stages.check += crate::instr::count_with_workers() - i0;
+        if let Err(reason) = r {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
     }
     let i0 = crate::instr::raw();
     let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
     stages.write += crate::instr::raw() - i0;
-    if let Some(kernel) = &mut cx.e.m.kernel {
+    if !refs.is_empty() {
         let i0 = crate::instr::count_with_workers();
-        let checked = kernel.finish();
+        let checked = cx.e.m.kernel.as_mut().expect("submitted kernel check").finish();
         stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = checked {
             let _ = std::fs::remove_file(cx.out.join(format!("{m}.entries")));
@@ -490,25 +493,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     }
     let imports = fe.imports.clone();
     let parser = crate::parse::state::Module { imports, exported, entries: parser_entries };
-    let refs: Vec<&crate::env::Const> = consts.iter().collect();
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
-}
-
-/// Send the completed command's declarations to the kernel while the next command elaborates. The packet
-/// owns its terms, so declaration-local caches and stores can be reclaimed independently of the check.
-fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
-    if m.kernel_pending.is_empty() { return Ok(()) }
-    let i0 = crate::instr::count_with_workers();
-    let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(n)).collect();
-    let result = match &mut m.kernel {
-        Some(kernel) => kernel.submit(&m.st, &pending),
-        None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
-    };
-    stages.check += crate::instr::count_with_workers() - i0;
-    if result.is_ok() { m.kernel_pending.clear(); }
-    result
 }
 
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
