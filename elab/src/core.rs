@@ -252,6 +252,9 @@ pub trait Core: 'static {
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
+    /// Whether a module the current one imports exportedly declares namespace `n` (`registerNamespace`'s check: the
+    /// namespace's visibility is public).
+    fn namespace_exported(&mut self, n: Name) -> bool;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
 }
@@ -715,6 +718,14 @@ impl Core for Meta {
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)> {
         let modules = self.modules.as_ref()?;
         Some(modules.direct_imports(modules.index(module)?))
+    }
+    fn namespace_exported(&mut self, n: Name) -> bool {
+        let (Some(modules), Some(current)) = (&self.modules, self.modules.as_ref().and_then(|m| m.current)) else {
+            // Without module records every import is a public one.
+            return self.info.namespaces.contains(&n);
+        };
+        let exported: rustc_hash::FxHashSet<u32> = modules.effective_imports(current).iter().filter(|e| e.is_exported).map(|e| e.module).collect();
+        self.info.namespace_modules(n).iter().any(|&m| m == crate::info::ALWAYS || exported.contains(&m))
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;

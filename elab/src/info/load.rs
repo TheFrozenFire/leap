@@ -568,6 +568,8 @@ impl Clone for Info {
             inst_keys: self.inst_keys.clone(),
             inst_prio: self.inst_prio.clone(),
             added: self.added.clone(),
+            namespace_modules: self.namespace_modules.clone(),
+            namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
             inst_index: self.inst_index.clone(),

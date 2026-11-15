@@ -451,21 +451,21 @@ open Parser in
 def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
-/-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls` and `opts`, public as
-the native elaborator's declarations are unless `private`: the environment it leaves, the next macro scope and its error
+/-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls`, `opts` and the native
+scope's `public section`, `meta section` and `noncomputable section`: the environment it leaves, the next macro scope and its error
 messages if it logged or threw any, or `none` when it rejects the syntax (`unsupportedSyntax`). Fresh names start with
 `namePrefix`. A command that throws leaves the state it threw in, its exception logged, as Lean's command loop runs it
 (`withLogging`). -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
-    (isMeta isNoncomputable : Bool) :
+    (isPublic isMeta isNoncomputable : Bool) :
     IO (Option (Environment × Nat × Option String)) := do
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
     fileName, fileMap, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
   let s : Command.State := { Command.mkState env {} opts with
-    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true, isMeta, isNoncomputable }]
+    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic, isMeta, isNoncomputable }]
     nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
   -- `false` when the elaborator rejects the syntax, whose state `elabCommandUsing` discards.
   let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
@@ -588,7 +588,7 @@ declaration's attributes run under its `withDeclName`). -/
 def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name) (auxIdx : Nat)
     (auxParents : List Nat) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
-    (isMeta isNoncomputable : Bool) :
+    (isPublic isMeta isNoncomputable : Bool) :
     IO (Option (Environment × Nat × Option String)) :=
   runCommand (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
@@ -596,7 +596,7 @@ def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (a
         unless auxPrefix.isAnonymous do
           setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
         attr.add decl stx kind)
-    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix isMeta isNoncomputable
+    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix isPublic isMeta isNoncomputable
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :

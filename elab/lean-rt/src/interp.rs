@@ -1663,18 +1663,16 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Pap { x, f: g, a, n } => {
                     // A function whose IR the runtime lacks is the host's to resolve, as for a call.
-                    if self.fns[g as usize].head.is_none() {
-                        H::resolve(self, g)?;
-                    }
                     let arity = match self.arity(g) {
-                        Some(a) => a,
-                        None => return trap(format!("partial application of {} without a declaration", self.name_of(g))),
+                        Some(arity) => arity,
+                        None => {
+                            H::resolve(self, g)?;
+                            self.arity(g).ok_or_else(|| Trap(format!("partial application of {} without a declaration", self.name_of(g))))?
+                        }
                     };
                     unsafe {
                         let c = alloc_closure(g as usize, arity as u16, n as u16);
-                        for i in 0..n as usize {
-                            *closure_args(c).add(i) = val(fp, *args.add(a as usize + i)) as O;
-                        }
+                        copy_args(closure_args(c).cast(), fp, sl!(a, n));
                         wr!(x, c as u64);
                     }
                 }
@@ -2723,6 +2721,47 @@ mod tests {
             dec(result);
             assert_eq!(rt.stack.top, 0);
             assert!(rt.frames.is_empty());
+        }
+    }
+
+    #[test]
+    fn partial_applications_transfer_captures_and_read_the_current_signature() {
+        for n in 0..=16u32 {
+            for trace in [false, true] {
+                let mut rt = Rt::new(TestHost);
+                rt.trace = trace;
+                let target = ir(&mut rt, "capture_target", n + 1, vec![], vec![]);
+                let caller = ir(&mut rt, "capture_caller", n + 1, vec![], vec![]);
+                let head = rt.fns[caller as usize].head.as_mut().unwrap();
+                head.ret = Ty::Object;
+                for param in head.params.iter_mut().take(n as usize) {
+                    param.ty = Ty::Object;
+                    param.borrow = false;
+                }
+                let p = Box::leak(Box::new(Prog {
+                    ops: vec![Op::Pap { x: n + 1, f: target, a: 0, n }, Op::Ret { y: n + 1 }],
+                    args: (0..n).collect(), tables: vec![], nvars: n + 2, np: n + 1, erased: false,
+                }));
+                rt.fns[caller as usize].code = Some(p);
+                rt.entry[caller as usize] = Entry::Ir(p);
+                for extra in [1, 3] {
+                    let target_head = rt.fns[target as usize].head.as_mut().unwrap();
+                    target_head.params.resize((n + extra) as usize, Param { x: 0, borrow: false, ty: Ty::Object });
+                    let captures: Vec<_> = (0..n).map(|i| mk_string(&format!("capture {i}"))).collect();
+                    let mut values: Vec<_> = captures.iter().map(|&o| { inc(o); o as u64 }).collect();
+                    values.push(0);
+                    let closure = rt.call(caller, &values).unwrap() as O;
+                    unsafe {
+                        assert_eq!(closure_arity(closure), (n + extra) as usize);
+                        assert_eq!(closure_fixed(closure), n as usize);
+                        for (i, &capture) in captures.iter().enumerate() {
+                            assert_eq!(*closure_args(closure).add(i), capture);
+                        }
+                    }
+                    dec(closure);
+                    for capture in captures { assert!(unsafe { is_exclusive(capture) }); dec(capture); }
+                }
+            }
         }
     }
 

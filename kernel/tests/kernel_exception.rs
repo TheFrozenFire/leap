@@ -550,3 +550,139 @@ fn pi_body_failure_retains_its_source_binder() {
     assert_eq!(lctx.bound.len(), 1);
     assert_eq!(lctx.bound[0].binder, Some(binder));
 }
+
+fn assert_other(error: Error, expected: &str) {
+    assert!(matches!(error.exception(), KernelException::Other(message) if message == expected), "{error:?}");
+    assert!(error.to_string().ends_with(expected), "{error}");
+}
+
+#[test]
+fn listn_invalid_occurrence_has_leans_constructor_and_argument_text_on_both_paths() {
+    let expected = "arg #1 of 'Aeneas.Data.ListN.Test.E3.V' contains a non valid occurrence of the datatypes being declared";
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let former = input.t.node(Node::Pi(ty, ty));
+    let name = input.env.name("Aeneas.Data.ListN.Test.E3");
+    let ctor = input.env.str_name(name, "V");
+    let family = input.t.constant(name, &[]);
+    let prop = input.t.node(Node::Sort(0));
+    let result = input.t.app(family, prop);
+    let field = input.t.app(family, result);
+    let ctor_type = input.t.node(Node::Pi(field, result));
+    assert_other(inductive(&mut input, name, former, 0, 1,
+        vec![constructor(ctor, ctor_type, 1)]).unwrap_err(), expected);
+
+    let source = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":3,"str":{"pre":0,"str":"Aeneas"}}
+{"in":4,"str":{"pre":3,"str":"Data"}}
+{"in":5,"str":{"pre":4,"str":"ListN"}}
+{"in":6,"str":{"pre":5,"str":"Test"}}
+{"in":1,"str":{"pre":6,"str":"E3"}}
+{"in":2,"str":{"pre":1,"str":"V"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"forallE":{"name":0,"type":0,"body":0,"binderInfo":"default"}}
+{"ie":2,"const":{"name":1,"us":[]}}
+{"ie":3,"sort":0}
+{"ie":4,"app":{"fn":2,"arg":3}}
+{"ie":5,"app":{"fn":2,"arg":4}}
+{"ie":6,"forallE":{"name":0,"type":5,"body":4,"binderInfo":"default"}}
+{"inductive":{"types":[{"name":1,"levelParams":[],"type":1,"numParams":0,"numIndices":1,"all":[1],"ctors":[2],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":6,"induct":1,"cidx":0,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[]}}
+"#;
+    let mut input = Input::new(NonZeroUsize::MIN);
+    assert_other(input.read(source.as_bytes(), None).unwrap_err(), expected);
+}
+
+#[test]
+fn negative_occurrence_numbers_parameters_in_the_constructor_telescope() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let former = input.t.node(Node::Pi(ty, ty));
+    let name = input.env.name("Negative");
+    let ctor = input.env.str_name(name, "mk");
+    let family = input.t.constant(name, &[]);
+    let b0 = input.t.node(Node::Bound(0));
+    let b1 = input.t.node(Node::Bound(1));
+    let instance = input.t.app(family, b0);
+    let negative = input.t.node(Node::Pi(instance, b1));
+    let result = input.t.app(family, b1);
+    let fields = input.t.node(Node::Pi(negative, result));
+    let ctor_type = input.t.node(Node::Pi(ty, fields));
+    assert_other(inductive(&mut input, name, former, 1, 0,
+        vec![constructor(ctor, ctor_type, 1)]).unwrap_err(),
+        "arg #2 of 'Negative.mk' has a non positive occurrence of the datatypes being declared");
+}
+
+#[test]
+fn constructor_universe_and_return_type_errors_use_leans_names() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let name = input.env.name("TooLarge");
+    let ctor = input.env.str_name(name, "mk");
+    let family = input.t.constant(name, &[]);
+    let ctor_type = input.t.node(Node::Pi(ty, family));
+    assert_other(inductive(&mut input, name, ty, 0, 0,
+        vec![constructor(ctor, ctor_type, 1)]).unwrap_err(),
+        "universe level of type_of(arg #1) of 'TooLarge.mk' is too big for the corresponding inductive datatype");
+
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let ty = type0(&mut input);
+    let prop = input.t.node(Node::Sort(0));
+    let name = input.env.name("BadReturn");
+    let ctor = input.env.str_name(name, "mk");
+    assert_other(inductive(&mut input, name, ty, 0, 0,
+        vec![constructor(ctor, prop, 0)]).unwrap_err(),
+        "invalid return type for 'BadReturn.mk'");
+}
+
+#[test]
+fn declaration_validation_other_payloads_have_leans_exact_text() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let u = input.env.name("u");
+    let level = input.t.level(leap_kernel::term::Univ::Param(u));
+    let sort = input.t.node(Node::Sort(level));
+    let name = input.env.name("Undefined");
+    let checkpoint = input.checkpoint().unwrap();
+    assert_other(input.declare(Declaration::Axiom {
+        signature: signature(name, sort), unsafe_: true,
+    }).unwrap_err(), "invalid reference to undefined universe level parameter 'u'");
+    input.rollback(checkpoint).unwrap();
+    let name = input.env.name("Duplicate");
+    let checkpoint = input.checkpoint().unwrap();
+    assert_other(input.declare(Declaration::Axiom {
+        signature: Signature { name, params: vec![u, u], ty: sort }, unsafe_: true,
+    }).unwrap_err(), "failed to add declaration to environment, duplicate universe level parameter: 'u'");
+    input.rollback(checkpoint).unwrap();
+    let poly = input.env.name("Poly");
+    input.declare(Declaration::Axiom {
+        signature: Signature { name: poly, params: vec![u], ty: sort }, unsafe_: true,
+    }).unwrap();
+    let usage = input.t.constant(poly, &[]);
+    let name = input.env.name("Arity");
+    assert_other(input.declare(Declaration::Axiom {
+        signature: signature(name, usage), unsafe_: true,
+    }).unwrap_err(), "incorrect number of universe levels parameters for 'Poly', #1 expected, #0 provided");
+
+    for partial in [false, true] {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let ty = type0(&mut input);
+        let flag = input.env.name("Flagged");
+        if partial {
+            let prop = input.t.node(Node::Sort(0));
+            input.declare(Declaration::Definition {
+                signature: signature(flag, ty), value: prop, hints: Hints::Abbrev, safety: Safety::Partial,
+            }).unwrap();
+        } else {
+            input.declare(Declaration::Axiom { signature: signature(flag, ty), unsafe_: true }).unwrap();
+        }
+        let name = input.env.name("Safe");
+        let value = input.t.constant(flag, &[]);
+        definition(&mut input, name, ty, value);
+        let expected = if partial {
+            "invalid declaration, safe declaration must not contain partial declaration 'Flagged'"
+        } else {
+            "invalid declaration, it uses unsafe declaration 'Flagged'"
+        };
+        assert_other(input.flush().unwrap_err(), expected);
+    }
+}

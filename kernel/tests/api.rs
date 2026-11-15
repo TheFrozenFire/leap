@@ -124,7 +124,7 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
 {"def":{"name":3,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[3]}}
 "#;
     let error = loaded.read(records.as_bytes(), None).unwrap_err();
-    assert!(error.to_string().contains("unsafe or partial constant"));
+    assert!(error.to_string().contains("unsafe declaration"));
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn unsafe_and_partial_entries_keep_their_flags_and_identity_in_snapshots() {
                 .flush()
                 .unwrap_err()
                 .to_string()
-                .contains("unsafe or partial constant")
+                .contains(if variant == 3 { "partial declaration" } else { "unsafe declaration" })
         );
         loaded.rollback(checkpoint).unwrap();
     }

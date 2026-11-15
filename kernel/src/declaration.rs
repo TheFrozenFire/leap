@@ -146,7 +146,7 @@ impl Signature {
             input.valid_name(param)?;
         }
         if crate::parse::has_duplicates(&self.params) {
-            return Err("duplicate universe parameters".into());
+            return Err(crate::error::duplicate_universe(&input.env, &self.params));
         }
         input.valid_expr(self.ty)?;
         Ok(Decl {
@@ -242,16 +242,16 @@ impl Input {
                 Ok(())
             }
             Declaration::MutualDefinitions { defs, safety } => {
+                if defs.is_empty() {
+                    return Err("invalid empty mutual definition".into());
+                }
                 let (unsafe_, partial) = match safety {
                     Safety::Safe => {
-                        return Err("safe mutual definitions are not accepted".into());
+                        return Err("invalid mutual definition, declaration is not tagged as unsafe/partial".into());
                     }
                     Safety::Unsafe => (true, false),
                     Safety::Partial => (false, true),
                 };
-                if defs.is_empty() {
-                    return Err("empty mutual definition block".into());
-                }
                 let mut decls = Vec::with_capacity(defs.len());
                 for def in defs {
                     self.valid_expr(def.value)?;

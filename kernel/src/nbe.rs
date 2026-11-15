@@ -1911,7 +1911,7 @@ impl<'a> Engine<'a> {
         let &(ty, value) = self
             .locals
             .get(i as usize)
-            .ok_or_else(|| Error::from("unknown local"))?;
+            .ok_or_else(|| Error::from("unknown free variable"))?;
         let key = (self.s.context, i, ty, value);
         if let Some(&v) = self.s.local_ids.get(&key) {
             return Ok(v);
@@ -2827,7 +2827,7 @@ impl<'a> Engine<'a> {
         }
         let d = self.view().decl(n)?;
         if d.params.len() != self.view().levels(levels).len() {
-            return Err(format!("universe arity mismatch for {}", self.view().name(n)).into());
+            return Err(crate::error::universe_arity(self.env, n, d.params.len(), self.view().levels(levels).len()).into());
         }
         let root = self.subst_root(n, levels)?;
         let v = self.eval(root, d.ty)?;
@@ -2953,10 +2953,13 @@ impl<'a> Engine<'a> {
     fn check_constant(&mut self, n: Name, levels: List) -> Result<()> {
         let d = self.view().decl(n)?;
         if d.params.len() != self.view().levels(levels).len() {
-            return Err(format!("universe arity mismatch for {}", self.view().name(n)).into());
+            return Err(crate::error::universe_arity(self.env, n, d.params.len(), self.view().levels(levels).len()).into());
         }
-        if d.unsafe_ || d.partial {
-            return Err("safe declaration uses unsafe or partial constant".into());
+        if d.unsafe_ {
+            return Err(format!("invalid declaration, it uses unsafe declaration '{}'", self.view().name(n)).into());
+        }
+        if d.partial {
+            return Err(format!("invalid declaration, safe declaration must not contain partial declaration '{}'", self.view().name(n)).into());
         }
         if self
             .view()
@@ -2964,7 +2967,9 @@ impl<'a> Engine<'a> {
             .iter()
             .any(|&l| !self.s.u.level_allowed(l, &self.params))
         {
-            return Err("undeclared universe parameter".into());
+            let level = self.view().levels(levels).iter().copied()
+                .find(|&l| !self.s.u.level_allowed(l, &self.params)).unwrap();
+            return Err(crate::error::undefined_universe(self.env, &self.s.u.levels, level, &self.params).into());
         }
         Ok(())
     }
@@ -2979,7 +2984,7 @@ impl<'a> Engine<'a> {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
                 if !en.s.u.level_allowed(l, &en.params) {
-                    return Err("undeclared universe parameter".into());
+                    return Err(crate::error::undefined_universe(en.env, &en.s.u.levels, l, &en.params).into());
                 }
                 en.value_type(v)
             }
@@ -3223,7 +3228,7 @@ impl<'a> Engine<'a> {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 if check && !self.s.u.level_allowed(l, &self.params) {
-                    return Err("undeclared universe parameter".into());
+                    return Err(crate::error::undefined_universe(self.env, &self.s.u.levels, l, &self.params).into());
                 }
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))

@@ -5,7 +5,7 @@ use crate::{
     env::Environment,
     term::{Expr, Name, Node, Terms, Univ},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{fmt, sync::Arc};
 
 pub type Error = crate::error_ast::Error<Diagnostic>;
@@ -320,7 +320,7 @@ impl Error {
         self
     }
     pub(crate) fn is_unknown_local(&self) -> bool {
-        matches!(self.exception(), KernelException::Other(message) if message == "unknown local")
+        matches!(self.exception(), KernelException::Other(message) if message == "unknown free variable")
     }
     fn diagnostic(&self) -> &Diagnostic {
         match self {
@@ -356,14 +356,6 @@ impl Error {
     }
     pub fn context(mut self, prefix: &str) -> Self {
         let details = &mut self.diagnostic_mut().0;
-        if let KernelException::Other(message) = &mut details.exception {
-            *message = format!("{prefix}: {}", message.as_str());
-        }
-        if let Some(storage) = &mut details.storage
-            && let KernelException::Other(message) = &mut storage.exception
-        {
-            *message = format!("{prefix}: {}", message.as_str());
-        }
         details.contexts.push(prefix.to_owned());
         self
     }
@@ -550,7 +542,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn other_retains_context_in_both_payload_and_cli_output() {
+    fn other_preserves_lean_payload_with_cli_context_after_import() {
         let env = Environment::new();
         let mut terms = Terms::new();
         let mut error = Error::from("invalid declaration");
@@ -558,7 +550,7 @@ mod tests {
         error = error.context("bad").context("line 7");
         error.import(&mut terms);
         assert!(
-            matches!(error.exception(), KernelException::Other(message) if message == "line 7: bad: invalid declaration")
+            matches!(error.exception(), KernelException::Other(message) if message == "invalid declaration")
         );
         assert_eq!(error.to_string(), "line 7: bad: invalid declaration");
     }
@@ -638,4 +630,47 @@ mod tests {
             matches!(&input.nodes[function as usize], Node::Const(n, us) if *n == name && us.as_ref() == [level])
         );
     }
+}
+
+/// Lean's free-text validation errors, constructed only on failed checks.
+#[cold]
+pub(crate) fn universe_arity(env: &Environment, name: Name, expected: usize, actual: usize) -> Error {
+    format!("incorrect number of universe levels parameters for '{}', #{} expected, #{} provided",
+        env.names[name as usize], expected, actual).into()
+}
+#[cold]
+pub(crate) fn undefined_universe(env: &Environment, levels: &crate::arena::Arena<Univ>, level: u32, params: &[Name]) -> Error {
+    let mut todo = vec![level];
+    let mut seen = FxHashSet::default();
+    while let Some(level) = todo.pop() {
+        if !seen.insert(level) { continue; }
+        match levels[level as usize] {
+            Univ::Param(name) if !params.contains(&name) => return format!(
+                "invalid reference to undefined universe level parameter '{}'", env.names[name as usize]).into(),
+            Univ::Succ(a) => todo.push(a),
+            Univ::Max(a, b) | Univ::IMax(a, b) => { todo.push(b); todo.push(a); }
+            _ => {}
+        }
+    }
+    unreachable!("undefined_universe requires a disallowed universe")
+}
+#[cold]
+pub(crate) fn duplicate_universe(env: &Environment, params: &[Name]) -> Error {
+    for (index, name) in params.iter().enumerate() {
+        if params[index + 1..].contains(name) {
+            return format!("failed to add declaration to environment, duplicate universe level parameter: '{}'",
+                env.names[*name as usize]).into();
+        }
+    }
+    unreachable!("duplicate_universe requires duplicate parameters")
+}
+
+#[cold]
+pub(crate) fn duplicate_mutual(env: &Environment, names: &[Name]) -> Error {
+    for (index, name) in names.iter().enumerate() {
+        if names[index + 1..].contains(name) {
+            return format!("invalid mutual definition, duplicate declaration name '{}'", env.names[*name as usize]).into();
+        }
+    }
+    unreachable!("duplicate_mutual requires duplicate declaration names")
 }
