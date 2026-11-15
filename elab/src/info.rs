@@ -590,6 +590,12 @@ pub struct Info {
     inst_prio: crate::shared::AppendVec<u32>,
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
+    /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
+    /// `namespace_indexed` on use.
+    #[serde(skip)]
+    namespace_modules: FxHashMap<Name, Vec<u32>>,
+    #[serde(skip)]
+    namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The instance index: the discrimination tree of `instances` by their keys.
@@ -756,6 +762,16 @@ impl Views {
 }
 
 impl Info {
+    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
+    pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+        for i in self.namespace_indexed..self.added.len() {
+            if let (m, Added::Namespace(x)) = &self.added[i] {
+                self.namespace_modules.entry(*x).or_default().push(*m);
+            }
+        }
+        self.namespace_indexed = self.added.len();
+        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+    }
     fn capture_view(&self, first: SharedMap<Name, u32>) -> View {
         View {
             red: self.red.clone(),
