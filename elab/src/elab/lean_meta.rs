@@ -938,11 +938,11 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        // The engine's local context, which Lean code running in the command does not leave changed; the engine's
-        // metavariable state becomes the frame's first version, which the command's Lean code starts from and the
-        // engine returns to.
+        // The engine's local context, which Lean code running in the command does not leave changed. A command's
+        // Lean code starts from the empty local context (`runTermElabM` makes its own), and from the engine's
+        // metavariable state as the frame's first version, which the engine returns to.
         let lctx = rt.host.elab().m.lctx();
-        let spec = frame::spec(rt, frame::FrameIn { lctx, roots: &[], ref_stx }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
         args.push(bx(0) as u64);
