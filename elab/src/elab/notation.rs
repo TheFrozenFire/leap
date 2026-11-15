@@ -68,6 +68,10 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn elab_dispatch(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        // Lean's `elabUsingElabFns`: the kind's added elaborators first, the builtin (the native one) after.
+        if let Some(r) = self.lean_meta_term_first(stx, expected) {
+            return r;
+        }
         let k = stx.kind();
         let kk = &self.k;
         if stx.is_ident()

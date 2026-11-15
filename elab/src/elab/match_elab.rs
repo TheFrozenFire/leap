@@ -1428,7 +1428,7 @@ impl<C: Core> Elab<C> {
             };
         }
         if self.is_match_value(e) {
-            return Ok(Pattern::Val(self.m.instantiate_mvars(e)));
+            return Ok(Pattern::Val(self.norm_lit_value(e)));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
             return Ok(Pattern::Var(x));

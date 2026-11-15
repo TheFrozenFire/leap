@@ -115,6 +115,13 @@ def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
   logErrorAt ref msg
 
+/-- Marks `r` as the term state of the running `runTerm` or `runTactic`: the synthetic metavariables pending in it
+are the native caller's. The meta host implements it (the body reads `r` so that the compiled function keeps it). -/
+@[noinline] opaque termStateRoot (r : IO.Ref Term.State) : BaseIO Unit := discard r.get
+
+/-- `termStateRoot` on the term state running. -/
+def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
+
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
 each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
@@ -141,7 +148,9 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
       if let .internal id _ := ex then
         unless Lean.Elab.isAbortExceptionId id do throw ex
       return .error ex
-  let m : TermElabM (Except Exception (List MVarId)) := x.run { elaborator := .anonymous } |>.run' { goals }
+  let m : TermElabM (Except Exception (List MVarId)) := do
+    markTermStateRoot
+    x.run { elaborator := .anonymous } |>.run' { goals }
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((gs?, ms), s) =>
@@ -181,6 +190,22 @@ inductive TermResult where
   | postponed
   | unsupported
 
+/-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
+def pendingOuts (ts : Term.State) : Array PendingOut :=
+  ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
+    match d.kind with
+    | .typeClass .. => .typeClass (.mvar m)
+    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+    | .tactic code .. => .tactic (.mvar m) code
+    | .postponed .. => .postponed (.mvar m) d.stx
+
+/-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
+synthesizes them with its own. -/
+def takePending : TermElabM (Array PendingOut) := do
+  let ts ← get
+  set { ts with pendingMVars := [] }
+  return pendingOuts ts
+
 /-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
 universe names `levelNames` (`Term.State.levelNames`, the latest first), the synthetic metavariables it leaves
 pending given back rather than synthesized, as the caller's elaboration continues: what `TermResult` says, or the
@@ -199,6 +224,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
   let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
     tryCatchRuntimeEx (do
+      markTermStateRoot
       let e ← elabFn stx expectedType?
       return .ok (.inl (some (← instantiateMVars e))))
     fun ex => do
@@ -224,13 +250,7 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       return .error (String.intercalate "\n" msgs)
     forwardMessages s
     return .ok <| match e? with
-      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames
-          (ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
-            match d.kind with
-            | .typeClass .. => .typeClass (.mvar m)
-            | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-            | .tactic code .. => .tactic (.mvar m) code
-            | .postponed .. => .postponed (.mvar m) d.stx)
+      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames (pendingOuts ts)
       | none => .postponed
   | .error e => return .error (toString e)
 
@@ -975,6 +995,10 @@ def matcherInfoOfJson (j : Json) : Except String Meta.MatcherInfo := do
       overlaps := overlaps.insert (← fromJson? s) overlapped
   return { numParams := ← j.getObjValAs? Nat "numParams", numDiscrs := ← j.getObjValAs? Nat "numDiscrs", altInfos,
            uElimPos?, discrInfos, overlaps }
+
+/-- The `MatcherInfo` of a `matcher` record, for a matcher the native elaborator made in the declaration it runs. -/
+def matcherInfoOfRecord (record : String) : Option Meta.MatcherInfo :=
+  (Json.parse record >>= matcherInfoOfJson).toOption
 
 /-- Lean's `MatchEqns` of the native elaborator's equations of a matcher: their names, the splitter and the splitter's
 matcher record. -/
