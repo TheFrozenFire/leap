@@ -1,5 +1,6 @@
 //! Type inference (Lean's `InferType.lean`).
 use super::{Ex, Meta, R, err};
+use super::defeq::Cfg;
 use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
@@ -133,8 +134,14 @@ impl Meta {
                 if old < super::Transparency::Default {
                     self.transparency = super::Transparency::Default;
                 }
-                // Lean's `withInferTypeConfig`: `zetaDelta` on.
-                let r = if self.zeta_delta { self.infer_core(e) } else { self.with_zeta_delta(true, Default::default(), |m| m.infer_core(e)) };
+                // Lean's `withInferTypeConfig`: `beta`, `iota`, `zeta`, `zetaHave` and `zetaDelta` on,
+                // `proj := .yesWithDelta`, `etaStruct := .all`.
+                let cfg = self.cfg;
+                self.cfg = Cfg { eta_not_classes: false, ..cfg.full_reduction() };
+                let r = self.with_eta_struct(true, |m| {
+                    if m.zeta_delta { m.infer_core(e) } else { m.with_zeta_delta(true, Default::default(), |m| m.infer_core(e)) }
+                });
+                self.cfg = cfg;
                 self.transparency = old;
                 let t = r?;
                 if cache && !self.st.has_mvar(t) {

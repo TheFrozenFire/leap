@@ -18,8 +18,12 @@ pub enum Matcher {
 impl Meta {
     /// Whether a constant may be unfolded at the current transparency.
     pub fn can_unfold_name(&self, n: Name) -> bool {
+        if let Some(p) = &self.can_unfold_custom {
+            return p(n);
+        }
         let r = self.info.red(n);
         let ok = match self.transparency {
+            T::None => false,
             T::All => true,
             T::Default => r != Red::Irreducible,
             T::Instances => matches!(r, Red::Reducible | Red::InstanceReducible),
@@ -161,26 +165,53 @@ impl Meta {
                 Some(v) => self.whnf_core(v),
                 None => e,
             },
-            E::Let(_, _, v, b, _) => {
-                let r = self.st.instantiate1(b, v);
-                self.whnf_core(r)
+            E::Let(_, _, v, b, nondep) => {
+                if !self.cfg.no_zeta && (!nondep || !self.cfg.no_zeta_have) {
+                    let r = self.st.instantiate1(b, v);
+                    self.whnf_core(r)
+                } else if !self.cfg.no_zeta_unused && !(self.st.ex.lbr(b) > 0) {
+                    let r = self.consume_unused_let(b, false);
+                    self.whnf_core(r)
+                } else {
+                    e
+                }
             }
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(..) if self.cfg.proj_none => e,
             E::Proj(_, i, c) => {
-                let c2 = self.whnf(c);
+                let c2 = if self.cfg.proj_yes {
+                    self.whnf_core(c)
+                } else if self.cfg.proj_i {
+                    self.whnf_at_most_i(c)
+                } else {
+                    self.whnf(c)
+                };
                 match self.project_core(c2, i) {
                     Some(r) => self.whnf_core(r),
-                    None => {
-                        if c2 == c {
-                            e
-                        } else {
-                            e
-                        }
-                    }
+                    None => e,
                 }
             }
+        }
+    }
+
+    /// Lean's `consumeUnusedLet`: `e` without its leading `let`s whose bodies do not use them (nondependent ones
+    /// only with `consume_nondep`).
+    pub fn consume_unused_let(&mut self, mut e: Expr, consume_nondep: bool) -> Expr {
+        while let E::Let(_, _, _, b, nondep) = self.st.get(e) {
+            if (self.st.ex.lbr(b) > 0) || nondep && !consume_nondep {
+                break;
+            }
+            e = b;
+        }
+        e
+    }
+
+    /// Lean's `whnfAtMostI`: `whnf` at instances transparency when the current one is above it.
+    pub fn whnf_at_most_i(&mut self, e: Expr) -> Expr {
+        match self.transparency {
+            T::All | T::Default => self.with_transparency(T::Instances, |m| m.whnf(e)),
+            _ => self.whnf(e),
         }
     }
 
@@ -202,7 +233,10 @@ impl Meta {
             return self.whnf_core(x);
         }
         let f2 = self.whnf_core(f);
-        if let E::Lam(..) = self.st.get(f2) {
+        // With `beta := false`, only a head that reduced to a lambda is applied.
+        if let E::Lam(..) = self.st.get(f2)
+            && (!self.cfg.no_beta || !matches!(self.st.get(f), E::Lam(..)))
+        {
             let r = self.st.beta(f2, &args);
             return self.whnf_core(r);
         }
@@ -354,7 +388,7 @@ impl Meta {
         major = self.to_ctor_if_lit(major);
         major = self.cleanup_nat_offset(major);
         if let Some(ind) = induct
-            && self.eta_struct
+            && self.use_eta_struct(ind)
         {
             major = self.to_ctor_when_structure(ind, major);
         }
@@ -1116,7 +1150,7 @@ impl Meta {
         }
         // Lean keys its `whnf` cache by the configuration as well: results with projections or iota left alone (as
         // simp indexes terms) are neither looked up nor kept.
-        let variant = self.cfg.proj_none || self.cfg.no_iota;
+        let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
         let use_cache = !self.st.has_mvar(e) && !variant;
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {

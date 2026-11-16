@@ -120,11 +120,13 @@ fn kind_u8(k: MKind) -> u8 {
 fn kind_of(x: u8) -> MKind {
     [MKind::Natural, MKind::Synthetic, MKind::SyntheticOpaque][x as usize]
 }
+const TRANSPARENCIES: [Transparency; 6] =
+    [Transparency::Reducible, Transparency::Instances, Transparency::Implicit, Transparency::Default, Transparency::All, Transparency::None];
 fn tr_u8(t: Transparency) -> u8 {
-    t as u8
+    TRANSPARENCIES.iter().position(|&x| x == t).unwrap() as u8
 }
 fn tr_of(x: u8) -> Transparency {
-    [Transparency::Reducible, Transparency::Instances, Transparency::Implicit, Transparency::Default, Transparency::All][x as usize]
+    TRANSPARENCIES[x as usize]
 }
 
 /// The logger, owned by the reference core while it writes a log.

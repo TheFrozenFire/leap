@@ -419,6 +419,13 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
     back.insert(NameKey(o), i);
     o
 }
+impl Handles {
+    /// Whether `name` (borrowed) is the name the engine gave its metavariable `i`.
+    pub fn generated_mvar_name(&self, i: u32, name: O) -> bool {
+        self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(o, name) })
+    }
+}
+
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
     var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0], &mut h.hs.generated_prefixes[0], "_leap_fvar", i)
 }

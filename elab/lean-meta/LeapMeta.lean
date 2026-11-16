@@ -1144,12 +1144,14 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
   if changed.contains reducibilityExtraExt.ext.name then
     for entry in newEntries reducibilityExtraExt env₀ env do
       let (scope, (n, status)) := scopeOf entry
-      out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)],
-        #[recordEntry reducibilityExtraExt.ext.name entry])
+      -- Setting the status a constant already has by default changes nothing stock records.
+      unless status matches .semireducible && getReducibilityStatusCore env₀ n matches .semireducible do
+        out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)],
+          #[recordEntry reducibilityExtraExt.ext.name entry])
   if changed.contains reducibilityCoreExt.name then
     let old := reducibilityCoreExt.getState env₀
     for (n, status) in (reducibilityCoreExt.getState env).toList do
-      if old.find? n != some status then
+      if old.find? n != some status && !(status matches .semireducible && getReducibilityStatusCore env₀ n matches .semireducible) then
         out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)],
           #[recordEntry reducibilityCoreExt.name (n, status)])
   if changed.contains `eqnsAttribute then
@@ -1494,5 +1496,13 @@ def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
   | 0 => first Term.termElabAttribute
   | 1 => first Command.commandElabAttribute
   | _ => first Tactic.tacticElabAttribute
+
+/-- `MetavarContext.mkBinding`'s `mkFreshBinderName`: `x` with the next macro scope of `s`. -/
+def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :=
+  (addMacroScope ctx.quotContext `x s.nextMacroScope, { s with nextMacroScope := s.nextMacroScope + 1 })
+
+/-- `s` with the let variables `whnf` unfolded under `trackZetaDelta` added to `zetaDeltaFVarIds`. -/
+def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
+  { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
 
 end Leap

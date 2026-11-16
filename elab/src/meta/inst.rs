@@ -325,44 +325,9 @@ impl Meta {
     /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders; with `used_let_only`, a let
     /// variable `e` does not use is left out (`usedLetOnly`).
     pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, used_let_only: bool, generalize_nondep: bool) -> R<Expr> {
-        if xs.is_empty() {
-            return Ok(e);
-        }
-        let mut cache = self.take_map();
-        let e = self.elim(xs, e, &mut cache)?;
-        self.give_map(cache);
-        let mut r = self.st.abstract_fvars(e, xs);
-        for i in (0..xs.len()).rev() {
-            let d = self.fvars[xs[i] as usize].clone();
-            // The binder's name is the variable's in the current context (Lean's `LocalDecl.userName`).
-            let name = self.local_name(self.lctx, xs[i]);
-            let mut cache = FxHashMap::default();
-            match d.val {
-                Some(v) if !d.nondep || !generalize_nondep => {
-                    if used_let_only && !self.st.has_loose_bvar(r, 0) {
-                        r = self.st.lower_loose(r, 1, 1);
-                        continue;
-                    }
-                    let t = self.elim(xs, d.ty, &mut cache)?;
-                    let t = self.st.abstract_fvars(t, &xs[..i]);
-                    let v = self.elim(xs, v, &mut cache)?;
-                    let v = self.st.abstract_fvars(v, &xs[..i]);
-                    r = self.st.mk(E::Let(name, t, v, r, d.nondep));
-                }
-                _ => {
-                    if used_only && !self.st.has_loose_bvar(r, 0) {
-                        r = self.st.lower_loose(r, 1, 1);
-                        continue;
-                    }
-                    let t = self.st.head_beta(d.ty);
-                    let t = self.elim(xs, t, &mut cache)?;
-                    let t = self.st.abstract_fvars(t, &xs[..i]);
-                    let bi = if d.val.is_some() { BI::Default } else { d.bi };
-                    r = if lambda { self.st.lam(name, bi, t, r) } else { self.st.pi(name, bi, t, r) };
-                }
-            }
-        }
-        Ok(r)
+        let xs: Vec<super::binding::Bound> = xs.iter().map(|&x| super::binding::Bound::FVar(x)).collect();
+        let o = super::binding::BindingOpts { lambda, used_only, used_let_only, eta_reduce: false, generalize_nondep, mvar_bi: BI::Implicit };
+        self.mk_binding_vars(&xs, e, o, &[])
     }
     pub fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
@@ -380,7 +345,7 @@ impl Meta {
         self.give_map(cache);
         r
     }
-    fn elim(&mut self, xs: &[u32], e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+    pub(super) fn elim(&mut self, xs: &[u32], e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if !self.st.has_mvar(e) {
             return Ok(e);
         }
@@ -441,6 +406,11 @@ impl Meta {
                 let mut all: Vec<Expr> = vargs.to_vec();
                 all.extend_from_slice(args);
                 return self.elim_app(xs, vf, &all, cache);
+            }
+            // A metavariable `mk_binding_vars` binds stays, to be abstracted.
+            if self.mvars_to_abstract.contains(&m) {
+                let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
+                return Ok(self.st.apps(f, &args2));
             }
             return self.elim_mvar(xs, m, args, cache);
         }

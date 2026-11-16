@@ -198,11 +198,12 @@ pub trait Core: 'static {
     /// The engine's `Meta.Config` as Lean's `Config.toKey` packs it, the fields the engine has no setting for at
     /// Lean's defaults.
     fn meta_config_key(&self) -> u64;
-    /// Take up the Meta settings of Lean code calling the engine: the `Meta.Config` its key packs (one whose
-    /// settings the engine has, `transparency := .none` excluded), `zetaDeltaSet`, `univApprox` and
-    /// `inTypeClassResolution`, until `exit_meta_config` brings the engine's back.
-    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool) -> MetaConfigSaved;
-    fn exit_meta_config(&mut self, saved: MetaConfigSaved);
+    /// Take up the Meta settings of Lean code calling the engine: the `Meta.Config` its key packs, `zetaDeltaSet`,
+    /// `univApprox`, `inTypeClassResolution`, `trackZetaDelta` and `customCanUnfoldPredicate?`, until
+    /// `exit_meta_config` brings the engine's back.
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<crate::meta::CanUnfold>) -> MetaConfigSaved;
+    /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
+    fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
@@ -238,6 +239,8 @@ pub trait Core: 'static {
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
     fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
     fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr>;
+    /// Lean's `mkBinding` over free variables and metavariables, with every flag (`Meta::mk_binding_vars`).
+    fn mk_binding_vars(&mut self, xs: &[crate::meta::binding::Bound], e: Expr, o: crate::meta::binding::BindingOpts, fresh: &[Name]) -> R<Expr>;
     /// `mkLetFVars xs e (generalizeNondepLet := false) (usedLetOnly := used_let_only)`: the let variables `xs` bound
     /// as `let`s over `e`, the nondependent ones too; with `used_let_only`, only those `e` uses.
     fn mk_let_fvars(&mut self, xs: &[u32], e: Expr, used_let_only: bool) -> R<Expr>;
@@ -303,6 +306,8 @@ pub struct MetaConfigSaved {
     eta: Option<crate::meta::EtaSaved>,
     zeta: Option<crate::meta::ZetaSaved>,
     at_matcher: bool,
+    can_unfold: Option<crate::meta::CanUnfoldSaved>,
+    track: Option<crate::meta::ZetaTrackSaved>,
 }
 
 impl Core for Meta {
@@ -646,35 +651,40 @@ impl Core for Meta {
             Transparency::Default => 1,
             Transparency::Reducible => 2,
             Transparency::Instances => 3,
+            Transparency::None => 4,
             Transparency::Implicit => 5,
         };
         let c = &self.cfg;
         let b = |x: bool, i: u32| (x as u64) << i;
-        // Lean's defaults where the engine always behaves so: unificationHints, proofIrrelevance, offsetCnstrs, beta,
-        // zeta, zetaHave, zetaUnused.
-        // `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is Lean's
-        // `Meta.Context.univApprox`, the approximation running.
+        let eta = if !self.eta_struct { 2 } else if c.eta_not_classes { 1 } else { 0 };
+        let proj = if c.proj_none { 0 } else if c.proj_yes { 1 } else if c.proj_i { 3 } else { 2 };
+        // `unificationHints` on; `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is
+        // Lean's `Meta.Context.univApprox`, the approximation running.
         t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
-            | b(true, 8) | b(true, 9) | b(c.assign_synthetic_opaque, 10) | b(true, 11) | b(!c.no_iota, 12) | b(true, 13)
-            | b(true, 14) | b(self.zeta_delta, 15) | b(true, 16) | ((if self.eta_struct { 0 } else { 2 }) << 17)
-            | ((if c.proj_none { 0 } else if c.proj_i { 3 } else { 2 }) << 19) | b(true, 21) | b(true, 22) | b(self.at_matcher, 23)
+            | b(true, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
+            | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
+            | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23)
     }
-    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool) -> MetaConfigSaved {
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<crate::meta::CanUnfold>) -> MetaConfigSaved {
         let b = |i: u32| key >> i & 1 == 1;
         let transparency = match key & 7 {
             0 => Transparency::All,
             1 => Transparency::Default,
             2 => Transparency::Reducible,
             3 => Transparency::Instances,
+            4 => Transparency::None,
             5 => Transparency::Implicit,
-            t => panic!("transparency mode {t}, which the engine does not take"),
+            t => panic!("transparency mode {t}, which Lean does not have"),
         };
         let proj = key >> 19 & 3;
+        let eta = key >> 17 & 3;
         let cfg = crate::meta::defeq::Cfg {
             fo_approx: b(3), ctx_approx: b(4), quasi_pattern_approx: b(5), const_approx: b(6), stuck_ex: b(7),
             univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
+            no_beta: !b(13), no_zeta: !b(14), no_zeta_have: !b(21), no_zeta_unused: !b(22), no_proof_irrel: !b(9),
+            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1,
         };
-        let eta_on = key >> 17 & 3 == 0;
+        let eta_on = eta != 2;
         let zeta_on = b(15);
         MetaConfigSaved {
             transparency: std::mem::replace(&mut self.transparency, transparency),
@@ -683,9 +693,15 @@ impl Core for Meta {
             zeta: (self.zeta_delta != zeta_on || !zeta_set.is_empty() || !self.zeta_delta_set.is_empty())
                 .then(|| self.enter_zeta_delta(zeta_on, zeta_set)),
             at_matcher: std::mem::replace(&mut self.at_matcher, b(23)),
+            can_unfold: can_unfold.map(|p| self.enter_can_unfold(p)),
+            track: track_zeta.then(|| self.enter_zeta_tracking()),
         }
     }
-    fn exit_meta_config(&mut self, saved: MetaConfigSaved) {
+    fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32> {
+        let tracked = saved.track.map(|t| self.exit_zeta_tracking(t)).unwrap_or_default();
+        if let Some(c) = saved.can_unfold {
+            self.exit_can_unfold(c);
+        }
         self.at_matcher = saved.at_matcher;
         if let Some(z) = saved.zeta {
             self.exit_zeta_delta(z);
@@ -695,6 +711,7 @@ impl Core for Meta {
         }
         self.cfg = saved.cfg;
         self.transparency = saved.transparency;
+        tracked
     }
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
@@ -786,6 +803,9 @@ impl Core for Meta {
     }
     fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
         Meta::mk_forall(self, xs, e)
+    }
+    fn mk_binding_vars(&mut self, xs: &[crate::meta::binding::Bound], e: Expr, o: crate::meta::binding::BindingOpts, fresh: &[Name]) -> R<Expr> {
+        Meta::mk_binding_vars(self, xs, e, o, fresh)
     }
     fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
         Meta::mk_binding(self, lambda, xs, e, used_only)
