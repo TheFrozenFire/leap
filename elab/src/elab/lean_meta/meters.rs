@@ -73,6 +73,39 @@ pub(super) fn take() -> [u64; 3] {
     })
 }
 
+/// Calls into Lean's own implementation for what the engine does not take (an unmapped Meta configuration, a fast
+/// path's general case), by site and reason: how many, and their inclusive instructions. Always counted.
+thread_local! {
+    static LEAN_CALLS: std::cell::RefCell<rustc_hash::FxHashMap<(&'static str, &'static str), (u64, u64)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// A call into Lean's implementation at `site` for `reason`, counted until dropped.
+pub(super) struct LeanCall { key: (&'static str, &'static str), start: u64 }
+
+pub(super) fn lean_call(site: &'static str, reason: &'static str) -> LeanCall {
+    LeanCall { key: (site, reason), start: crate::instr::raw() }
+}
+
+impl Drop for LeanCall {
+    fn drop(&mut self) {
+        let d = crate::instr::raw() - self.start;
+        LEAN_CALLS.with(|m| {
+            let mut m = m.borrow_mut();
+            let c = m.entry(self.key).or_default();
+            c.0 += 1;
+            c.1 += d;
+        });
+    }
+}
+
+/// The Lean-implementation calls since the last take, the most instructions first.
+pub(super) fn take_lean_calls() -> Vec<((&'static str, &'static str), (u64, u64))> {
+    let mut v: Vec<_> = LEAN_CALLS.with(|m| std::mem::take(&mut *m.borrow_mut())).into_iter().collect();
+    v.sort_unstable_by(|a, b| b.1.1.cmp(&a.1.1));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

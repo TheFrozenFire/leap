@@ -277,7 +277,8 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[1] as O).is_some() {
+    if let Some(why) = config_unmapped(a[1] as O) {
+        let _m = super::meters::lean_call("whnf", why);
         return rt.call_borrowing(rt.host.fns.whnf_imp, a);
     }
     let old = enter(rt, a[1] as O, a[2] as O)?;
@@ -320,6 +321,7 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             return ok(bx(0));
         }
     }
+    let _m = super::meters::lean_call("checkSystem", "limits reached or cancellation");
     let f = rt.host.fns.check_system;
     for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
         if p.ty.is_obj() && !p.borrow { inc(arg as O); }
@@ -390,6 +392,7 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(ty);
         return ok(ty);
     }
+    let _m = super::meters::lean_call("FVarId.getType", "outside the context");
     rt.fallback(a)
 }
 
@@ -408,6 +411,7 @@ fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
             _ => break,
         }
     }
+    let _m = super::meters::lean_call("whnfEasyCases", "general case");
     let f = rt.current();
     for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
         if p.ty.is_obj() && !p.borrow { inc(arg as O); }
@@ -453,7 +457,8 @@ fn get_unfoldable_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_u
 fn get_unfoldable_const_no_ex<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
 
 pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[1] as O).is_some() {
+    if let Some(why) = config_unmapped(a[1] as O) {
+        let _m = super::meters::lean_call("inferType", why);
         return rt.call_borrowing(rt.host.fns.infer_type_imp, a);
     }
     let old = enter(rt, a[1] as O, a[2] as O)?;
@@ -488,6 +493,7 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         dec(found);
     }
+    let _m = super::meters::lean_call("getUnfoldableConst", "unknown constant or universe arity");
     // Unknown constants and incorrect universe arities use Lean's diagnostic construction.
     let f = rt.current();
     for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
@@ -496,7 +502,8 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.call_ir(f, a)
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[2] as O).is_some() {
+    if let Some(why) = config_unmapped(a[2] as O) {
+        let _m = super::meters::lean_call("isDefEq", why);
         return rt.call_borrowing(rt.host.fns.is_def_eq_imp, a);
     }
     let old = enter(rt, a[2] as O, a[3] as O)?;
@@ -514,7 +521,8 @@ pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(bx(r as usize))
 }
 pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[2] as O).is_some() {
+    if let Some(why) = config_unmapped(a[2] as O) {
+        let _m = super::meters::lean_call("isLevelDefEq", why);
         return rt.call_borrowing(rt.host.fns.is_level_def_eq_imp, a);
     }
     let old = enter(rt, a[2] as O, a[3] as O)?;
@@ -529,7 +537,8 @@ pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
 pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[1] as O).is_some() {
+    if let Some(why) = config_unmapped(a[1] as O) {
+        let _m = super::meters::lean_call("synthPending", why);
         return rt.call_borrowing(rt.host.fns.synth_pending_imp, a);
     }
     let old = enter(rt, a[1] as O, a[2] as O)?;
@@ -552,7 +561,8 @@ pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if config_unmapped(a[2] as O).is_some() {
+    if let Some(why) = config_unmapped(a[2] as O) {
+        let _m = super::meters::lean_call("synthInstance", why);
         return rt.fallback(a);
     }
     let old = enter(rt, a[2] as O, a[3] as O)?;
@@ -1434,6 +1444,7 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, 
         }
         leave(rt, a[ctx + 1] as O, old, &[])?;
     }
+    let _m = super::meters::lean_call(if lambda { "mkLambdaFVars" } else { "mkForallFVars" }, if defaults { "metavariables bound" } else { "non-default flags" });
     let f = rt.current();
     inc(a[1] as O);
     rt.call_ir(f, a)

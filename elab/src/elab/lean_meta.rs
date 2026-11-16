@@ -1528,6 +1528,11 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         }
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
+    let lean_calls = meters::take_lean_calls();
+    if !lean_calls.is_empty() {
+        let shown: Vec<String> = lean_calls.iter().map(|((site, why), (n, i))| format!("{site} [{why}]: {n} calls, {:.1} M", *i as f64 / 1e6)).collect();
+        eprintln!("meta layer Lean implementations: {}", shown.join("; "));
+    }
     let [terms, environment, building] = meters::take();
     if m.rt.profile.is_some() {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
