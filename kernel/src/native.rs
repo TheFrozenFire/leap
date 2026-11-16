@@ -76,17 +76,22 @@ impl Reference {
         let mut members = Vec::new();
         if let Some(v) = v.get("inductive") {
             for d in v.field("types").unwrap().elements().unwrap() {
+                let params = uint(d, "numParams").unwrap();
+                let indices = uint(d, "numIndices").unwrap();
+                let ty = input.expr(d.field("type").unwrap()).unwrap();
+                let result = reference_result(&input.t, ty, params + indices);
                 let d = input
                     .base_decl(
                         d,
                         Kind::Inductive {
-                            params: uint(d, "numParams").unwrap(),
-                            indices: uint(d, "numIndices").unwrap(),
+                            params,
+                            indices,
                             ctors: input.names(d.field("ctors").unwrap()).unwrap(),
                             recursive: flag(d, "isRec").unwrap(),
                             reflexive: flag(d, "isReflexive").unwrap(),
                             nested: uint(d, "numNested").unwrap(),
                             all: input.names(d.field("all").unwrap()).unwrap(),
+                            result,
                         },
                     )
                     .unwrap();
@@ -499,3 +504,18 @@ mod tests {
 #[cfg(test)]
 #[path = "nat_reference/image_tests.rs"]
 mod image_tests;
+
+/// The sort ending a built-in reference inductive's type, a literal telescope
+/// of its parameters and indices.
+pub(crate) fn reference_result(t: &crate::term::Terms, mut ty: crate::term::Expr, binders: usize) -> crate::term::Level {
+    for _ in 0..binders {
+        let crate::term::Node::Pi(_, body) = &t.nodes[ty as usize] else {
+            panic!("built-in reference inductive type is not a literal telescope");
+        };
+        ty = *body;
+    }
+    let crate::term::Node::Sort(level) = &t.nodes[ty as usize] else {
+        panic!("built-in reference inductive type does not end in a sort");
+    };
+    *level
+}

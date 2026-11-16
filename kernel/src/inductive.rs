@@ -413,7 +413,7 @@ fn check_block(
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
-    let (generated, recursive, reflexive, nested) =
+    let (generated, recursive, reflexive, nested, result) =
         generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
     match recursors {
         BlockRecords::Export(recs) => {
@@ -429,7 +429,7 @@ fn check_block(
             }
         }
     }
-    install_inductive_metadata(input, &inds, recursive, reflexive, nested);
+    install_inductive_metadata(input, &inds, recursive, reflexive, nested, result);
     validate_all(input, used)
         .map_err(|error| package_error(input, &inds, &ctors, &generated, error))
 }
@@ -753,7 +753,7 @@ fn generate(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool)> {
+) -> Result<(Vec<Decl>, bool, bool, Level)> {
     generate_inner(input, inds, ctors, recnames)
         .map_err(|error| generation_error(input, inds, ctors, recnames, error))
 }
@@ -763,7 +763,7 @@ fn generate_inner(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool)> {
+) -> Result<(Vec<Decl>, bool, bool, Level)> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
@@ -782,7 +782,7 @@ fn generate_inner(
     (input.t, input.checks) = ck.into_parts();
     let result = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
-    declare_checked_inductives(input, inds, ctors, &names, recursive)?;
+    declare_checked_inductives(input, inds, ctors, &names, recursive, result)?;
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
@@ -831,7 +831,7 @@ fn generate_inner(
     declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
     install_rules(input, &generated);
-    Ok((generated, recursive, reflexive))
+    Ok((generated, recursive, reflexive, result))
 }
 /// Whether the block's recursor eliminates only into `Prop`, given the
 /// universe `result` of its type formers.
@@ -936,6 +936,7 @@ fn declare_checked_inductives(
     ctors: &[Ctor],
     names: &[Name],
     recursive: bool,
+    result: Level,
 ) -> Result<()> {
     for i in inds {
         if ctors_of(ctors, i.d.name) != i.ctors {
@@ -954,6 +955,7 @@ fn declare_checked_inductives(
             reflexive: i.reflexive,
             nested: i.nested,
             all: names.to_vec(),
+            result,
         };
         input.env.insert(d)?;
     }
@@ -2118,6 +2120,31 @@ impl Nested {
         });
         Ok(aux)
     }
+    /// Each container's recorded result level, at the universes of its
+    /// occurrence, is the block's: its auxiliary is a member of the block.
+    fn check_container_levels(&self, input: &mut Input, result: Level) -> Result<()> {
+        for (_, occurrence) in &self.mapping {
+            let mut head = *occurrence;
+            while let Node::App(f, _) = &input.t.nodes[head as usize] {
+                head = *f;
+            }
+            let Node::Const(container, us) = input.t.nodes[head as usize].clone() else {
+                return Err("nested occurrence is not headed by its container".into());
+            };
+            let (level, params) = {
+                let d = input.env.get(container)?;
+                let Kind::Inductive { result, .. } = &d.kind else {
+                    return Err("nested mutual group is not inductive".into());
+                };
+                (*result, d.params.clone())
+            };
+            let level = input.t.subst_level(level, &params, us.as_slice());
+            if !input.t.level_eq(level, result) {
+                return Err("nested container's universe level differs from its block's".into());
+            }
+        }
+        Ok(())
+    }
     /// A fresh name for the auxiliary inductive type standing for `j`.
     fn auxiliary_name(&mut self, input: &mut Input, j: Name) -> Name {
         loop {
@@ -2361,7 +2388,7 @@ fn generate_nested(
     ctors: &[Ctor],
     recnames: &[Name],
     records: &BlockRecords,
-) -> Result<(Vec<Decl>, bool, bool, usize)> {
+) -> Result<(Vec<Decl>, bool, bool, usize, Level)> {
     let mut nested = Nested::new(input, inds, ctors)?;
     nested.replace_ctors(input)?;
     let nnested = nested.mapping.len();
@@ -2371,15 +2398,16 @@ fn generate_nested(
         }
     }
     if nnested == 0 {
-        let (generated, recursive, reflexive) = generate(input, inds, ctors, recnames)?;
-        return Ok((generated, recursive, reflexive, nnested));
+        let (generated, recursive, reflexive, result) = generate(input, inds, ctors, recnames)?;
+        return Ok((generated, recursive, reflexive, nnested, result));
     }
     nested.set_nested_count(nnested);
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
     let original = input.env.decls.clone();
-    let (generated, recursive, reflexive) =
+    let (generated, recursive, reflexive, result) =
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)
             .map_err(|error| nested.source_error(input, inds, ctors, error))?;
+    nested.check_container_levels(input, result)?;
     let restored = nested.restore_recursors(input, generated, &recmap)
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
@@ -2387,7 +2415,7 @@ fn generate_nested(
     // constructor types, whose nested parameters no earlier stage checks, are
     // checked before the recursors exist, so they cannot mention them.
     input.checks = Store::default();
-    declare_inductives(input, inds, recursive)
+    declare_inductives(input, inds, recursive, result)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2400,7 +2428,7 @@ fn generate_nested(
     check_computation_rules(input, &restored)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     install_rules(input, &restored);
-    Ok((restored, recursive, reflexive, nnested))
+    Ok((restored, recursive, reflexive, nnested, result))
 }
 /// Publish the metadata derived from the checked constructor expansion.
 fn install_inductive_metadata(
@@ -2409,6 +2437,7 @@ fn install_inductive_metadata(
     recursive: bool,
     reflexive: bool,
     nested: usize,
+    result: Level,
 ) {
     for i in inds {
         let mut d = i.d.clone();
@@ -2420,6 +2449,7 @@ fn install_inductive_metadata(
             recursive,
             reflexive,
             nested,
+            result,
         };
         d.identity = Some(std::sync::Arc::new(Identity::Inductive {
             params: i.params,
@@ -2435,7 +2465,7 @@ fn install_inductive_metadata(
     }
 }
 /// Install the original inductive signatures for restored nested recursors.
-fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Result<()> {
+fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool, result: Level) -> Result<()> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     for i in inds {
         let mut d = i.d.clone();
@@ -2451,6 +2481,7 @@ fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Resul
             reflexive: i.reflexive,
             nested: i.nested,
             all: names.clone(),
+            result,
         };
         input.env.insert(d)?;
     }
