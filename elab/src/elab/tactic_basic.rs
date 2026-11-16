@@ -98,7 +98,7 @@ impl<C: Core> Elab<C> {
             if names.is_empty() {
                 break;
             }
-            let n = self.m.fdecl(x).name;
+            let n = self.m.local_name(self.m.lctx(), x);
             if !self.m.st_ref().names.has_macro_scopes(n) {
                 continue;
             }
@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
         let mut taken: Vec<(Name, u32)> = Vec::new();
         let mut to_rename: Vec<u32> = Vec::new();
         for &x in &fvars {
-            let n = self.m.fdecl(x).name;
+            let n = self.m.local_name(self.m.lctx(), x);
             if self.m.st_ref().names.has_macro_scopes(n) {
                 to_rename.push(x);
             } else {
@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
         let mut renames = Vec::new();
         for x in to_rename {
             let d = self.m.fdecl(x).clone();
-            let mut base = d.name;
+            let mut base = self.m.local_name(self.m.lctx(), x);
             if self.m.st_ref().names.has_macro_scopes(base) {
                 base = self.m.st().names.erase_macro_scopes(base);
                 if (base == x_name || base == a_name) && self.m.is_prop(d.ty) {
@@ -167,8 +167,10 @@ impl<C: Core> Elab<C> {
         };
         // Revert from the first renamed variable on and reintroduce, renamed.
         let tail: Vec<u32> = fvars[first..].to_vec();
+        // The reverted variables' names in the goal's context.
+        let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g2) = self.revert(g, &tail, true)?;
-        let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.fdecl(*x).name)).collect();
+        let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.local_name(lctx0, *x))).collect();
         let (_, g3) = self.intro_n(g2, reverted.len(), &new_names, false, true)?;
         Ok(g3)
     }
@@ -364,10 +366,7 @@ impl<C: Core> Elab<C> {
                 return err("apply at: unknown hypothesis");
             }
             let hid = me.m.fvar_id(hx);
-            let (hname, hty) = {
-                let d = me.m.fdecl(hid);
-                (d.name, d.ty)
-            };
+            let (hname, hty) = (me.m.local_name(me.m.lctx(), hid), me.m.fdecl(hid).ty);
             let mut t = me.m.infer(f)?;
             let mut ms = Vec::new();
             let mut bis = Vec::new();
@@ -477,6 +476,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `changeLocalDecl`: hypothesis `h` reverted with the locals depending on it and introduced again with the
     /// definitionally equal type `t`, after the others.
     pub(super) fn change_local_decl(&mut self, g: u32, h: u32, t: Expr) -> R<u32> {
+        // The reverted variables' names in the goal's context.
+        let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g2) = self.revert(g, &[h], true)?;
         let gt = self.goal_type(g2);
         let nt = match self.m.st_ref().get(gt) {
@@ -487,7 +488,7 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, nt);
         self.m.assign(g2, ng);
         let ng = self.mvar_id(ng);
-        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
         Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
     }
 
@@ -497,6 +498,8 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let fvars = self.m.ctx_fvars(self.m.lctx());
         let Some(i) = fvars.iter().position(|&x| x == h) else { return err("replaceLocalDeclDefEq: unknown hypothesis") };
+        // The reverted variables' names in the goal's context.
+        let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g2) = self.revert(g, &fvars[i..], true)?;
         let gt = self.goal_type(g2);
         let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
@@ -504,7 +507,7 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, nt);
         self.m.assign(g2, ng);
         let ng = self.mvar_id(ng);
-        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
         let (xs, g) = self.intro_n(ng, reverted.len(), &names, false, true)?;
         let subst = reverted.into_iter().zip(xs).map(|(old, new)| (old, self.m.st().fvar(new))).collect();
         Ok((subst, g))
@@ -671,9 +674,11 @@ impl<C: Core> Elab<C> {
             goals[0] = g2;
             return Ok(());
         }
+        // The reverted variables' names in the goal's context.
+        let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g1) = self.revert(g, &revert, true)?;
         let (_, g2) = self.generalize(g1, &args)?;
-        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
         let (_, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
         goals[0] = g3;
         Ok(())

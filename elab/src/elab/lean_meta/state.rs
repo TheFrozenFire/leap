@@ -83,9 +83,6 @@ pub struct Version<S> {
     pub skipped: Skipped,
     /// How many of `renamed` it has seen.
     pub renamed: usize,
-    /// Lean assigned a metavariable a term with a local the engine does not know (Lean code's `withLocalDecl` with no
-    /// engine step in its context): the engine leaves it unassigned, and Lean's code instantiates.
-    pub lean_only: bool,
     /// The elaborator's pending synthetic metavariables at this version and the term state they are of: Lean's
     /// `Term.State` goes back with the context it restores (`SavedState.restore`).
     pub pending: (usize, crate::elab::Pending),
@@ -105,7 +102,7 @@ pub struct Sync<C: Core> {
     ctx_of: FxHashMap<usize, Ctx>,
     /// Converted context prefixes, shared by their predecessor and immutable declaration ID.
     converted: Vec<Converted>,
-    converted_step: FxHashMap<(Option<usize>, u32), usize>,
+    converted_step: FxHashMap<(Option<usize>, u32, crate::name::Name), usize>,
     converted_ctx: FxHashMap<u32, Option<usize>>,
     insts_of: FxHashMap<u32, O>,
     /// IR functions building Lean's objects.
@@ -241,7 +238,9 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         None => call(rt, f.lctx_empty, &[])?,
     };
     for (ctx, x) in suffix.into_iter().rev() {
-        if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x)) {
+        // The variable's user name in this context (`LocalDecl.userName`).
+        let name = rt.host.elab().m.local_name(ctx, x);
+        if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x, name)) {
             dec(l);
             l = rt.host.sync.converted[e].lctx;
             inc(l);
@@ -251,7 +250,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         }
         let d = rt.host.elab().m.fdecl(x).clone();
         let id = fvar_name(&mut rt.host, x);
-        let un = lean_name(&mut rt.host, d.name);
+        let un = lean_name(&mut rt.host, name);
         let ty = expr(&mut rt.host, d.ty);
         let bi = match d.bi {
             crate::expr::BI::Default => 0,
@@ -269,7 +268,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         inc(l);
         let e = rt.host.sync.converted.len();
         rt.host.sync.converted.push(Converted { lctx: l });
-        rt.host.sync.converted_step.insert((prev, x), e);
+        rt.host.sync.converted_step.insert((prev, x, name), e);
         prev = Some(e);
         rt.host.sync.converted_ctx.insert(ctx.0, prev);
     }
@@ -358,6 +357,10 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         }
         i += 1;
     }
+    // Lean's user names of the known variables in this context (`LocalDecl.userName`; `MVarId.rename` changes one
+    // context's).
+    let names: Vec<crate::name::Name> = decls[..i].iter()
+        .map(|&d| super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) })).collect();
     let mut c = match known.last() {
         None => Ctx(0),
         Some(&last) => {
@@ -374,19 +377,25 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 }
                 if k < known.len() {
                     // Variables of different engine contexts, or in another order: a context of their own.
-                    known.iter().fold(Ctx(0), |c, &x| rt.host.elab().m.ctx_push(c, x))
+                    Ctx(0)
                 } else {
                     rt.host.elab().m.ctx_erase(home, &drop)
                 }
             }
         }
     };
+    let named: Vec<(u32, crate::name::Name)> = known.iter().copied().zip(names.iter().copied()).collect();
+    if rt.host.elab().m.ctx_named(c) != named {
+        // Another order, other engine contexts, or variables Lean code renamed: a context of their own.
+        c = named.iter().fold(Ctx(0), |c, &(x, n)| rt.host.elab().m.ctx_push(c, x, n));
+    }
     if i < decls.len() {
         let saved = rt.host.elab().m.lctx();
         for &d in &decls[i..] {
             let id = unsafe { ctor_get(d, 1) };
             if let Some(x) = known_decl(rt, d)? {
-                c = rt.host.elab().m.ctx_push(c, x);
+                let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
+                c = rt.host.elab().m.ctx_push(c, x, n);
                 continue;
             }
             rt.host.elab().m.set_lctx(c);
@@ -409,6 +418,15 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 Some(v) => Some(to_expr(&mut rt.host, v)?),
                 None => None,
             };
+            // A variable Lean's terms mentioned before a context declared it gets its declaration here.
+            if let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id))
+                && rt.host.elab().m.fdecl(x).home == crate::meta::UNDECLARED
+            {
+                rt.host.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
+                rt.host.hs.set_fvar_decl(x, d);
+                c = rt.host.elab().m.lctx();
+                continue;
+            }
             // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
             let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
@@ -468,57 +486,6 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
     Ok(same)
 }
 
-/// The user names Lean's local context `l` gives the engine's free variables it renamed (`expose_names` gives a
-/// variable another name and keeps its ID).
-pub(super) fn renamed_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<FxHashMap<u32, crate::name::Name>> {
-    let mut decls = Vec::new();
-    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
-    let mut out = FxHashMap::default();
-    for entry in decls {
-        if is_scalar(entry) {
-            continue;
-        }
-        let d = unsafe { ctor_get(entry, 0) };
-        let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(unsafe { ctor_get(d, 1) })) else { continue };
-        let un = native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
-        if rt.host.elab().m.fdecl(x).name != un {
-            out.insert(x, un);
-        }
-    }
-    Ok(out)
-}
-
-/// Whether the local declarations Lean supplies for binding agree with the engine's immutable
-/// declarations. Lean can replace a declaration's type or value without changing its free-variable ID.
-/// Such contexts must use Lean's binding implementation to preserve the supplied declaration fields.
-pub(super) fn binding_context_matches<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<bool> {
-    let mut decls = Vec::new();
-    unsafe { pa_elems(ctor_get(l, 1), &mut decls) };
-    for entry in decls {
-        if is_scalar(entry) { continue }
-        let d = unsafe { ctor_get(entry, 0) };
-        let id = unsafe { ctor_get(d, 1) };
-        let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id)) else { return Ok(false) };
-        let un = native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
-        let ty = to_expr(&mut rt.host, unsafe { ctor_get(d, 3) })?;
-        let (val, bi, nondep) = unsafe {
-            if tag(d) == 0 {
-                (None, crate::expr::BI::of_code(*ctor_scalar(d, 4, 0)), false)
-            } else {
-                (Some(to_expr(&mut rt.host, ctor_get(d, 4))?), crate::expr::BI::Default, *ctor_scalar(d, 5, 0) != 0)
-            }
-        };
-        let m = &mut rt.host.elab().m;
-        let native = m.fdecl(x).clone();
-        if (native.name, native.bi, native.nondep) != (un, bi, nondep)
-            || m.instantiate_mvars(native.ty) != m.instantiate_mvars(ty)
-            || native.val.map(|v| m.instantiate_mvars(v)) != val.map(|v| m.instantiate_mvars(v))
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
@@ -531,7 +498,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     skipped.insert_range(0, n as u32);
     inc(m);
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), lean_only: false, pending });
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), pending });
     rt.host.sync.scanned_revision = None;
     write_back(rt, m, roots)
 }
@@ -836,7 +803,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             restore_version(rt, i);
         }
         let mut open = rt.host.sync.versions[i].open.clone();
-        let mut lean_only = rt.host.sync.versions[i].lean_only;
         let (mut lmvars, mut lopen, llog) = {
             let v = &rt.host.sync.versions[i];
             (v.lmvars.clone(), v.lopen.clone(), v.llog)
@@ -898,6 +864,20 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
         for (k, d, old) in decls {
             let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
+            if let Some(j) = before
+                && rt.host.elab().m.mdecl(j).lctx == crate::meta::UNDECLARED
+            {
+                // A metavariable Lean's terms mentioned before its declaration reached the engine: declared in place.
+                let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
+                let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+                let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
+                let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
+                let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
+                rt.host.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
+                open.insert(j);
+                skipped.remove(&j);
+                continue;
+            }
             if let Some(j) = before
                 && !redeclared(old, d, 6)
                 && !retyped(rt, j, old, d, &moved)?
@@ -966,14 +946,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
-            let v = match to_expr_moved(rt, v, &moved) {
-                Ok(v) => v,
-                Err(t) if super::handles::is_unknown(&t) => {
-                    lean_only = true;
-                    continue;
-                }
-                Err(t) => return Err(t),
-            };
+            let v = to_expr_moved(rt, v, &moved)?;
             rt.host.elab().m.set_assignment(j, v);
             open.remove(&j);
         }
@@ -1008,7 +981,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         inc(m);
         let renamed = rt.host.hs.renamed.len();
         let pending = pending_of(rt);
-        rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
+        rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars, open, lmvars, lopen, llog, depth, skipped, renamed, pending });
         rt.host.sync.scanned_revision = None;
         return Ok(());
     }
@@ -1038,14 +1011,14 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let c = unsafe { copy_ctor(r) };
     dec(r);
     let top = &rt.host.sync.versions[n0 - 1];
-    let (open, lmvars, lopen, llog, depth, mut skipped, known, lean_only) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars, top.lean_only);
+    let (open, lmvars, lopen, llog, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars);
     let n = rt.host.elab().m.num_mvars();
     skipped.insert_range(known as u32, n as u32);
     let saved = rt.host.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
+    rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, pending });
     rt.host.sync.scanned_revision = None;
     Ok(c)
 }
@@ -1126,12 +1099,12 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
     }
     let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
-    let (depth, lean_only) = (rt.host.sync.versions[top].depth, rt.host.sync.versions[top].lean_only);
+    let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);
     let renamed = rt.host.hs.renamed.len();
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, lean_only, pending });
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, pending });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -1176,7 +1149,7 @@ mod prefix_tests {
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
             }
             let mut c = Ctx(0);
-            for &x in &xs { c = rt.host.elab().m.ctx_push(c, x); }
+            for &x in &xs { let n = rt.host.elab().m.fdecl(x).name; c = rt.host.elab().m.ctx_push(c, x, n); }
             assert_eq!(lean_lctx(rt, c).unwrap(), lean_lctx(rt, *contexts.last().unwrap()).unwrap());
             assert_eq!(rt.host.sync.converted.len(), xs.len());
             let c = rt.host.elab().m.ctx_erase(c, &[xs[20]]);

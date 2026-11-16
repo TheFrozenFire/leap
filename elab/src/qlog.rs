@@ -453,10 +453,12 @@ impl QLog {
         }
         while self.n_ctx < m.ctx_nodes.len() {
             let c = m.ctx_nodes[self.n_ctx];
+            self.name(m, c.name);
             let o = &mut self.out;
             o.b(T_CTX);
             o.u(self.n_ctx as u64);
             o.u(c.fvar as u64);
+            o.u(c.name.0 as u64);
             o.u(c.prev.0 as u64);
             o.u(c.len as u64);
             o.u(c.last_inst.0 as u64);
@@ -1325,10 +1327,11 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
         T_CTX => {
             let i = d.u() as usize;
             let fvar = d.u32();
+            let name = ids.name(d.u32());
             let prev = Ctx(d.u32());
             let len = d.u32();
             let last_inst = Ctx(d.u32());
-            Some(Change::Ctx(i, CtxNode { fvar, prev, len, last_inst, run: Ctx(i as u32), jump: Ctx(0) }))
+            Some(Change::Ctx(i, CtxNode { fvar, name, prev, len, last_inst, run: Ctx(i as u32), jump: Ctx(0) }))
         }
         T_MVAR => {
             let i = d.u() as usize;

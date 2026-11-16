@@ -120,24 +120,20 @@ impl Drop for Owned {
     }
 }
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, traces.
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
-pub(super) const OUT_INFO_TREES: usize = 7;
+pub(super) const OUT_INFO_TREES: usize = 6;
 
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
-/// trace messages, and the value (borrowed from `Ran.out`) or the exception classified.
+/// info trees, and the value (borrowed from `Ran.out`) or the exception classified.
 pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
     dec(r);
     let ran = |result| Ran { out: Owned(out), result };
     unsafe {
-        let traces = ctor_get(out, 6);
-        if !str_ref(traces).is_empty() {
-            eprintln!("[meta] traces:\n{}", str_ref(traces));
-        }
         crate::elab::hygiene::set_next_scope(unbx(ctor_get(out, 3)) as u64);
         state::sync(rt, ctor_get(out, 2))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.
