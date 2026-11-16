@@ -24,11 +24,11 @@ pub struct Caches {
     pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Whether a term is a marked matcher application of the smart unfolding of a function, and
     /// whether it holds one, by term and function: both are syntactic.
-    pub sunfold_marked: FxHashMap<(Expr, Name), bool>,
-    pub sunfold_contains: FxHashMap<(Expr, Name), bool>,
+    pub sunfold_marked: super::boolcache::BoolCache<Name>,
+    pub sunfold_contains: super::boolcache::BoolCache<Name>,
     /// Whether the recursive argument of a function's call in a term mentions a bound variable
     /// below a depth, by term, depth and function: syntactic.
-    pub rec_arg_bound: FxHashMap<(Expr, u32, Name), bool>,
+    pub rec_arg_bound: super::boolcache::BoolCache<(u32, Name)>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
     pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
@@ -57,9 +57,9 @@ impl Caches {
         crate::shared::clear_map(&mut self.matcher);
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
-        crate::shared::clear_map(&mut self.sunfold_marked);
-        crate::shared::clear_map(&mut self.sunfold_contains);
-        crate::shared::clear_map(&mut self.rec_arg_bound);
+        self.sunfold_marked.clear();
+        self.sunfold_contains.clear();
+        self.rec_arg_bound.clear();
         crate::shared::clear_map(&mut self.defeq);
         crate::shared::clear_map(&mut self.binding);
         crate::shared::clear_map(&mut self.inst_pos);
@@ -83,9 +83,9 @@ impl Default for Caches {
             matcher: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
-            sunfold_marked: FxHashMap::default(),
-            sunfold_contains: FxHashMap::default(),
-            rec_arg_bound: FxHashMap::default(),
+            sunfold_marked: Default::default(),
+            sunfold_contains: Default::default(),
+            rec_arg_bound: Default::default(),
             defeq: FxHashMap::default(),
             binding: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
