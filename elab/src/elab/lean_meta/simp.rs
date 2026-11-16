@@ -658,6 +658,9 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if unsafe { *ctor_scalar(context, 10, 8) } != 0 {
         return main_ir(rt, a, "inDSimp".into());
     }
+    if let Some(why) = boundary::config_unmapped(a[4] as O) {
+        return main_ir(rt, a, format!("Meta context {why}"));
+    }
     let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
     let cfg = match config(unsafe { ctor_get(context, 0) }, max_discharge) {
         Ok(cfg) => cfg,
@@ -697,7 +700,9 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(m) => m,
         Err(why) => {
             drop(senv);
-            rt.host.elab().m.set_transparency(old);
+            if let Some(old) = old {
+                rt.host.elab().m.exit_meta_config(old);
+            }
             return main_ir(rt, a, why);
         }
     };
@@ -723,7 +728,9 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let mctx = state::write_back(rt, v0, &roots)?;
     set_mctx(a[5] as O, mctx);
-    rt.host.elab().m.set_transparency(old);
+    if let Some(old) = old {
+        rt.host.elab().m.exit_meta_config(old);
+    }
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
@@ -806,25 +813,10 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
     let outer = std::mem::take(&mut rt.host.sync.versions);
     let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
     let r = (|| -> R<Result<O, String>> {
-        let mctx = state::initial(rt, &[root])?;
         let c = rt.host.elab().m.lctx();
-        let lctx = state::lean_lctx(rt, c)?;
-        inc(lctx);
-        let insts = state::lean_insts(rt, c)?;
-        inc(insts);
-        let opts = super::options::caller(rt)?;
-        let e = rt.host.elab();
-        let (module_n, ns) = (e.module, e.scope.ns);
-        let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
-        let module = super::syntax::lean_name(&mut rt.host, qctx);
-        let ns = super::syntax::lean_name(&mut rt.host, ns);
-        let env_root = env::environment(rt, module_n)?;
-        let scope = crate::elab::hygiene::next_scope() as usize;
-        rt.host.runs += 1;
-        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
-        let opens = super::open_decls(&mut rt.host);
+        let spec = super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0) })?;
         let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
-        let args = [config as u64, env_root.argument(rt, rt.host.fns.simp_callback_env, 1), opts, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let args = [config as u64, spec as u64, bx(0) as u64];
         let out = rt.call(rt.host.fns.simp_callback_env, &args)? as O;
         // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State))`.
         let ex = unsafe { ctor_get(out, 0) };
@@ -1153,7 +1145,9 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     let rs = r.as_ref().map(&roots).unwrap_or_default();
     let mctx = state::write_back(rt, v0, &rs)?;
     set_mctx(a[5] as O, mctx);
-    rt.host.elab().m.set_transparency(old);
+    if let Some(old) = old {
+        rt.host.elab().m.exit_meta_config(old);
+    }
     Ok(r)
 }
 

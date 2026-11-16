@@ -423,7 +423,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         e.enter_top_level_command(&stx, &fe.file.src);
-        let top = stx.clone();
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), false)]);
         while let Some((stx, text, meta)) = todo.pop_front() {
@@ -441,6 +440,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             } else {
                 e.elab_command(&stx)
             };
+            // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails.
+            let r = r.and_then(|()| match crate::elab::lean_meta::command_logged_errors() {
+                errs if errs.is_empty() => Ok(()),
+                errs => Err(crate::meta::Ex::Error(errs.join("\n"))),
+            });
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
@@ -480,9 +484,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             for (at, (c, meta)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), meta));
             }
-        }
-        if let Err(x) = e.lean_meta_lint_command(&top) {
-            return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: format!("{} (in the linters)", message(e, x)) };
         }
         e.leave_top_level_command(e.m.project_opts);
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -662,6 +663,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
+        Ex::Abort => crate::elab::lean_meta::logged_errors_message(),
     }
 }
 

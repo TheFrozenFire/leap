@@ -40,9 +40,7 @@ pub struct Fns {
     freeze_tree: u32,
     freeze_lctx_core: u32,
     push_command_trees: u32,
-    take_trees: u32,
     substitute: u32,
-    pub lint_command: u32,
     pub scope_linters: u32,
     push_core_trees: u32,
     command_trees: u32,
@@ -72,9 +70,7 @@ impl Fns {
             freeze_tree: f("Leap.freezeInfoTree"),
             freeze_lctx_core: f("Leap.freezeLCtxCore"),
             push_command_trees: f("Leap.pushCommandInfoTrees"),
-            take_trees: f("Leap.takeInfoTrees"),
             substitute: f("Leap.substituteInfoTrees"),
-            lint_command: f("Leap.lintCommand"),
             scope_linters: f("Leap.scopeLinters"),
             push_core_trees: f("Leap.pushCoreInfoTrees"),
             command_trees: f("Leap.commandInfoTrees"),
@@ -939,19 +935,15 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tre
     Ok(())
 }
 
-/// The trees the latest run of Lean code recorded (`Leap.takeInfoTrees`).
-pub(super) fn take_lean_trees<C: Core>(rt: &mut Rt<H<C>>) -> R<Vec<LeanTree>> {
-    let out = call(rt, rt.host.info_fns.take_trees, &[bx(0) as u64, bx(0) as u64])?;
-    let a = env::est_value(rt, out, "the info trees of Lean code")?;
-    let ts = unsafe {
+/// The trees of a Lean `Array InfoTree` (borrowed).
+pub(super) fn lean_trees(a: O) -> Vec<LeanTree> {
+    unsafe {
         (0..array_size(a)).map(|i| {
             let t = array_get(a, i);
             inc(t);
             LeanTree(t)
         }).collect()
-    };
-    dec(a);
-    Ok(ts)
+    }
 }
 
 fn freeze_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {

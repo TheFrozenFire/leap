@@ -57,25 +57,6 @@ continues. -/
 failed run's too). -/
 @[extern "leap_set_aux_decl_ngen"] opaque setAuxDeclNGen : DeclNameGenerator → BaseIO Unit
 
-/-- The error messages `s` logged. -/
-def loggedErrors (s : Core.State) (opts : Options) : IO (List String) := do
-  let mut messages := s.messages.toList
-  for task in s.snapshotTasks do
-    for snapshot in task.task.get.getAll do
-      messages := messages ++ snapshot.diagnostics.msgLog.toList
-  messages.filterMapM fun m =>
-    if m.severity == .error then some <$> msgString s.env opts m.data else pure none
-
-/-- What a run that threw `ex` reports: an abort comes after its error is logged, which Lean's command elaborator
-reports (it drops the abort), so the logged errors; otherwise `ex`'s message. -/
-def runError (s : Core.State) (opts : Options) (ex : Exception) : IO String := do
-  if let .internal id _ := ex then
-    if Lean.Elab.isAbortExceptionId id then
-      let msgs ← loggedErrors s opts
-      unless msgs.isEmpty do return String.intercalate "\n" msgs
-    return s!"internal exception {← id.getName}"
-  msgString s.env opts ex.toMessageData
-
 /-- The file the build elaborates and its text's `FileMap`, which Lean code reads as `getFileName` and `getFileMap`. -/
 initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 
@@ -83,8 +64,8 @@ initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 def setFile (fileName input : String) : IO Unit :=
   fileRef.set (fileName, FileMap.ofString input)
 
-/-- How many commands Lean code (`elabCommand`) has the native elaborator running, and the messages other than
-errors the runs on their behalf logged, which their Lean caller's message log takes (`#guard_msgs` reads it). -/
+/-- How many commands Lean code (`elabCommand`) has the native elaborator running, and the messages the runs on
+their behalf logged, which their Lean caller's message log takes (`#guard_msgs` reads it). -/
 initialize forwardDepth : IO.Ref Nat ← IO.mkRef 0
 initialize forwarded : IO.Ref (Array Message) ← IO.mkRef #[]
 
@@ -93,14 +74,26 @@ go to a Lean caller's log. -/
 def runOptions (opts : Options) : BaseIO Options := do
   return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
 
-/-- The messages other than errors in `log`, kept for the Lean caller when a command runs on its behalf. They are
-formatted now, in the environment they were logged in: Lean's environments are values, while the module environment
-Lean code sees changes with the native scope (`end` deactivates scoped delaborators). -/
-def forwardMessages (log : MessageLog) : IO Unit := do
+/-- The errors runs logged outside a Lean caller's command, which fail the native command they ran in at its end
+(`takeLoggedErrors`), as a command whose log has errors fails. -/
+initialize loggedErrorsRef : IO.Ref (Array String) ← IO.mkRef #[]
+
+/-- The messages a run logged in environment `env` with options `opts`, which stay logged, as Lean's elaborators
+expect: when a Lean caller's command waits for them (`#guard_msgs`), all of them go to its log, formatted now, in the
+environment they were logged in (Lean's environments are values, while the module environment Lean code sees changes
+with the native scope: `end` deactivates scoped delaborators); otherwise their errors are the native command's. -/
+def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Unit := do
   if (← forwardDepth.get) > 0 then
-    let msgs ← (log.toList.filter (·.severity != .error)).mapM fun m =>
-      return { m with data := .ofFormat (← m.data.format) }
+    let msgs ← log.toList.mapM fun m => return { m with data := .ofFormat (← m.data.format) }
     forwarded.modify (· ++ msgs.toArray)
+  else
+    let errs ← log.toList.filterMapM fun m =>
+      if m.severity == .error then some <$> msgString env opts m.data else pure none
+    loggedErrorsRef.modify (· ++ errs.toArray)
+
+/-- The errors runs logged since the last call, for the native command that ran them. -/
+def takeLoggedErrors (_ : Unit) : BaseIO (Array String) :=
+  loggedErrorsRef.modifyGet fun errs => (errs, #[])
 
 /-- Start running a command for Lean code: the forwarded log's size, from which `endForward` takes. -/
 def beginForward (_ : Unit) : BaseIO Nat := do
@@ -159,68 +152,6 @@ are the native caller's. The meta host implements it (the body reads `r` so that
 /-- `termStateRoot` on the term state running. -/
 def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
 
-/-- The info trees the latest run of Lean code recorded (its `InfoState`, holes filled in), for the native
-elaborator to take into its own. -/
-initialize infoTreesOut : IO.Ref (Array Elab.InfoTree) ← IO.mkRef #[]
-
-def setInfoTreesOut (s : Elab.InfoState) : IO Unit :=
-  infoTreesOut.set (s.trees.toArray.map (·.substitute s.assignment))
-
-def takeInfoTrees (_ : Unit) : IO (Array Elab.InfoTree) :=
-  infoTreesOut.modifyGet fun ts => (ts, #[])
-
-/-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
-next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
-each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
-reported, and the delaborator would need the unexpanders of the whole import closure. -/
-def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
-    (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
-    IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
-  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions opts)
-  let (fileName, fileMap) ← fileRef.get
-  let coreCtx : Core.Context := {
-    fileName, fileMap, options := opts, currNamespace, openDecls,
-    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
-    quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
-  -- An error the tactic throws is caught here, so that the traces it left are reported with it; internal
-  -- exceptions (`unsupportedSyntax`) go on.
-  -- Runtime exceptions (a heartbeat timeout) are caught too.
-  let x : Tactic.TacticM (Except Exception (List MVarId)) :=
-    tryCatchRuntimeEx (do
-      tac stx
-      return .ok (← Tactic.getUnsolvedGoals))
-    fun ex => do
-      if let .internal id _ := ex then
-        unless Lean.Elab.isAbortExceptionId id do throw ex
-      return .error ex
-  let m : TermElabM (Except Exception (List MVarId)) := do
-    markTermStateRoot
-    x.run { elaborator := .anonymous } |>.run' { goals }
-  let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
-  match r with
-  | .ok ((gs?, ms), s) =>
-    setAuxDeclNGen s.auxDeclNGen
-    setInfoTreesOut s.infoState
-    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
-    let gs ← match gs? with
-      | .ok gs => pure gs
-      | .error ex =>
-        let msg ← runError s opts ex
-        return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
-    forwardMessages s.messages
-    -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
-    -- anything else).
-    unless s.env.contains ``Nat do
-      return .error "the environment the tactic leaves lacks Nat"
-    if s.messages.hasErrors then
-      let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
-      return .error (String.intercalate "\n" msgs)
-    return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
-  | .error e => return .error (toString e)
-
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
@@ -228,15 +159,6 @@ inductive PendingOut where
   | coe (mvar : Expr) (expectedType e : Expr)
   | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax)
-
-/-- What `runTerm` gives: the term with the metavariable context, the next macro scope, the trace messages, the
-universe names and the pending synthetic metavariables (in registration order), or that the elaborator postpones
-or rejects the syntax. -/
-inductive TermResult where
-  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String) (levelNames : List Name)
-      (pending : Array PendingOut)
-  | postponed
-  | unsupported
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -254,54 +176,160 @@ def takePending : TermElabM (Array PendingOut) := do
   set { ts with pendingMVars := [] }
   return pendingOuts ts
 
-/-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
-universe names `levelNames` (`Term.State.levelNames`, the latest first), the synthetic metavariables it leaves
-pending given back rather than synthesized, as the caller's elaboration continues: what `TermResult` says, or the
-error message. As `runTactic` otherwise. -/
-def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
-    (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
-    (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name)
-    (levelNames : List Name) (mayPostpone : Bool) :
-    IO (Except String TermResult) := do
-  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions opts)
+/-! One frame for every entry: the contexts and states Lean code the native elaborator runs gets, as Lean has them
+where it runs the code, and one account of what the run leaves. -/
+
+/-- `Meta.Config` from its `Config.toKey`: the key a `ConfigWithKey` carries holds every field. -/
+def metaConfigOfKey (key : UInt64) : Meta.Config :=
+  let b (i : UInt64) : Bool := (key >>> i) &&& 1 == 1
+  { transparency := match key &&& 7 with
+      | 0 => .all | 1 => .default | 2 => .reducible | 3 => .instances | 4 => .none | _ => .implicit
+    foApprox := b 3, ctxApprox := b 4, quasiPatternApprox := b 5, constApprox := b 6, isDefEqStuckEx := b 7,
+    unificationHints := b 8, proofIrrelevance := b 9, assignSyntheticOpaque := b 10, offsetCnstrs := b 11,
+    iota := b 12, beta := b 13, zeta := b 14, zetaDelta := b 15, univApprox := b 16,
+    etaStruct := match (key >>> 17) &&& 3 with | 0 => .all | 1 => .notClasses | _ => .none
+    proj := match (key >>> 19) &&& 3 with | 0 => .no | 1 => .yes | 2 => .yesWithDelta | _ => .yesWithDeltaI
+    zetaHave := b 21, zetaUnused := b 22, canUnfoldPredicateConfig := ⟨b 23⟩ }
+
+/-- What the native elaborator has where it runs Lean code, from which the run's contexts and states are made. -/
+structure FrameSpec where
+  env : Environment
+  opts : Options
+  traces : List Name
+  mainModule : Name
+  currNamespace : Name
+  openDecls : List OpenDecl
+  nextMacroScope : Nat
+  namePrefix : Name
+  ref : Syntax
+  lctx : LocalContext
+  localInstances : LocalInstances
+  mctx : MetavarContext
+  configKey : UInt64
+  declName? : Option Name
+  levelNames : List Name
+  sectionFVars : Array (Name × Expr)
+  mayPostpone : Bool
+  errToSorry : Bool
+  heedElabAsElim : Bool
+  inPattern : Bool
+  isNoncomputableSection : Bool
+  isMetaSection : Bool
+  isPublic : Bool
+
+/-- `FrameSpec`'s constructor, which the native elaborator calls. -/
+def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
+    (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
+    (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
+    (levelNames : List Name) (sectionFVars : Array (Name × Expr))
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
+  { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
+    mctx, configKey, declName?, levelNames, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
+    isNoncomputableSection, isMetaSection, isPublic }
+
+/-- The run's options: the scope's, terms printed raw unless messages go to a Lean caller (`runOptions`), the trace
+classes `traces` enabled. -/
+def FrameSpec.options (s : FrameSpec) : BaseIO Options := do
+  return s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions s.opts)
+
+def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
+  let opts ← s.options
   let (fileName, fileMap) ← fileRef.get
-  let coreCtx : Core.Context := {
-    fileName, fileMap, options := opts, currNamespace, openDecls,
-    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
-    quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
-  let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) :=
-    tryCatchRuntimeEx (do
-      markTermStateRoot
-      let e ← elabFn stx expectedType?
-      return .ok (.inl (some (← instantiateMVars e))))
-    fun ex => do
-      if let .internal id _ := ex then
-        if id == postponeExceptionId then return .ok (.inl none)
-        if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
-        unless Lean.Elab.isAbortExceptionId id do throw ex
-      return .error ex
-  let r ← ((x.run { mayPostpone } { levelNames }).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  let ctx : Core.Context := {
+    fileName, fileMap, options := opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
+    maxRecDepth := maxRecDepth.get opts, ref := s.ref, maxHeartbeats := Core.getMaxHeartbeats opts,
+    initHeartbeats := initHeartbeats (), quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
+  return ctx
+
+def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
+  let auxDeclNGen ← auxDeclNGen
+  let st : Core.State := {
+    env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+  return st
+
+def FrameSpec.metaContext (s : FrameSpec) : Meta.Context :=
+  { keyedConfig := (metaConfigOfKey s.configKey).toConfigWithKey, lctx := s.lctx, localInstances := s.localInstances }
+
+/-- The term context: section variables as `runTermElabM` gives them (`sectionVars` from each local's user name to
+the variable's unique name, `sectionFVars` from the unique name to the local), the rest the native elaborator's. -/
+def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
+  let sectionVars := s.sectionFVars.foldl (init := {}) fun m (uid, e) =>
+    match s.lctx.find? e.fvarId! with
+    | some d => m.insert d.userName uid
+    | none => m
+  let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
+  { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
+    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars }
+
+/-- The let variables `whnf` unfolds below default zeta-delta (`Meta.Context.zetaDeltaSet`) of Lean code calling the
+engine. -/
+def zetaDeltaFVarIds (ctx : Meta.Context) : Array FVarId :=
+  ctx.zetaDeltaSet.foldl (init := #[]) fun acc x => acc.push x
+
+/-- What a run leaves: its value, or the exception it threw with the states it threw in, and those states. -/
+structure Out (α : Type) where
+  result : Except Exception α
+  env : Environment
+  mctx : MetavarContext
+  nextMacroScope : Nat
+  levelNames : List Name
+  pending : Array PendingOut
+  traces : String
+  /-- The info trees the run recorded (its `InfoState`, holes filled in), for the native caller to take into its
+  own where it ran the code. -/
+  infoTrees : Array Elab.InfoTree
+
+/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its messages logged
+(`logMessages`), its declaration name generator the native elaborator's again. -/
+def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
+  let coreCtx ← s.coreContext
+  let x : TermElabM (Except Exception α) := tryCatchRuntimeEx (.ok <$> x) (fun ex => pure (.error ex))
+  let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext { mctx := s.mctx }).toIO coreCtx
+    (← s.coreState) |>.toBaseIO
   match r with
-  | .ok (((e?, ts), ms), s) =>
-    setAuxDeclNGen s.auxDeclNGen
-    setInfoTreesOut s.infoState
-    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
-    let e? ← match e? with
-      | .ok (.inl e?) => pure e?
-      | .ok (.inr ()) => return .ok .unsupported
-      | .error ex =>
-        let msg ← runError s opts ex
-        return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
-    if s.messages.hasErrors then
-      let msgs ← s.messages.toList.filterMapM fun m =>
-        if m.severity == .error then some <$> msgString s.env opts m.data else pure none
-      return .error (String.intercalate "\n" msgs)
-    forwardMessages s.messages
-    return .ok <| match e? with
-      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs) ts.levelNames (pendingOuts ts)
-      | none => .postponed
-  | .error e => return .error (toString e)
+  | .ok (((result, ts), ms), cs) =>
+    setAuxDeclNGen cs.auxDeclNGen
+    logMessages cs.messages cs.env coreCtx.options
+    let traces ← cs.traceState.traces.toList.mapM fun t => t.msg.toString
+    return {
+      result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
+      pending := pendingOuts ts, traces := String.intercalate "\n" traces,
+      infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment) }
+  | .error e =>
+    return {
+      result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
+      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], traces := "", infoTrees := #[] }
+
+/-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
+unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
+def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
+  match e with
+  | .error .. => return (0, ← msgString env opts e.toMessageData)
+  | .internal id _ =>
+    if id == postponeExceptionId then return (1, "")
+    if id == isDefEqStuckExceptionId then return (2, "")
+    if id == unsupportedSyntaxExceptionId then return (3, "")
+    if Lean.Elab.isAbortExceptionId id then return (4, "")
+    return (5, s!"internal exception {← id.getName}")
+
+/-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
+goals it leaves, also after an abort. -/
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
+    IO (Out (List MVarId)) :=
+  runFrame s do
+    markTermStateRoot
+    let run : Tactic.TacticM (List MVarId) :=
+      try tac stx; Tactic.getUnsolvedGoals
+      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
+    run.run { elaborator } |>.run' { goals }
+
+/-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
+instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
+def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
+  runFrame s do
+    markTermStateRoot
+    instantiateMVars (← elabFn stx expectedType?)
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
@@ -367,27 +395,20 @@ def addedScopeInstances (env : Environment) : Array (Name × Nat) :=
   | _ => #[]
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
-`Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the Meta and Core contexts
-and states `runTerm` makes, the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
+`Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the frame's Meta and Core
+contexts and states (`s`), the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
 `etaStruct`). -/
-def simpCallbackEnv (config : Simp.Config) (env : Environment) (opts : Options) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
-    (nextMacroScope : Nat) (namePrefix : Name) :
+def simpCallbackEnv (config : Simp.Config) (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
       Core.Context × IO.Ref Core.State)) := do
-  let (fileName, fileMap) ← fileRef.get
-  let coreCtx : Core.Context := {
-    fileName, fileMap, options := opts, currNamespace, openDecls,
-    maxHeartbeats := Core.getMaxHeartbeats opts, initHeartbeats := initHeartbeats (),
-    quotContext := mainModule, currMacroScope := nextMacroScope }
-  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix }, auxDeclNGen := ← auxDeclNGen }
-  let coreRef ← IO.mkRef coreState
-  let metaRef ← IO.mkRef ({ mctx } : Meta.State)
+  let coreCtx ← s.coreContext
+  let coreRef ← IO.mkRef (← s.coreState)
+  let metaRef ← IO.mkRef ({ mctx := s.mctx } : Meta.State)
   let mk : MetaM (Simp.Context × Meta.Context) := do
     let sctx ← (← Simp.mkContext config #[] (← getSimpCongrTheorems)).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
       return (sctx, ← read)
-  match ← ((mk { lctx, localInstances } metaRef) coreCtx coreRef).toBaseIO with
+  match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with
   | .ok (sctx, metaCtx) =>
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef)
   | .error e => return .error (← e.toMessageData.toString)
@@ -463,40 +484,44 @@ open Parser in
 def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
-/-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls`, `opts` and the native
-scope's `public section`, `meta section` and `noncomputable section`: the environment it leaves, the next macro scope and its error
-messages if it logged or threw any, or `none` when it rejects the syntax (`unsupportedSyntax`). Fresh names start with
-`namePrefix`. A command that throws leaves the state it threw in, its exception logged, as Lean's command loop runs it
-(`withLogging`). -/
-def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
-    (isPublic isMeta isNoncomputable : Bool) :
-    IO (Option (Environment × Nat × Option String)) := do
+/-- The frame's command context and state: one scope with the frame's namespace, open declarations, options,
+universe names and visibility (`public section`, `meta section`, `noncomputable section`). -/
+def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) := do
+  -- The scope's options as the command elaborator has them: its messages are the command's own.
+  let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := mainModule, currMacroScope := nextMacroScope,
+    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
     snap? := none, cancelTk? := none }
-  let s : Command.State := { Command.mkState env {} opts with
-    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic, isMeta, isNoncomputable }]
-    nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  -- `false` when the elaborator rejects the syntax, whose state `elabCommandUsing` discards.
+  let st : Command.State := { Command.mkState s.env {} opts with
+    scopes := [{
+      header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
+      levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
+      isNoncomputable := s.isNoncomputableSection }]
+    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
+  return (ctx, st)
+
+/-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves, the next macro scope and the
+info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
+throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
+messages are logged (`logMessages`). -/
+def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
+    IO (Option (Environment × Nat × Array Elab.InfoTree)) := do
+  let (ctx, st) ← s.command
   let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
     if let .internal id _ := ex then
       if id == unsupportedSyntaxExceptionId then return false
     logException ex
     pure true
-  match ← (run.run ctx |>.run s).toBaseIO with
+  match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
-  | .ok (true, s) =>
-    setInfoTreesOut s.infoState
-    forwardMessages s.messages
-    let errors? ← if s.messages.hasErrors then
-        let msgs ← s.messages.toList.filterMapM fun m =>
-          if m.severity == .error then some <$> msgString s.env opts m.data else pure none
-        pure (some (String.intercalate "\n" msgs))
-      else pure none
-    return some (s.env, s.nextMacroScope, errors?)
-  | .error e => return some (env, nextMacroScope, some (← msgString env opts e.toMessageData))
+  | .ok (true, st) =>
+    logMessages st.messages st.env st.scopes.head!.opts
+    return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
+  | .error e =>
+    let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
+    logMessages (MessageLog.empty.add msg) s.env st.scopes.head!.opts
+    return some (s.env, s.nextMacroScope, #[])
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -598,18 +623,15 @@ def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name)
 command (the handler under `withExporting` when `decl` is public, as Lean runs it). Unless `auxPrefix` is anonymous, the
 handler names auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents` (a
 declaration's attributes run under its `withDeclName`). -/
-def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name) (auxIdx : Nat)
-    (auxParents : List Nat) (env : Environment) (opts : Options)
-    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name)
-    (isPublic isMeta isNoncomputable : Bool) :
-    IO (Option (Environment × Nat × Option String)) :=
-  runCommand (fun _ => do
+def runAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name)
+    (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat × Array Elab.InfoTree)) :=
+  runCommand s (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
       Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) do
         unless auxPrefix.isAnonymous do
           setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
         attr.add decl stx kind)
-    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix isPublic isMeta isNoncomputable
+    stx
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
@@ -1582,22 +1604,6 @@ def scopeLinters (env : Environment) : IO Unit := do
   Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
     | some m => core m || (env.getModuleIdx? m).isSome
     | none => core l.name || env.contains l.name
-
-/-- The stateful linters' states after the latest top-level command (`Command.State.prevLinterStates`). -/
-initialize linterStatesRef : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
-
-/-- What `elabCommandTopLevel` does after elaborating the top-level command `stx`, whose info trees are `trees` (as
-when not asynchronous): Lean's linters, then its stateful linters from their states after the command before. -/
-def lintCommand (trees : Array Elab.InfoTree) (stx : Syntax) : Command.CommandElabM Unit := do
-  modify fun s => { s with infoState := { s.infoState with trees := trees.toPArray' } }
-  withLogging do
-    withoutModifyingEnv <| Command.runLinters stx
-    unless (← Command.statefulLintersRef.get).isEmpty do
-      let prev ← match ← linterStatesRef.get with
-        | some p => pure p
-        | none => Command.initialLinterStates
-      let post ← withoutModifyingEnv <| Command.runStatefulLinters stx prev
-      linterStatesRef.set (some post)
 
 /-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
 def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray

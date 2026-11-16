@@ -215,9 +215,10 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let trees = self.pop_info_frame();
         let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
-        // The command's context is the declaration's: its trees are made Lean's while its terms are alive.
+        // The command's context is the declaration's: its trees are made Lean's while its terms are alive, when Lean
+        // code will read them.
         let trees = match c {
-            Context::Command => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
+            Context::Command if self.info_readers > 0 => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
                 Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect(),
                 Some(Err(m)) => return Err(crate::meta::Ex::Error(m)),
                 None => trees,
@@ -340,11 +341,19 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends.
-    /// Those of the nodes being recorded too, all in one conversion.
+    /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends, those of the
+    /// nodes being recorded too, all in one conversion.
     pub(crate) fn freeze_info_trees(&mut self) {
         // The holes' trees are of the declaration too.
         let holes = std::mem::take(&mut self.info.assignment);
+        // Trees no code reads once the declaration ends are dropped with it.
+        if self.info_readers == 0 {
+            self.info.trees.clear();
+            for f in &mut self.info.frames {
+                f.clear();
+            }
+            return;
+        }
         let frames: Vec<&Vec<Tree>> = self.info.frames.iter().chain(std::iter::once(&self.info.trees)).collect();
         if frames.iter().all(|ts| ts.iter().all(|t| matches!(t, Tree::Frozen(_)))) {
             return;

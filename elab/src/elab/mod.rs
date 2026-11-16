@@ -291,6 +291,9 @@ pub struct Elab<C: Core> {
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
     pub info: info_tree::State,
+    /// How many Lean callers have the native elaborator elaborate a command (`elabCommand`), which read its info
+    /// trees: without one, no code reads a declaration's trees once it ends.
+    pub info_readers: u32,
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
@@ -433,6 +436,7 @@ impl<C: Core> Elab<C> {
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
             info: Default::default(),
+            info_readers: 0,
             fixed_elabs: Vec::new(),
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
@@ -750,7 +754,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ Ex::AutoBound(_)) => Err(e),
+                    Err(e @ (Ex::AutoBound(_) | Ex::Abort)) => Err(e),
                     Err(e) => {
                         if postpone_on_error {
                             self.restore_elab(&s);

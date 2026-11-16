@@ -1,0 +1,170 @@
+//! One frame for every entry into Lean code: the contexts and states the native elaborator gives a run of Lean code
+//! (`Leap.FrameSpec`, from which Lean makes its Core, Meta, Term and Command contexts and states), and one account of
+//! what the run leaves (`Leap.Out`).
+use super::{handles, state, syntax, MetaHost};
+use crate::core::Core;
+use crate::expr::Expr;
+use crate::meta::Ctx;
+use lean_rt::{interp::{R, Rt}, obj::*};
+
+type H<C> = MetaHost<C>;
+
+/// What an entry gives its run beyond the native elaborator's state.
+pub(super) struct FrameIn<'a> {
+    /// The local context the code runs in.
+    pub lctx: Ctx,
+    /// The terms whose metavariables (with their assignments) the run's metavariable context declares.
+    pub roots: &'a [Expr],
+    /// The syntax the run elaborates (`Core.Context.ref`), consumed.
+    pub ref_stx: O,
+}
+
+/// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
+pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+    let f = rt.host.fns.mk_frame_spec;
+    let mctx = state::initial(rt, input.roots)?;
+    let lctx = state::lean_lctx(rt, input.lctx)?;
+    inc(lctx);
+    // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
+    let insts = state::lean_insts(rt, input.lctx)?;
+    inc(insts);
+    let opts = super::options::caller(rt)?;
+    let module_n = rt.host.elab().module;
+    // Lean code's `mainModule` is its quotation context.
+    let qctx = crate::elab::hygiene::quot_context(&mut rt.host.elab().m.st().names, module_n);
+    let main_module = syntax::lean_name(&mut rt.host, qctx);
+    let ns = rt.host.elab().scope.ns;
+    let ns = syntax::lean_name(&mut rt.host, ns);
+    let opens = super::open_decls(&mut rt.host);
+    let scope = crate::elab::hygiene::next_scope() as usize;
+    rt.host.runs += 1;
+    let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+    let config_key = rt.host.elab().m.meta_config_key();
+    let decl_name = {
+        let n = rt.host.elab().decl_name;
+        if n == crate::name::Name::ANON {
+            bx(0)
+        } else {
+            let ln = syntax::lean_name(&mut rt.host, n);
+            unsafe {
+                let o = alloc_ctor(1, 1, 0);
+                ctor_set(o, 0, ln);
+                o
+            }
+        }
+    };
+    // `Term.State.levelNames`: the latest first.
+    let names: Vec<crate::name::Name> = rt.host.elab().level_names.clone();
+    let mut levels = bx(0);
+    for &n in &names {
+        let ln = syntax::lean_name(&mut rt.host, n);
+        levels = unsafe {
+            let c = alloc_ctor(1, 2, 0);
+            ctor_set(c, 0, ln);
+            ctor_set(c, 1, levels);
+            c
+        };
+    }
+    // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
+    // elaborated; the engine keeps the last declaration's after it ends).
+    let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
+    let section: Vec<(crate::name::Name, Expr)> = {
+        let e = rt.host.elab();
+        e.section_fvars.iter().copied()
+            .filter(|&(_, x)| matches!(e.m.st_ref().get(x), crate::expr::E::FVar(id) if locals.contains(&id)))
+            .collect()
+    };
+    let section: Vec<O> = section.into_iter().map(|(n, e)| unsafe {
+        let p = alloc_ctor(0, 2, 0);
+        ctor_set(p, 0, syntax::lean_name(&mut rt.host, n));
+        ctor_set(p, 1, handles::expr(&mut rt.host, e));
+        p
+    }).collect();
+    let section = lean_rt::prims::array::mk_array(&section);
+    let e = rt.host.elab();
+    let flags = [e.may_postpone, true, e.heed_elab_as_elim, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public];
+    let env = super::env::environment(rt, module_n)?;
+    let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
+        opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        config_key, decl_name as u64, levels as u64, section as u64];
+    args.extend(flags.iter().map(|&b| b as u64));
+    Ok(rt.call(f, &args)? as O)
+}
+
+/// What a run threw, as `Leap.exceptionInfo` classifies it.
+pub(super) enum Thrown {
+    Error(String),
+    Postpone,
+    Stuck,
+    /// The elaborator rejects the syntax (`unsupportedSyntax`).
+    Unsupported,
+    /// An abort after logged errors.
+    Abort,
+    Internal(String),
+}
+
+/// What a run left, taken up by the native elaborator: its macro scope, metavariable context and trace messages; the
+/// value or what it threw.
+pub(super) struct Ran {
+    /// The run's `Out`, whose remaining fields the entry reads.
+    pub out: Owned,
+    pub result: Result<O, Thrown>,
+}
+
+/// An owned Lean object, released when dropped.
+pub(super) struct Owned(pub O);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        dec(self.0);
+    }
+}
+
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, traces.
+pub(super) const OUT_ENV: usize = 1;
+pub(super) const OUT_LEVEL_NAMES: usize = 4;
+pub(super) const OUT_PENDING: usize = 5;
+pub(super) const OUT_INFO_TREES: usize = 7;
+
+/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
+/// trace messages, and the value (borrowed from `Ran.out`) or the exception classified.
+pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
+    let out = unsafe { ctor_get(r, 0) };
+    inc(out);
+    dec(r);
+    let ran = |result| Ran { out: Owned(out), result };
+    unsafe {
+        let traces = ctor_get(out, 6);
+        if !str_ref(traces).is_empty() {
+            eprintln!("[meta] traces:\n{}", str_ref(traces));
+        }
+        crate::elab::hygiene::set_next_scope(unbx(ctor_get(out, 3)) as u64);
+        state::sync(rt, ctor_get(out, 2))?;
+        // The info trees the run recorded, the native elaborator's where it ran the code.
+        let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
+        rt.host.elab().push_lean_info_trees(trees);
+        let result = ctor_get(out, 0);
+        if tag(result) == 1 {
+            return Ok(ran(Ok(ctor_get(result, 0))));
+        }
+        let ex = ctor_get(result, 0);
+        inc(ex);
+        let env = ctor_get(out, OUT_ENV);
+        inc(env);
+        let opts = super::options::caller(rt)?;
+        let f = rt.host.fns.exception_info;
+        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let info = super::env::est_value(rt, r, "an exception")?;
+        let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
+        dec(info);
+        let thrown = match k {
+            0 => Thrown::Error(msg),
+            1 => Thrown::Postpone,
+            2 => Thrown::Stuck,
+            3 => Thrown::Unsupported,
+            4 => Thrown::Abort,
+            _ => Thrown::Internal(msg),
+        };
+        Ok(ran(Err(thrown)))
+    }
+}
