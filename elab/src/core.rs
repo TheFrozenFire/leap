@@ -214,6 +214,9 @@ pub trait Core: 'static {
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+    /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
+    /// metavariable now; whether it assigned it.
+    fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
     /// Lean's `SynthInstance.getInstances`: the instances that may solve the class goal `ty`, in the order the
     /// search tries them last to first, each a constant at fresh universe metavariables (or a local) with the
     /// positions of the arguments the search synthesizes (`synthOrder`).
@@ -725,6 +728,12 @@ impl Core for Meta {
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)
+    }
+    fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool> {
+        let outer = std::mem::replace(&mut self.synth.pending_depth, depth);
+        let r = Meta::synth_pending(self, m);
+        self.synth.pending_depth = outer;
+        r
     }
     fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>> {
         let cands = self.get_instances(ty)?;

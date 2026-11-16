@@ -146,6 +146,7 @@ const MCTX_LOCAL_INSTANCES: usize = 3;
 const MCTX_OBJS: usize = 7;
 const MCTX_ZETA_DELTA_SET: usize = 1;
 const MCTX_CUSTOM_CAN_UNFOLD: usize = 6;
+const MCTX_SYNTH_PENDING_DEPTH: usize = 5;
 
 /// The key of the `Meta.Config` of Lean code's Meta context `meta_ctx` (`ConfigWithKey.key`, `Config.toKey`).
 fn config_key(meta_ctx: O) -> u64 {
@@ -530,10 +531,29 @@ pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, a[3] as O, old, &[])?;
     ok(bx(r as usize))
 }
-/// `synthPending (mvarId)`: the engine resumes postponed problems itself; Lean's pending instance
-/// problems of interpreted code are not resumed here.
-pub(super) fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    ok(bx(0))
+/// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
+/// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
+pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[1] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.synth_pending_imp, a);
+    }
+    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let Some(&m) = rt.host.hs.mvar_of.get(&lean_rt::name::NameKey(a[0] as O)) else {
+        return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
+    };
+    let depth = nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) })? as u32;
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth)))?;
+    let mv = rt.host.elab().m.st().mvar(m);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[2] as O, old, &[])?;
+            return e;
+        }
+    };
+    leave(rt, a[2] as O, old, &[mv])?;
+    ok(bx(r as usize))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
