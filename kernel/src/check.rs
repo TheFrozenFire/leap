@@ -170,6 +170,10 @@ impl<'a> Checker<'a> {
         }
         self.en.t.node(Node::Free(i))
     }
+    /// The annotation of local `v`.
+    pub fn annotation(&self, v: Expr) -> Expr {
+        self.en.locals[self.free(v) as usize].0
+    }
     /// The index of local `v`.
     fn free(&self, v: Expr) -> u32 {
         match self.en.t.nodes[v as usize] {
