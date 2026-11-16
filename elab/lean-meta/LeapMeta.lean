@@ -1073,7 +1073,7 @@ def namespacesExtName : Name :=
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
+    #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
@@ -1132,6 +1132,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
       out := out.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
         ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))], #[])
+  if changed.contains customEliminatorExt.ext.name then
+    for e in newEntries customEliminatorExt env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
+        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[])
   if changed.contains Term.termElabAttribute.ext.ext.name then
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
