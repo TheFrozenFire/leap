@@ -909,6 +909,26 @@ fn snapshot_duplicate_comparison_walks_unshared_terms_and_retains_erased_source(
     crate::snapshot::write(&i, &path).unwrap();
     let mut loaded = crate::snapshot::load(&path, NonZeroUsize::MIN).unwrap();
     assert_eq!(loaded.env.name("D"), i.env.name("D"));
+    {
+        struct Aligned(Vec<u64>, usize, usize);
+        impl AsRef<[u8]> for Aligned {
+            fn as_ref(&self) -> &[u8] {
+                &bytemuck::cast_slice(self.0.as_slice())[self.2..self.2 + self.1]
+            }
+        }
+        let file = std::fs::read(crate::snapshot::path(&path)).unwrap();
+        let backing = |shift: usize| {
+            let mut words = vec![0u64; (file.len() + shift).div_ceil(8)];
+            bytemuck::cast_slice_mut::<u64, u8>(&mut words)[shift..shift + file.len()].copy_from_slice(&file);
+            std::sync::Arc::new(Aligned(words, file.len(), shift)) as crate::snapshot::Backing
+        };
+        let mapped = crate::snapshot::load_mapped(&path, backing(0), NonZeroUsize::MIN).unwrap();
+        assert_eq!(mapped.env.decls.len(), loaded.env.decls.len());
+        assert_eq!(mapped.t.nodes.len(), loaded.t.nodes.len());
+        let (a, b) = (mapped.env.name_map.get("D").copied(), loaded.env.name_map.get("D").copied());
+        assert!(a.is_some() && a == b);
+        assert!(crate::snapshot::load_mapped(&path, backing(4), NonZeroUsize::MIN).is_err());
+    }
     let b0 = loaded.t.node(Node::Bound(0));
     let prop = loaded.t.node(Node::Sort(0));
     let body = loaded.t.node(Node::Lam(b0, b0));
