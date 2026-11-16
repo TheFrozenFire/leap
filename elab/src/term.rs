@@ -291,6 +291,8 @@ impl Store {
             T_APP => {
                 node.a = self.inst_go(Expr(node.a), off, subst, cache).0;
                 node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
+                node.c = 0;
+                node.d = 0;
             }
             T_LAM | T_PI => {
                 node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
