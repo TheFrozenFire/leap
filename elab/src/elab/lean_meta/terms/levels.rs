@@ -196,6 +196,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::super::handles::expr;
     use lean_rt::images::mk_name;
 
     fn list_of(values: &[O]) -> O {

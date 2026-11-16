@@ -2259,7 +2259,7 @@ impl<C: Core> Elab<C> {
             // A `let` variable is abstracted like the others: the type check Lean runs first does not unfold the
             // variables of a matcher's context.
             let bi = if d.val.is_some() { BI::Default } else { d.bi };
-            let name = self.local_names.get(&x).copied().unwrap_or(d.name);
+            let name = self.m.local_name(self.m.lctx(), x);
             cl.new_decls.push(ClosureDecl { id: y, name, ty, val: None, bi });
             cl.fvar_args.push(self.m.st().fvar(x));
         }

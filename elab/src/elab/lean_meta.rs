@@ -62,7 +62,6 @@ pub struct HostFns {
     simp_callback_env: u32,
     local_instance_helpers: [u32; 2],
     realization_helpers: [u32; 6],
-    assignment_helpers: [u32; 2],
     find_ir_decl: u32,
     ir_uses: u32,
     export_ir_entries: u32,
@@ -647,7 +646,6 @@ impl<C: Core> Meta<C> {
         rt.host.info_fns = info::Fns::resolve(&mut rt);
         rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), infer_type_imp: fun(&mut rt, "Lean.Meta.inferTypeImp"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), whnf_imp: fun(&mut rt, "Lean.Meta.whnfImp"), is_def_eq_imp: fun(&mut rt, "Lean.Meta.isExprDefEqAuxImpl"), is_level_def_eq_imp: fun(&mut rt, "Lean.Meta.isLevelDefEqAuxImpl"), synth_pending_imp: fun(&mut rt, "_private.Lean.Meta.SynthInstance.0.Lean.Meta.synthPendingImp"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), take_logged_errors: fun(&mut rt, "Leap.takeLoggedErrors"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
-            assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
@@ -1146,6 +1144,23 @@ impl<C: Core> Meta<C> {
 
     /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
     /// it throws `unsupportedSyntax`.
+    /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
+    fn unsolved_goals_message(&mut self, goals: &[u32]) -> Result<String, String> {
+        let rt = &mut self.rt;
+        let tr = |Trap(t)| format!("meta layer: {t}");
+        let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+        let c = rt.host.elab().m.mdecl(goals[0]).lctx;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0) }).map_err(tr)?;
+        let gl = lean_goals(&mut rt.host, goals);
+        let f = rt.find_str("Leap.unsolvedGoalsMessage").expect("Leap.unsolvedGoalsMessage");
+        let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
+        let ran = frame::finish(rt, r).map_err(tr)?;
+        match ran.result {
+            Ok(s) => Ok(unsafe { str_ref(s) }.to_string()),
+            Err(t) => Err(thrown_message(rt, t)),
+        }
+    }
+
     fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
@@ -1927,6 +1942,23 @@ impl<C: Core> Elab<C> {
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
     /// `attrInstance`) through `LeapMeta.runAttribute`.
+    /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
+    /// meta layer renders; the first goal's type without it.
+    pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
+        let Some(meta) = Meta::<C>::get() else {
+            let ty = self.m.mdecl(goals[0]).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)));
+        };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let r = meta.unsolved_goals_message(goals);
+        meta.rt.host.elab = saved;
+        match r {
+            Ok(s) | Err(s) => crate::meta::Ex::Error(s),
+        }
+    }
+
     pub(super) fn lean_meta_handler(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;

@@ -334,6 +334,8 @@ impl Meta {
         let mut r = self.st.abstract_fvars(e, xs);
         for i in (0..xs.len()).rev() {
             let d = self.fvars[xs[i] as usize].clone();
+            // The binder's name is the variable's in the current context (Lean's `LocalDecl.userName`).
+            let name = self.local_name(self.lctx, xs[i]);
             let mut cache = FxHashMap::default();
             match d.val {
                 Some(v) if !d.nondep || !generalize_nondep => {
@@ -345,7 +347,7 @@ impl Meta {
                     let t = self.st.abstract_fvars(t, &xs[..i]);
                     let v = self.elim(xs, v, &mut cache)?;
                     let v = self.st.abstract_fvars(v, &xs[..i]);
-                    r = self.st.mk(E::Let(d.name, t, v, r, d.nondep));
+                    r = self.st.mk(E::Let(name, t, v, r, d.nondep));
                 }
                 _ => {
                     if used_only && !self.st.has_loose_bvar(r, 0) {
@@ -356,7 +358,7 @@ impl Meta {
                     let t = self.elim(xs, t, &mut cache)?;
                     let t = self.st.abstract_fvars(t, &xs[..i]);
                     let bi = if d.val.is_some() { BI::Default } else { d.bi };
-                    r = if lambda { self.st.lam(d.name, bi, t, r) } else { self.st.pi(d.name, bi, t, r) };
+                    r = if lambda { self.st.lam(name, bi, t, r) } else { self.st.pi(name, bi, t, r) };
                 }
             }
         }

@@ -264,9 +264,6 @@ pub struct Elab<C: Core> {
     /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
     /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
     pub realizations_off: rustc_hash::FxHashMap<Name, std::rc::Rc<Vec<Name>>>,
-    /// The user names the local context of the Lean code calling the engine gives free variables it renamed
-    /// (`expose_names`), which an auxiliary lemma's closure takes as Lean's `Closure` does.
-    pub local_names: rustc_hash::FxHashMap<u32, Name>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
@@ -488,7 +485,6 @@ impl<C: Core> Elab<C> {
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
             realizations_off: Default::default(),
-            local_names: Default::default(),
         }
     }
 

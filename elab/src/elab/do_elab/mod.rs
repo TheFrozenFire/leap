@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
             if names.is_empty() || i < start {
                 break;
             }
-            if let Some(p) = names.iter().position(|&n| n == self.m.fdecl(x).name) {
+            if let Some(p) = names.iter().position(|&n| n == self.m.local_name(child, x)) {
                 names.remove(p);
                 tunnel.push(x);
             }
@@ -426,7 +426,8 @@ impl<C: Core> Elab<C> {
         tunnel.retain(|x| !deps.contains(x));
         let mut c = old;
         for x in deps.into_iter().chain(tunnel) {
-            c = self.m.ctx_push(c, x);
+            let n = self.m.local_name(child, x);
+            c = self.m.ctx_push(c, x, n);
         }
         self.m.set_lctx(c);
         let ctx = DoCtx { muts, ..cur.clone() };

@@ -118,18 +118,20 @@ impl<C: Core> Elab<C> {
     fn revert_type(&mut self, xs: &[u32], target: Expr) -> R<Expr> {
         let e = self.m.elim_mvar_deps(xs, target)?;
         let mut r = self.m.st().abstract_fvars(e, xs);
+        let lctx = self.m.lctx();
         for i in (0..xs.len()).rev() {
             let d = self.m.fdecl(xs[i]).clone();
+            let name = self.m.local_name(lctx, xs[i]);
             let t = self.m.st().head_beta(d.ty);
             let t = self.m.elim_mvar_deps(xs, t)?;
             let t = self.m.st().abstract_fvars(t, &xs[..i]);
             r = match d.val {
-                None => self.m.st().pi(d.name, d.bi, t, r),
-                Some(_) if d.nondep => self.m.st().pi(d.name, BI::Default, t, r),
+                None => self.m.st().pi(name, d.bi, t, r),
+                Some(_) if d.nondep => self.m.st().pi(name, BI::Default, t, r),
                 Some(v) => {
                     let v = self.m.elim_mvar_deps(xs, v)?;
                     let v = self.m.st().abstract_fvars(v, &xs[..i]);
-                    self.m.st().mk(E::Let(d.name, t, v, r, false))
+                    self.m.st().mk(E::Let(name, t, v, r, false))
                 }
             };
         }
@@ -197,7 +199,7 @@ impl<C: Core> Elab<C> {
         if self.tactic_hygienic || n.is_anon() {
             return self.inaccessible(n);
         }
-        let used: Vec<Name> = self.m.ctx_fvars(self.m.lctx()).iter().map(|&f| self.m.fdecl(f).name).collect();
+        let used: Vec<Name> = self.m.ctx_named(self.m.lctx()).into_iter().map(|(_, n)| n).collect();
         self.unused_name(n, &used)
     }
 
@@ -464,14 +466,15 @@ impl<C: Core> Elab<C> {
         let mut ty = self.m.st().abstract_fvars(target, rest);
         for (i, &y) in rest.iter().enumerate().rev() {
             let d = self.m.fdecl(y).clone();
+            let name = self.m.local_name(lctx, y);
             let t = self.m.elim_mvar_deps(&vars[..i + 1], d.ty)?;
             let t = self.m.st().abstract_fvars(t, &rest[..i]);
             ty = if let Some(v) = d.val {
                 let v = self.m.elim_mvar_deps(&vars[..i + 1], v)?;
                 let v = self.m.st().abstract_fvars(v, &rest[..i]);
-                self.m.st().mk(E::Let(d.name, t, v, ty, d.nondep))
+                self.m.st().mk(E::Let(name, t, v, ty, d.nondep))
             } else {
-                self.m.st().pi(d.name, d.bi, t, ty)
+                self.m.st().pi(name, d.bi, t, ty)
             };
         }
         let ty = self.replace_fvar(ty, x, value);
@@ -487,7 +490,7 @@ impl<C: Core> Elab<C> {
         }
         let proof = self.m.st().apps(ng, &args);
         self.m.assign(g, proof);
-        let names: Vec<Name> = rest.iter().map(|&y| self.m.fdecl(y).name).collect();
+        let names: Vec<Name> = rest.iter().map(|&y| self.m.local_name(lctx, y)).collect();
         Ok(self.intro_n(self.mvar_id(ng), rest.len(), &names, false, true)?.1)
     }
 

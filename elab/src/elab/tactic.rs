@@ -87,9 +87,7 @@ impl<C: Core> Elab<C> {
         r?;
         self.prune(&mut goals);
         if !goals.is_empty() {
-            let ty = self.m.mdecl(goals[0]).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return err(format!("unsolved goals: {}", self.show(ty)));
+            return Err(self.unsolved_goals_error(&goals));
         }
         Ok(())
     }
@@ -653,10 +651,8 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_done {
             self.prune(goals);
-            if let Some(&g) = goals.first() {
-                let ty = self.m.mdecl(g).ty;
-                let ty = self.m.instantiate_mvars(ty);
-                return err(format!("unsolved goals: {}", self.show(ty)));
+            if !goals.is_empty() {
+                return Err(self.unsolved_goals_error(goals));
             }
             return Ok(());
         }
@@ -2082,14 +2078,16 @@ impl<C: Core> Elab<C> {
         let mut c = self.m.ctx_erase(lctx, &all);
         for &y in &all[..=at] {
             if !(clear && y == x) {
-                c = self.m.ctx_push(c, y);
+                let n = self.m.local_name(lctx, y);
+                c = self.m.ctx_push(c, y, n);
             }
         }
         self.m.set_lctx(c);
         let h = self.m.push_local(xname, t_new, None, BI::Default, false);
         let mut c = self.m.lctx();
         for &y in &all[at + 1..] {
-            c = self.m.ctx_push(c, y);
+            let n = self.m.local_name(lctx, y);
+            c = self.m.ctx_push(c, y, n);
         }
         self.m.set_lctx(c);
         let ng = self.new_goal_of(g, target);

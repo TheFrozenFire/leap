@@ -92,7 +92,13 @@ impl Meta {
     fn infer_go(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
+            E::FVar(x) if self.fvars[x as usize].home == super::UNDECLARED => {
+                err(format!("unknown free variable '{}'", self.st.names.display(self.fvars[x as usize].name)))
+            }
             E::FVar(x) => Ok(self.fvars[x as usize].ty),
+            E::MVar(m) if self.mvars[m as usize].lctx == super::UNDECLARED => {
+                err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
+            }
             E::MVar(m) => Ok(self.mvars[m as usize].ty),
             E::Sort(l) => {
                 let l2 = self.st.lv.succ(l);
@@ -350,8 +356,8 @@ impl Meta {
                 let us = SmallVec::from_slice(self.st.lv.list_get(us));
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
-            E::FVar(x) => Some((self.fvars[x as usize].ty, LSub::default())),
-            E::MVar(m) => Some((self.mvars[m as usize].ty, LSub::default())),
+            E::FVar(x) if self.fvars[x as usize].home != super::UNDECLARED => Some((self.fvars[x as usize].ty, LSub::default())),
+            E::MVar(m) if self.mvars[m as usize].lctx != super::UNDECLARED => Some((self.mvars[m as usize].ty, LSub::default())),
             _ => None,
         }
     }

@@ -123,17 +123,27 @@ fn check_binding_context() {
     }
     to_ctx(rt, contexts[0]).unwrap();
     let x = rt.host.hs.fvar_of[&NameKey(id)];
-    assert!(binding_context_matches(rt, contexts[0]).unwrap());
+    // The same ID under another user name (`MVarId.rename`) is the same variable, named so in that context only.
+    inc(empty);
+    let ty = expr(&mut rt.host, ty0);
+    let w = lean_rt::images::mk_name("w");
+    mark_persistent(w);
+    let renamed = call(rt, f.mk_local_decl, &[empty as u64, id as u64, w as u64, ty as u64, 0, 0]).unwrap();
+    let c = to_ctx(rt, renamed).unwrap();
+    let w_native = elab.m.st.names.of("w");
+    assert_eq!(elab.m.ctx_named(c), vec![(x, w_native)]);
+    assert_eq!(elab.m.ctx_find_name(c, w_native), Some(x));
+    let x_native = elab.m.st.names.of("x");
+    assert_eq!(elab.m.fdecl(x).name, x_native);
+    dec(renamed);
     // The same ID with another type (`replaceLocalDeclDefEq`) is another declaration in the replaced context.
     to_ctx(rt, contexts[1]).unwrap();
     let y = rt.host.hs.fvar_of[&NameKey(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
-    assert!(binding_context_matches(rt, contexts[1]).unwrap());
     // Each context names its own declaration.
     to_ctx(rt, contexts[0]).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
-    assert!(binding_context_matches(rt, contexts[0]).unwrap());
     to_ctx(rt, contexts[1]).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], y);
     // Binding in the replaced context abstracts over its domain.
@@ -159,13 +169,10 @@ fn check_binding_context() {
         lets.push(call(rt, f.mk_let_decl, &[empty as u64, let_id as u64, user as u64, ty as u64, value as u64, 0, 0]).unwrap());
     }
     to_ctx(rt, lets[0]).unwrap();
-    assert!(binding_context_matches(rt, lets[0]).unwrap());
     to_ctx(rt, lets[1]).unwrap();
-    assert!(binding_context_matches(rt, lets[1]).unwrap());
     let v = rt.host.hs.fvar_of[&NameKey(let_id)];
     assert_eq!(elab.m.fdecl(v).val, Some(other));
     to_ctx(rt, lets[0]).unwrap();
-    assert!(binding_context_matches(rt, lets[0]).unwrap());
     for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
@@ -336,6 +343,50 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         assert!(elab.m.assignment(id).is_none());
         dec(current);
         dec(pin);
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn undeclared_variables_translate_and_are_declared_in_place() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let f = rt.host.sync.f;
+        // A free variable Lean code made (`withLocalDecl`) that no context the engine was given declares.
+        let id = lean_rt::images::mk_name("_uniq.4242");
+        mark_persistent(id);
+        let lean_fvar = rt.call(rt.host.hs.expr_ctor[1], &[id as u64]).unwrap() as O;
+        let e = to_expr(&mut rt.host, lean_fvar).unwrap();
+        let E::FVar(x) = elab.m.st_ref().get(e) else { panic!("a free variable") };
+        assert_eq!(elab.m.fdecl(x).home, crate::meta::UNDECLARED);
+        // Looking its declaration up is Lean's error, under Lean's display of the variable.
+        match elab.m.infer(e) {
+            Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg, "unknown free variable '_fvar.4242'"),
+            r => panic!("{r:?}"),
+        }
+        // It is Lean's variable back: its ID names it.
+        assert_eq!(rt.host.hs.fvar_name.get(&x).copied(), Some(id));
+        // A context declaring it gives the same engine variable its declaration.
+        let empty = call(rt, f.lctx_empty, &[]).unwrap();
+        let user = lean_rt::images::mk_name("h");
+        mark_persistent(user);
+        let prop = elab.m.st.prop();
+        let ty = expr(&mut rt.host, prop);
+        let l = call(rt, f.mk_local_decl, &[empty as u64, id as u64, user as u64, ty as u64, 0, 0]).unwrap();
+        let c = to_ctx(rt, l).unwrap();
+        assert_eq!(elab.m.ctx_fvars(c), vec![x]);
+        assert_eq!(elab.m.fdecl(x).ty, prop);
+        assert_eq!(elab.m.infer(e).ok(), Some(prop));
+        dec(l);
+        dec(lean_fvar);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
         rt.host.elab = std::ptr::null_mut();

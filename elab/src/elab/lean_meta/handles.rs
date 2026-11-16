@@ -79,6 +79,8 @@ pub struct Handles {
     /// Lean names of the engine's free variables, metavariables and universe metavariables, and back.
     pub fvar_name: FxHashMap<u32, O>,
     pub fvar_of: FxHashMap<NameKey, u32>,
+    /// A conversion for `known_expr`: a variable the engine has none for fails it.
+    known_only: bool,
     /// The engine's free variables of an ID Lean declared again with another type or value, oldest first.
     pub fvar_alts: FxHashMap<NameKey, Vec<u32>>,
     /// The Lean local declaration each free variable last matched (a reference held each).
@@ -710,21 +712,45 @@ pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Expr> {
     r
 }
 
-/// The store term of `o`, or `None` when it mentions a free variable or metavariable the engine does not
-/// know yet (one Lean code made since the last engine call).
-pub fn try_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Option<Expr>> {
-    match to_expr(h, o) {
+/// The store term of `o` when the engine has a variable for each it mentions; `None` for a term of Lean code's own
+/// variables (a telescope's), which Lean's term operations then work on as Lean objects (`terms`), without engine
+/// variables of their own.
+pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Option<Expr>> {
+    h.hs.known_only = true;
+    let r = to_expr(h, o);
+    h.hs.known_only = false;
+    match r {
         Ok(e) => Ok(Some(e)),
-        Err(lean_rt::interp::Trap(t)) if t.starts_with(UNKNOWN) => Ok(None),
+        Err(lean_rt::interp::Trap(t)) if t == UNKNOWN => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-const UNKNOWN: &str = "unknown variable: ";
+const UNKNOWN: &str = "a variable the engine has none for";
 
-/// Whether `t` is `to_expr`'s trap at a variable the engine does not know.
-pub fn is_unknown(t: &lean_rt::interp::Trap) -> bool {
-    t.0.starts_with(UNKNOWN)
+/// The engine's free variable for Lean's `id` (borrowed), which no context the engine was given declares (Lean code
+/// made it): undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
+fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: O) -> Expr {
+    let shown = lean_rt::name::name_string(id).replacen("_uniq", "_fvar", 1);
+    let name = h.elab().m.st().names.of(&shown);
+    let e = h.elab().m.undeclared_fvar(name);
+    let x = h.elab().m.fvar_id(e);
+    mark_persistent(id);
+    h.hs.fvar_name.insert(x, id);
+    h.hs.map_fvar(NameKey(id), x);
+    e
+}
+
+/// The engine's metavariable for Lean's `id` (borrowed), which the metavariable context the engine has seen does not
+/// declare (Lean code made it since): undeclared until a sync does (`state::sync`).
+fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: O) -> Expr {
+    let name = native_name(h, id);
+    let e = h.elab().m.undeclared_mvar(name);
+    let m = match h.elab().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
+    mark_persistent(id);
+    h.hs.mvar_name.insert(m, id);
+    h.hs.mvar_of.insert(NameKey(id), m);
+    e
 }
 
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
@@ -749,11 +775,13 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
         }
         tags::FVAR => match h.hs.fvar_of.get(&NameKey(f(0))) {
             Some(&x) => h.elab().m.st().fvar(x),
-            None => return trap(format!("{UNKNOWN}free variable {}", lean_rt::name::name_string(f(0)))),
+            None if h.hs.known_only => return trap(UNKNOWN),
+            None => undeclared_fvar(h, f(0)),
         },
         tags::MVAR => match h.hs.mvar_of.get(&NameKey(f(0))) {
             Some(&m) => h.elab().m.st().mvar(m),
-            None => return trap(format!("{UNKNOWN}metavariable {}", lean_rt::name::name_string(f(0)))),
+            None if h.hs.known_only => return trap(UNKNOWN),
+            None => undeclared_mvar(h, f(0)),
         },
         tags::SORT => {
             let l = to_level(h, f(0))?;
@@ -925,7 +953,16 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
         }
         5 => match h.hs.lmvar_of.get(&NameKey(f(0))) {
             Some(&m) => h.elab().m.st().lv.mvar(m),
-            None => return trap(format!("{UNKNOWN}universe metavariable {}", lean_rt::name::name_string(f(0)))),
+            None if h.hs.known_only => return trap(UNKNOWN),
+            // One Lean code made since the engine last saw its metavariable context: undeclared until a sync declares it.
+            None => {
+                let l = h.elab().m.undeclared_lmvar();
+                let LNode::MVar(m) = h.elab().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
+                mark_persistent(f(0));
+                h.hs.lmvar_name.insert(m, f(0));
+                h.hs.lmvar_of.insert(NameKey(f(0)), m);
+                l
+            }
         },
         t => return trap(format!("an object with tag {t} as a level")),
     })

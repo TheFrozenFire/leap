@@ -84,7 +84,11 @@ environment they were logged in (Lean's environments are values, while the modul
 with the native scope: `end` deactivates scoped delaborators); otherwise their errors are the native command's. -/
 def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Unit := do
   if (← forwardDepth.get) > 0 then
-    let msgs ← log.toList.mapM fun m => return { m with data := .ofFormat (← m.data.format) }
+    -- A trace message keeps a root as `addTraceAsMessages` makes it, which makes it one (`MessageData.isTrace`).
+    let msgs ← log.toList.mapM fun m => do
+      let text := MessageData.ofFormat (← m.data.format)
+      let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
+      return { m with data }
     forwarded.modify (· ++ msgs.toArray)
   else
     let errs ← log.toList.filterMapM fun m =>
@@ -275,31 +279,33 @@ structure Out (α : Type) where
   nextMacroScope : Nat
   levelNames : List Name
   pending : Array PendingOut
-  traces : String
   /-- The info trees the run recorded (its `InfoState`, holes filled in), for the native caller to take into its
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
 
-/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its messages logged
-(`logMessages`), its declaration name generator the native elaborator's again. -/
+/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
+Lean's command makes them (`addTraceAsMessages`), its messages logged (`logMessages`), its declaration name
+generator the native elaborator's again. -/
 def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   let coreCtx ← s.coreContext
-  let x : TermElabM (Except Exception α) := tryCatchRuntimeEx (.ok <$> x) (fun ex => pure (.error ex))
+  let x : TermElabM (Except Exception α) := do
+    let r ← tryCatchRuntimeEx (.ok <$> x) (fun ex => pure (.error ex))
+    addTraceAsMessages
+    return r
   let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext { mctx := s.mctx }).toIO coreCtx
     (← s.coreState) |>.toBaseIO
   match r with
   | .ok (((result, ts), ms), cs) =>
     setAuxDeclNGen cs.auxDeclNGen
     logMessages cs.messages cs.env coreCtx.options
-    let traces ← cs.traceState.traces.toList.mapM fun t => t.msg.toString
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
-      pending := pendingOuts ts, traces := String.intercalate "\n" traces,
+      pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment) }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
-      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], traces := "", infoTrees := #[] }
+      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
 unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
@@ -312,6 +318,15 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
+def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
+  runFrame s do
+    let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData goals}"
+    -- Named as a logged message is (`logMessage` adds the naming context).
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext msg)
+    msg.toString
 
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
@@ -1058,7 +1073,7 @@ def namespacesExtName : Name :=
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
+    #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
@@ -1117,6 +1132,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
       out := out.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
         ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))], #[])
+  if changed.contains customEliminatorExt.ext.name then
+    for e in newEntries customEliminatorExt env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
+        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[])
   if changed.contains Term.termElabAttribute.ext.ext.name then
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e

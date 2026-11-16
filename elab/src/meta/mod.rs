@@ -100,9 +100,17 @@ pub struct EtaSaved {
     memo: Box<[(u32, u32, u64, Transparency)]>,
 }
 
+/// The home of a free variable, and the context of a metavariable, whose declaration the engine has not seen (Lean
+/// code made it; its terms mention it): looking the declaration up is Lean's "unknown free variable" or "unknown
+/// metavariable" error, until the declaration comes (`declare_fvar`, `redeclare_mvar`).
+pub const UNDECLARED: Ctx = Ctx(u32::MAX);
+
 #[derive(Clone, Copy, Debug)]
 pub struct CtxNode {
     pub fvar: u32,
+    /// The variable's user name in this context and those extending it (Lean's `LocalDecl.userName`, which a
+    /// context renaming the variable changes).
+    pub name: Name,
     pub prev: Ctx,
     pub len: u32,
     /// The latest node at or before this one holding a local instance.
@@ -495,7 +503,7 @@ impl Meta {
                 home: Ctx(0),
                 inst: false,
             }],
-            ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
+            ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
             ctx_names: Default::default(),
             lctx: Ctx(0),
@@ -716,11 +724,17 @@ impl Meta {
     pub fn push_node_pub(&mut self, prev: Ctx, fvar: u32) -> Ctx {
         self.push_node(prev, fvar)
     }
+    /// `prev` extended by `fvar` under its declaration's name.
     fn push_node(&mut self, prev: Ctx, fvar: u32) -> Ctx {
+        let name = self.fvars[fvar as usize].name;
+        self.push_named(prev, fvar, name)
+    }
+    /// `prev` extended by `fvar` under the user name `name` (the declaration's, or another context's renaming).
+    pub fn push_named(&mut self, prev: Ctx, fvar: u32, name: Name) -> Ctx {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
         let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
-        let mut node = CtxNode { fvar, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0) };
+        let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0) };
         node.index(&self.ctx_nodes, id);
         self.ctx_nodes.push(node);
         id
@@ -734,6 +748,30 @@ impl Meta {
         self.fvars[id as usize].home = c;
         self.lctx = c;
         self.st.fvar(id)
+    }
+    /// A free variable without a declaration, named `name` in Lean's errors.
+    pub fn undeclared_fvar(&mut self, name: Name) -> Expr {
+        let id = self.fvars.len() as u32;
+        let e = self.st.fvar(id);
+        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false });
+        e
+    }
+    /// Give the undeclared free variable `x` its declaration, added to the current context.
+    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
+        debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
+        let inst = self.is_class(ty).is_some();
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst };
+        let c = self.push_node(self.lctx, x);
+        self.fvars[x as usize].home = c;
+        self.lctx = c;
+    }
+    /// A metavariable without a declaration, named `name` in Lean's errors.
+    pub fn undeclared_mvar(&mut self, name: Name) -> Expr {
+        let sort = self.st.prop();
+        let e = self.new_mvar_in(sort, UNDECLARED, MKind::Natural, name);
+        let m = match self.st.get(e) { E::MVar(m) => m, _ => unreachable!() };
+        self.mvars[m as usize].ty = e;
+        e
     }
     pub fn fvar_id(&self, e: Expr) -> u32 {
         match self.st.get(e) {
@@ -791,16 +829,39 @@ impl Meta {
         let mut prefix = c;
         while prefix.0 != 0 && !self.ctx_names.contains_key(&prefix.0) {
             let node = self.ctx_nodes[prefix.0 as usize];
-            suffix.push(node.fvar);
+            suffix.push((node.fvar, node.name));
             prefix = node.prev;
         }
         let mut index = self.ctx_names.get(&prefix.0).cloned().unwrap_or_default();
-        for x in suffix.into_iter().rev() { index.insert(self.fvars[x as usize].name, x); }
+        for (x, name) in suffix.into_iter().rev() { index.insert(name, x); }
         let result = index.get(&name).copied();
         self.ctx_names.insert(c.0, index);
         result
     }
 
+    /// The fvars of a context with their user names in it, oldest first.
+    pub fn ctx_named(&self, c: Ctx) -> Vec<(u32, Name)> {
+        let mut v = Vec::with_capacity(self.ctx_len(c) as usize);
+        let mut n = c;
+        while n.0 != 0 {
+            let node = self.ctx_nodes[n.0 as usize];
+            v.push((node.fvar, node.name));
+            n = node.prev;
+        }
+        v.reverse();
+        v
+    }
+    /// The user name of fvar `x` in context `c` (its declaration's when `c` does not have it).
+    pub fn local_name(&self, c: Ctx, x: u32) -> Name {
+        if self.fvars[x as usize].home == c { return self.fvars[x as usize].name; }
+        let mut n = c;
+        while n.0 != 0 {
+            let node = self.ctx_nodes[n.0 as usize];
+            if node.fvar == x { return node.name; }
+            n = node.prev;
+        }
+        self.fvars[x as usize].name
+    }
     /// The last declaration of a nonempty context and its persistent prefix.
     pub fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)> {
         if c.0 == 0 { return None; }
@@ -839,11 +900,11 @@ impl Meta {
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
             if xs.contains(&node.fvar) { changed = true; }
-            else { suffix.push(node.fvar); }
+            else { suffix.push((node.fvar, node.name)); }
             n = node.prev;
         }
         if !changed { return c; }
-        for x in suffix.into_iter().rev() { n = self.push_node(n, x); }
+        for (x, name) in suffix.into_iter().rev() { n = self.push_named(n, x, name); }
         n
     }
 
@@ -857,6 +918,14 @@ impl Meta {
     }
     pub fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
         self.new_mvar_in(ty, self.lctx, kind, Name::ANON)
+    }
+    /// A universe metavariable without a declaration: at no depth, so never assignable, until the declaration comes
+    /// (`redeclare_lmvar`).
+    pub fn undeclared_lmvar(&mut self) -> Level {
+        let id = self.lmvars.len() as u32;
+        self.lmvars.push(LMVarDecl { depth: u32::MAX });
+        self.lassign.push(None);
+        self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;

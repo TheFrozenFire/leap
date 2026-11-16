@@ -177,8 +177,8 @@ impl<C: Core> Elab<C> {
     pub fn resolve_local(&mut self, n: Name) -> Option<(Expr, Vec<Name>)> {
         let (base, scopes) = self.split_macro_scopes(n);
         let c = self.m.lctx();
-        let fvars = if self.aux_rec_decls.is_empty() { Vec::new() } else { self.m.ctx_fvars(c) };
-        let has_aux = fvars.iter().any(|&x| self.aux_rec_decls.iter().any(|&(y, _)| y == x));
+        let fvars = if self.aux_rec_decls.is_empty() { Vec::new() } else { self.m.ctx_named(c) };
+        let has_aux = fvars.iter().any(|&(x, _)| self.aux_rec_decls.iter().any(|&(y, _)| y == x));
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
         let mut global_found = false;
@@ -214,9 +214,9 @@ impl<C: Core> Elab<C> {
 
     /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
     /// `skip_aux`, an auxiliary declaration of exactly that name.
-    fn find_local_decl(&mut self, fvars: &[u32], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
+    fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
         let given = self.review(base, scopes);
-        for &x in fvars.iter().rev() {
+        for &(x, name) in fvars.iter().rev() {
             match self.aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, full)| full) {
                 Some(full) => {
                     if !skip_aux && self.match_aux_rec_decl(x, full, base, scopes) {
@@ -224,7 +224,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 None => {
-                    if self.m.fdecl(x).name == given {
+                    if name == given {
                         return Some(x);
                     }
                 }
@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
         if skip_aux {
             return None;
         }
-        fvars.iter().rev().copied().find(|&x| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && self.m.fdecl(x).name == given)
+        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && name == given).map(|&(x, _)| x)
     }
 
     /// `matchAuxRecDecl?`: whether the auxiliary declaration `x` of the definition `full` matches the given name.

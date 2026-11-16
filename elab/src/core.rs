@@ -116,8 +116,20 @@ pub trait Core: 'static {
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
     fn ctx_insts(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
-    /// The context `c` extended by the existing fvar `x`.
-    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx;
+    /// A free variable without a declaration (`meta::UNDECLARED`), `name` in Lean's errors.
+    fn undeclared_fvar(&mut self, name: Name) -> Expr;
+    /// Give the undeclared free variable `x` its declaration, added to the current context.
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool);
+    /// A metavariable without a declaration, `name` in Lean's errors.
+    fn undeclared_mvar(&mut self, name: Name) -> Expr;
+    /// A universe metavariable without a declaration (never assignable until one comes).
+    fn undeclared_lmvar(&mut self) -> Level;
+    /// The context `c` extended by the existing fvar `x` under the user name `name`.
+    fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx;
+    /// The fvars of `c` with their user names in it, oldest first.
+    fn ctx_named(&self, c: Ctx) -> Vec<(u32, Name)>;
+    /// The user name of fvar `x` in context `c`.
+    fn local_name(&self, c: Ctx, x: u32) -> Name;
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
@@ -479,8 +491,26 @@ impl Core for Meta {
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
     }
-    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx {
-        Meta::push_node_pub(self, c, x)
+    fn undeclared_fvar(&mut self, name: Name) -> Expr {
+        Meta::undeclared_fvar(self, name)
+    }
+    fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
+        Meta::declare_fvar(self, x, name, ty, val, bi, nondep)
+    }
+    fn undeclared_mvar(&mut self, name: Name) -> Expr {
+        Meta::undeclared_mvar(self, name)
+    }
+    fn undeclared_lmvar(&mut self) -> Level {
+        Meta::undeclared_lmvar(self)
+    }
+    fn ctx_push(&mut self, c: Ctx, x: u32, name: Name) -> Ctx {
+        Meta::push_named(self, c, x, name)
+    }
+    fn ctx_named(&self, c: Ctx) -> Vec<(u32, Name)> {
+        Meta::ctx_named(self, c)
+    }
+    fn local_name(&self, c: Ctx, x: u32) -> Name {
+        Meta::local_name(self, c, x)
     }
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
