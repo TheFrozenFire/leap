@@ -1211,7 +1211,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `resolveNameUsingNamespaces`: the constant `x` names in exactly one of `nss`, by `resolveId`.
-    fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
+    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
         let mut found = Vec::new();
         let mut errs = Vec::new();
         for &ns in nss {
