@@ -18,10 +18,14 @@ pub enum Red {
     InstanceReducible,
 }
 
-/// Persistent reducibility entries with a small lookup memo local to each view.
+type RedIndex = SharedMap<Name, Vec<(u32, Red)>>;
+
+/// Imported reducibility entries share one source index. A view retains its visible sources and local overrides.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Reducibility {
-    entries: SharedMap<Name, Red>,
+    entries: SharedMap<Name, Option<Red>>,
+    imported: RedIndex,
+    sources: crate::shared::Shared<Vec<u64>>,
     #[serde(skip, default = "red_memo")]
     memo: [std::cell::Cell<Option<(Name, Red)>>; 64],
 }
@@ -31,11 +35,11 @@ fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
 }
 
 impl Default for Reducibility {
-    fn default() -> Self { Self { entries: SharedMap::default(), memo: red_memo() } }
+    fn default() -> Self { Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(), memo: red_memo() } }
 }
 
 impl Clone for Reducibility {
-    fn clone(&self) -> Self { Self { entries: self.entries.clone(), memo: red_memo() } }
+    fn clone(&self) -> Self { Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(), memo: red_memo() } }
 }
 
 impl Reducibility {
@@ -47,18 +51,50 @@ impl Reducibility {
         memo.set(Some((n, value)));
         value
     }
-    pub fn get(&self, n: &Name) -> Option<&Red> { self.entries.get(n) }
+    pub fn get(&self, n: &Name) -> Option<&Red> {
+        if let Some(value) = self.entries.get(n) { return value.as_ref(); }
+        self.imported.get(n)?.iter().rev().find(|(source, _)| {
+            self.sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
+        }).map(|(_, value)| value)
+    }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
         self.memo[Self::slot(n)].set(None);
-        self.entries.insert(n, value)
+        let old = self.get(&n).copied();
+        self.entries.insert(n, Some(value));
+        old
     }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
         self.memo[Self::slot(*n)].set(None);
-        self.entries.remove(n)
+        let old = self.get(n).copied();
+        if self.imported.contains_key(n) { self.entries.insert(*n, None); }
+        else { self.entries.remove(n); }
+        old
     }
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.imported.clear();
+        self.sources = Default::default();
         for slot in &self.memo { slot.set(None); }
+    }
+    fn import_source(&mut self, index: &RedIndex, source: u32) {
+        self.imported = index.clone();
+        let word = source as usize / 64;
+        if self.sources.len() <= word { self.sources.resize(word + 1, 0); }
+        self.sources[word] |= 1 << (source % 64);
+        for slot in &self.memo { slot.set(None); }
+    }
+    /// A declaration run pays for its view once and then reads a flat map in its reduction hot paths.
+    fn materialize(&mut self) {
+        if self.imported.is_empty() { return; }
+        let mut entries = std::mem::take(&mut self.entries);
+        for name in self.imported.keys() {
+            if !entries.contains_key(name) && let Some(value) = self.get(name) {
+                entries.insert(*name, Some(*value));
+            }
+        }
+        self.entries = entries;
+        self.imported.clear();
+        self.sources = Default::default();
     }
 }
 
@@ -739,6 +775,8 @@ struct Views {
     added: usize,
     instances: usize,
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
+    source_positions: FxHashMap<u32, u32>,
+    red: RedIndex,
     layers: Vec<View>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
     base_sources: usize,
@@ -750,8 +788,20 @@ struct Views {
 
 impl Views {
     fn index(&mut self, info: &Info) {
+        for (i, &module) in info.source_order.iter().enumerate().skip(self.source_positions.len()) {
+            self.source_positions.insert(module, i as u32);
+        }
         for i in self.added..info.added.len() {
-            self.sources.entry(info.added[i].0).or_default().0.push(i);
+            let (module, entry) = &info.added[i];
+            self.sources.entry(*module).or_default().0.push(i);
+            if let Added::Red(name, value) = entry {
+                let source = self.source_positions[module];
+                let entries = self.red.entry(*name).or_default();
+                match entries.binary_search_by_key(&source, |&(source, _)| source) {
+                    Ok(i) => entries[i].1 = *value,
+                    Err(i) => entries.insert(i, (source, *value)),
+                }
+            }
         }
         for i in self.instances..info.instances.len() {
             self.sources.entry(info.instances[i].module).or_default().1.push(i);
@@ -867,7 +917,9 @@ impl Info {
         if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
             let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let view = bincode::deserialize(&bytes).expect("dependency view");
+            let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
+            // Dependency entries are immutable; every resident view can share their source index.
+            view.red.imported = views.red.clone();
             layer = views.layers.len();
             views.layers.push(view);
             views.bases.insert(key, layer);
@@ -881,6 +933,7 @@ impl Info {
             let mut instances = views.layers[layer].first.clone();
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = &views.sources[&m];
+                self.red.import_source(&views.red, views.source_positions[&m]);
                 self.apply_view_source(names, modules, visible, &mut instances, m, added, imported);
             }
             layer = views.layers.len();
@@ -889,7 +942,9 @@ impl Info {
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
-                    let bytes = bincode::serialize(&views.layers[layer]).expect("serialize dependency view");
+                    let mut saved = views.layers[layer].clone();
+                    saved.red.imported.clear();
+                    let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
                 }
@@ -897,6 +952,7 @@ impl Info {
         }
         let layer = self.extend_view(names, modules, visible, &mut views, layer, &sources[split..]);
         self.restore_view(&views.layers[layer]);
+        if views.disk.is_none() { self.red.materialize(); }
         self.views = views;
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
@@ -949,6 +1005,7 @@ impl Info {
             }
             self.restore_view(&views.layers[layer]);
             let mut first = views.layers[layer].first.clone();
+            self.red.import_source(&views.red, views.source_positions[&m]);
             self.apply_view_source(names, modules, visible, &mut first, m, added, instances);
             layer = views.layers.len();
             views.layers.push(self.capture_view(first));
@@ -962,6 +1019,7 @@ impl Info {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
         for &i in added {
             let a = &self.added[i].1;
+            if matches!(a, Added::Red(..)) { continue; }
             if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
                 self.apply(a.clone());
             }
@@ -1026,5 +1084,40 @@ mod tests {
         assert_eq!(branch.lookup(n), Red::Semireducible);
         base.clear();
         assert_eq!(base.lookup(n), Red::Semireducible);
+    }
+
+    #[test]
+    fn imported_reducibility_views_share_entries_and_isolate_overrides() {
+        let n = Name(1);
+        let mut index = RedIndex::default();
+        index.insert(n, vec![(0, Red::Reducible), (65, Red::Irreducible)]);
+        let mut base = Reducibility::default();
+        base.import_source(&index, 0);
+        assert_eq!(base.lookup(n), Red::Reducible);
+        let mut branch = base.clone();
+        branch.import_source(&index, 65);
+        assert_eq!(branch.lookup(n), Red::Irreducible);
+        assert_eq!(base.lookup(n), Red::Reducible);
+        assert!(base.imported.ptr_eq(&branch.imported));
+        assert!(base.entries.is_empty() && branch.entries.is_empty());
+        assert_eq!(branch.remove(&n), Some(Red::Irreducible));
+        assert_eq!(branch.get(&n), None);
+        assert_eq!(branch.insert(n, Red::ImplicitReducible), None);
+        assert_eq!(branch.lookup(n), Red::ImplicitReducible);
+        let restored: Reducibility = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
+        assert_eq!(restored.lookup(n), Red::ImplicitReducible);
+        index.insert(n, vec![(0, Red::InstanceReducible)]);
+        let mut updated = base.clone();
+        updated.import_source(&index, 0);
+        assert_eq!(updated.lookup(n), Red::InstanceReducible);
+        assert_eq!(base.lookup(n), Red::Reducible);
+        updated.materialize();
+        assert!(updated.imported.is_empty());
+        assert_eq!(updated.lookup(n), Red::InstanceReducible);
+        branch.materialize();
+        assert_eq!(branch.lookup(n), Red::ImplicitReducible);
+        branch.clear();
+        assert_eq!(branch.get(&n), None);
+        assert_eq!(base.lookup(n), Red::Reducible);
     }
 }
