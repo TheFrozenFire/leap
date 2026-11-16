@@ -443,7 +443,7 @@ pub struct Scope {
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
-    pub kinds: im::HashSet<Name>,
+    pub kinds: crate::name::NameSet,
 }
 
 /// A parser-extension entry, its parser already read.

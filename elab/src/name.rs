@@ -1,5 +1,8 @@
 //! Interned hierarchical names. The names of a snapshot are a memory-mapped base with prebuilt hash tables
 //! (see [`Names::save`]); names made later are kept in maps above it.
+mod set;
+pub use set::NameSet;
+
 use rustc_hash::FxHashMap;
 use std::path::Path;
 

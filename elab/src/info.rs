@@ -7,7 +7,6 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde_json::Value;
 
 type SharedMap<K, V> = im::HashMap<K, V, FxBuildHasher>;
-pub(crate) type SharedSet<T> = im::HashSet<T, FxBuildHasher>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Red {
@@ -252,7 +251,7 @@ pub struct SimpSet {
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
 /// elaborator whose types differ is refused rather than misread.
-const SCHEMA: u64 = fnv(include_bytes!("info.rs")) ^ fnv(include_bytes!("meta/discr.rs")).rotate_left(1);
+const SCHEMA: u64 = fnv(include_bytes!("info.rs")) ^ fnv(include_bytes!("meta/discr.rs")).rotate_left(1) ^ fnv(include_bytes!("name/set.rs")).rotate_left(2);
 
 const fn fnv(b: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -645,7 +644,7 @@ pub struct Info {
     pub sparse_cases_on: crate::shared::Shared<FxHashMap<Name, SparseCasesOnInfo>>,
     pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
-    pub match_patterns: SharedSet<Name>,
+    pub match_patterns: crate::name::NameSet,
     pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
     pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
     pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
@@ -653,7 +652,7 @@ pub struct Info {
     pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
     pub aliases: SharedMap<Name, Vec<Name>>,
     pub protected: crate::shared::Shared<FxHashSet<Name>>,
-    pub namespaces: SharedSet<Name>,
+    pub namespaces: crate::name::NameSet,
     pub structural_rec: crate::shared::Shared<FxHashMap<Name, u32>>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
@@ -760,10 +759,10 @@ struct View {
     congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
-    match_patterns: SharedSet<Name>,
+    match_patterns: crate::name::NameSet,
     coes: SharedMap<Name, CoeInfo>,
     aliases: SharedMap<Name, Vec<Name>>,
-    namespaces: SharedSet<Name>,
+    namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     view_prio: SharedMap<u32, u32>,
     trie: crate::meta::discr::Trie,
