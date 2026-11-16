@@ -635,9 +635,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        let mut user_univs = self.scope.univs.clone();
-        user_univs.extend(decl_univs);
-        self.level_names = user_univs;
+        self.level_names = self.scope.univs.clone();
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
         let mods = stx.arg(0);
@@ -668,7 +666,7 @@ impl<C: Core> Elab<C> {
             self.new_entries.push(serde_json::json!({ "noncomputable": n }));
         }
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`.
         if abbrev {
             self.set_inline(self.decl_name, 0);
@@ -783,10 +781,18 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
+        // variables bound.
+        for &u in decl_univs {
+            if self.level_names.contains(&u) {
+                return err(format!("a universe level named `{}` has already been declared", self.m.st_ref().names.display(u)));
+            }
+            self.level_names.push(u);
+        }
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let n_autos = var_fvars.len() - vars.len();
