@@ -69,8 +69,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        // A command elaborator starts outside the public scope; declarations enter it (`elabDeclaration`).
+        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
+        // declarations enter them (`elabDeclaration`).
         self.set_exporting(false);
+        self.decl_name = Name::ANON;
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
