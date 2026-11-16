@@ -84,8 +84,8 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
-        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // The headers (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
         // introduce; those the type introduces are indices. The type is `Sort _` when omitted. The first header's
@@ -114,7 +114,8 @@ impl<C: Core> Elab<C> {
                             me.synthesize(Postpone::No)?;
                             Ok(t)
                         })?;
-                        let indices = me.add_auto_bound(indices, Vec::new())?;
+                        let mut t = t;
+                        let indices = me.add_auto_bound(indices, Vec::new(), std::slice::from_mut(&mut t))?;
                         let t = me.m.instantiate_mvars(t);
                         let t = me.m.mk_forall(&indices, t)?;
                         me.m.set_lctx(lctx);
@@ -127,7 +128,8 @@ impl<C: Core> Elab<C> {
                 };
                 Ok((ps, ty))
             })?;
-            let ps = self.add_auto_bound(autos, ps)?;
+            let mut ty = ty;
+            let ps = self.add_auto_bound(autos, ps, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
             if i == 0 {
                 params = ps;
@@ -246,11 +248,11 @@ impl<C: Core> Elab<C> {
                     me.synthesize(Postpone::No)?;
                     Ok((xs, t))
                 })?;
-                let xs = self.add_auto_bound(cautos, xs)?;
+                let mut t = t;
+                let xs = self.add_auto_bound(cautos, xs, std::slice::from_mut(&mut t))?;
                 // `extraCtorParams`: the type's unassigned metavariables become the first fields.
-                let mut extra = Vec::new();
-                self.bind_unassigned_mvars(t, &mut extra);
-                let xs: Vec<Expr> = extra.into_iter().chain(xs).collect();
+                let t0 = t;
+                let xs = self.bind_unassigned_before(t0, xs, std::slice::from_mut(&mut t));
                 let t = self.m.instantiate_mvars(t);
                 let mut r = t;
                 while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
@@ -493,7 +495,8 @@ impl<C: Core> Elab<C> {
                     let t = me.m.instantiate_mvars(t);
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
                 })?;
-                let autos = self.add_auto_bound(autos, Vec::new())?;
+                let mut t = t;
+                let autos = self.add_auto_bound(autos, Vec::new(), std::slice::from_mut(&mut t))?;
                 let nbinders = autos.len() + nys;
                 let t = self.m.mk_forall(&autos, t)?;
                 self.m.set_lctx(flctx);

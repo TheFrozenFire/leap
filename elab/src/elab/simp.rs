@@ -3811,53 +3811,121 @@ impl<C: Core> Elab<C> {
             }
             target = t;
         }
-        let mut progress = false;
+        // Lean's `simpGoal`: every hypothesis simplified in `g`'s context; one with a proof asserted afterwards
+        // (`assertHypotheses`, the old ones cleared by `tryClearMany`), one without replaced in place
+        // (`replaceLocalDeclDefEq`), here by new variables, `sub` mapping `g`'s variables to `cur`'s.
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
         let mut cur = g;
-        for x in hyps {
-            // Lean's `simpGoal`: a hypothesis is simplified without itself as a theorem.
-            let name = self.m.fdecl(x).name;
+        let mut sub = super::goal::FVarSubst::default();
+        let mut to_assert: Vec<(Name, Expr, Expr)> = Vec::new();
+        let mut replaced = Vec::new();
+        for &x in &hyps {
+            self.m.set_lctx(lctx);
+            let (name, ty) = {
+                let d = self.m.fdecl(x);
+                (d.name, d.ty)
+            };
+            let ty = self.m.instantiate_mvars(ty);
+            // A hypothesis is simplified without itself as a theorem.
             let fresh = ctx.erased.insert(name);
             ctx.cache.clear();
             ctx.dsimp_cache.clear();
-            let r = self.simp_hyp(ctx, cur, x);
+            let r = self.simp(ctx, ty);
             if fresh {
                 ctx.erased.remove(&name);
             }
             ctx.cache.clear();
             ctx.dsimp_cache.clear();
-            match r? {
-                HypResult::Closed => {
-                    goals.remove(0);
-                    return Ok(());
+            let r = r?;
+            let xe = self.m.st().fvar(x);
+            match r.proof {
+                Some(p) => {
+                    let u = self.m.get_level(ty)?;
+                    let hv = self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe]);
+                    if ctx.may_close_goal && self.is_false(r.expr) {
+                        self.close_false(cur, &sub, hv)?;
+                        goals.remove(0);
+                        return Ok(());
+                    }
+                    to_assert.push((name, r.expr, hv));
                 }
-                HypResult::Same => {}
-                HypResult::New(ng) => {
-                    progress = true;
-                    cur = ng;
+                None => {
+                    if self.is_false(r.expr) {
+                        self.close_false(cur, &sub, xe)?;
+                        goals.remove(0);
+                        return Ok(());
+                    }
+                    let t = self.m.instantiate_mvars(r.expr);
+                    if t != ty {
+                        let x2 = self.fsub_apply(&sub, xe);
+                        let x2 = self.m.fvar_id(x2);
+                        let t = self.fsub_apply(&sub, t);
+                        self.goal_type(cur);
+                        let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
+                        for v in sub.values_mut() {
+                            *v = self.fsub_apply(&s2, *v);
+                        }
+                        for (k, v) in s2 {
+                            sub.entry(k).or_insert(v);
+                        }
+                        cur = g2;
+                    }
+                    replaced.push(x);
                 }
             }
         }
         if target {
-            let before = self.m.mdecl(cur).ty;
             match self.simp_target(ctx, cur)? {
                 None => {
                     goals.remove(0);
                     return Ok(());
                 }
-                Some(ng) => {
-                    if ng != cur || self.m.mdecl(ng).ty != before {
-                        progress = true;
-                    }
-                    cur = ng;
-                }
+                Some(ng) => cur = ng,
             }
         }
-        if fail && !progress {
+        if !to_assert.is_empty() {
+            // `assertHypotheses`: `?new : (h₁ : T₁) → … → target`, `cur := ?new v₁ … vₙ`, then `introNP`.
+            let target = self.goal_type(cur);
+            let hs: Vec<(Name, Expr, Expr)> = to_assert.into_iter().map(|(n, t, v)| (n, self.fsub_apply(&sub, t), self.fsub_apply(&sub, v))).collect();
+            let mut t = target;
+            for (i, &(n, ty, _)) in hs.iter().enumerate().rev() {
+                let ty = self.m.st().lift_loose(ty, 0, i as u32);
+                t = self.m.st().pi(n, BI::Default, ty, t);
+            }
+            let ng = self.new_goal_of(cur, t);
+            let vals: Vec<Expr> = hs.iter().map(|h| h.2).collect();
+            let v = self.m.st().apps(ng, &vals);
+            self.m.assign(cur, v);
+            let ng = self.mvar_id(ng);
+            let names: Vec<Name> = hs.iter().map(|h| h.0).collect();
+            cur = self.intro_n(ng, hs.len(), &names, false, true)?.1;
+        }
+        // `tryClearMany`: the hypotheses not replaced, last first.
+        for &x in hyps.iter().rev() {
+            if replaced.contains(&x) {
+                continue;
+            }
+            let xe = self.m.st().fvar(x);
+            let x2 = self.fsub_apply(&sub, xe);
+            let x2 = self.m.fvar_id(x2);
+            self.goal_type(cur);
+            cur = self.try_clear(cur, x2);
+        }
+        if fail && cur == g {
             return err("simp made no progress");
         }
         goals[0] = cur;
+        Ok(())
+    }
+
+    /// `mkFalseElim`: goal `g` closed by `h : False`, a term over the variables `sub` maps to `g`'s.
+    fn close_false(&mut self, g: u32, sub: &super::goal::FVarSubst, h: Expr) -> R<()> {
+        let target = self.goal_type(g);
+        let h = self.fsub_apply(sub, h);
+        let u = self.m.get_level(target)?;
+        let v = self.mk_const_app("False.elim", &[u], &[target, h]);
+        self.m.assign(g, v);
         Ok(())
     }
 
@@ -3911,21 +3979,21 @@ impl<C: Core> Elab<C> {
         });
         let c = if depends { lctx } else { self.m.ctx_erase(lctx, &[x]) };
         self.m.set_lctx(c);
-        let true_ = ctx.may_close_goal && self.is_true(r.expr);
-        if true_ && !depends {
-            // A hypothesis that became `True` is cleared.
-            let ng = self.new_goal_of(g, target);
-            self.m.set_lctx(lctx);
-            self.m.assign(g, ng);
-            return Ok(HypResult::New(self.mvar_id(ng)));
-        }
+        // `replaceLocalDecl`'s `assert` and `intro`: `?new hv`, `?new := fun h => ?ng`, the application beta-reduced
+        // when instantiated, once `?ng` is solved.
+        let tag = self.m.mdecl(g).user_name;
+        let arrow_ty = {
+            let b = self.m.st().lift_loose(target, 0, 1);
+            self.m.st().pi(name, BI::Default, r.expr, b)
+        };
+        let new = self.m.new_mvar_named(arrow_ty, crate::meta::MKind::SyntheticOpaque, tag);
         let h = self.m.push_local(name, r.expr, None, BI::Default, false);
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
-        // `replaceLocalDecl`'s `assert` and `intro`: `?new hv`, `?new := fun h => ?ng`, the application beta-reduced
-        // when instantiated.
-        let v = self.m.st().beta(lam, &[hv]);
+        let E::MVar(nid) = self.m.st_ref().get(new) else { unreachable!("a fresh metavariable") };
+        self.m.assign(nid, lam);
+        let v = self.m.st().app(new, hv);
         self.m.assign(g, v);
         Ok(HypResult::New(self.mvar_id(ng)))
     }

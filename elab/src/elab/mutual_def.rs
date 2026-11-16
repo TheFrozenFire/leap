@@ -120,8 +120,8 @@ impl<C: Core> Elab<C> {
     fn elab_mutual_defs_core(&mut self, views: &[MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
         self.level_names = scope_univs.clone();
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
-        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).
@@ -151,7 +151,8 @@ impl<C: Core> Elab<C> {
                 Ok(((ids, bfvars), ty))
             }))?;
             binder_ids.push(ids);
-            let bfvars = self.add_auto_bound(autos, bfvars)?;
+            let mut ty = ty;
+            let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
             let mut header = self.m.mk_forall(&bfvars, ty)?;
             if v.kind == DeclKind::Theorem || self.m.is_prop(header) {
