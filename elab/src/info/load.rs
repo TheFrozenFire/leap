@@ -683,3 +683,31 @@ impl Info {
         info
     }
 }
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+
+    #[test]
+    fn expired_dependency_views_preserve_saved_metadata() {
+        let mut expired = View::default();
+        expired.aliases.insert(Name(1), vec![Name(2)]);
+        let saved = expired.aliases.clone();
+        let mut live = View::default();
+        live.aliases.insert(Name(1), vec![Name(3)]);
+        let mut views = Views {
+            layers: vec![View::default(), expired, live],
+            bases: FxHashMap::from_iter([(37, 1), (41, 2)]),
+            readers: FxHashMap::from_iter([(10, 1), (11, 2)]),
+            last_reader: FxHashMap::from_iter([(37, 1), (41, 2)]),
+            ..Views::default()
+        };
+        views.advance(10);
+        assert_eq!(views.bases.len(), 2);
+        views.advance(11);
+        assert!(!views.bases.contains_key(&37));
+        assert!(views.layers[1].aliases.is_empty());
+        assert_eq!(views.layers[views.bases[&41]].aliases[&Name(1)], vec![Name(3)]);
+        assert_eq!(saved[&Name(1)], vec![Name(2)]);
+    }
+}

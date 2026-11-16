@@ -139,6 +139,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
+    crate::elab::lean_meta::plan_imports(&e,
+        (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
