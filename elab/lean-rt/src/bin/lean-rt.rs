@@ -127,7 +127,7 @@ fn main() {
         fn count(b: &Block, c: &mut usize, s: &mut usize) {
             *c += b.instrs.len() + 1;
             for i in &b.instrs {
-                if let Instr::VDecl(_, Ty::Struct(_) | Ty::Union(_), _) = i {
+                if let Instr::VDecl(_, Ty::Struct | Ty::Union, _) = i {
                     *s += 1;
                 }
             }
