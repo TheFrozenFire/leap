@@ -1027,7 +1027,7 @@ fn check_ctor(
     let (values, ty) = ck.telescope(c.d.ty, |ck, count, a, binder| {
         if count < np {
             let p = params[count];
-            let pt = ck.infer(p, false)?;
+            let pt = ck.annotation(p);
             if !ck.defeq(a, pt)? {
                 return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
                     count + 1, ck.en.env.names[c.d.name as usize]).into());
@@ -1119,7 +1119,7 @@ fn type_former_telescope(
                 x
             } else {
                 let p = params[count];
-                let pt = ck.infer(p, false)?;
+                let pt = ck.annotation(p);
                 if !ck.defeq(a, pt)? {
                     return Err("parameters of all inductive datatypes must match".into());
                 }
