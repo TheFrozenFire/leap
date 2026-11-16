@@ -781,11 +781,26 @@ struct Views {
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
     checkpoints: FxHashSet<u64>,
+    readers: FxHashMap<u32, usize>,
+    last_reader: FxHashMap<u64, usize>,
+    reader: usize,
     disk: Option<std::path::PathBuf>,
     disk_keys: FxHashSet<u64>,
 }
 
 impl Views {
+    /// Saved environments own their visible maps; dependency checkpoints belong to their remaining build readers.
+    fn advance(&mut self, module: u32) {
+        let Some(&reader) = self.readers.get(&module) else { return };
+        if reader <= self.reader { return; }
+        self.reader = reader;
+        self.bases.retain(|key, layer| {
+            if self.last_reader.get(key).is_some_and(|&last| last >= reader) { return true; }
+            self.layers[*layer] = View::default();
+            false
+        });
+    }
+
     fn index(&mut self, info: &Info) {
         for (i, &module) in info.source_order.iter().enumerate().skip(self.source_positions.len()) {
             self.source_positions.insert(module, i as u32);
@@ -892,6 +907,7 @@ impl Info {
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
+        if let Some(module) = modules.current { views.advance(module); }
         if views.layers.is_empty() {
             views.layers.push(View::default());
         }
@@ -961,7 +977,9 @@ impl Info {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         let mut children = FxHashMap::default();
-        for target in targets {
+        for (index, target) in targets.into_iter().enumerate() {
+            let reader = index + 1;
+            views.readers.insert(target, reader);
             let visible = modules.visible(target);
             let mut hash = rustc_hash::FxHasher::default();
             let mut previous = 0;
@@ -969,6 +987,7 @@ impl Info {
                 if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
                 (m, m == ALWAYS || modules.sees_entry(&visible, m, || true)).hash(&mut hash);
                 let key = hash.finish();
+                views.last_reader.insert(key, reader);
                 if let Some(child) = children.insert(previous, key) && child != key {
                     views.checkpoints.insert(previous);
                 }
