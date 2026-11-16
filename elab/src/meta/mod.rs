@@ -55,6 +55,9 @@ pub enum Ex {
 
 pub type R<T> = Result<T, Ex>;
 
+/// Lean's `maxRecDepthErrorMessage`.
+pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
+
 pub fn err<T>(s: impl Into<String>) -> R<T> {
     Err(Ex::Error(s.into()))
 }
@@ -160,6 +163,8 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    /// `maxRecDepth`
+    pub max_rec_depth: u32,
 }
 
 impl Default for Opts {
@@ -177,6 +182,7 @@ impl Default for Opts {
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            max_rec_depth: 512,
         }
     }
 }
@@ -198,6 +204,7 @@ impl Opts {
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
+            "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             _ => {}
         }
     }
@@ -383,6 +390,8 @@ pub struct Meta {
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
     pub defeq_depth: usize,
+    /// Lean's `currRecDepth` of the engine's `isDefEq` and `inferType` (`withIncRecDepth`).
+    pub rec_depth: u32,
     /// The query log being written, and the nesting of logged queries (only the outermost is logged).
     pub qlog: Option<Box<crate::qlog::QLog>>,
     pub qdepth: u32,
@@ -451,6 +460,18 @@ impl FoundSet {
 }
 
 impl Meta {
+    /// Lean's `withIncRecDepth`: `f` one level deeper, or the `maxRecDepth` error at the limit.
+    #[inline]
+    pub fn with_inc_rec_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.rec_depth >= self.opts.max_rec_depth {
+            return Err(Ex::Error(MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.rec_depth += 1;
+        let r = f(self);
+        self.rec_depth -= 1;
+        r
+    }
+
     pub fn new(mut st: Store, env: Env, info: Info) -> Meta {
         let k = crate::known::Known::new(&mut st.names);
         Self::with_known(st, env, info, k)
@@ -523,6 +544,7 @@ impl Meta {
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
             defeq_depth: 0,
+            rec_depth: 0,
             qlog: None,
             qdepth: 0,
             track: false,

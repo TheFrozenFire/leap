@@ -1734,7 +1734,8 @@ impl<C: Core> Elab<C> {
         for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
             let xt = self.m.fdecl(x).ty;
             let s = self.m.save();
-            if self.m.is_def_eq(xt, t).unwrap_or(false) {
+            // `findLocalDeclWithType?`: an exception of `isDefEq` (as `maxRecDepth`) fails the tactic.
+            if self.m.is_def_eq(xt, t)? {
                 let v = self.m.st().fvar(x);
                 self.m.assign(g, v);
                 goals.remove(0);
