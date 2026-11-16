@@ -1322,7 +1322,7 @@ mod tests {
         ];
         let declarations = [
             r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
-            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[3],"name":2,"safety":"safe","type":1,"value":2}}"#,
             r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
         ];
         let (mut fast, mut general) = (input_with(1), input_with(1));
