@@ -607,9 +607,14 @@ pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
         return unchanged_instantiation(m, a[1] as O);
     }
     state::sync(rt, m)?;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
-    let r = rt.host.elab().m.instantiate_mvars(e);
-    let h = expr(&mut rt.host, r);
+    let h = match handles::known_expr(&mut rt.host, a[1] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.instantiate_mvars(e);
+            expr(&mut rt.host, r)
+        }
+        // A term of Lean code's own variables stays Lean's: its subterms the engine knows instantiated by the engine.
+        None => terms::instantiate_mvars(rt, a[1] as O)?,
+    };
     inc(m);
     unsafe {
         let p = alloc_ctor(0, 2, 0);
@@ -776,9 +781,16 @@ pub(super) fn objs(arr: O) -> Vec<O> {
 fn nat(o: O) -> R<usize> {
     if is_scalar(o) { Ok(unbx(o)) } else { trap("index out of range") }
 }
-/// The store terms of `os`.
-fn store_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Vec<Expr>> {
-    os.iter().map(|&o| to_expr(&mut rt.host, o)).collect()
+/// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
+fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
+    let mut v = Vec::with_capacity(os.len());
+    for &o in os {
+        match handles::known_expr(&mut rt.host, o)? {
+            Some(e) => v.push(e),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(v))
 }
 /// `instantiate` and its variants: bound variable `i` (past `s`) becomes `subst[i]`, or `subst[n - 1 - i]`
 /// when `rev`.
@@ -787,11 +799,14 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
         inc(e);
         return Ok(e as u64);
     }
-    let native = to_expr(&mut rt.host, e)?;
-    let mut values = store_terms(rt, subst)?;
-    if !rev { values.reverse(); }
-    let r = rt.host.elab().m.st().instantiate_rev(native, &values);
-    Ok(expr(&mut rt.host, r) as u64)
+    if let Some(native) = handles::known_expr(&mut rt.host, e)?
+        && let Some(mut values) = known_terms(rt, subst)?
+    {
+        if !rev { values.reverse(); }
+        let r = rt.host.elab().m.st().instantiate_rev(native, &values);
+        return Ok(expr(&mut rt.host, r) as u64);
+    }
+    Ok(terms::instantiate(rt, e, 0, subst, rev)? as u64)
 }
 pub(super) fn instantiate<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
@@ -824,19 +839,20 @@ pub(super) fn instantiate_rev_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<
 fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
     let mut all = vec![e];
     all.extend_from_slice(xs);
-    let v = store_terms(rt, &all)?;
-    let ids: Option<Vec<u32>> = v[1..]
-        .iter()
-        .map(|&x| match rt.host.elab().m.st_ref().get(x) {
-            E::FVar(i) => Some(i),
-            _ => None,
-        })
-        .collect();
-    if let Some(ids) = ids {
-        let r = rt.host.elab().m.st().abstract_fvars(v[0], &ids);
-        return Ok(expr(&mut rt.host, r) as u64);
+    if let Some(v) = known_terms(rt, &all)? {
+        let ids: Option<Vec<u32>> = v[1..]
+            .iter()
+            .map(|&x| match rt.host.elab().m.st_ref().get(x) {
+                E::FVar(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        if let Some(ids) = ids {
+            let r = rt.host.elab().m.st().abstract_fvars(v[0], &ids);
+            return Ok(expr(&mut rt.host, r) as u64);
+        }
     }
-    // Metavariables abstracted (`abstractM`).
+    // Lean code's own variables, or metavariables abstracted (`abstractM`).
     Ok(terms::abstract_(rt, e, xs)? as u64)
 }
 pub(super) fn abstract_<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -854,9 +870,13 @@ pub(super) fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(a[0] as O);
         return Ok(a[0]);
     }
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    let r = rt.host.elab().m.st().lift_loose(e, s as u32, d as u32);
-    Ok(expr(&mut rt.host, r) as u64)
+    match handles::known_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.st().lift_loose(e, s as u32, d as u32);
+            Ok(expr(&mut rt.host, r) as u64)
+        }
+        None => Ok(terms::lift(rt, a[0] as O, s as u32, d as u32)? as u64),
+    }
 }
 pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
@@ -864,15 +884,21 @@ pub(super) fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(a[0] as O);
         return Ok(a[0]);
     }
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    let r = rt.host.elab().m.st().lower_loose(e, s as u32, d as u32);
-    Ok(expr(&mut rt.host, r) as u64)
+    match handles::known_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.st().lower_loose(e, s as u32, d as u32);
+            Ok(expr(&mut rt.host, r) as u64)
+        }
+        None => Ok(terms::lower(rt, a[0] as O, s as u32, d as u32)? as u64),
+    }
 }
 pub(super) fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let i = nat(a[1] as O)?;
     if i >= handles::expr_range(rt, a[0] as O)? as usize { return Ok(0); }
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64)
+    match handles::known_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
+        None => Ok(terms::has_loose_bvar(rt, a[0] as O, i as u32)? as u64),
+    }
 }
 /// Structural equality: ignoring binder names and infos (`eqv`, Lean's `==`) or not (`equal`).
 fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool {
@@ -966,9 +992,15 @@ pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u
     if terms::tag_of(rt, a[0] as O)? <= 4 {
         return Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64);
     }
-    let x = to_expr(&mut rt.host, a[0] as O)?;
-    let y = to_expr(&mut rt.host, a[1] as O)?;
-    Ok(eq_terms(rt, x, y, binders) as u64)
+    let x = handles::known_expr(&mut rt.host, a[0] as O)?;
+    let y = match x {
+        Some(_) => handles::known_expr(&mut rt.host, a[1] as O)?,
+        None => None,
+    };
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(eq_terms(rt, x, y, binders) as u64),
+        _ => Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64),
+    }
 }
 pub(super) fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, false)
@@ -993,54 +1025,62 @@ pub(super) fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
-    let mut memo = rustc_hash::FxHashMap::default();
-    let r = replace_go(rt, f, e, &mut memo)?;
-    Ok(expr(&mut rt.host, r) as u64)
+    // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
+    if let Some(e) = handles::known_expr(&mut rt.host, a[1] as O)? {
+        let mut memo = rustc_hash::FxHashMap::default();
+        if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+            return Ok(expr(&mut rt.host, r) as u64);
+        }
+    }
+    Ok(terms::replace_with(rt, a[1] as O, f)? as u64)
 }
-fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+/// `None` when a replacement mentions variables the engine does not know yet.
+fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
     if let Some(&r) = memo.get(&e) {
-        return Ok(r);
+        return Ok(Some(r));
     }
     let h = expr(&mut rt.host, e);
     inc(f);
     let r = rt.apply(f, &[h])?;
     let out = if !is_scalar(r) {
-        let v = to_expr(&mut rt.host, unsafe { ctor_get(r, 0) });
+        let v = handles::known_expr(&mut rt.host, unsafe { ctor_get(r, 0) })?;
         dec(r);
-        v?
+        match v {
+            Some(v) => v,
+            None => return Ok(None),
+        }
     } else {
         let n = rt.host.elab().m.st_ref().get(e);
         match n {
             E::App(g, x) => {
-                let g = replace_go(rt, f, g, memo)?;
-                let x = replace_go(rt, f, x, memo)?;
+                let Some(g) = replace_go(rt, f, g, memo)? else { return Ok(None) };
+                let Some(x) = replace_go(rt, f, x, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().app(g, x)
             }
             E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
-                let t = replace_go(rt, f, t, memo)?;
-                let b = replace_go(rt, f, b, memo)?;
+                let Some(t) = replace_go(rt, f, t, memo)? else { return Ok(None) };
+                let Some(b) = replace_go(rt, f, b, memo)? else { return Ok(None) };
                 if matches!(rt.host.elab().m.st_ref().get(e), E::Lam(..)) { rt.host.elab().m.st().lam(n, bi, t, b) } else { rt.host.elab().m.st().pi(n, bi, t, b) }
             }
             E::Let(n, t, v, b, nd) => {
-                let t = replace_go(rt, f, t, memo)?;
-                let v = replace_go(rt, f, v, memo)?;
-                let b = replace_go(rt, f, b, memo)?;
+                let Some(t) = replace_go(rt, f, t, memo)? else { return Ok(None) };
+                let Some(v) = replace_go(rt, f, v, memo)? else { return Ok(None) };
+                let Some(b) = replace_go(rt, f, b, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mk(E::Let(n, t, v, b, nd))
             }
             E::Proj(s, i, y) => {
-                let y = replace_go(rt, f, y, memo)?;
+                let Some(y) = replace_go(rt, f, y, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mk(E::Proj(s, i, y))
             }
             E::MData(kv, y) => {
-                let y = replace_go(rt, f, y, memo)?;
+                let Some(y) = replace_go(rt, f, y, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mdata(kv, y)
             }
             _ => e,
         }
     };
     memo.insert(e, out);
-    Ok(out)
+    Ok(Some(out))
 }
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
 pub(super) fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1375,7 +1415,8 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, 
         let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O)?;
         let mut all = xs.clone();
         all.push(a[1] as O);
-        let v = store_terms(rt, &all)?;
+        // In the caller's context, which declares the variables bound.
+        let v = all.iter().map(|&o| to_expr(&mut rt.host, o)).collect::<R<Vec<_>>>()?;
         let ids: Option<Vec<u32>> = v[..xs.len()]
             .iter()
             .map(|&x| match rt.host.elab().m.st_ref().get(x) {

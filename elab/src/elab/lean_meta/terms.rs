@@ -3,7 +3,7 @@
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
 use super::MetaHost;
-use super::handles::{expr_data, sproj};
+use super::handles::{expr, expr_data, known_expr, sproj};
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt};
 use lean_rt::name::name_eq;
@@ -594,6 +594,133 @@ fn kvmap_lt(mut a: O, mut b: O) -> bool {
         }
         is_scalar(a) && !is_scalar(b)
     }
+}
+
+
+fn range<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<u32> {
+    super::handles::expr_range(rt, o)
+}
+
+/// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine
+/// (owned).
+pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
+    replace(rt, e, &mut |rt, m, _| {
+        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
+            return keep(m);
+        }
+        match known_expr(&mut rt.host, m)? {
+            Some(x) => {
+                let r = rt.host.elab().m.instantiate_mvars(x);
+                Ok(Some(expr(&mut rt.host, r)))
+            }
+            None => Ok(None),
+        }
+    })
+}
+
+
+/// `liftLooseBVars e s d`: loose bound variables `≥ s` raised by `d` (owned).
+pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
+    if d == 0 || s >= range(rt, e)? {
+        inc(e);
+        return Ok(e);
+    }
+    replace(rt, e, &mut |rt, m, off| {
+        let s1 = s + off;
+        if s1 >= range(rt, m)? {
+            return keep(m);
+        }
+        if tag_of(rt, m)? == BVAR {
+            let i = unbx(field(rt, m, 0)?) as u32;
+            return Ok(Some(mk_bvar(rt, (i + d) as usize)?));
+        }
+        Ok(None)
+    })
+}
+
+/// `lowerLooseBVars e s d`: loose bound variables `≥ s` lowered by `d` (owned).
+pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
+    if d == 0 || s >= range(rt, e)? {
+        inc(e);
+        return Ok(e);
+    }
+    replace(rt, e, &mut |rt, m, off| {
+        let s1 = s + off;
+        if s1 >= range(rt, m)? {
+            return keep(m);
+        }
+        if tag_of(rt, m)? == BVAR {
+            let i = unbx(field(rt, m, 0)?) as u32;
+            return Ok(Some(mk_bvar(rt, (i - d) as usize)?));
+        }
+        Ok(None)
+    })
+}
+
+/// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
+/// `rev`), lifted under binders; those beyond are lowered by `n` (owned).
+pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, subst: &[O], rev: bool) -> R<O> {
+    let n = subst.len() as u32;
+    if n == 0 || s >= range(rt, e)? {
+        inc(e);
+        return Ok(e);
+    }
+    replace(rt, e, &mut |rt, m, off| {
+        let s1 = s + off;
+        if s1 >= range(rt, m)? {
+            return keep(m);
+        }
+        if tag_of(rt, m)? == BVAR {
+            let i = unbx(field(rt, m, 0)?) as u32;
+            if i >= s1 {
+                if i < s1 + n {
+                    let k = (i - s1) as usize;
+                    let v = if rev { subst[n as usize - 1 - k] } else { subst[k] };
+                    return Ok(Some(lift(rt, v, 0, off)?));
+                }
+                return Ok(Some(mk_bvar(rt, (i - n) as usize)?));
+            }
+        }
+        Ok(None)
+    })
+}
+
+/// `hasLooseBVar e i`.
+pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
+    if i >= range(rt, e)? { return Ok(false); }
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = vec![(e, 0u32)];
+    while let Some((m, off)) = todo.pop() {
+        if !seen.insert((m as usize, off)) || i + off >= range(rt, m)? {
+            continue;
+        }
+        match tag_of(rt, m)? {
+            BVAR => if unbx(field(rt, m, 0)?) as u32 == i + off { return Ok(true); },
+            APP => { let x = field(rt, m, 0)?; let y = field(rt, m, 1)?; todo.extend([(x, off), (y, off)]) },
+            LAM | FORALL => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; todo.extend([(x, off), (y, off + 1)]) },
+            LET => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; let z = field(rt, m, 3)?; todo.extend([(x, off), (y, off), (z, off + 1)]) },
+            MDATA => { let x = field(rt, m, 1)?; todo.push((x, off)) },
+            PROJ => { let x = field(rt, m, 2)?; todo.push((x, off)) },
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// `replaceImpl f? e` on Lean objects: `f?` (a Lean closure, borrowed) gives replacements, top-down (owned).
+pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
+    replace(rt, e, &mut |rt, m, _| {
+        inc(f);
+        inc(m);
+        let r = rt.apply(f, &[m])?;
+        if is_scalar(r) {
+            return Ok(None);
+        }
+        let v = unsafe { ctor_get(r, 0) };
+        inc(v);
+        dec(r);
+        Ok(Some(v))
+    })
 }
 
 #[cfg(test)]

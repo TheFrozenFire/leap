@@ -1061,7 +1061,11 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     universe.sort_unstable();
     for i in universe { super::handles::lmvar_name(&mut rt.host, i); }
     levels_new |= rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog;
-    let mut decls: Vec<u32> = reach.iter().copied().filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i)).collect();
+    // Lean's own metavariables the engine has no declaration of (`meta::UNDECLARED`) keep Lean's.
+    let mut decls: Vec<u32> = reach.iter().copied()
+        .filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i))
+        .collect();
+    decls.retain(|&i| rt.host.elab().m.mdecl(i).lctx != crate::meta::UNDECLARED);
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
         return Ok(m);
