@@ -537,9 +537,8 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
-    let [n0, n1] = st.ex.node_parts();
     let [i0, i1] = st.ex.info_parts();
-    replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
+    replace_with(&dir.join("nodes.bin"), |out| st.ex.write_nodes(out))?;
     replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
     for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
@@ -559,12 +558,19 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// `replace` with the concatenation of `parts`.
 pub(crate) fn replace_parts(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
+    replace_with(path, |out| {
+        for p in parts { std::io::Write::write_all(out, p)?; }
+        Ok(())
+    })
+}
+
+fn replace_with(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.{}.new", std::process::id(), SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let result = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        for p in parts { std::io::Write::write_all(&mut f, p)?; }
+        write(&mut f)?;
         drop(f);
         std::fs::rename(&tmp, path)
     })();
