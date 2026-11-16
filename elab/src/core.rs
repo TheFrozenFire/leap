@@ -78,6 +78,8 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, e: &serde_json::Value);
+    /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
+    fn add_held_entry(&mut self, e: &serde_json::Value);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -375,6 +377,9 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, e: &serde_json::Value) {
         Meta::add_entry(self, e)
+    }
+    fn add_held_entry(&mut self, e: &serde_json::Value) {
+        Meta::add_held_entry(self, e)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)

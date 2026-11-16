@@ -1660,8 +1660,16 @@ fn record_kind(r: &str) -> &str {
     &key[..key.find('"').expect("a record's first key")]
 }
 
+/// Whether record `v` holds an entry of an extension whose module states take the module's records
+/// (`catch_up`).
+pub(super) fn record_decoded<C: Core>(rt: &mut Rt<H<C>>, v: &serde_json::Value) -> R<bool> {
+    decoded(rt, "")?;
+    let r = v.to_string();
+    Ok(rt.host.exts.decoded.as_ref().expect("the record decoders").values().any(|d| d.accepts(&r)))
+}
+
 /// Whether the entries of extension `name` come from records for the build's own modules.
-fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
+pub(super) fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     if rt.host.exts.decoded.is_none() {
         let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
         let arr = est_value(rt, out, "the decoded extensions")?;

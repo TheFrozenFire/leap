@@ -321,17 +321,21 @@ thread_local! {
     static TERM_ELAB_KIND_CACHE: std::cell::RefCell<rustc_hash::FxHashMap<crate::name::Name, bool>> = std::cell::RefCell::new(Default::default());
 }
 
-/// Take up a record that module `module` of a file build adds (its own or, for a module that failed, stock's):
-/// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
-/// build's own modules cannot take from an image, enter those states for the modules that see it. A class's record
-/// is the one with `outParams`.
-pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
+/// Note a record of the current module's: a `[term_elab]` entry's syntax kind, whose elaborators run before the
+/// builtin one.
+pub fn note_record(v: &serde_json::Value) {
     if let Some(k) = v.get("termElab").and_then(|k| k.as_array()) {
         let kind = k.iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
         if TERM_ELAB_KINDS.with(|t| t.borrow_mut().insert(kind)) {
             TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         }
     }
+}
+
+/// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
+/// failed): those of the extensions Lean code reads from the meta layer's states enter the module's states
+/// (`env::catch_up`). A class's record is the one with `outParams`.
+pub fn log_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "simproc", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
         "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams"].iter().any(|k| v.get(*k).is_some()) {
         RECORDS.with(|r| {
@@ -378,7 +382,7 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
 
-/// The records `take_record` kept of `module`, from the `from`-th on.
+/// The records `log_record` kept of `module`, from the `from`-th on.
 fn records_of(module: &str, from: usize) -> Vec<String> {
     RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).cloned().collect()).unwrap_or_default())
 }
@@ -999,11 +1003,15 @@ impl<C: Core> Meta<C> {
             for c in changed {
                 if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
             }
-            // An extension without records keeps the state the command made; the module exports its entries. So
-            // does one without a persistent part, which the module's environment keeps. They are carried once
-            // their records are taken, which read the entries `env0` had.
+            // An extension the command changed keeps the state it made, the module's from now on (its importers take
+            // the entries it exports), and so does one without a persistent part; except one whose module states take
+            // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
+            // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
             let carried = if file_build() {
                 let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+                for c in &taken {
+                    if !env::decoded(rt, &c.0).map_err(tr)? { idxs.push(c.2); }
+                }
                 idxs.extend(env::changed_plain_extensions(rt, env0, env1).map_err(tr)?);
                 idxs
             } else {
@@ -1831,7 +1839,19 @@ impl<C: Core> Elab<C> {
                     let n = crate::info::name(&mut self.m.st().names, n);
                     self.register_namespace(n)?;
                 }
-                None => self.new_entries.push(v),
+                // An entry of an extension whose module states take the module's records comes back that way; any
+                // other is in Lean's extension state already (`run_lean_command` carries it).
+                None => {
+                    let meta = Meta::<C>::get().expect("records come from the meta layer");
+                    let decoded = env::record_decoded(&mut meta.rt, &v)
+                        .map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")))?;
+                    if decoded {
+                        self.new_entries.push(v);
+                    } else {
+                        self.m.add_held_entry(&v);
+                        self.effects.entries.push(v);
+                    }
+                }
             }
         }
         Ok(())
@@ -1855,9 +1875,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's own `grind` attribute `name` (`grind`, `lia` and their `?` and `!` forms) with a pattern kind applied to
     /// `decl` (`inst`, an `attrInstance`): Lean's handler (`mkGrindAttr`'s `add`) run through `LeapMeta.runAttribute`
-    /// as a run of a Lean tactic (`coreTactics`, as `@[grind]`), and the records of the entries it adds. A
-    /// definition's equation lemmas, from which it makes the patterns, are the native elaborator's.
-    pub(super) fn lean_meta_grind_attribute(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> R<Vec<serde_json::Value>> {
+    /// as a run of a Lean tactic (`coreTactics`, as `@[grind]`); the entries it adds stay in Lean's extension state
+    /// and their records are taken up (`take_records`). A definition's equation lemmas, from which it makes the
+    /// patterns, are the native elaborator's.
+    pub(super) fn lean_meta_grind_attribute(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err(format!("attribute {name} needs the meta layer")) };
         if matches!(self.m.env().get(decl).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
             self.eqns_for(decl)?;
@@ -1871,12 +1892,11 @@ impl<C: Core> Elab<C> {
         meta.rt.host.adds_native = None;
         meta.rt.host.realizations_off = Default::default();
         meta.rt.host.elab = saved;
-        let recs = match out {
-            Ok(Some(recs)) => recs,
-            Ok(None) => return err(format!("attribute {name} rejects its syntax")),
-            Err(msg) => return err(msg),
-        };
-        recs.iter().map(|r| serde_json::from_str(r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))).collect()
+        match out {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err(format!("attribute {name} rejects its syntax")),
+            Err(msg) => err(msg),
+        }
     }
 
     /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
