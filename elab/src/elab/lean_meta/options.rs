@@ -124,10 +124,12 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     let outer = rt.host.core_state.replace(state);
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
-    let result = with_inherited(rt, opts, |rt| f(rt.host.elab()));
+    // In the environment of the caller's Core state.
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let result = super::overlay::with(rt, env, |rt| Ok(with_inherited(rt, opts, |rt| f(rt.host.elab()))));
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     rt.host.core_state = outer;
-    Ok(result)
+    result
 }
 
 #[cfg(test)]

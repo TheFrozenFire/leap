@@ -78,11 +78,18 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, e: &serde_json::Value);
+    /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
+    fn add_held_entry(&mut self, e: &serde_json::Value);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
+    /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
+    /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
+    /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
+    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
@@ -207,6 +214,9 @@ pub trait Core: 'static {
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+    /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
+    /// metavariable now; whether it assigned it.
+    fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
     /// Lean's `SynthInstance.getInstances`: the instances that may solve the class goal `ty`, in the order the
     /// search tries them last to first, each a constant at fresh universe metavariables (or a local) with the
     /// positions of the arguments the search synthesizes (`synthOrder`).
@@ -265,6 +275,12 @@ pub trait Core: 'static {
     fn namespace_exported(&mut self, n: Name) -> bool;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
+}
+
+/// The engine's records and scope `Core::enter_entries` replaced.
+pub struct EntriesSaved {
+    entries: crate::meta::localinst::EntriesSnapshot,
+    scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -376,11 +392,31 @@ impl Core for Meta {
     fn add_entry(&mut self, e: &serde_json::Value) {
         Meta::add_entry(self, e)
     }
+    fn add_held_entry(&mut self, e: &serde_json::Value) {
+        Meta::add_held_entry(self, e)
+    }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
+    }
+    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+        let scope = Core::instance_scope(self);
+        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        for r in records {
+            Meta::add_held_entry(self, r);
+        }
+        let (mut act, mut local, erased) = scope;
+        act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
+        local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
+        Meta::set_scope(self, &act, &local, &erased);
+        saved
+    }
+    fn exit_entries(&mut self, saved: EntriesSaved) {
+        self.restore_entries(saved.entries);
+        let (active, local, erased) = saved.scope;
+        Meta::set_scope(self, &active, &local, &erased);
     }
     fn opts(&self) -> &Opts {
         &self.opts
@@ -692,6 +728,12 @@ impl Core for Meta {
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)
+    }
+    fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool> {
+        let outer = std::mem::replace(&mut self.synth.pending_depth, depth);
+        let r = Meta::synth_pending(self, m);
+        self.synth.pending_depth = outer;
+        r
     }
     fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>> {
         let cands = self.get_instances(ty)?;

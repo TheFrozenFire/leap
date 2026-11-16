@@ -146,6 +146,7 @@ const MCTX_LOCAL_INSTANCES: usize = 3;
 const MCTX_OBJS: usize = 7;
 const MCTX_ZETA_DELTA_SET: usize = 1;
 const MCTX_CUSTOM_CAN_UNFOLD: usize = 6;
+const MCTX_SYNTH_PENDING_DEPTH: usize = 5;
 
 /// The key of the `Meta.Config` of Lean code's Meta context `meta_ctx` (`ConfigWithKey.key`, `Config.toKey`).
 fn config_key(meta_ctx: O) -> u64 {
@@ -530,10 +531,29 @@ pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, a[3] as O, old, &[])?;
     ok(bx(r as usize))
 }
-/// `synthPending (mvarId)`: the engine resumes postponed problems itself; Lean's pending instance
-/// problems of interpreted code are not resumed here.
-pub(super) fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    ok(bx(0))
+/// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
+/// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
+pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if config_unmapped(a[1] as O).is_some() {
+        return rt.call_borrowing(rt.host.fns.synth_pending_imp, a);
+    }
+    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let Some(&m) = rt.host.hs.mvar_of.get(&lean_rt::name::NameKey(a[0] as O)) else {
+        return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
+    };
+    let depth = nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) })? as u32;
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth)))?;
+    let mv = rt.host.elab().m.st().mvar(m);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[2] as O, old, &[])?;
+            return e;
+        }
+    };
+    leave(rt, a[2] as O, old, &[mv])?;
+    ok(bx(r as usize))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -562,22 +582,11 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);
     }
-    // The instances Lean code brought into force in a scope it pushed (`classical`, `open … in`).
+    // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let added = env_local_instances(rt, env)?;
-    let outer = (!added.is_empty()).then(|| {
-        let m = &mut rt.host.elab().m;
-        let (active, local, erased) = m.instance_scope();
-        let mut inner = local.clone();
-        inner.extend(added.iter().filter(|x| !local.iter().any(|y| y.0 == x.0)));
-        m.set_scope(&active, &inner, &erased);
-        (active, local, erased)
-    });
-    let r = rt.host.elab().m.synth_instance(ty);
-    if let Some((active, local, erased)) = outer {
-        rt.host.elab().m.set_scope(&active, &local, &erased);
-    }
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)));
     rt.host.elab().m.set_lctx(c);
+    let r = r?;
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -596,27 +605,6 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     ok(v)
 }
-/// The instances (with priorities) Lean code brought into force in a scope it pushed on the instance extension in
-/// `env` (borrowed), as `classical` and `open … in` do, when that extension differs from the module environment's.
-fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
-    let module = rt.host.elab().module;
-    let env0_root = super::env::environment(rt, module)?;
-    let env0 = env0_root.0;
-    if !super::instances::changed(rt, env0, env)? {
-        return Ok(Vec::new());
-    }
-    inc(env);
-    let arr = rt.call(rt.host.fns.local_instances, &[env as u64])? as O;
-    let mut out = Vec::new();
-    for i in 0..unsafe { array_size(arr) } {
-        let p = unsafe { array_get(arr, i) };
-        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
-        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
-    }
-    dec(arr);
-    Ok(out)
-}
-
 /// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`, on Lean's objects where `e` mentions variables the engine
 /// does not know (those of instance search's own local context, in its traces).
 pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1280,7 +1268,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
     rt.host.elab().info_readers -= 1;
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.host.elab().info.trees.split_off(trees0);
@@ -1311,6 +1299,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
+    let r = r?;
     // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
     match r {
         Ok(()) => ok(bx(0)),
@@ -1489,22 +1478,12 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(x) => x,
         Err(e) => return ex_error(rt, e),
     };
-    let record = rt.host.elab().matcher_record(eqns.splitter, &eqns.splitter_info).to_string();
+    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
     let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
     let f = rt.find_str("Leap.matchEqnsOf").expect("Leap.matchEqnsOf");
-    let out = rt.call(f, &[names as u64, splitter as u64, mk_string(&record) as u64])? as O;
-    let value = unsafe { ctor_get(out, 0) };
-    inc(value);
-    let failed = unsafe { tag(out) } == 0;
-    dec(out);
-    if failed {
-        let msg = unsafe { str_ref(value) }.to_string();
-        dec(value);
-        let msg = format!("the native match equations of {}: {msg}", rt.host.elab().m.st_ref().names.display(n));
-        return meta_error(rt, &msg);
-    }
+    let value = rt.call(f, &[names as u64, splitter as u64, info as u64])? as O;
     ok(value)
 }
 
@@ -1555,9 +1534,12 @@ fn matcher_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = super::syntax::native_name(&mut rt.host, a[1] as O);
     let e = rt.host.elab();
     let Some(mi) = e.m.info().matchers.get(&n).cloned() else { return Ok(r as u64) };
-    let record = e.matcher_record(n, &mi).to_string();
-    let f = rt.find_str("Leap.matcherInfoOfRecord").expect("Leap.matcherInfoOfRecord");
-    rt.call(f, &[mk_string(&record) as u64])
+    let info = super::records::matcher_info(rt, &mi)?;
+    unsafe {
+        let some = alloc_ctor(1, 1, 0);
+        ctor_set(some, 0, info);
+        Ok(some as u64)
+    }
 }
 
 /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope

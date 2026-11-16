@@ -383,16 +383,16 @@ it; the body uses every argument so that the compiler keeps them all. -/
 def nativeMethods : Simp.Methods :=
   { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
 
-/-- The instances Lean code brought into force in a scope it pushed on `env`'s instance extension, with their
-priorities: local ones (`classical`: `pushScope`, then `addInstance Classical.propDecidable .local 10`) and scoped
-ones it activated (`open Classical in`: `pushScope`, then `activateScoped`). Those of the innermost level of its state
-stack that the level below lacks: a global instance reaches every level. -/
-def addedScopeInstances (env : Environment) : Array (Name × Nat) :=
-  match (Meta.instanceExtension.ext.getState env).stateStack with
-  | top :: below :: _ =>
+/-- The instances the innermost scope of `env`'s instance extension has beyond the innermost scope of `env₀`'s, with
+their priorities: Lean code's new ones, local ones (`classical`: `pushScope`, then
+`addInstance Classical.propDecidable .local 10`) and scoped ones it activated (`open Classical in`: `pushScope`, then
+`activateScoped`). -/
+def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
+  match (Meta.instanceExtension.ext.getState env).stateStack, (Meta.instanceExtension.ext.getState env₀).stateStack with
+  | top :: _, top₀ :: _ =>
     top.state.instanceNames.foldl (init := #[]) fun acc n e =>
-      if !below.state.instanceNames.contains n then acc.push (n, e.priority) else acc
-  | _ => #[]
+      if !top₀.state.instanceNames.contains n then acc.push (n, e.priority) else acc
+  | _, _ => #[]
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the frame's Meta and Core
@@ -785,222 +785,6 @@ attribute name order. -/
 def grindExtensions : IO (Array (Name × Grind.Extension)) :=
   return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
 
-/-! Records back into entries: the engine's records of the build's own modules, decoded as the extension entries
-`TermElab.lean meta` wrote them from, for the meta layer's states of those extensions. -/
-
-def nameOfJson (j : Json) : Except String Name := do
-  let parts ← j.getArr?
-  parts.foldlM (init := .anonymous) fun n p =>
-    match p with
-    | .str s => pure (.str n s)
-    | .num _ => do pure (.num n (← p.getNat?))
-    | _ => throw s!"a name component {p}"
-
-partial def levelOfJson (j : Json) : Except String Level := do
-  if j == "zero" then return .zero
-  if let .ok l := j.getObjVal? "succ" then return .succ (← levelOfJson l)
-  if let .ok ls := j.getObjVal? "max" then
-    let ls ← ls.getArr?
-    return .max (← levelOfJson ls[0]!) (← levelOfJson ls[1]!)
-  if let .ok ls := j.getObjVal? "imax" then
-    let ls ← ls.getArr?
-    return .imax (← levelOfJson ls[0]!) (← levelOfJson ls[1]!)
-  if let .ok n := j.getObjVal? "param" then return .param (← nameOfJson n)
-  throw s!"a level {j}"
-
-def binderInfoOfString : String → Except String BinderInfo
-  | "default" => pure .default
-  | "implicit" => pure .implicit
-  | "strictImplicit" => pure .strictImplicit
-  | "instImplicit" => pure .instImplicit
-  | s => throw s!"a binder info {s}"
-
-/-- A term of a `grind` record (`exprJson`), binders named `x`. -/
-partial def exprOfJson (j : Json) : Except String Expr := do
-  let arr (k : String) : Except String (Array Json) := do (← j.getObjVal? k).getArr?
-  if let .ok i := j.getObjValAs? Nat "bvar" then return .bvar i
-  if let .ok l := j.getObjVal? "sort" then return .sort (← levelOfJson l)
-  if let .ok n := j.getObjVal? "const" then
-    return .const (← nameOfJson n) (← (← arr "us").toList.mapM levelOfJson)
-  if let .ok a := arr "app" then return .app (← exprOfJson a[0]!) (← exprOfJson a[1]!)
-  if let .ok a := arr "lam" then
-    return .lam `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← binderInfoOfString (← a[2]!.getStr?))
-  if let .ok a := arr "forallE" then
-    return .forallE `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← binderInfoOfString (← a[2]!.getStr?))
-  if let .ok a := arr "letE" then return .letE `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← exprOfJson a[2]!) false
-  if let .ok k := j.getObjValAs? String "natVal" then
-    if let some k := k.toNat? then return .lit (.natVal k)
-  if let .ok s := j.getObjValAs? String "strVal" then return .lit (.strVal s)
-  if let .ok e := j.getObjVal? "mdata" then
-    -- Retained stock snapshots without `data` contain only the annotation body.
-    let mut data : KVMap := {}
-    if let .ok es := j.getObjVal? "data" then
-      for entry in ← es.getArr? do
-        let a ← entry.getArr?
-        unless a.size == 2 do throw "a metadata key/value pair"
-        let key ← nameOfJson a[0]!
-        let v := a[1]!
-        let value ←
-          if let .ok s := v.getObjValAs? String "string" then pure (DataValue.ofString s)
-          else if let .ok b := v.getObjValAs? Bool "bool" then pure (.ofBool b)
-          else if let .ok n := v.getObjVal? "name" then pure (.ofName (← nameOfJson n))
-          else if let .ok s := v.getObjValAs? String "nat" then
-            match s.toNat? with
-            | some n => pure (.ofNat n)
-            | none => throw "a natural metadata value"
-          else if let .ok s := v.getObjValAs? String "int" then
-            match s.toInt? with
-            | some n => pure (.ofInt n)
-            | none => throw "an integer metadata value"
-          else throw s!"an unsupported metadata value {v.compress}"
-        data := data.insert key value
-    return .mdata data (← exprOfJson e)
-  if let .ok a := arr "proj" then return .proj (← nameOfJson a[0]!) (← a[1]!.getNat?) (← exprOfJson a[2]!)
-  throw s!"a term {j.compress}"
-
-def headOfJson (j : Json) : Except String HeadIndex := do
-  if let .ok n := j.getObjVal? "const" then return .const (← nameOfJson n)
-  if let .ok a := j.getObjVal? "proj" then
-    let a ← a.getArr?
-    return .proj (← nameOfJson a[0]!) (← a[1]!.getNat?)
-  match j with
-  | "sort" => pure .sort
-  | "lam" => pure .lam
-  | "forallE" => pure .forallE
-  | _ => throw s!"a head symbol {j.compress}"
-
-def ematchKindOfString : String → Except String Grind.EMatchTheoremKind
-  | "= gen" => pure (.eqLhs true)
-  | "=" => pure (.eqLhs false)
-  | "=_ gen" => pure (.eqRhs true)
-  | "=_" => pure (.eqRhs false)
-  | "_=_" => pure (.eqBoth false)
-  | "_=_ gen" => pure (.eqBoth true)
-  | "←=" => pure .eqBwd
-  | "→" => pure .fwd
-  | "←" => pure (.bwd false)
-  | "← gen" => pure (.bwd true)
-  | "=>" => pure .leftRight
-  | "<=" => pure .rightLeft
-  | "." => pure (.default false)
-  | ". gen" => pure (.default true)
-  | "" => pure .user
-  | s => throw s!"an E-matching theorem kind {s}"
-
-def cnstrOfJson (j : Json) : Except String Grind.EMatchTheoremConstraint := do
-  let rhsOf (rhs : Json) : Except String Grind.CnstrRHS := do
-    return { levelNames := ← (← (← rhs.getObjVal? "levelNames").getArr?).mapM nameOfJson
-             numMVars := ← rhs.getObjValAs? Nat "numMVars"
-             expr := ← exprOfJson (← rhs.getObjVal? "expr") }
-  let pair (k : String) : Except String (Json × Json) := do
-    let a ← (← j.getObjVal? k).getArr?
-    return (a[0]!, a[1]!)
-  if let .ok _ := j.getObjVal? "notDefEq" then
-    let (l, r) ← pair "notDefEq"; return .notDefEq (← l.getNat?) (← rhsOf r)
-  if let .ok _ := j.getObjVal? "defEq" then
-    let (l, r) ← pair "defEq"; return .defEq (← l.getNat?) (← rhsOf r)
-  if let .ok _ := j.getObjVal? "sizeLt" then
-    let (l, n) ← pair "sizeLt"; return .sizeLt (← l.getNat?) (← n.getNat?)
-  if let .ok _ := j.getObjVal? "depthLt" then
-    let (l, n) ← pair "depthLt"; return .depthLt (← l.getNat?) (← n.getNat?)
-  if let .ok n := j.getObjVal? "genLt" then return .genLt (← n.getNat?)
-  if let .ok i := j.getObjVal? "isGround" then return .isGround (← i.getNat?)
-  if let .ok _ := j.getObjVal? "isValue" then
-    let (i, s) ← pair "isValue"; return .isValue (← i.getNat?) (← s.getBool?)
-  if let .ok _ := j.getObjVal? "notValue" then
-    let (i, s) ← pair "notValue"; return .notValue (← i.getNat?) (← s.getBool?)
-  if let .ok n := j.getObjVal? "maxInsts" then return .maxInsts (← n.getNat?)
-  if let .ok e := j.getObjVal? "guard" then return .guard (← exprOfJson e)
-  if let .ok e := j.getObjVal? "check" then return .check (← exprOfJson e)
-  throw s!"a grind constraint {j.compress}"
-
-/-- The proof a record names: the constant at its universe parameters. -/
-def proofOfJson (env : Environment) (j : Json) : Except String Expr := do
-  let p ← nameOfJson j
-  let some c := env.find? p | throw s!"a record's proof {p} is not in the environment"
-  return mkConst p (c.levelParams.map Level.param)
-
-def scopedOf {α} (j : Json) (a : α) : Except String (ScopedEnvExtension.Entry α) := do
-  match j.getObjValD "scope" with
-  | .null => pure (.global a)
-  | ns => pure (.scoped (← nameOfJson ns) a)
-
-def namesOfJson (j : Json) (k : String) : Except String (Array Name) := do
-  (← (← j.getObjVal? k).getArr?).mapM nameOfJson
-
-def headsOfJson (j : Json) (k : String) : Except String (List HeadIndex) := do
-  return (← (← (← j.getObjVal? k).getArr?).mapM headOfJson).toList
-
-/-- A `grind` record as the entry of its attribute's extension. -/
-def grindEntryOfJson (env : Environment) (j : Json) : Except String (ScopedEnvExtension.Entry Grind.Entry) := do
-  let name (k : String) := do nameOfJson (← j.getObjVal? k)
-  let e : Grind.Entry ← if let .ok n := j.getObjVal? "ematch" then
-      pure <| .ematch {
-        levelParams := ← namesOfJson j "levelParams"
-        proof := ← proofOfJson env (← j.getObjVal? "proof")
-        numParams := ← j.getObjValAs? Nat "numParams"
-        patterns := (← (← (← j.getObjVal? "patterns").getArr?).mapM exprOfJson).toList
-        symbols := ← headsOfJson j "symbols"
-        origin := .decl (← nameOfJson n)
-        kind := ← ematchKindOfString (← j.getObjValAs? String "kind")
-        minIndexable := ← j.getObjValAs? Bool "minIndexable"
-        cnstrs := (← (← (← j.getObjVal? "cnstrs").getArr?).mapM cnstrOfJson).toList }
-    else if let .ok n := j.getObjVal? "inj" then
-      pure <| .inj {
-        levelParams := ← namesOfJson j "levelParams"
-        proof := ← proofOfJson env (← j.getObjVal? "proof")
-        symbols := ← headsOfJson j "symbols"
-        origin := .decl (← nameOfJson n) }
-    else if j.getObjVal? "cases" |>.isOk then
-      pure <| .cases (← name "cases") (← j.getObjValAs? Bool "eager")
-    else if j.getObjVal? "ext" |>.isOk then pure <| .ext (← name "ext")
-    else if j.getObjVal? "funCC" |>.isOk then pure <| .funCC (← name "funCC")
-    else throw s!"a grind record {j.compress}"
-  scopedOf j e
-
-/-- A key of a simp record (`keyToString`). -/
-def keyOfString (s : String) : Except String DiscrTree.Key := do
-  let name (t : String) : Except String Name :=
-    match Syntax.decodeNameLit ("`" ++ t) with | some n => pure n | none => throw s!"a key's name {t}"
-  let nat (t : String) : Except String Nat :=
-    match t.toNat? with | some k => pure k | none => throw s!"a key's number {t}"
-  match s with
-  | "*" => pure .star
-  | "other" => pure .other
-  | "arrow" => pure .arrow
-  | _ =>
-    if s.startsWith "const:" then
-      let ps := (s.drop 6).toString.splitOn ":"
-      return .const (← name (":".intercalate ps.dropLast)) (← nat ps.getLast!)
-    else if s.startsWith "proj:" then
-      let ps := (s.drop 5).toString.splitOn ":"
-      let n := ps.length
-      return .proj (← name (":".intercalate (ps.take (n - 2)))) (← nat ps[n - 2]!) (← nat ps[n - 1]!)
-    else if s.startsWith "lit:\"" then
-      match Syntax.decodeStrLit (s.drop 4).toString with
-      | some v => pure (.lit (.strVal v))
-      | none => throw s!"a key {s}"
-    else if s.startsWith "lit:" then
-      return .lit (.natVal (← nat (s.drop 4).toString))
-    else throw s!"a key {s}"
-
-/-- A `simp` record as the entry of its simp set's extension. -/
-def simpEntryOfJson (env : Environment) (j : Json) : Except String (ScopedEnvExtension.Entry SimpEntry) := do
-  let e : SimpEntry ← if let .ok n := j.getObjVal? "unfold" then pure (.toUnfold (← nameOfJson n))
-    else if let .ok n := j.getObjVal? "unfoldThms" then pure (.toUnfoldThms (← nameOfJson n) (← namesOfJson j "thms"))
-    else
-      let post ← j.getObjValAs? Bool "post"
-      pure <| .thm {
-        keys := ← (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
-        levelParams := ← namesOfJson j "levelParams"
-        proof := ← proofOfJson env (← j.getObjVal? "proof")
-        priority := ← j.getObjValAs? Nat "priority"
-        post
-        perm := ← j.getObjValAs? Bool "perm"
-        origin := .decl (← nameOfJson (← j.getObjVal? "thm")) post (← j.getObjValAs? Bool "inv")
-        rfl := ← j.getObjValAs? Bool "rfl" }
-  scopedOf j e
-
 /-- The argument kinds of a generated congruence theorem. -/
 def congrKindToString : CongrArgKind → String
   | .fixed => "fixed"
@@ -1042,207 +826,228 @@ def structureExtName : Name :=
   Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Structure") 0)
     "Lean") "structureExt"
 
-/-- A `structure` record (`TermElab.lean meta`'s) as the `StructureInfo` of `n`; an auto-parameter as its tactic's
-syntax, the value of its `_autoParam` declaration in `env`. -/
-def structureInfoOfJson (env : Environment) (n : Name) (j : Json) : Except String StructureInfo := do
-  let optName (o : Json) (k : String) : Except String (Option Name) :=
-    match o.getObjValD k with
-    | .null => pure none
-    | v => some <$> nameOfJson v
-  let fieldNames ← (← (← j.getObjVal? "fieldNames").getArr?).mapM nameOfJson
-  let fields ← (← (← j.getObjVal? "fields").getArr?).mapM fun f => do
-    let autoParam? := (← optName f "autoParam").bind fun a => (env.find? a).bind (·.value?)
-    pure ({ fieldName := ← nameOfJson (← f.getObjVal? "name"), projFn := ← nameOfJson (← f.getObjVal? "projFn"),
-            subobject? := ← optName f "subobject", binderInfo := ← binderInfoOfString (← f.getObjValAs? String "binderInfo"),
-            autoParam? } : StructureFieldInfo)
-  let parents ← (← (← j.getObjVal? "parents").getArr?).mapM fun p => do
-    pure ({ structName := ← nameOfJson (← p.getObjVal? "structName"), subobject := ← p.getObjValAs? Bool "subobject",
-            projFn := ← nameOfJson (← p.getObjVal? "projFn") } : StructureParentInfo)
-  return { structName := n, fieldNames, fieldInfo := fields.qsort StructureFieldInfo.lt, parentInfo := parents }
-
-/-- A `matcher` record (`TermElab.lean meta`'s) as its `MatcherInfo`; `overlaps` lists each alternative with the
-alternatives that may overlap it. -/
-def matcherInfoOfJson (j : Json) : Except String Meta.MatcherInfo := do
-  let altInfos ← (← (← j.getObjVal? "altInfos").getArr?).mapM fun a => do
-    pure ({ numFields := ← a.getObjValAs? Nat "numFields", numOverlaps := ← a.getObjValAs? Nat "numOverlaps",
-            hasUnitThunk := ← a.getObjValAs? Bool "hasUnitThunk" } : Meta.Match.AltParamInfo)
-  let uElimPos? ← match j.getObjValD "uElimPos" with
-    | .null => pure none
-    | v => some <$> fromJson? v
-  let discrInfos ← (← (← j.getObjVal? "discrInfos").getArr?).mapM fun d => do
-    match d.getObjValD "hName" with
-    | .null => pure ({} : Meta.Match.DiscrInfo)
-    | v => pure { hName? := some (← nameOfJson v) }
-  let mut overlaps : Meta.Match.Overlaps := {}
-  for o in ← (← j.getObjVal? "overlaps").getArr? do
-    let pair ← o.getArr?
-    let overlapped ← fromJson? (← pair[0]?.elim (throw "an overlap entry") pure)
-    for s in ← (← pair[1]?.elim (throw "an overlap entry") pure).getArr? do
-      overlaps := overlaps.insert (← fromJson? s) overlapped
-  return { numParams := ← j.getObjValAs? Nat "numParams", numDiscrs := ← j.getObjValAs? Nat "numDiscrs", altInfos,
-           uElimPos?, discrInfos, overlaps }
-
-/-- The `MatcherInfo` of a `matcher` record, for a matcher the native elaborator made in the declaration it runs. -/
-def matcherInfoOfRecord (record : String) : Option Meta.MatcherInfo :=
-  (Json.parse record >>= matcherInfoOfJson).toOption
-
-/-- Lean's `MatchEqns` of the native elaborator's equations of a matcher: their names, the splitter and the splitter's
-matcher record. -/
-def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (record : String) : Except String Meta.Match.MatchEqns := do
-  return { eqnNames, splitterName, splitterMatchInfo := ← matcherInfoOfJson (← Json.parse record) }
-
 /-- The private extensions that mark sparse `casesOn`s and hold their shape. -/
 def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `Lean.sparseCasesOnExt
+
 def metaExtName : Name := Name.mkNum `_private.Lean.Compiler.MetaAttr 0 ++ `Lean.metaExt
+
 def sparseCasesOnInfoExtName : Name :=
   Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
 
-/-- The extensions whose source records the bridge decodes, each with the kind of its records (their first key). -/
-def decodedExtensions : IO (Array (Name × String)) := do
-  return (← simpSets).map (·.2.ext.name, "simp") ++ (← grindExtensions).map (·.2.ext.name, "grind") ++
-    (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name, "simproc") ++
-    #[(grindSymbolPrioExtName, "grindSymbolPrio"), (congrKindsExt.name, "congrKinds"), (funIndInfoExt.name, "funIndInfo"),
-      (reducibilityCoreExt.name, "reducibility"), (reducibilityExtraExt.ext.name, "reducibility"),
-      (Ext.extExtension.ext.name, "ext"), (structureExtName, "structure"), (projectionFnInfoExt.name, "projection"),
-      (Meta.Match.Extension.extension.name, "matcher"), (auxRecExt.name, "auxRecursor"), (noConfusionExt.name, "noConfusion"),
-      (sparseCasesOnExtName, "sparseCasesOn"), (sparseCasesOnExtName, "ctorElim"), (sparseCasesOnInfoExtName, "sparseCasesOn"), (metaExtName, "meta"),
-      (noncomputableExt.name, "noncomputable"), (Meta.matcherLikeExt.name, "matcherLike"), (classExtension.name, "class")]
+/-- The extensions whose module states take the current module's records (`env::catch_up`) and whose entries the
+module exports from them. -/
+def decodedExtensions : IO (Array Name) := do
+  return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
+    (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name) ++
+    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
+      reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
+      Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
+      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name]
 
-/-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
-in `env` (where their proofs' constants are), as the module exports them, or as it adds them when `adding` (a simproc
-extension's entries then carry the simproc, `toSimprocEntry`). At the exported level, simp and grind's
-`exportEntry?` omit annotations on private declarations, whose constants are only in the module's private part; tag
-extensions (`meta`, `noncomputable`, …) and `noConfusionExt` export every entry. -/
-unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate adding : Bool)
-    (recs : Array String) : IO (Array EnvExtensionEntry) := do
-  let mut out := #[]
-  let sets ← simpSets
-  let grinds ← grindExtensions
-  let procs ← Simp.simprocExtensionMapRef.get
-  for r in recs do
-    let j ← IO.ofExcept (Json.parse r)
-    let attr (k : String) := (j.getObjVal? k).toOption.bind (nameOfJson · |>.toOption)
-    let exported (keys : List String) : IO Bool := do
-      if includePrivate then return true
-      for k in keys do
-        if let .ok n := j.getObjVal? k then
-          return !isPrivateName (← IO.ofExcept (nameOfJson n))
-      throw <| IO.userError s!"a record's declaration {j.compress}"
-    if let some a := attr "simp" then
-      if sets.any (fun (n, e) => n == a && e.ext.name == ext) then
-        if ← exported ["unfold", "unfoldThms", "thm"] then
-          out := out.push (unsafeCast (← IO.ofExcept (simpEntryOfJson env j)))
-    else if let some a := attr "grind" then
-      if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
-        if ← exported ["ematch", "inj", "cases", "ext", "funCC"] then
-          out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
-    else if let some n := attr "simproc" then
-      if procs.toArray.any (fun (a, e) => some a == attr "set" && e.ext.name == ext) then
-        if ← exported ["simproc"] then
-          let keys ← IO.ofExcept do
-            (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
-          let e : Simp.SimprocOLeanEntry := { declName := n, post := ← IO.ofExcept (j.getObjValAs? Bool "post"), keys }
-          if adding then
-            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (← (Simp.toSimprocEntry e).run { env, opts := {} }))))
-          else
-            out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
-    else if let some n := attr "ext" then
-      if ext == Ext.extExtension.ext.name then
-        if ← exported ["ext"] then
-          let keys ← IO.ofExcept do
-            (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
-          let priority ← IO.ofExcept (j.getObjValAs? Nat "priority")
-          let thm : Ext.ExtTheorem := { declName := n, keys, priority }
-          out := out.push (unsafeCast (← IO.ofExcept (scopedOf j thm)))
-    else if let some n := attr "grindSymbolPrio" then
-      if ext == grindSymbolPrioExtName then
-        let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }
-        out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
-    else if let some n := attr "reducibility" then
-      if (ext == reducibilityCoreExt.name || ext == reducibilityExtraExt.ext.name) && env.contains n then
-        let status ← IO.ofExcept (reducibilityOfString (← IO.ofExcept (j.getObjValAs? String "status")))
-        let core := j.getObjValD "scope" == Json.null && (env.getModuleIdxFor? n).isNone
-        if ext == reducibilityCoreExt.name && core then
-          out := out.push (unsafeCast (n, status))
-        else if ext == reducibilityExtraExt.ext.name && !core then
-          out := out.push (unsafeCast (← IO.ofExcept (scopedOf j (n, status))))
-    else if let some n := attr "meta" then
-      if ext == metaExtName then
-        out := out.push (unsafeCast n)
-    else if let some n := attr "noncomputable" then
-      if ext == noncomputableExt.name then
-        out := out.push (unsafeCast n)
-    else if let some n := attr "auxRecursor" then
-      if ext == auxRecExt.name then
-        out := out.push (unsafeCast n)
-    else if let some n := attr "ctorElim" then
-      if ext == sparseCasesOnExtName then
-        out := out.push (unsafeCast n)
-    else if let some n := attr "matcherLike" then
-      if ext == Meta.matcherLikeExt.name then
-        out := out.push (unsafeCast n)
-    else if let some n := attr "noConfusion" then
-      if ext == noConfusionExt.name then
-        let arity ← IO.ofExcept (j.getObjValAs? Nat "arity")
-        let info : NoConfusionInfo ← match j.getObjValAs? Nat "fields" with
-          | .ok fields => pure (.perCtor arity fields)
-          | .error _ => pure (.regular arity (← IO.ofExcept (j.getObjValAs? Nat "lhs")) (← IO.ofExcept (j.getObjValAs? Nat "rhs")))
-        out := out.push (unsafeCast (n, info))
-    else if let some n := attr "sparseCasesOn" then
-      if ← exported ["sparseCasesOn"] then
-        if ext == sparseCasesOnExtName then
-          out := out.push (unsafeCast n)
-        else if ext == sparseCasesOnInfoExtName then
-          let ctors ← IO.ofExcept do (← j.getObjValAs? (Array Json) "ctors").mapM nameOfJson
-          let info : Meta.SparseCasesOnInfo := {
-            indName := ← IO.ofExcept (nameOfJson (← IO.ofExcept (j.getObjVal? "indName")))
-            majorPos := ← IO.ofExcept (j.getObjValAs? Nat "majorPos")
-            arity := ← IO.ofExcept (j.getObjValAs? Nat "arity")
-            insterestingCtors := ctors }
-          out := out.push (unsafeCast (n, info))
-    else if let some n := attr "congrKinds" then
-      if ext == congrKindsExt.name && env.contains n then
-        let kinds ← IO.ofExcept do
-          (← j.getObjValAs? (Array String) "kinds").mapM congrKindOfString
-        out := out.push (unsafeCast (n, kinds))
-    else if let some n := attr "funIndInfo" then
-      if ext == funIndInfoExt.name && env.contains n then
-        let info ← IO.ofExcept do
-          pure (⟨← nameOfJson (← j.getObjVal? "funName"), n,
-            ← j.getObjValAs? (Array Bool) "levelMask",
-            ← (← j.getObjValAs? (Array String) "params").mapM funIndParamOfString⟩ : FunIndInfo)
-        out := out.push (unsafeCast (n, info))
-    else if let some n := attr "structure" then
-      if ext == structureExtName then
-        out := out.push (unsafeCast (← IO.ofExcept (structureInfoOfJson env n j)))
-    else if let some n := attr "matcher" then
-      if ext == Meta.Match.Extension.extension.name then
-        if ← exported ["matcher"] then
-          let e : Meta.Match.Extension.Entry := { name := n, info := ← IO.ofExcept (matcherInfoOfJson j) }
-          out := out.push (unsafeCast e)
-    else if let (some n, .ok outParams) := (attr "class", j.getObjValAs? (Array Nat) "outParams") then
-      -- `classExtension` exports every entry, a private class's too.
-      if ext == classExtension.name then
-        let e : ClassEntry := { name := n, outParams, outLevelParams := ← IO.ofExcept (j.getObjValAs? (Array Nat) "outLevelParams") }
-        out := out.push (unsafeCast e)
-    else if let some n := attr "projection" then
-      if ext == projectionFnInfoExt.name then
-        let p ← IO.ofExcept do
-          pure ({ ctorName := ← nameOfJson (← j.getObjVal? "ctor"), numParams := ← j.getObjValAs? Nat "nparams",
-                  i := ← j.getObjValAs? Nat "i", fromClass := ← j.getObjValAs? Bool "fromClass" } : ProjectionFunctionInfo)
-        out := out.push (unsafeCast (n, p))
-  -- Imported entries are looked up by binary search, in the order Lean exports them.
-  if ext == structureExtName then
-    return ((out.map (unsafeCast · : EnvExtensionEntry → StructureInfo)).qsort StructureInfo.lt).map unsafeCast
-  if ext == projectionFnInfoExt.name then
-    return ((out.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
-      (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
-  -- Tag and map declaration extensions export their entries sorted (`binSearch` finds them by `Name.quickLt`).
-  if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name].contains ext then
-    return ((out.map fun e => (unsafeCast e : Name)).qsort Name.quickLt).map unsafeCast
-  if [noConfusionExt.name, sparseCasesOnInfoExtName].contains ext then
-    return ((out.map fun e => (unsafeCast e : Name × Unit)).qsort (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
-  return out
+/-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
+of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
+(`newRecords`); the native elaborator's are made by the constructors below, from the record's typed fields. -/
+
+/-- An entry of the persistent extension named `ext`, as the extension's state adds it (a simproc extension's entry
+carries the simproc, `toSimprocEntry`). -/
+structure RecordEntry where
+  ext : Name
+  entry : EnvExtensionEntry
+
+unsafe def recordEntry {α} (ext : Name) (e : α) : RecordEntry := ⟨ext, unsafeCast e⟩
+
+/-- A scoped extension's entry: global when `scope` is anonymous, else scoped to namespace `scope`. -/
+def scopedEntry {α} (scope : Name) (a : α) : ScopedEnvExtension.Entry α :=
+  if scope.isAnonymous then .global a else .scoped scope a
+
+/-- The proof a record names: the constant at its universe parameters. -/
+def recordProof (env : Environment) (p : Name) : IO Expr := do
+  let some c := env.find? p | throw <| IO.userError s!"a record's proof {p} is not in the environment"
+  return mkConst p (c.levelParams.map Level.param)
+
+/-- A discrimination tree key: `.const n a` (0), `.star` (1), `.other` (2), `.arrow` (3), `.proj n a b` (4), a natural
+literal `a` (5) or a string literal `s` (6). -/
+def mkKey (kind : Nat) (n : Name) (a b : Nat) (s : String) : DiscrTree.Key :=
+  match kind with
+  | 0 => .const n a
+  | 1 => .star
+  | 2 => .other
+  | 3 => .arrow
+  | 4 => .proj n a b
+  | 5 => .lit (.natVal a)
+  | _ => .lit (.strVal s)
+
+def binderInfoOfString : String → Except String BinderInfo
+  | "default" => pure .default
+  | "implicit" => pure .implicit
+  | "strictImplicit" => pure .strictImplicit
+  | "instImplicit" => pure .instImplicit
+  | s => throw s!"a binder info {s}"
+
+def simpSetExt (set : Name) : IO SimpExtension := do
+  let some (_, e) := (← simpSets).find? (·.1 == set) | throw <| IO.userError s!"no simp set {set}"
+  return e
+
+/-- A simp theorem of simp set `set`. -/
+unsafe def simpThmEntries (env : Environment) (set thm proof : Name) (levelParams : Array Name)
+    (keys : Array DiscrTree.Key) (priority : Nat) (post perm inv rfl : Bool) (scope : Name) : IO (Array RecordEntry) := do
+  let proof ← recordProof env proof
+  let e : SimpEntry := .thm {
+    keys, levelParams, proof, priority, post, perm
+    origin := .decl thm post inv
+    rfl }
+  return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
+
+/-- A declaration simp set `set` unfolds, with its equation theorems `thms` when `withThms`. -/
+unsafe def simpUnfoldEntries (set decl : Name) (withThms : Bool) (thms : Array Name) (scope : Name) :
+    IO (Array RecordEntry) := do
+  let e : SimpEntry := if withThms then .toUnfoldThms decl thms else .toUnfold decl
+  return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
+
+/-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
+theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
+unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
+    (symbols levelParams : Array Name) (scope : Name) : IO (Array RecordEntry) := do
+  let some (_, ext) := (← grindExtensions).find? (·.1 == attr) | throw <| IO.userError s!"no grind attribute {attr}"
+  let e : Grind.Entry ← match kind with
+    | 0 => pure (.cases decl eager)
+    | 1 => pure (.ext decl)
+    | 2 => pure (.funCC decl)
+    | _ => do
+      let proof ← recordProof env proof
+      pure (.inj {
+        levelParams, proof
+        symbols := symbols.toList.map .const
+        origin := .decl decl })
+  return #[recordEntry ext.ext.name (scopedEntry scope e)]
+
+unsafe def grindSymbolPrioEntries (decl : Name) (prio : Nat) (scope : Name) : IO (Array RecordEntry) :=
+  let e : Grind.SymbolPriorityEntry := { declName := decl, prio }
+  return #[recordEntry grindSymbolPrioExtName (scopedEntry scope e)]
+
+unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat) (scope : Name) :
+    IO (Array RecordEntry) :=
+  let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
+  return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
+
+/-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
+scoped one. None for a declaration `env` lacks. -/
+unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) (scope : Name) :
+    IO (Array RecordEntry) := do
+  unless env.contains n do return #[]
+  let status ← IO.ofExcept (reducibilityOfString status)
+  if scope.isAnonymous && (env.getModuleIdxFor? n).isNone then
+    return #[recordEntry reducibilityCoreExt.name (n, status)]
+  return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
+
+/-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
+eliminator (3, `sparseCasesOnExt`) or matcher-like (4). -/
+unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
+  let ext := match kind with
+    | 0 => metaExtName
+    | 1 => noncomputableExt.name
+    | 2 => auxRecExt.name
+    | 3 => sparseCasesOnExtName
+    | _ => Meta.matcherLikeExt.name
+  return #[recordEntry ext n]
+
+/-- `n`'s `noConfusion` shape: per constructor with `fields` when `perCtor`, else regular with `lhs` and `rhs`. -/
+unsafe def noConfusionEntries (n : Name) (arity : Nat) (perCtor : Bool) (fields lhs rhs : Nat) :
+    IO (Array RecordEntry) :=
+  let info : NoConfusionInfo := if perCtor then .perCtor arity fields else .regular arity lhs rhs
+  return #[recordEntry noConfusionExt.name (n, info)]
+
+/-- The sparse `casesOn` `n`: marked, with its shape. -/
+unsafe def sparseCasesOnEntries (n indName : Name) (majorPos arity : Nat) (ctors : Array Name) :
+    IO (Array RecordEntry) :=
+  let info : Meta.SparseCasesOnInfo := { indName, majorPos, arity, insterestingCtors := ctors }
+  return #[recordEntry sparseCasesOnExtName n, recordEntry sparseCasesOnInfoExtName (n, info)]
+
+/-- A generated congruence theorem's argument kinds. None for a theorem `env` lacks. -/
+unsafe def congrKindsEntries (env : Environment) (n : Name) (kinds : Array String) : IO (Array RecordEntry) := do
+  unless env.contains n do return #[]
+  let kinds ← IO.ofExcept (kinds.mapM congrKindOfString)
+  return #[recordEntry congrKindsExt.name (n, kinds)]
+
+/-- A functional induction principle's correspondence with its function. None for a principle `env` lacks. -/
+unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask : Array Bool) (params : Array String) :
+    IO (Array RecordEntry) := do
+  unless env.contains n do return #[]
+  let info : FunIndInfo := ⟨funName, n, levelMask, ← IO.ofExcept (params.mapM funIndParamOfString)⟩
+  return #[recordEntry funIndInfoExt.name (n, info)]
+
+/-- The structure `n`'s `StructureInfo`: its fields (in declaration order, `subobjects` and `autoParams` anonymous when
+none; an auto-parameter as its tactic's syntax, the value of its `_autoParam` declaration in `env`) and its parents. -/
+unsafe def structureEntries (env : Environment) (n : Name) (fieldNames names projFns subobjects : Array Name)
+    (binderInfos : Array String) (autoParams parentNames : Array Name) (parentSubobjects : Array Bool)
+    (parentProjFns : Array Name) : IO (Array RecordEntry) := do
+  let opt (a : Name) : Option Name := if a.isAnonymous then none else some a
+  let mut fields := #[]
+  for i in [0:names.size] do
+    let binderInfo ← IO.ofExcept (binderInfoOfString binderInfos[i]!)
+    fields := fields.push ({
+      fieldName := names[i]!
+      projFn := projFns[i]!
+      subobject? := opt subobjects[i]!
+      binderInfo
+      autoParam? := (opt autoParams[i]!).bind fun a => (env.find? a).bind (·.value?) } : StructureFieldInfo)
+  let parents := (List.range parentNames.size).toArray.map fun i => ({
+    structName := parentNames[i]!
+    subobject := parentSubobjects[i]!
+    projFn := parentProjFns[i]! } : StructureParentInfo)
+  let info : StructureInfo := {
+    structName := n, fieldNames
+    fieldInfo := fields.qsort StructureFieldInfo.lt
+    parentInfo := parents }
+  return #[recordEntry structureExtName info]
+
+/-- A matcher's `MatcherInfo`: its alternatives' fields, overlap counts and unit thunks, its eliminator universe's
+position when `hasUElim`, its discriminants' equation names (anonymous when none), and for each alternative in
+`overlapped` the alternatives that may overlap it. -/
+def matcherInfo (numParams numDiscrs : Nat) (altFields altOverlaps : Array Nat) (altUnitThunks : Array Bool)
+    (hasUElim : Bool) (uElimPos : Nat) (hNames : Array Name) (overlapped : Array Nat) (overlapping : Array (Array Nat)) :
+    Meta.MatcherInfo := Id.run do
+  let mut overlaps : Meta.Match.Overlaps := {}
+  for i in [0:overlapped.size] do
+    for s in overlapping[i]! do
+      overlaps := overlaps.insert s overlapped[i]!
+  let altInfos := (List.range altFields.size).toArray.map fun i => ({
+    numFields := altFields[i]!
+    numOverlaps := altOverlaps[i]!
+    hasUnitThunk := altUnitThunks[i]! } : Meta.Match.AltParamInfo)
+  let discrInfos := hNames.map fun h => if h.isAnonymous then ({} : Meta.Match.DiscrInfo) else { hName? := some h }
+  return {
+    numParams, numDiscrs, altInfos, discrInfos, overlaps
+    uElimPos? := if hasUElim then some uElimPos else none }
+
+unsafe def matcherEntries (n : Name) (info : Meta.MatcherInfo) : IO (Array RecordEntry) :=
+  let e : Meta.Match.Extension.Entry := { name := n, info }
+  return #[recordEntry Meta.Match.Extension.extension.name e]
+
+/-- Lean's `MatchEqns` of the native elaborator's equations of a matcher: their names, the splitter and the splitter's
+`MatcherInfo`. -/
+def matchEqnsOf (eqnNames : Array Name) (splitterName : Name) (info : Meta.MatcherInfo) : Meta.Match.MatchEqns :=
+  { eqnNames, splitterName, splitterMatchInfo := info }
+
+/-- A class with its out-parameters and out-universe-parameters. `classExtension` exports every entry, a private
+class's too. -/
+unsafe def classEntries (n : Name) (outParams outLevelParams : Array Nat) : IO (Array RecordEntry) :=
+  let e : ClassEntry := { name := n, outParams, outLevelParams }
+  return #[recordEntry classExtension.name e]
+
+unsafe def projectionEntries (n ctorName : Name) (numParams i : Nat) (fromClass : Bool) : IO (Array RecordEntry) :=
+  let p : ProjectionFunctionInfo := { ctorName, numParams, i, fromClass }
+  return #[recordEntry projectionFnInfoExt.name (n, p)]
+
+/-- What a module whose entries of extension `ext` are `entries` (as its state adds them) exports at the exported and
+the private level, as `.olean` stores them: the extension's `exportEntriesFn` on the state of no imports with the
+entries added, in `env`. -/
+unsafe def recordsExportUnsafe (env : Environment)
+    (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) (entries : Array EnvExtensionEntry) :
+    IO (Array EnvExtensionEntry × Array EnvExtensionEntry) := do
+  let s ← ext.addImportedFn #[] { env, opts := {} }
+  let oe := ext.exportEntriesFn env (entries.foldl ext.addEntryFn s)
+  return (oe.exported, oe.private)
 
 
 /-- The name of Lean's private `namespacesExt`. -/
@@ -1267,95 +1072,137 @@ unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
 @[implemented_by tagStateUnsafe]
 opaque tagState (ext : Name) (env : Environment) : IO NameSet
 
-/-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
-def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
+/-- The record of simp set `attr`'s entry `e`, global when `scope` is `null`. -/
+def simpRecord (attr : Name) (scope : Json) : SimpEntry → String
+  | .thm t =>
+    let (n, inv) := match t.origin with
+      | .decl n _ inv => (nameToJson n, inv)
+      | _ => (Json.null, false)
+    let proof := match t.proof with
+      | .const p _ => nameToJson p
+      | _ => Json.null
+    record [("simp", nameToJson attr), ("thm", n), ("proof", proof),
+      ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
+      ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+      ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+  | .toUnfold n => record [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+  | .toUnfoldThms n thms =>
+    record [("simp", nameToJson attr), ("unfoldThms", nameToJson n), ("thms", Json.arr (thms.map nameToJson)),
+      ("scope", scope)]
+
+/-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
+the extensions whose module states take the module's records (`decodedExtensions`). -/
+unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
   let mut out := #[]
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
-    for e in newEntries ext env₀ env do
-      let (scope, e) := scopeOf e
-      match e with
-      | .thm t =>
-        let (n, inv) := match t.origin with
-          | .decl n _ inv => (nameToJson n, inv)
-          | _ => (Json.null, false)
-        let proof := match t.proof with
-          | .const p _ => nameToJson p
-          | _ => Json.null
-        out := out.push <| record [("simp", nameToJson attr), ("thm", n), ("proof", proof),
-          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
-          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
-          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
-      | .toUnfold n => out := out.push <| record [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
-      | .toUnfoldThms n thms =>
-        out := out.push <| record [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
-          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
+    for entry in newEntries ext env₀ env do
+      let es := #[recordEntry ext.ext.name entry]
+      let (scope, e) := scopeOf entry
+      out := out.push (simpRecord attr scope e, es)
   for (attr, ext) in (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1) do
     unless changed.contains ext.ext.name do continue
-    for e in newEntries ext env₀ env do
-      let (scope, e) := scopeOf e
-      out := out.push <| record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
-        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+    for entry in newEntries ext env₀ env do
+      let (scope, e) := scopeOf entry
+      let proc ← (Simp.toSimprocEntry e).run { env, opts := {} }
+      let added : ScopedEnvExtension.Entry Simp.SimprocEntry := match entry with
+        | .global _ => .global proc
+        | .scoped ns _ => .scoped ns proc
+      out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
   if changed.contains instanceExtension.ext.name then
     for e in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf e
       let some n := e.globalName? | continue
       let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
-      out := out.push <| record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
-        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))]
+      out := out.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
+        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))], #[])
   if changed.contains Term.termElabAttribute.ext.ext.name then
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
-      out := out.push <| record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
+      out := out.push (record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
   if changed.contains reducibilityExtraExt.ext.name then
-    for e in newEntries reducibilityExtraExt env₀ env do
-      let (scope, (n, status)) := scopeOf e
-      out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)]
+    for entry in newEntries reducibilityExtraExt env₀ env do
+      let (scope, (n, status)) := scopeOf entry
+      out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)],
+        #[recordEntry reducibilityExtraExt.ext.name entry])
   if changed.contains reducibilityCoreExt.name then
     let old := reducibilityCoreExt.getState env₀
     for (n, status) in (reducibilityCoreExt.getState env).toList do
       if old.find? n != some status then
-        out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)]
+        out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)],
+          #[recordEntry reducibilityCoreExt.name (n, status)])
   if changed.contains `eqnsAttribute then
     if let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == `eqnsAttribute) then
       for e in moduleEntries env ext do
         let (n, thms) := eqnsEntry e
-        out := out.push <| record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))]
+        out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
-    for e in newEntries ext env₀ env do
-      let (scope, e) := scopeOf e
-      out := out.push (grindRecord attr scope e)
+    for entry in newEntries ext env₀ env do
+      let (scope, e) := scopeOf entry
+      out := out.push (grindRecord attr scope e, #[recordEntry ext.ext.name entry])
   if changed.contains grindSymbolPrioExtName then
     for e in ← newModuleEntries env₀ env grindSymbolPrioExtName do
       let (scope, n, prio) := grindSymbolPrio e
-      out := out.push <| record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)]
+      out := out.push (record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)],
+        #[⟨grindSymbolPrioExtName, e⟩])
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do
-        out := out.push <| record [("namespace", nameToJson n)]
+        out := out.push (record [("namespace", nameToJson n)], #[])
   if changed.contains protectedExt.name then
     let old := protectedExt.getState env₀
     for n in (protectedExt.getState env).toList do
       unless old.contains n do
-        out := out.push <| record [("protected", nameToJson n)]
+        out := out.push (record [("protected", nameToJson n)], #[])
   if changed.contains congrKindsExt.name then
     let old := congrKindsExt.getState env₀
     for (n, kinds) in (congrKindsExt.getState env).toList do
       unless old.find? n == some kinds do
-        out := out.push (congrKindsRecord n kinds)
+        out := out.push (congrKindsRecord n kinds, #[recordEntry congrKindsExt.name (n, kinds)])
   if changed.contains funIndInfoExt.name then
     let old := funIndInfoExt.getState env₀
     for (n, info) in (funIndInfoExt.getState env).toList do
       unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
-        out := out.push (funIndInfoRecord info)
+        out := out.push (funIndInfoRecord info, #[recordEntry funIndInfoExt.name (n, info)])
   for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
         unless old.contains n do
-          out := out.push <| record [(key, nameToJson n)]
+          out := out.push (record [(key, nameToJson n)], #[recordEntry ext n])
   return out
+
+/-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
+run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
+sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
+`env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
+(`activateScoped`, as `open … in` does). -/
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String × Array Name) := do
+  let sets ← simpSets
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let mut out := (← newRecords env₀ env changed).map (·.1)
+  for (attr, ext) in sets do
+    let s₀ := ext.getState env₀
+    let s := ext.getState env
+    if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
+    for t in s.post.values ++ s.pre.values do
+      unless s₀.lemmaNames.contains t.origin do
+        out := out.push (simpRecord attr Json.null (.thm t))
+    for n in s.toUnfold.toList do
+      unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
+        out := out.push (simpRecord attr Json.null (.toUnfold n))
+    for (n, thms) in s.toUnfoldThms.toList do
+      unless s₀.toUnfoldThms.contains n do
+        out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
+  let active (env : Environment) : NameSet :=
+    match (instanceExtension.ext.getState env).stateStack with
+    | top :: _ => top.activeScopes
+    | [] => {}
+  let active₀ := active env₀
+  let namespaces := (active env).toList.filter (!active₀.contains ·)
+  return (out, namespaces.toArray)
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"

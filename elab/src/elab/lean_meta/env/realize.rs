@@ -43,12 +43,9 @@ struct View {
     added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
-    import_layer: usize,
     layers_ready: bool,
-    layer_records: crate::shared::Shared<Vec<super::super::RecordKey>>,
     order: crate::shared::Shared<Vec<(String, bool)>>,
     scoped_dependency_layer: usize,
-    scoped_import_layer: usize,
     scoped_entries_layer: usize,
     initial: rustc_hash::FxHashSet<usize>,
     replay_local: rustc_hash::FxHashSet<usize>,
@@ -71,8 +68,8 @@ impl View {
     }
     fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
-        fields!(base, envs, epoch, added_at, consts, dependency_layer, import_layer, layers_ready,
-            layer_records, order, scoped_dependency_layer, scoped_import_layer, scoped_entries_layer, initial,
+        fields!(base, envs, epoch, added_at, consts, dependency_layer, layers_ready,
+            order, scoped_dependency_layer, scoped_entries_layer, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
@@ -476,26 +473,6 @@ mod tests {
         exts.added_at.insert(20, 9);
         assert_eq!(captured.added_at.get(&10), Some(&3));
         assert!(!captured.added_at.contains_key(&20));
-    }
-
-    #[test]
-    fn discarded_realization_records_have_distinct_cache_identities() {
-        std::thread::spawn(|| {
-            super::super::super::set_imports(&[]);
-            let initial = super::super::super::RECORDS.with(|r| r.borrow().clone());
-            let record = |value| super::super::super::take_record(|| "Source".into(), &serde_json::json!({"reducibility": value}));
-            record("reducible");
-            let first = record_key("Source");
-            super::super::super::RECORDS.with(|r| r.replace(initial));
-            record("irreducible");
-            let second = record_key("Source");
-            assert_eq!(first.count, second.count);
-            assert_ne!(first, second);
-            let mut layers = ImportLayers::default();
-            let a = layers.extend(0, ImportSource::Project("Source".into(), true, first));
-            let b = layers.extend(0, ImportSource::Project("Source".into(), true, second));
-            assert_ne!(a, b);
-        }).join().unwrap();
     }
 
     #[test]

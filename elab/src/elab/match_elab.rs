@@ -1088,7 +1088,11 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let base = self.m.ctx_erase(lctx, explicit);
         self.m.set_lctx(base);
+        // `pack`/`unpack` abstract the patterns and the match type over the pattern variables, the metavariables of
+        // implicit ones among them, and instantiate them with the new variables: substitutions of each, not an
+        // assignment of a variable outside a metavariable's context.
         let mut s = super::goal::FVarSubst::default();
+        let mut ms: rustc_hash::FxHashMap<u32, Expr> = rustc_hash::FxHashMap::default();
         let mut decls = Vec::new();
         let mut names = Vec::new();
         for &p in ps2.iter().rev() {
@@ -1107,8 +1111,7 @@ impl<C: Core> Elab<C> {
                 }
                 _ => unreachable!(),
             };
-            let ty = self.m.instantiate_mvars(ty);
-            let ty = self.fsub_apply(&s, ty);
+            let ty = self.unpack_apply(&s, &ms, ty);
             let ty = self.erase_pattern_annotations(ty);
             let name = if name.is_anon() {
                 let x = self.m.n("x");
@@ -1122,19 +1125,19 @@ impl<C: Core> Elab<C> {
                 E::FVar(x) => {
                     s.insert(x, y);
                 }
-                E::MVar(m) => self.m.assign(m, y),
+                E::MVar(m) => {
+                    ms.insert(m, y);
+                }
                 _ => unreachable!(),
             }
             decls.push(yid);
         }
         let mut pats = Vec::new();
         for p in ps2 {
-            let p = self.m.instantiate_mvars(p);
-            let p = self.fsub_apply(&s, p);
+            let p = self.unpack_apply(&s, &ms, p);
             pats.push(self.dep_to_pattern(p)?);
         }
-        let mt = self.m.instantiate_mvars(match_type);
-        let mt = self.fsub_apply(&s, mt);
+        let mt = self.unpack_apply(&s, &ms, match_type);
         let mt = self.erase_pattern_annotations(mt);
         // `savePatternInfo`: each explicit pattern variable's binder, with its variable in the alternative.
         for (stx, x) in binders.iter().zip(explicit) {
@@ -1143,6 +1146,21 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok((decls, pats, mt))
+    }
+
+    /// `e` with its metavariables instantiated and the pattern variables, free variables (`s`) and metavariables
+    /// (`ms`), replaced by the alternative's.
+    pub(super) fn unpack_apply(&mut self, s: &super::goal::FVarSubst, ms: &rustc_hash::FxHashMap<u32, Expr>, e: Expr) -> Expr {
+        let e = self.m.instantiate_mvars(e);
+        let e = self.fsub_apply(s, e);
+        if ms.is_empty() || !self.m.st_ref().ex.has_mvar(e) {
+            return e;
+        }
+        let e = self.m.st().replace(e, &mut |st, x, _| match st.get(x) {
+            E::MVar(m) => ms.get(&m).copied(),
+            _ => None,
+        });
+        self.m.instantiate_mvars(e)
     }
 
     /// Lean's `setMVarUserNamesAt`: a pattern variable left as an unnamed metavariable, an argument of an
