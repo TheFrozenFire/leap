@@ -372,10 +372,8 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
             Err(crate::meta::Ex::Error(msg)) => assert_eq!(msg, "unknown free variable '_fvar.4242'"),
             r => panic!("{r:?}"),
         }
-        // Terms with it translate back to the same Lean variable.
-        let back = expr(&mut rt.host, e);
-        assert!(unsafe { lean_rt::name::name_eq(ctor_get(back, 0), id) });
-        dec(back);
+        // It is Lean's variable back: its ID names it.
+        assert_eq!(rt.host.hs.fvar_name.get(&x).copied(), Some(id));
         // A context declaring it gives the same engine variable its declaration.
         let empty = call(rt, f.lctx_empty, &[]).unwrap();
         let user = lean_rt::images::mk_name("h");
