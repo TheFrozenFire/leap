@@ -52,6 +52,15 @@ impl<C: Core> Elab<C> {
         } else {
             Vec::new()
         };
+        // `isModifyOp?`: a lone field `[i]… := v` updates the one source at index `i` (`elabModifyOp`).
+        let field_stxs: Vec<Syntax> = stx.arg(2).arg(0).args().iter().filter(|f| f.kind() == self.k.struct_inst_field).cloned().collect();
+        if let Some(f) = field_stxs.iter().find(|f| f.arg(0).arg(0).kind() == self.k.struct_inst_array_ref) {
+            if field_stxs.len() > 1 {
+                return err("invalid {...} notation, can't mix field and `[..]` at a given level");
+            }
+            let f = f.clone();
+            return self.elab_modify_op(stx, &f, &src_stx, expected);
+        }
         let mut fields: Vec<Field> = Vec::new();
         // `expandFields`: a field `a.b… := v` is part of the nested field `a`, the instance `{ … with b… := v }`.
         let mut nested: Vec<(Name, Vec<Syntax>)> = Vec::new();
@@ -61,11 +70,28 @@ impl<C: Core> Elab<C> {
             }
             let lval = f.arg(0);
             let Some(n) = lval.arg(0).ident_name() else { return err("unsupported structure instance field") };
-            if lval.arg(1).nargs() > 0 {
-                return err("unsupported structure instance field path");
-            }
             let n = self.m.st().names.erase_macro_scopes(n);
             let parts = self.m.st_ref().names.parts(n);
+            if parts.len() == 1 && lval.arg(1).nargs() > 0 {
+                // `a[i]… := v` or `a.b… := v` written as a path: part of the nested field `a`, its rest the subfield's.
+                let comps = lval.arg(1).args().to_vec();
+                let first = if comps[0].kind() == self.k.struct_inst_array_ref { comps[0].clone() } else { comps[0].arg(1) };
+                let sub_lval = Syntax::node(lval.kind(), vec![first, Syntax::node(self.k.null, comps[1..].to_vec())]);
+                let mut args = f.args().to_vec();
+                args[0] = sub_lval;
+                let sub = Syntax::node(f.kind(), args);
+                if fields.iter().any(|g| g.name == n) && !nested.iter().any(|(h, _)| *h == n) {
+                    return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(n)));
+                }
+                match nested.iter_mut().find(|(h, _)| *h == n) {
+                    Some((_, subs)) => subs.push(sub),
+                    None => {
+                        nested.push((n, vec![sub]));
+                        fields.push(Field { name: n, val: FieldVal::Term(Syntax::missing()) });
+                    }
+                }
+                continue;
+            }
             if parts.len() > 1 {
                 let names = &mut self.m.st().names;
                 let head = names.mk(Name::ANON, parts[0]);
@@ -140,6 +166,45 @@ impl<C: Core> Elab<C> {
             f.val = FieldVal::Term(inst);
         }
         self.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false)
+    }
+
+    /// Lean's `elabModifyOp`: `{ src with [i] rest := v }` is `src.modifyOp (idx := i) (fun s => v')`, `v'` being `v`
+    /// without `rest`, else `{ s with rest := v }`.
+    fn elab_modify_op(&mut self, stx: &Syntax, field: &Syntax, srcs: &[Syntax], expected: Option<Expr>) -> R<Expr> {
+        if srcs.len() != 1 {
+            return err("invalid {...} notation, exactly one explicit source is required when using '[<index>] := <value>' update notation");
+        }
+        if stx.arg(3).arg(0).nargs() > 0 {
+            return err("invalid {...} notation, '[<index>] := <value>' update notation does not support ellipsis");
+        }
+        let null = self.k.null;
+        let lval = field.arg(0);
+        let idx = lval.arg(0).arg(1);
+        let rest = lval.arg(1);
+        let s = Syntax::ident(self.macro_scoped("s"));
+        let val = if rest.nargs() == 0 {
+            self.expand_struct_inst_field(&field.arg(1))?
+        } else {
+            let comps = rest.args().to_vec();
+            let first = if comps[0].kind() == self.k.struct_inst_array_ref { comps[0].clone() } else { comps[0].arg(1) };
+            let mut args = field.args().to_vec();
+            args[0] = Syntax::node(lval.kind(), vec![first, Syntax::node(null, comps[1..].to_vec())]);
+            let val_field = Syntax::node(field.kind(), args);
+            let with = Syntax::node(null, vec![Syntax::node(null, vec![s.clone()]), Syntax::atom("with")]);
+            let fields = Syntax::node(stx.arg(2).kind(), vec![Syntax::node(null, vec![val_field])]);
+            let mut inst = stx.args().to_vec();
+            inst[1] = with;
+            inst[2] = fields;
+            Syntax::node(stx.kind(), inst)
+        };
+        let modify_op = self.m.n("modifyOp");
+        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
+        let idx_name = self.m.n("idx");
+        let named = Syntax::node(self.k.named_argument, vec![Syntax::atom("("), Syntax::ident(idx_name), Syntax::atom(":="), idx, Syntax::atom(")")]);
+        let basic = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, vec![s]), Syntax::node(null, vec![]), Syntax::atom("=>"), val]);
+        let fun = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
+        let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, fun])]);
+        self.elab(&app, expected)
     }
 
     /// Lean's `getStructName`: postponed while the expected type is unknown, then the structure of the expected type
