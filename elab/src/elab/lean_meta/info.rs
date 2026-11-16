@@ -310,38 +310,6 @@ impl Conv {
         })
     }
 
-    /// The type or value `e` of the last declaration of context `c`, instantiated when that mentions only the
-    /// declarations before it, as Lean's contexts always do. The engine's assignments can break that (Lean's
-    /// `checkAssignment` keeps them from it): the term is kept as it is, its metavariables declared, so that the
-    /// context stays one Lean can have.
-    fn decl_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, c: Ctx) -> R<O> {
-        if !rt.host.elab().m.st_ref().ex.has_any_mvar(e) {
-            return self.expr(rt, e);
-        }
-        let i = rt.host.elab().m.instantiate_mvars(e);
-        let before: rustc_hash::FxHashSet<u32> = {
-            let xs = rt.host.elab().m.ctx_fvars(c);
-            xs[..xs.len().saturating_sub(1)].iter().copied().collect()
-        };
-        let mut stack = vec![i];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(x) = stack.pop() {
-            let st = rt.host.elab().m.st_ref();
-            if !st.ex.has_fvar(x) || !seen.insert(x) {
-                continue;
-            }
-            match st.get(x) {
-                E::FVar(f) if !before.contains(&f) => return self.expr(rt, e),
-                E::App(a, b) => stack.extend([a, b]),
-                E::Lam(_, _, a, b) | E::Pi(_, _, a, b) => stack.extend([a, b]),
-                E::Let(_, a, b, c, _) => stack.extend([a, b, c]),
-                E::Proj(_, _, a) | E::MData(_, a) => stack.push(a),
-                _ => {}
-            }
-        }
-        self.expr(rt, i)
-    }
-
     /// The local context `c` as Lean's, built on its predecessor's.
     fn lctx<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
         if self.live {
@@ -368,11 +336,11 @@ impl Conv {
             let d = rt.host.elab().m.fdecl(x).clone();
             let id = Self::var(self.fvar_prefix, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
-            let ty = self.decl_term(rt, d.ty, ctx)?;
+            let ty = self.term(rt, d.ty)?;
             l = match d.val {
                 None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), 0])?,
                 Some(v) => {
-                    let v = self.decl_term(rt, v, ctx)?;
+                    let v = self.term(rt, v)?;
                     call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
                 }
             };

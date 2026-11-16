@@ -90,6 +90,12 @@ pub enum AuxKind {
     Axiom,
 }
 
+/// A binder of `addAutoBoundImplicits` or `extraCtorParams`: a variable, or a metavariable left unassigned.
+enum Binder {
+    MVar(u32),
+    FVar(Expr),
+}
+
 impl<C: Core> Elab<C> {
     /// `addDeclCore`'s exported view for an auxiliary added in the current declaration context.
     pub(crate) fn aux_export(&self, name: Name, kind: AuxKind) -> crate::modules::Exported {
@@ -766,8 +772,8 @@ impl<C: Core> Elab<C> {
     fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
-        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let n_autos = var_fvars.len() - vars.len();
         // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
@@ -806,7 +812,8 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
         }))?;
-        let mut bfvars = self.add_auto_bound(autos, bfvars)?;
+        let mut ty = ty;
+        let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
         if kind == DeclKind::Instance {
             ty = self.cleanup_of_nat(ty);
@@ -1104,39 +1111,95 @@ impl<C: Core> Elab<C> {
         Ok((r?, autos))
     }
 
-    /// Lean's `addAutoBoundImplicits` and `mkForallFVars'`: `autos ++ xs`, each auto-bound local
-    /// preceded by the unassigned metavariables of its type (`collectUnassignedMVars`), which
-    /// become implicit locals.
-    pub(super) fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
+    /// Lean's `addAutoBoundImplicits`: the auto-bound variables, each after the unassigned metavariables of its type
+    /// (those of their types first), then `xs`, with `terms` (elaborated over them) substituted (`rebind`).
+    pub(super) fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>, terms: &mut [Expr]) -> R<Vec<Expr>> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let mut r = Vec::new();
-        for a in autos {
+        let mut order = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        for &a in &autos {
             let t = self.m.fdecl(self.m.fvar_id(a)).ty;
-            self.bind_unassigned_mvars(t, &mut r);
+            self.unassigned_binders(t, &mut seen, &mut order);
             let t = self.m.instantiate_mvars(t);
             if self.fvars_of(t).iter().any(|f| ids.contains(f)) {
                 return err(format!("invalid auto implicit argument {}, it depends on an explicitly provided argument", self.show(a)));
             }
-            r.push(a);
+            order.push(Binder::FVar(a));
         }
-        r.extend(xs);
-        Ok(r)
+        order.extend(xs.into_iter().map(Binder::FVar));
+        Ok(self.rebind(order, terms))
     }
 
-    /// Bind each unassigned metavariable of `t`, after those of its type, to a new implicit local.
-    pub(super) fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
+    /// `extraCtorParams`: the unassigned metavariables of `t` (those of their types first) as binders before `xs`,
+    /// with `terms` substituted (`rebind`).
+    pub(super) fn bind_unassigned_before(&mut self, t: Expr, xs: Vec<Expr>, terms: &mut [Expr]) -> Vec<Expr> {
+        let mut order = Vec::new();
+        self.unassigned_binders(t, &mut rustc_hash::FxHashSet::default(), &mut order);
+        order.extend(xs.into_iter().map(Binder::FVar));
+        self.rebind(order, terms)
+    }
+
+    /// The unassigned metavariables of `t`, after those of their types, not in `seen`.
+    fn unassigned_binders(&mut self, t: Expr, seen: &mut rustc_hash::FxHashSet<u32>, out: &mut Vec<Binder>) {
         for m in self.m.collect_mvars(t) {
-            if self.m.is_assigned(m) {
+            if self.m.is_assigned(m) || !seen.insert(m) {
                 continue;
             }
             let mt = self.m.mdecl(m).ty;
-            self.bind_unassigned_mvars(mt, out);
-            let mt = self.m.instantiate_mvars(mt);
-            let n = self.macro_scoped("x");
-            let x = self.m.push_local(n, mt, None, BI::Implicit, false);
-            self.m.assign(m, x);
-            out.push(x);
+            self.unassigned_binders(mt, seen, out);
+            out.push(Binder::MVar(m));
         }
+    }
+
+    /// The binders `order` as variables. Lean keeps a metavariable among them as a binder, which `mkForallFVars`
+    /// abstracts; here the binders are made again in order, each metavariable a variable before the binders whose
+    /// types have it, the later ones' types and `terms` substituted, nothing assigned. Without a metavariable, the
+    /// variables as they are.
+    fn rebind(&mut self, order: Vec<Binder>, terms: &mut [Expr]) -> Vec<Expr> {
+        if !order.iter().any(|b| matches!(b, Binder::MVar(_))) {
+            return order.into_iter().map(|b| match b {
+                Binder::FVar(x) => x,
+                Binder::MVar(_) => unreachable!(),
+            }).collect();
+        }
+        let old: Vec<u32> = order.iter().filter_map(|b| match b {
+            Binder::FVar(x) => Some(self.m.fvar_id(*x)),
+            Binder::MVar(_) => None,
+        }).collect();
+        let base = self.m.ctx_erase(self.m.lctx(), &old);
+        self.m.set_lctx(base);
+        let mut fs = super::goal::FVarSubst::default();
+        let mut ms = rustc_hash::FxHashMap::default();
+        let mut out = Vec::with_capacity(order.len());
+        for b in order {
+            match b {
+                Binder::MVar(m) => {
+                    // `mkBinding`: the metavariable's name, else a fresh `x`; its type head-beta-reduced.
+                    let (ty, un) = {
+                        let d = self.m.mdecl(m);
+                        (d.ty, d.user_name)
+                    };
+                    let ty = self.unpack_apply(&fs, &ms, ty);
+                    let ty = self.m.st().head_beta(ty);
+                    let n = if un == crate::name::Name::ANON { self.macro_scoped("x") } else { un };
+                    let x = self.m.push_local(n, ty, None, BI::Implicit, false);
+                    ms.insert(m, x);
+                    out.push(x);
+                }
+                Binder::FVar(a) => {
+                    let d = self.m.fdecl(self.m.fvar_id(a)).clone();
+                    let ty = self.unpack_apply(&fs, &ms, d.ty);
+                    let val = d.val.map(|v| self.unpack_apply(&fs, &ms, v));
+                    let y = self.m.push_local(d.name, ty, val, d.bi, d.nondep);
+                    fs.insert(self.m.fvar_id(a), y);
+                    out.push(y);
+                }
+            }
+        }
+        for t in terms {
+            *t = self.unpack_apply(&fs, &ms, *t);
+        }
+        out
     }
 
     /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.

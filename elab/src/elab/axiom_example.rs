@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
         let ((xs, ty), autos) = self.with_auto_bound(|me| {
@@ -72,7 +72,8 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
         })?;
-        let xs = self.add_auto_bound(autos, xs)?;
+        let mut ty = ty;
+        let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.m.mk_forall(&xs, ty)?;
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
