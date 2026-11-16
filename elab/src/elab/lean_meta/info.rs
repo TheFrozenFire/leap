@@ -134,8 +134,17 @@ fn some(x: O) -> O {
     }
 }
 
+/// Call a helper with owned arguments, releasing those its declaration borrows.
 fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
-    rt.call(f, args).map(|r| r as O)
+    debug_assert!(args.len() <= 64);
+    let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
+        .filter(|(_, p)| p.borrow && p.ty.is_obj()).fold(0u64, |mask, (i, _)| mask | (1 << i));
+    let result = rt.call(f, args);
+    while borrowed != 0 {
+        dec(args[borrowed.trailing_zeros() as usize] as O);
+        borrowed &= borrowed - 1;
+    }
+    result.map(|r| r as O)
 }
 
 /// `f` on the running conversion.
