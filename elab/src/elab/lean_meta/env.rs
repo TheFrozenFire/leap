@@ -1598,7 +1598,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let add = unsafe { ctor_get(p, 3) };
     for rec in &recs {
         let es = record_entries(rt, env, rec)?;
-        for e in entries_of(es, &name, RECORD_ENTRY_ADD) {
+        for e in entries_of(es, &name) {
             inc(e);
             inc(add);
             st = rt.apply(add, &[st, e])?;
@@ -1614,15 +1614,12 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     Ok(out)
 }
 
-/// `RecordEntry`'s fields: the extension's name, the entry as the module exports it and as the state adds it.
-const RECORD_ENTRY_OLEAN: usize = 1;
-const RECORD_ENTRY_ADD: usize = 2;
-
-/// The `field` forms (borrowed) of the entries of extension `name` among the `RecordEntry`s `es` (borrowed).
-fn entries_of(es: O, name: &str, field: usize) -> Vec<O> {
+/// The entries (borrowed) of extension `name` among the `RecordEntry`s `es` (borrowed; an extension's name and its
+/// entry), as the extension's state adds them.
+fn entries_of(es: O, name: &str) -> Vec<O> {
     (0..unsafe { array_size(es) }).map(|k| unsafe { array_get(es, k) })
         .filter(|&r| lean_rt::name::name_string(unsafe { ctor_get(r, 0) }) == name)
-        .map(|r| unsafe { ctor_get(r, field) })
+        .map(|r| unsafe { ctor_get(r, 1) })
         .collect()
 }
 
@@ -2157,28 +2154,30 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     for k in 0..unsafe { array_size(pexts) } {
         let p = unsafe { array_get(pexts, k) };
         // An extension whose module states take the build modules' records exports the module's own records'
-        // entries (its state also holds the entries of the build modules it imports); one whose state the module
-        // carries exports what its state exports.
+        // entries (its state also holds the entries of the build modules it imports), as its `exportEntriesFn`
+        // exports a state of just them; one whose state the module carries exports what its state exports.
         let i = ext_idx(unsafe { ctor_get(p, 0) });
         let ext_name = unsafe { ctor_get(p, 1) };
         let name = lean_rt::name::name_string(ext_name);
         let parts = if decoded(rt, &name)? {
-            let mut parts = [Vec::new(), Vec::new()];
+            let mut entries = Vec::new();
             for rec in &records {
                 let es = record_entries(rt, env, rec)?;
-                let exported = super::records::exported(&rec.record);
-                for e in entries_of(es, &name, RECORD_ENTRY_OLEAN) {
-                    for (level, part) in parts.iter_mut().enumerate() {
-                        if level == 1 || exported {
-                            inc(e);
-                            part.push(e);
-                        }
-                    }
+                for e in entries_of(es, &name) {
+                    inc(e);
+                    entries.push(e);
                 }
                 dec(es);
             }
-            let [exported, private] = parts.map(|p| lean_rt::prims::array::mk_array(&p));
-            [super::records::export_order(rt, ext_name, exported)?, super::records::export_order(rt, ext_name, private)?]
+            let entries = lean_rt::prims::array::mk_array(&entries);
+            let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");
+            let out = rt.call_borrowing(g, &[env as u64, p as u64, entries as u64, bx(0) as u64]);
+            dec(entries);
+            let out = est_value(rt, out? as O, "a module's export of its records' entries")?;
+            let parts = unsafe { [ctor_get(out, 0), ctor_get(out, 1)] };
+            for &es in &parts { inc(es); }
+            dec(out);
+            parts
         } else if rt.host.exts.carried.contains(&i) {
             inc(env);
             inc(p);

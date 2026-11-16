@@ -843,14 +843,13 @@ def decodedExtensions : IO (Array Name) := do
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
 (`newRecords`); the native elaborator's are made by the constructors below, from the record's typed fields. -/
 
-/-- An entry of the persistent extension named `ext`: as the module exports it (`olean`, what `.olean` stores) and as
-the extension's state adds it (`add`; a simproc extension's entry then carries the simproc, `toSimprocEntry`). -/
+/-- An entry of the persistent extension named `ext`, as the extension's state adds it (a simproc extension's entry
+carries the simproc, `toSimprocEntry`). -/
 structure RecordEntry where
   ext : Name
-  olean : EnvExtensionEntry
-  add : EnvExtensionEntry
+  entry : EnvExtensionEntry
 
-unsafe def recordEntry {α} (ext : Name) (e : α) : RecordEntry := ⟨ext, unsafeCast e, unsafeCast e⟩
+unsafe def recordEntry {α} (ext : Name) (e : α) : RecordEntry := ⟨ext, unsafeCast e⟩
 
 /-- A scoped extension's entry: global when `scope` is anonymous, else scoped to namespace `scope`. -/
 def scopedEntry {α} (scope : Name) (a : α) : ScopedEnvExtension.Entry α :=
@@ -1035,20 +1034,15 @@ unsafe def projectionEntries (n ctorName : Name) (numParams i : Nat) (fromClass 
   let p : ProjectionFunctionInfo := { ctorName, numParams, i, fromClass }
   return #[recordEntry projectionFnInfoExt.name (n, p)]
 
-/-- The entries `es` of extension `ext` in the order the extension exports them: imported entries are looked up by
-binary search. -/
-unsafe def exportOrder (ext : Name) (es : Array EnvExtensionEntry) : Array EnvExtensionEntry :=
-  if ext == structureExtName then
-    ((es.map (unsafeCast · : EnvExtensionEntry → StructureInfo)).qsort StructureInfo.lt).map unsafeCast
-  else if ext == projectionFnInfoExt.name then
-    ((es.map (unsafeCast · : EnvExtensionEntry → Name × ProjectionFunctionInfo)).qsort
-      (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
-  -- Tag and map declaration extensions export their entries sorted (`binSearch` finds them by `Name.quickLt`).
-  else if [auxRecExt.name, sparseCasesOnExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name].contains ext then
-    ((es.map fun e => (unsafeCast e : Name)).qsort Name.quickLt).map unsafeCast
-  else if [noConfusionExt.name, sparseCasesOnInfoExtName].contains ext then
-    ((es.map fun e => (unsafeCast e : Name × Unit)).qsort (fun a b => Name.quickLt a.1 b.1)).map unsafeCast
-  else es
+/-- What a module whose entries of extension `ext` are `entries` (as its state adds them) exports at the exported and
+the private level, as `.olean` stores them: the extension's `exportEntriesFn` on the state of no imports with the
+entries added, in `env`. -/
+unsafe def recordsExportUnsafe (env : Environment)
+    (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) (entries : Array EnvExtensionEntry) :
+    IO (Array EnvExtensionEntry × Array EnvExtensionEntry) := do
+  let s ← ext.addImportedFn #[] { env, opts := {} }
+  let oe := ext.exportEntriesFn env (entries.foldl ext.addEntryFn s)
+  return (oe.exported, oe.private)
 
 
 /-- The name of Lean's private `namespacesExt`. -/
@@ -1110,7 +1104,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         | .global _ => .global proc
         | .scoped ns _ => .scoped ns proc
       out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
-        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast entry, unsafeCast added⟩])
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
   if changed.contains instanceExtension.ext.name then
     for e in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf e
@@ -1147,7 +1141,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in ← newModuleEntries env₀ env grindSymbolPrioExtName do
       let (scope, n, prio) := grindSymbolPrio e
       out := out.push (record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)],
-        #[⟨grindSymbolPrioExtName, e, e⟩])
+        #[⟨grindSymbolPrioExtName, e⟩])
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do

@@ -255,30 +255,6 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, boo
     Ok((out, made || !env_dependent))
 }
 
-/// Whether the module exports record `v`'s entries at the exported level too: simp and grind's `exportEntry?` omit
-/// annotations on private declarations, whose constants are only in the module's private part; tag extensions
-/// (`meta`, `noncomputable`, …) and `noConfusionExt` export every entry.
-pub(super) fn exported(v: &Value) -> bool {
-    let has = |k: &str| v.get(k).is_some();
-    let keys: &[&str] = if has("simp") {
-        &["unfold", "unfoldThms", "thm"]
-    } else if has("grind") {
-        &["ematch", "inj", "cases", "ext", "funCC"]
-    } else if has("simproc") {
-        &["simproc"]
-    } else if has("ext") {
-        &["ext"]
-    } else if has("sparseCasesOn") {
-        &["sparseCasesOn"]
-    } else if has("matcher") {
-        &["matcher"]
-    } else {
-        return true;
-    };
-    let decl = keys.iter().find_map(|&k| v.get(k)).expect("a record's declaration");
-    decl.get(0).and_then(Value::as_str) != Some("_private")
-}
-
 /// The `MatcherInfo` of a `matcher` record.
 fn matcher_info_of_record<C: Core>(rt: &mut Rt<H<C>>, v: &Value) -> R<O> {
     let alts = items(v, "altInfos")?;
@@ -334,12 +310,6 @@ fn matcher_info_with<C: Core>(rt: &mut Rt<H<C>>, mi: &crate::info::MatcherInfo, 
     call(rt, "Leap.matcherInfo", None, args, false)
 }
 
-/// The entries `es` (consumed) of extension `ext` (borrowed) in the order the extension exports them
-/// (`Leap.exportOrder`).
-pub(super) fn export_order<C: Core>(rt: &mut Rt<H<C>>, ext: O, es: O) -> R<O> {
-    inc(ext);
-    call(rt, "Leap.exportOrder", None, vec![A::O(ext), A::O(es)], false)
-}
 
 #[cfg(test)]
 mod tests {
@@ -360,28 +330,28 @@ mod tests {
             let env = env_root.0;
             let private = json!(["_private", "RecordTest", 0, "f"]);
             let cases = [
-                (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1, true),
-                (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1, false),
-                (json!({"grind": ["grind"], "ext": private, "scope": null}), 1, false),
-                (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1, true),
-                (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1, true),
-                (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1, true),
-                (json!({"meta": private}), 1, true),
-                (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1, true),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1, true),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1, true),
-                (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2, false),
+                (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1),
+                (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1),
+                (json!({"grind": ["grind"], "ext": private, "scope": null}), 1),
+                (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1),
+                (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1),
+                (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1),
+                (json!({"meta": private}), 1),
+                (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1),
+                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
+                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
+                (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
                 (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"name": ["x"], "projFn": ["RecordTest", "S", "x"],
                     "subobject": null, "binderInfo": "default"}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
-                    "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1, true),
+                    "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
                 (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
                     "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
-                    "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1, true),
-                (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1, true),
-                (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1, true),
-                (json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000}), 0, true),
+                    "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
+                (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
+                (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
+                (json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000}), 0),
             ];
-            for (v, count, at_exported) in cases {
+            for (v, count) in cases {
                 let (es, made) = native(rt, env, &v).unwrap();
                 assert!(made, "{v}");
                 assert_eq!(unsafe { array_size(es) }, count, "{v}");
@@ -389,7 +359,6 @@ mod tests {
                     let ext = lean_rt::name::name_string(unsafe { ctor_get(array_get(es, k), 0) });
                     assert!(super::super::env::decoded(rt, &ext).unwrap(), "{ext} of {v}");
                 }
-                assert_eq!(exported(&v), at_exported, "{v}");
                 dec(es);
             }
             // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
