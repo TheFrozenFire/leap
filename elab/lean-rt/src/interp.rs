@@ -320,8 +320,6 @@ pub struct Fun<H: Host> {
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
     pub code: Option<&'static Prog>,
-    /// The value of a nullary function, once computed.
-    pub cval: Option<u64>,
     /// Whether the host replaces it (`over`).
     pub host: bool,
 }
@@ -694,7 +692,6 @@ impl<H: Host> Rt<H> {
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
-        f.cval = None;
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.add_decl(d);
@@ -713,7 +710,7 @@ impl<H: Host> Rt<H> {
             None => Kind::Missing,
         };
         let host = over.is_some();
-        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, cval: None, host });
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
@@ -1090,7 +1087,7 @@ impl<H: Host> Rt<H> {
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
     fn constant(&mut self, f: u32) -> R<u64> {
-        if let Some(v) = self.fns[f as usize].cval {
+        if let Entry::Const(v) = self.entry[f as usize] {
             return Ok(v);
         }
         let v = if let Some(&init) = self.inits.get(&f) {
@@ -1118,7 +1115,6 @@ impl<H: Host> Rt<H> {
         if ret_obj {
             mark_persistent(v as O);
         }
-        self.fns[f as usize].cval = Some(v);
         self.entry[f as usize] = Entry::Const(v);
         Ok(v)
     }
