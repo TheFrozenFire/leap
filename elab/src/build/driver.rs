@@ -112,6 +112,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
         crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
     });
+    drop(plan);
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -143,6 +144,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
+    drop(plan);
+    drop(runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
     let cached = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
     let restored = cached.is_some();
@@ -168,6 +171,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
+    drop(parser_prefixes);
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);

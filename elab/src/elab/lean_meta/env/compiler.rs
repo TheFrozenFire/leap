@@ -176,7 +176,7 @@ mod tests {
                         let entry = unsafe { array_get(entries, 0) };
                         let signature = if sig { entry } else { unsafe { ctor_get(entry, 0) } };
                         let name = unsafe { ctor_get(signature, 0) };
-                        rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                        rt.host.exts.extra_owners.insert(NameKey(name), *image as usize);
                         names.push((name, Some(entry)));
                         if names.len() >= 40 { break; }
                     }

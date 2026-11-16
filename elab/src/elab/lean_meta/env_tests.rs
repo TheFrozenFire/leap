@@ -139,7 +139,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
                 let module = unsafe { array_get(entries, position) };
                 for i in 0..unsafe { array_size(module) }.min(2) {
                     let name = unsafe { array_get(module, i) };
-                    rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                    rt.host.exts.extra_owners.insert(NameKey(name), *image as usize);
                     names.push(name);
                     present += 1;
                 }
@@ -330,7 +330,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
                 let entries = unsafe { array_get(modules, position) };
                 for i in 0..unsafe { array_size(entries) }.min(2) {
                     let name = unsafe { ctor_get(array_get(entries, i), 0) };
-                    rt.host.exts.extra_owners.insert(NameKey(name), *image);
+                    rt.host.exts.extra_owners.insert(NameKey(name), *image as usize);
                     names.push(name);
                     present += 1;
                 }
