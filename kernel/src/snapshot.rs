@@ -114,15 +114,30 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
     prune_bases(export)
 }
 
+/// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
+/// of the file at [`path`] that does not change while the input lives.
+pub type Backing = flat::Backing;
+
 /// Load an existing base with fresh NDJSON indices (only anonymous name and
 /// zero universe are predefined). This never reads or parses the export body.
+/// The base file is copied into the heap; see [`load_mapped`].
 pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
-    let image = Image::read(&path(export), flat::identity(export)?)?;
+    from_image(Image::read(&path(export), flat::identity(export)?)?, threads)
+}
+
+/// [`load`] from the caller's mapping of the base file at [`path`]: the term,
+/// level, name and declaration records stay in the mapping and are decoded
+/// when touched; only the hash tables are copied.
+pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
+    from_image(Image::load(backing, flat::identity(export)?)?, threads)
+}
+
+fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
     let hints = Map::from_flat(
         base(image.clone(), image.records(HINTS), decode_hint),
-        image.u64s(HINT_TABLE).clone(),
+        image.table(HINT_TABLE),
     );
     let levels = Arena::from_base(base(
         image.clone(),
@@ -131,7 +146,7 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     ));
     let level_map = Map::from_flat(
         base(image.clone(), image.records(LEVELS), decode_level_entry),
-        image.u64s(LEVEL_TABLE).clone(),
+        image.table(LEVEL_TABLE),
     );
     let mut terms = Terms::new();
     terms.scope = Storage {
@@ -152,15 +167,15 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
     let name_map = Map::from_flat(
         base(image.clone(), image.records(NAMES), decode_display_entry),
-        image.u64s(DISPLAY_TABLE).clone(),
+        image.table(DISPLAY_TABLE),
     );
     let name_intern = Map::from_flat(
         base(image.clone(), image.records(NAMES), decode_name_entry),
-        image.u64s(NAME_TABLE).clone(),
+        image.table(NAME_TABLE),
     );
     let decls = Map::from_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.u32s(DECL_INDEX).clone(),
+        image.index(DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;
