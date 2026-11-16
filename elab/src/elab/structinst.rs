@@ -400,10 +400,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// The instance of a class parent subobject of type `d`: synthesized now, or an instance metavariable when the
-    /// type is not known yet; `None` when there is none.
+    /// type is not known yet (a metavariable for a term in it; universe metavariables don't keep the search from
+    /// answering); `None` when there is none.
     fn parent_instance(&mut self, d: Expr) -> R<Option<Expr>> {
         let d = self.m.instantiate_mvars(d);
-        if self.m.st_ref().ex.has_any_mvar(d) {
+        if self.m.st_ref().ex.has_mvar(d) {
             return Ok(Some(self.mk_inst_mvar(d)?));
         }
         self.m.synth_instance(d)

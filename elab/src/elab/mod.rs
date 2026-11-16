@@ -1378,7 +1378,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
-    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`).
+    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`), or by `liftCoeM` when `α` also needs a coercion.
     fn coerce_monad_lift(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
         let expected = self.m.instantiate_mvars(expected);
         let et = self.m.infer(e)?;
@@ -1432,7 +1432,30 @@ impl<C: Core> Elab<C> {
         let f = self.m.st().cnst(lift_m, &[u, v, w]);
         let r = self.m.st().apps(f, &[m, n, inst, alpha, e]);
         let rt = self.m.infer(r)?;
-        if self.m.is_def_eq(expected, rt)? { Ok(Some(r)) } else { Ok(None) }
+        if self.m.is_def_eq(expected, rt)? {
+            return Ok(Some(r));
+        }
+        // `liftCoeM` with `∀ a, CoeT α a β`; any failure is no coercion (Lean's `catch _ => return none`).
+        let r = (|| -> R<Option<Expr>> {
+            let Some(monad) = self.monad_inst(n)? else { return Ok(None) };
+            let (ua, ub) = (self.m.get_level(alpha)?, self.m.get_level(beta)?);
+            let coe_t = self.m.k().coe_t;
+            let ct = self.m.st().cnst(coe_t, &[ua, ub]);
+            let saved_lctx = self.m.lctx();
+            let x = self.n("a");
+            let a = self.m.push_local(x, alpha, None, BI::Default, false);
+            let body = self.m.st().apps(ct, &[alpha, a, beta]);
+            let pi = self.m.mk_forall(&[a], body);
+            self.m.set_lctx(saved_lctx);
+            let Some(coe) = self.m.synth_instance(pi?)? else { return Ok(None) };
+            let lift_coe_m = self.n("Lean.Internal.liftCoeM");
+            let f = self.m.st().cnst(lift_coe_m, &[u, v, w]);
+            let r = self.m.st().apps(f, &[m, n, alpha, beta, inst, coe, monad, e]);
+            let r = self.expand_coe(r);
+            let rt = self.m.infer(r)?;
+            Ok(self.m.is_def_eq(expected, rt)?.then_some(r))
+        })();
+        Ok(r.unwrap_or(None))
     }
 
     fn coerce_simple(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
