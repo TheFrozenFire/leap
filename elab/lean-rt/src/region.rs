@@ -161,13 +161,14 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
 /// Write the objects reachable from `root` to `path` as a compacted region `read` maps, at base address `base`: each
 /// object once (sharing is kept), persistent, arrays and strings without spare capacity, big numbers in GMP's layout,
 /// thunks and tasks by their values, as Lean's `object_compactor` writes them. An external object is written as the
-/// object `external` gives for it. Closures and unforced thunks are not data and fail the write.
+/// owned object `external` gives for it, retained until serialization finishes. Closures and unforced thunks are not
+/// data and fail the write.
 pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<(), Error> {
     let fail = |e: String| Error::Format(format!("{}: {e}", path.display()));
     // The objects in the order they are written, each with its offset; externals map to their replacements.
     let mut order: Vec<(O, usize)> = Vec::new();
     let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
-    let mut replaced: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
+    let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
     let mut end = HEADER + 8;
     let mut todo = vec![root];
     while let Some(mut o) = todo.pop() {
@@ -177,10 +178,10 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
         unsafe {
             if tag(o) == EXTERNAL {
                 let r = match replaced.get(&(o as usize)) {
-                    Some(&r) => r,
+                    Some(r) => r.0,
                     None => {
                         let r = external(o).map_err(fail)?;
-                        replaced.insert(o as usize, r);
+                        replaced.insert(o as usize, Replacement(r));
                         r
                     }
                 };
@@ -219,13 +220,14 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
         }
     }
     // An external's address stands for its replacement's.
-    for (&x, &r) in &replaced {
+    for (&x, replacement) in &replaced {
+        let r = replacement.0;
         if let Some(&off) = (!is_scalar(r)).then(|| at.get(&(r as usize))).flatten() {
             at.insert(x, off);
         }
     }
     let ptr = |o: O| -> u64 {
-        if is_scalar(o) { o as u64 } else if let Some(r) = replaced.get(&(o as usize)).filter(|r| is_scalar(**r)) { *r as u64 } else { (base + at[&(o as usize)]) as u64 }
+        if is_scalar(o) { o as u64 } else if let Some(r) = replaced.get(&(o as usize)).filter(|r| is_scalar(r.0)) { r.0 as u64 } else { (base + at[&(o as usize)]) as u64 }
     };
     let mut out = vec![0u8; end];
     out[..5].copy_from_slice(b"olean");
@@ -305,6 +307,12 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
     Ok(())
 }
 
+struct Replacement(O);
+
+impl Drop for Replacement {
+    fn drop(&mut self) { dec(self.0); }
+}
+
 /// The 64-bit limbs of `v`'s magnitude, least significant first.
 fn mpz_limbs(v: &num_bigint::BigInt) -> Vec<u64> {
     v.magnitude().to_u64_digits()
@@ -323,6 +331,35 @@ pub mod module_data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_replacements_are_released_after_success_and_errors() {
+        let dir = std::env::temp_dir().join(format!("leap-region-replacements-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for failure in 0..4 {
+            let value = mk_string("shared replacement");
+            let first = unsafe { alloc_external(7, 0) };
+            let second = unsafe { alloc_external(7, 1) };
+            inc(first);
+            let mut fields = vec![first, first, second];
+            if failure == 1 { fields.insert(0, unsafe { alloc_closure(0, 0, 0) }); }
+            let root = crate::prims::array::mk_array(&fields);
+            let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
+            let mut calls = 0;
+            let result = write(&path, root, 0x5a5a_0000_0000, &mut |_| {
+                calls += 1;
+                if failure == 3 && calls == 2 { return Err("external conversion".into()); }
+                inc(value);
+                Ok(value)
+            });
+            assert_eq!(result.is_err(), failure != 0);
+            assert_eq!(calls, 2, "each external is converted once");
+            assert_eq!(unsafe { (*value).rc }, 1, "the caller owns the only remaining reference");
+            dec(root);
+            dec(value);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn image_identity_tracks_replaced_files_and_region_dependencies() {
