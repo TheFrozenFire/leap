@@ -1717,19 +1717,23 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     if scope != 0 && rt.host.exts.realizations.active() != scope {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
-    if let Some(&s) = rt.host.exts.base.get(&i) {
-        let s = if pending_records(rt, i) {
-            let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+    let s = match rt.host.exts.base.get(&i) {
+        Some(&s) => s,
+        None => {
+            let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
             rt.host.exts.excluded += d;
-            r?
-        } else { s };
-        return scope_catch_up(rt, i, s).map(State::retain);
-    }
-    let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
-    rt.host.exts.excluded += d;
-    // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
-    let s = r?;
-    rt.host.exts.base.insert(i, s);
+            // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
+            let s = r?;
+            rt.host.exts.base.insert(i, s);
+            s
+        }
+    };
+    // The current module's records made since the state was built, or all of them for a state built now.
+    let s = if pending_records(rt, i) {
+        let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+        rt.host.exts.excluded += d;
+        r?
+    } else { s };
     scope_catch_up(rt, i, s).map(State::retain)
 }
 
@@ -2186,27 +2190,32 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     let records = super::records_of(&current, 0);
     for k in 0..unsafe { array_size(pexts) } {
         let p = unsafe { array_get(pexts, k) };
-        // The extensions the module has a state of (carried, or built while it elaborated) or records for: those
-        // it can have added entries to, which its importers take from what it exports, as from an `.olean`'s.
+        // An extension whose module states take the build modules' records exports the module's own records'
+        // entries (its state also holds the entries of the build modules it imports); one whose state the module
+        // carries exports what its state exports.
         let i = ext_idx(unsafe { ctor_get(p, 0) });
-        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-        let recorded = decoded(rt, &name)? && records.iter().any(|r| rt.host.exts.decoded.as_ref().unwrap()[&name].accepts(r));
-        if !rt.host.exts.carried.contains(&i) && !rt.host.exts.base.contains_key(&i) && !recorded {
+        let ext_name = unsafe { ctor_get(p, 1) };
+        let parts = if decoded(rt, &lean_rt::name::name_string(ext_name))? {
+            [record_entries(rt, env, ext_name, false, false, &records)?, record_entries(rt, env, ext_name, true, false, &records)?]
+        } else if rt.host.exts.carried.contains(&i) {
+            inc(env);
+            inc(p);
+            let out = helper(rt, f, &[env, p])?;
+            let parts = unsafe { [ctor_get(out, 0), ctor_get(out, 1)] };
+            for &es in &parts { inc(es); }
+            dec(out);
+            parts
+        } else {
             continue;
-        }
-        inc(env);
-        inc(p);
-        let out = helper(rt, f, &[env, p])?;
-        let name = unsafe { ctor_get(p, 1) };
-        for (level, part) in levels.iter_mut().zip([0, 1]) {
-            let es = unsafe { ctor_get(out, part) };
+        };
+        for (level, es) in levels.iter_mut().zip(parts) {
             if unsafe { array_size(es) } > 0 {
-                inc(name);
-                inc(es);
-                level.push(mk(0, &[name, es], 0));
+                inc(ext_name);
+                level.push(mk(0, &[ext_name, es], 0));
+            } else {
+                dec(es);
             }
         }
-        dec(out);
     }
     let [exported, private] = levels.map(|l| lean_rt::prims::array::mk_array(&l));
     let exported = if is_module {
