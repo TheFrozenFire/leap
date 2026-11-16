@@ -247,7 +247,10 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        if k == self.k.proj || k == self.k.pipe_proj {
+        // `elabPipeProj` passes `e |>.f args`'s arguments on only at the top: as the function of further projections or
+        // arguments, it is no `elabAppFn` projection form but a term elaborated first.
+        let pipe_as_term = k == self.k.pipe_proj && f.arg(4).nargs() > 0 && !(lvals.is_empty() && named.is_empty() && args.is_empty());
+        if (k == self.k.proj || k == self.k.pipe_proj) && !pipe_as_term {
             let e = f.arg(0);
             let field = f.arg(2);
             let mut lv = Vec::new();
