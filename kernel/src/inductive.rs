@@ -235,6 +235,11 @@ fn positive(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if !has_occ(&ck.en.t, ck.en.env, w, &names) {
         independent(&ck.en.t, w, earlier)?;
+        // A field that mentions an earlier recursive field only before
+        // reduction is read through its reduct, which is then certified.
+        if w != e && independent(&ck.en.t, e, earlier).is_err() {
+            ck.certify(e, w)?;
+        }
         return Ok(None);
     }
     // A reduct mentioning the block is read by positivity, so it is certified.
