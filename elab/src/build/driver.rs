@@ -139,6 +139,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
+    crate::elab::lean_meta::plan_imports(&e,
+        (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
@@ -440,11 +442,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             } else {
                 e.elab_command(&stx)
             };
-            // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails.
-            let r = r.and_then(|()| match crate::elab::lean_meta::command_logged_errors() {
-                errs if errs.is_empty() => Ok(()),
-                errs => Err(crate::meta::Ex::Error(errs.join("\n"))),
-            });
+            // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
+            // the command's whether or not it failed otherwise (an abort's message is made of them).
+            let r = match r {
+                Err(crate::meta::Ex::Abort) => r,
+                r => match (r, crate::elab::lean_meta::command_logged_errors()) {
+                    (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n"))),
+                    (r, _) => r,
+                },
+            };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {

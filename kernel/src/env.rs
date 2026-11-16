@@ -31,6 +31,8 @@ pub enum Kind {
         reflexive: bool,
         nested: usize,
         all: Vec<Name>,
+        /// The level of the former's result sort, as its block's former check found it.
+        result: Level,
     },
     Constructor {
         induct: Name,

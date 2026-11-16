@@ -187,38 +187,30 @@ impl<C: Core> Elab<C> {
         self.m.st().instantiate_rev(a, rhss)
     }
 
-    /// `mkCast`: the argument `lhs` at the type `t` of the right-hand side, by `subst` along the equations of the
-    /// arguments its type depends on (`Eq.ndrec`, the first equation outermost).
+    /// `mkCast`: the argument `lhs` at the type `t` of the right-hand side, a goal of type `t` closed by `lhs` after
+    /// `substCore (symm := true)` along the equations of the arguments its type depends on, the first outermost.
     fn congr_cast(&mut self, lhs: Expr, t: Expr, deps: &[usize], eqs: &[Option<EqInfo>]) -> R<Option<Expr>> {
         let hs: Vec<EqInfo> = deps.iter().filter_map(|&j| eqs[j]).collect();
         if hs.is_empty() {
             return Ok(Some(lhs));
         }
-        let mut hyps = Vec::new();
+        let saved = self.m.lctx();
+        let mvar = self.m.new_mvar(t, crate::meta::MKind::Natural);
+        let mut g = self.mvar_id(mvar);
+        let mut s = super::goal::FVarSubst::default();
         for e in hs {
-            let EqInfo::Hyp { a, b, h } = e else { return Ok(None) };
-            hyps.push((a, b, h));
+            let EqInfo::Hyp { h, .. } = e else {
+                self.m.set_lctx(saved);
+                return Ok(None);
+            };
+            let h = self.fsub_apply(&s, h);
+            let h = self.m.fvar_id(h);
+            (s, g) = self.subst_core(g, h, true, s, false)?;
         }
-        let bs: Vec<u32> = hyps.iter().map(|&(_, b, _)| self.m.fvar_id(b)).collect();
-        let v = self.m.get_level(t)?;
-        let mut term = lhs;
-        for k in (0..hyps.len()).rev() {
-            let (a, b, h) = hyps[k];
-            let alpha = self.m.infer(a)?;
-            let u = self.m.get_level(alpha)?;
-            let xn = self.m.fdecl(self.m.fvar_id(a)).name;
-            let saved = self.m.lctx();
-            let x = self.m.push_local(xn, alpha, None, BI::Default, false);
-            // `t` with the earlier rewritten arguments back at their left-hand sides and this one at `x`.
-            let mut subst: Vec<Expr> = hyps[..k].iter().map(|&(a, _, _)| a).collect();
-            subst.push(x);
-            let ab = self.m.st().abstract_fvars(t, &bs[..=k]);
-            let body = self.m.st().instantiate_rev(ab, &subst);
-            let motive = self.m.mk_lambda(&[x], body);
-            self.m.set_lctx(saved);
-            term = self.mk_const_app("Eq.ndrec", &[v, u], &[alpha, a, motive?, term, b, h]);
-        }
-        Ok(Some(term))
+        let x = self.fsub_apply(&s, lhs);
+        self.m.assign(g, x);
+        self.m.set_lctx(saved);
+        Ok(Some(self.m.instantiate_mvars(mvar)))
     }
 
     /// `t` with the binders at `positions` (counted from `at`) implicit (`withImplicitBinderInfos`).

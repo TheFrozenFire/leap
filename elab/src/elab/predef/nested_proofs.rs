@@ -210,7 +210,6 @@ impl<C: Core> Elab<C> {
     /// The `auxLemmasExt` lookup: the latest lemma of the key, with the given universe parameters; for a private
     /// context, then the latest public one.
     pub(crate) fn cached_aux_lemma(&mut self, lparams: &[Name], ty: Expr, private: bool, defeq: bool) -> Option<Name> {
-        let ty0 = self.m.st().strip_mdata(ty);
         let keys: &[bool] = if private { &[true, false] } else { &[false] };
         for &want in keys {
             for l in self.module_aux_lemmas.clone().into_iter().rev() {
@@ -219,7 +218,7 @@ impl<C: Core> Elab<C> {
                 }
                 let Some(k) = self.m.find(l.name) else { continue };
                 let (lps, t) = (k.lparams.clone(), k.ty);
-                if self.alpha_eq(t, ty0) {
+                if self.alpha_eq(t, ty) {
                     if lps == lparams {
                         return Some(l.name);
                     }

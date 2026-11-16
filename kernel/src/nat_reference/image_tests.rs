@@ -140,15 +140,22 @@ impl<'a> Fixture<'a> {
                         },
                         19 => Kind::Opaque,
                         20 => Kind::Quot(f.text().into()),
-                        21 => Kind::Inductive {
-                            params: f.index(),
-                            indices: f.index(),
-                            ctors: f.names(&b),
-                            recursive: f.flag(),
-                            reflexive: f.flag(),
-                            nested: f.index(),
-                            all: f.names(&b),
-                        },
+                        21 => {
+                            let params = f.index();
+                            let indices = f.index();
+                            Kind::Inductive {
+                                params,
+                                indices,
+                                ctors: f.names(&b),
+                                recursive: f.flag(),
+                                reflexive: f.flag(),
+                                nested: f.index(),
+                                all: f.names(&b),
+                                result: crate::native::reference_result(
+                                    &b.reference.input.t, d.ty, params + indices,
+                                ),
+                            }
+                        }
                         22 => Kind::Constructor {
                             induct: b.n[f.index()],
                             params: f.index(),
@@ -216,6 +223,7 @@ fn assert_decl_eq(actual: &Decl, expected: &Decl) {
                 reflexive: af,
                 nested: an,
                 all: aa,
+                result: _,
             },
             Kind::Inductive {
                 params: bp,
@@ -225,6 +233,7 @@ fn assert_decl_eq(actual: &Decl, expected: &Decl) {
                 reflexive: bf,
                 nested: bn,
                 all: ba,
+                result: _,
             },
         ) => {
             assert_eq!((ap, ai, ac, ar, af, an, aa), (bp, bi, bc, br, bf, bn, ba));

@@ -85,6 +85,11 @@ impl Meta {
         if let Some(r) = self.q_infer(e) {
             return r;
         }
+        // `inferType`'s `withIncRecDepth`.
+        self.with_inc_rec_depth(|me| me.infer_go(e))
+    }
+
+    fn infer_go(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
             E::FVar(x) if self.fvars[x as usize].home == super::UNDECLARED => {

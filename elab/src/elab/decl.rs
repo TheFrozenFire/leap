@@ -342,10 +342,10 @@ impl<C: Core> Elab<C> {
             }
         } else if k == self.k.open_only {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)?[0];
+            let nss = self.resolve_namespace(n)?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
-                    let full = self.m.st().names.append(ns, x);
+                    let full = self.resolve_name_using_namespaces(&nss, x)?;
                     self.scope.opens.push(OpenDecl::Explicit(x, full));
                 }
             }

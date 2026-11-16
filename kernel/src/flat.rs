@@ -19,17 +19,24 @@ pub const LEVEL_TABLE: usize = 10;
 pub const NAME_TABLE: usize = 11;
 pub const DISPLAY_TABLE: usize = 12;
 pub const DECL_INDEX: usize = 13;
-const SECTIONS: usize = 13;
-const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4];
+pub const FREE_NAMES: usize = 14;
+const SECTIONS: usize = 14;
+const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4, 8];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 3;
+const VERSION: u64 = 5;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
+
+/// The bytes of a loaded base: a file mapping supplied by the caller, or a
+/// heap copy of the file. Its start is 8-byte aligned.
+pub type Backing = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 pub enum Data {
     U32(Arc<Vec<u32>>),
     U64(Arc<Vec<u64>>),
     Bytes(Arc<Vec<u8>>),
+    /// A section of a loaded base, as a byte range of its backing.
+    Loaded(Backing, std::ops::Range<usize>),
 }
 impl Data {
     fn bytes(&self) -> &[u8] {
@@ -37,7 +44,15 @@ impl Data {
             Self::U32(v) => bytemuck::cast_slice(v.as_slice()),
             Self::U64(v) => bytemuck::cast_slice(v.as_slice()),
             Self::Bytes(v) => v,
+            Self::Loaded(backing, range) => &(**backing).as_ref()[range.clone()],
         }
+    }
+}
+/// A file's bytes in 8-byte aligned heap storage.
+struct Words(Vec<u64>, usize);
+impl AsRef<[u8]> for Words {
+    fn as_ref(&self) -> &[u8] {
+        &bytemuck::cast_slice(self.0.as_slice())[..self.1]
     }
 }
 pub struct Image {
@@ -68,38 +83,54 @@ fn fingerprint() -> u64 {
 }
 
 impl Image {
-    pub fn u32s(&self, id: usize) -> &Arc<Vec<u32>> {
+    pub fn u32s(&self, id: usize) -> &[u32] {
+        bytemuck::cast_slice(self.sections[id - 1].bytes())
+    }
+    pub fn u64s(&self, id: usize) -> &[u64] {
+        bytemuck::cast_slice(self.sections[id - 1].bytes())
+    }
+    /// A hash table section as the owned vector the storage maps index.
+    pub fn table(&self, id: usize) -> Arc<Vec<u64>> {
         match &self.sections[id - 1] {
-            Data::U32(v) => v,
-            _ => panic!("wrong section type"),
+            Data::U64(v) => v.clone(),
+            _ => Arc::new(self.u64s(id).to_vec()),
         }
     }
-    pub fn u64s(&self, id: usize) -> &Arc<Vec<u64>> {
+    /// An index section as the owned vector the storage maps index.
+    pub fn index(&self, id: usize) -> Arc<Vec<u32>> {
         match &self.sections[id - 1] {
-            Data::U64(v) => v,
-            _ => panic!("wrong section type"),
+            Data::U32(v) => v.clone(),
+            _ => Arc::new(self.u32s(id).to_vec()),
         }
     }
     pub fn bytes(&self) -> &[u8] {
-        match &self.sections[BYTES - 1] {
-            Data::Bytes(v) => v,
-            _ => unreachable!(),
-        }
+        self.sections[BYTES - 1].bytes()
     }
     pub fn records(&self, id: usize) -> usize {
-        let bytes = match &self.sections[id - 1] {
-            Data::U32(v) => v.len() * 4,
-            Data::U64(v) => v.len() * 8,
-            Data::Bytes(v) => v.len(),
-        };
-        bytes / WIDTHS[id - 1] as usize
+        self.sections[id - 1].bytes().len() / WIDTHS[id - 1] as usize
     }
+    /// Read a base file into aligned heap storage and load it.
     pub fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
+        let mut f = File::open(path)?;
+        let len = usize::try_from(f.metadata()?.len()).map_err(|_| bad("kernel base too large"))?;
+        let mut words = Vec::new();
+        words.try_reserve_exact(len.div_ceil(8)).map_err(io::Error::other)?;
+        words.resize(len.div_ceil(8), 0u64);
+        f.read_exact(&mut bytemuck::cast_slice_mut(words.as_mut_slice())[..len])?;
+        Self::load(Arc::new(Words(words, len)), source)
+    }
+    /// Validate a base's envelope and section directory. Its sections are
+    /// ranges of `backing`, which must start 8-byte aligned and must not change.
+    pub fn load(backing: Backing, source: (u64, u64)) -> io::Result<Arc<Self>> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
         }
-        let mut f = File::open(path)?;
-        let file_len = f.metadata()?.len();
+        let all: &[u8] = (*backing).as_ref();
+        if all.as_ptr() as usize % 8 != 0 {
+            return Err(bad("kernel base backing is not 8-byte aligned"));
+        }
+        let file_len = all.len() as u64;
+        let mut f = io::Cursor::new(all);
         let mut magic = [0; 8];
         f.read_exact(&mut magic)?;
         if &magic != MAGIC || read_u64(&mut f)? != VERSION {
@@ -119,7 +150,7 @@ impl Image {
             return Err(bad("kernel base size mismatch"));
         }
         let mut counts = [0usize; SECTIONS];
-        let mut lengths = [0usize; SECTIONS];
+        let mut ranges: [std::ops::Range<usize>; SECTIONS] = Default::default();
         let mut end = HEADER;
         for i in 0..SECTIONS {
             let id = read_u64(&mut f)?;
@@ -141,7 +172,7 @@ impl Image {
                 return Err(bad("section exceeds file bounds"));
             }
             counts[i] = usize::try_from(n).map_err(|_| bad("section count too large"))?;
-            lengths[i] = bytes as usize;
+            ranges[i] = offset as usize..(offset + bytes) as usize;
         }
         if end != file_len
             || counts[NODES - 1] != counts[META - 1]
@@ -166,31 +197,10 @@ impl Image {
                 return Err(bad("invalid base table capacity"));
             }
         }
-        let mut sections = Vec::with_capacity(SECTIONS);
-        for (i, &length) in lengths.iter().enumerate() {
-            let section = if i + 1 == BYTES {
-                let mut v = Vec::new();
-                v.try_reserve_exact(length).map_err(io::Error::other)?;
-                v.resize(length, 0);
-                f.read_exact(&mut v)?;
-                Data::Bytes(Arc::new(v))
-            } else if i + 1 == META || (HINT_TABLE..=DISPLAY_TABLE).contains(&(i + 1)) {
-                let mut v = Vec::new();
-                v.try_reserve_exact(length / 8).map_err(io::Error::other)?;
-                v.resize(length / 8, 0u64);
-                f.read_exact(bytemuck::cast_slice_mut(v.as_mut_slice()))?;
-                Data::U64(Arc::new(v))
-            } else {
-                let mut v = Vec::new();
-                v.try_reserve_exact(length / 4).map_err(io::Error::other)?;
-                v.resize(length / 4, 0u32);
-                f.read_exact(bytemuck::cast_slice_mut(v.as_mut_slice()))?;
-                Data::U32(Arc::new(v))
-            };
-            sections.push(section);
-            let mut padding = [0; 7];
-            f.read_exact(&mut padding[..(8 - length % 8) % 8])?;
-        }
+        let sections = ranges
+            .into_iter()
+            .map(|range| Data::Loaded(backing.clone(), range))
+            .collect();
         Ok(Arc::new(Self { count, sections }))
     }
     pub fn write(&self, mut w: impl Write, source: (u64, u64)) -> io::Result<()> {

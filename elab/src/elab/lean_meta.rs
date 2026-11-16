@@ -1330,6 +1330,12 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
+/// The file build's remaining readers of shared dependency import folds.
+pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
+    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return };
+    env::lifetimes::plan(&mut meta.rt, e, targets);
+}
+
 /// The unverified externs the run's interpreted code has reached (`Rt::externs_reached`): each row's symbol and Lean
 /// constant, in symbol order.
 pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {

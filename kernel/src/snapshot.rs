@@ -114,15 +114,30 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
     prune_bases(export)
 }
 
+/// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
+/// of the file at [`path`] that does not change while the input lives.
+pub type Backing = flat::Backing;
+
 /// Load an existing base with fresh NDJSON indices (only anonymous name and
 /// zero universe are predefined). This never reads or parses the export body.
+/// The base file is copied into the heap; see [`load_mapped`].
 pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
-    let image = Image::read(&path(export), flat::identity(export)?)?;
+    from_image(Image::read(&path(export), flat::identity(export)?)?, threads)
+}
+
+/// [`load`] from the caller's mapping of the base file at [`path`]: the term,
+/// level, name and declaration records stay in the mapping and are decoded
+/// when touched; only the hash tables are copied.
+pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
+    from_image(Image::load(backing, flat::identity(export)?)?, threads)
+}
+
+fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
     let hints = Map::from_flat(
         base(image.clone(), image.records(HINTS), decode_hint),
-        image.u64s(HINT_TABLE).clone(),
+        image.table(HINT_TABLE),
     );
     let levels = Arena::from_base(base(
         image.clone(),
@@ -131,7 +146,7 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     ));
     let level_map = Map::from_flat(
         base(image.clone(), image.records(LEVELS), decode_level_entry),
-        image.u64s(LEVEL_TABLE).clone(),
+        image.table(LEVEL_TABLE),
     );
     let mut terms = Terms::new();
     terms.scope = Storage {
@@ -140,6 +155,9 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
         hints: Interner::from_base(hints),
         ..Storage::default()
     };
+    for pair in image.u32s(FREE_NAMES).chunks_exact(2) {
+        terms.scope.free_names.insert((pair[0], 0, 0), pair[1]);
+    }
     terms.u = Universes {
         levels,
         map: Interner::from_base(level_map),
@@ -152,15 +170,15 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
     let name_map = Map::from_flat(
         base(image.clone(), image.records(NAMES), decode_display_entry),
-        image.u64s(DISPLAY_TABLE).clone(),
+        image.table(DISPLAY_TABLE),
     );
     let name_intern = Map::from_flat(
         base(image.clone(), image.records(NAMES), decode_name_entry),
-        image.u64s(NAME_TABLE).clone(),
+        image.table(NAME_TABLE),
     );
     let decls = Map::from_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.u32s(DECL_INDEX).clone(),
+        image.index(DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;
@@ -298,6 +316,7 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
             nested: p[8] as usize,
             ctors: words(image, p[3], p[4]).to_vec(),
             all: words(image, p[5], p[6]).to_vec(),
+            result: p[9],
         },
         4 => Kind::Constructor {
             induct: p[0],
@@ -335,7 +354,7 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
         ),
         _ => panic!("invalid base declaration tag"),
     };
-    let prefix = match r[4] { 0 | 2 => 0, 1 | 4 | 6 => 3, 3 => 9, 5 => 8, _ => unreachable!() };
+    let prefix = match r[4] { 0 | 2 => 0, 1 | 4 | 6 => 3, 3 => 10, 5 => 8, _ => unreachable!() };
     let identity = &p[prefix..];
     let identity = match identity[0] {
         0 => None,
@@ -393,10 +412,18 @@ fn encode(input: &Input) -> Image {
         bytes: Vec::new(),
     };
     let mut nodes = Vec::with_capacity(input.t.nodes.len() * 5);
+    // The canonical free-variable node of each variable, so that a loaded
+    // input interns locals onto the same nodes as the input it was saved from.
+    let mut free_names = Vec::new();
     for i in 0..input.t.nodes.len() {
         let r = match &input.t.nodes[i] {
             Node::Bound(a) => [0, *a, 0, 0, 0],
-            Node::Free(a) => [1, *a, 0, 0, 0],
+            Node::Free(a) => {
+                if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
+                    free_names.extend_from_slice(&[*a, i as u32]);
+                }
+                [1, *a, 0, 0, 0]
+            }
             Node::Sort(a) => [2, *a, 0, 0, 0],
             Node::Const(a, us) => {
                 let (off, len) = pool.words(us);
@@ -483,6 +510,7 @@ fn encode(input: &Input) -> Image {
                 reflexive,
                 nested,
                 all,
+                result,
             } => {
                 let (cs, ncs) = pool.words(ctors);
                 let (all, nall) = pool.words(all);
@@ -498,6 +526,7 @@ fn encode(input: &Input) -> Image {
                         nall,
                         *reflexive as u32,
                         narrow(*nested),
+                        *result,
                     ],
                 )
             }
@@ -601,6 +630,7 @@ fn encode(input: &Input) -> Image {
             u64s(table(&name_hashes)),
             u64s(table(&display_hashes)),
             u32s(decl_index),
+            u32s(free_names),
         ],
     }
 }
@@ -670,6 +700,7 @@ mod tests {
                 reflexive: true,
                 nested: 7,
                 all: vec![prefix],
+                result: 1,
             },
             Kind::Constructor {
                 induct: prefix,
@@ -709,6 +740,19 @@ mod tests {
         }
         input
     }
+    #[test]
+    fn loading_restores_canonical_free_variable_nodes() {
+        let f = Fixture::new();
+        let mut original = fixture();
+        let free = original.t.free_variable(5).unwrap();
+        write(&original, &f.0).unwrap();
+        let mut loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        assert_eq!(loaded.t.free_names.get(&(5, 0, 0)), Some(free));
+        let len = loaded.t.nodes.len();
+        assert_eq!(loaded.t.free_variable(5), Some(free));
+        assert_eq!(loaded.t.nodes.len(), len);
+    }
+
     #[test]
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
         let f = Fixture::new();

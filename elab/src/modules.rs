@@ -334,6 +334,7 @@ mod tests {
             info.cache_views(&cache);
             if run > 0 { info.plan_views(&modules, [a, b, c]); }
             for m in [b, c, a, b, c] {
+                if run > 0 { modules.current = Some(m); }
                 let visible = modules.visible(m);
                 info.module_view(&st.names, &modules, &visible);
                 let mut replay = Info::default();

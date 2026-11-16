@@ -1469,6 +1469,11 @@ impl Meta {
         if t == s {
             return Ok(true);
         }
+        // `isExprDefEqAuxImpl`'s `withIncRecDepth`.
+        self.with_inc_rec_depth(|me| me.defeq_go(t, s))
+    }
+
+    fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }

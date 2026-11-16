@@ -3092,12 +3092,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
         let r = self.simp(ctx, t)?;
-        if self.eqv(ctx, r.expr, t) && r.proof.is_none() {
-            if ctx.cfg.fail_if_unchanged {
-                return err("simp made no progress");
-            }
-            return Ok(Some(g));
-        }
+        // `simpTargetCore`: a target simplified to `True` closes the goal, changed or not.
         if ctx.may_close_goal && self.is_true(r.expr) {
             let v = match r.proof {
                 Some(h) => self.mk_of_eq_true(h)?,
@@ -3105,6 +3100,12 @@ impl<C: Core> Elab<C> {
             };
             self.m.assign(g, v);
             return Ok(None);
+        }
+        if self.eqv(ctx, r.expr, t) && r.proof.is_none() {
+            if ctx.cfg.fail_if_unchanged {
+                return err("simp made no progress");
+            }
+            return Ok(Some(g));
         }
         let ng = self.new_goal_of(g, r.expr);
         let u = self.m.get_level(t)?;
