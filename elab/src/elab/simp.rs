@@ -2610,9 +2610,36 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.m.instantiate_mvars(mv)))
     }
 
-    /// Lean's `acLt` (without reduction): an AC-compatible term order for permutation lemmas.
+    /// Lean's `acLt rhs e .reduceSimpleOnly`: an AC-compatible term order for permutation lemmas, each compared
+    /// term first reduced by `DiscrTree.reduce` at reducible transparency without iota or projection reduction.
     fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
-        Ok(self.lpo_lt(a, b))
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
+        let (proj_none, no_iota) = (self.m.cfg_mut().proj_none, self.m.cfg_mut().no_iota);
+        self.m.cfg_mut().proj_none = true;
+        self.m.cfg_mut().no_iota = true;
+        let r = self.lpo_lt(a, b);
+        self.m.cfg_mut().proj_none = proj_none;
+        self.m.cfg_mut().no_iota = no_iota;
+        self.m.set_transparency(t);
+        Ok(r)
+    }
+    /// `ACLt.reduce` (`DiscrTree.reduce`): terms under binders stay as they are.
+    fn ac_reduce(&mut self, e: Expr) -> Expr {
+        if self.m.st_ref().ex.lbr(e) > 0 {
+            return e;
+        }
+        let mut e = e;
+        loop {
+            let e1 = self.m.whnf_core(e);
+            if let Some(e2) = self.m.unfold_definition(e1) {
+                e = e2;
+            } else if let Some(e2) = super::instances::eta_expanded_strict(self.m.st_ref(), e1) {
+                e = e2;
+            } else {
+                return e1;
+            }
+        }
     }
     fn ctor_weight(&self, e: Expr) -> u8 {
         match self.m.st_ref().get(e) {
@@ -2641,6 +2668,7 @@ impl<C: Core> Elab<C> {
         if let E::MData(_, y) = self.m.st_ref().get(b) {
             return self.lpo_lt(a, y);
         }
+        let (a, b) = (self.ac_reduce(a), self.ac_reduce(b));
         if !self.all_children_lt(b, a) {
             return true;
         }
