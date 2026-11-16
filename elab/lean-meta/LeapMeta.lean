@@ -84,7 +84,11 @@ environment they were logged in (Lean's environments are values, while the modul
 with the native scope: `end` deactivates scoped delaborators); otherwise their errors are the native command's. -/
 def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Unit := do
   if (← forwardDepth.get) > 0 then
-    let msgs ← log.toList.mapM fun m => return { m with data := .ofFormat (← m.data.format) }
+    -- A trace message keeps a root as `addTraceAsMessages` makes it, which makes it one (`MessageData.isTrace`).
+    let msgs ← log.toList.mapM fun m => do
+      let text := MessageData.ofFormat (← m.data.format)
+      let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
+      return { m with data }
     forwarded.modify (· ++ msgs.toArray)
   else
     let errs ← log.toList.filterMapM fun m =>
@@ -319,7 +323,10 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
     let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData goals}"
-    (← addMessageContext msg).toString
+    -- Named as a logged message is (`logMessage` adds the naming context).
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext msg)
+    msg.toString
 
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
