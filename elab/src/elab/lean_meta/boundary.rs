@@ -20,6 +20,7 @@ type H<C> = MetaHost<C>;
 pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
+    stuck_heads: rustc_hash::FxHashMap<lean_rt::name::NameKey, bool>,
     projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, O>,
     get_status: Option<u32>,
 }
@@ -28,6 +29,7 @@ impl Reducibility {
     pub fn clear(&mut self) {
         if let Some(env) = self.env.take() { dec(env); }
         for (name, _) in self.values.drain() { dec(name.0); }
+        for (name, _) in self.stuck_heads.drain() { dec(name.0); }
         for (name, value) in self.projections.drain() { dec(name.0); dec(value); }
     }
     fn at(&mut self, env: O) {
@@ -275,6 +277,45 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     Ok(())
 }
 
+/// `e` with each free variable whose Lean ID the current context declares with another of the engine's variables (a
+/// declaration Lean code replaced, `fvar_alts`) as the context's: in Lean an ID means the declaration the context has.
+pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
+    if rt.host.hs.fvar_alts.is_empty() || !rt.host.elab().m.st_ref().has_fvar(e) {
+        return e;
+    }
+    let groups: Vec<Vec<u32>> = rt.host.hs.fvar_alts.values().cloned().collect();
+    let m = &mut rt.host.elab().m;
+    let have: rustc_hash::FxHashSet<u32> = m.ctx_fvars(m.lctx()).into_iter().collect();
+    let mut map = rustc_hash::FxHashMap::default();
+    for g in groups {
+        if let Some(&x) = g.iter().find(|y| have.contains(y)) {
+            for &y in &g {
+                if y != x {
+                    map.insert(y, x);
+                }
+            }
+        }
+    }
+    if map.is_empty() {
+        return e;
+    }
+    m.st().replace(e, &mut |st, s, _| {
+        if !st.has_fvar(s) {
+            return Some(s);
+        }
+        match st.get(s) {
+            E::FVar(y) => map.get(&y).map(|&x| st.fvar(x)),
+            _ => None,
+        }
+    })
+}
+
+/// The engine term of Lean code's `o` (borrowed) in the current context (`in_context`).
+fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<Expr> {
+    let e = to_expr(&mut rt.host, o)?;
+    Ok(in_context(rt, e))
+}
+
 fn ok(v: O) -> R<u64> {
     Ok(io_ok(v) as u64)
 }
@@ -304,7 +345,7 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let e = to_expr_here(rt, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
@@ -350,6 +391,47 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.call_ir(f, a)
 }
 
+fn whnf_tracing(ctx: O) -> bool {
+    unsafe {
+        let options = ctor_get(ctor_get(ctx, 0), 2);
+        *ctor_scalar(options, 1, 0) != 0
+    }
+}
+
+/// The application branch of `whnfCore.go`, when its head and application cannot reduce.
+fn whnf_stuck_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], e: O) -> R<bool> {
+    if whnf_tracing(a[3] as O) { return Ok(false); }
+    let mut head = e;
+    while terms::tag_of(rt, head)? == 5 { head = terms::field(rt, head, 0)?; }
+    if terms::tag_of(rt, head)? == 1 { return irreducible_local(rt, a[1] as O, head); }
+    if terms::tag_of(rt, head)? != 4 { return Ok(false); }
+    unsafe {
+        let cfg = ctor_get(a[1] as O, 0);
+        if *(ctor_scalar(cfg, 1, 0) as *const u64) & (1 << 12) == 0 { return Ok(true); }
+    }
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let name = terms::field(rt, head, 0)?;
+    let key = lean_rt::name::NameKey(name);
+    rt.host.reducibility.at(env);
+    if let Some(&stuck) = rt.host.reducibility.stuck_heads.get(&key) { return Ok(stuck); }
+    let matcher = rt.call_borrowing(rt.host.fns.whnf_core_queries[0], &[env as u64, name as u64])? as O;
+    let is_matcher = !is_scalar(matcher);
+    dec(matcher);
+    let stuck = if is_matcher { false }
+        else if let Some(info) = super::env::lookup_constant(rt, env, name)? {
+            let info = info.0;
+            match unsafe { tag(info) } {
+                0 | 4 | 7 => false,
+                1 => rt.call_borrowing(rt.host.fns.whnf_core_queries[1], &[env as u64, name as u64])? == 0,
+                _ => true,
+            }
+        } else { true };
+    rt.host.reducibility.at(env);
+    inc(name);
+    rt.host.reducibility.stuck_heads.insert(key, stuck);
+    Ok(stuck)
+}
+
 fn local_decl(context: O, id: O) -> R<Option<O>> {
     unsafe {
         let map = ctor_get(context, 0);
@@ -357,6 +439,12 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
         super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
             .map(|entry| entry.map(|(_, decl)| decl))
     }
+}
+
+fn irreducible_local<C: Core>(rt: &mut Rt<H<C>>, context: O, e: O) -> R<bool> {
+    let lctx = unsafe { ctor_get(context, MCTX_LCTX) };
+    let id = terms::field(rt, e, 0)?;
+    Ok(local_decl(lctx, id)?.is_some_and(|decl| unsafe { tag(decl) == 0 || *ctor_scalar(decl, 5, 0) != 0 }))
 }
 
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -369,125 +457,30 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.fallback(a)
 }
 
-/// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
-fn whnf_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    let r = rt.host.elab().m.whnf_core(e);
-    leave(rt, a[2] as O, old, &[r])?;
-    let out = expr(&mut rt.host, r);
-    if std::env::var_os("LEAP_DEBUG_WHNFCORE").is_some() {
-        let lean = rt.fallback(a)? as O;
-        if unsafe { tag(lean) } == 0 && !terms::eq(rt, unsafe { ctor_get(lean, 0) }, out, false)? {
-            let l = to_expr(&mut rt.host, unsafe { ctor_get(lean, 0) })?;
-            let fr = rt.current_frames();
-            let el = rt.host.elab();
-            eprintln!("LEAP_DEBUG_WHNFCORE {}: input {}\n  engine {}\n  lean   {}", fr, el.show(e), el.show(r), el.show(l));
-        }
-        dec(lean);
-    }
-    ok(out)
-}
-
-/// `whnfEasyCases (e) (k)` and the Meta and Core contexts and states (all borrowed): binders, sorts, literals and
-/// unassigned metavariables as they are, through annotations, assigned metavariables and the let variables
-/// `zetaDelta` unfolds (recorded under `trackZetaDelta`), `k` on the rest.
-fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if std::env::var_os("LEAP_DEBUG_WHNFCORE").is_some() {
-        let mine = whnf_easy_cases_go(rt, a)? as O;
-        let lean = rt.fallback(a)? as O;
-        if unsafe { tag(mine) } == 0 && unsafe { tag(lean) } == 0 && !terms::eq(rt, unsafe { ctor_get(lean, 0) }, unsafe { ctor_get(mine, 0) }, false)? {
-            let (x, y, z) = (to_expr(&mut rt.host, a[0] as O)?, to_expr(&mut rt.host, unsafe { ctor_get(mine, 0) })?, to_expr(&mut rt.host, unsafe { ctor_get(lean, 0) })?);
-            let fr = rt.current_frames();
-            let el = rt.host.elab();
-            eprintln!("LEAP_DEBUG_WHNFEASY {}: input {}\n  native {}\n  lean   {}", fr, el.show(x), el.show(y), el.show(z));
-        } else if unsafe { tag(mine) != tag(lean) } {
-            eprintln!("LEAP_DEBUG_WHNFEASY result kinds differ {} {}", unsafe { tag(mine) }, unsafe { tag(lean) });
-        }
-        dec(lean);
-        return Ok(mine as u64);
-    }
-    whnf_easy_cases_go(rt, a)
-}
-fn whnf_easy_cases_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (k, meta_ctx, ms_ref) = (a[1] as O, a[2] as O, a[3] as O);
+fn whnf_easy<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], constant: bool) -> R<u64> {
     let mut e = a[0] as O;
     loop {
         match terms::tag_of(rt, e)? {
-            // Bound variables, sorts, binders and literals.
-            0 | 3 | 6 | 7 | 9 => { inc(e); return ok(e); }
-            10 => e = terms::field(rt, e, 1)?,
+            3 | 6 | 7 | 9 => { inc(e); return ok(e); }
+            4 if constant && !whnf_tracing(a[3] as O) => { inc(e); return ok(e); }
+            5 if constant && whnf_stuck_app(rt, a, e)? => { inc(e); return ok(e); }
             1 => {
-                let id = terms::field(rt, e, 0)?;
-                let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
-                let Some(decl) = local_decl(lctx, id)? else {
-                    return meta_error(rt, &format!("unknown free variable '{}'", lean_rt::name::name_string(id)));
-                };
-                // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
-                if unsafe { tag(decl) } != 1 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
-                    inc(e);
-                    return ok(e);
-                }
-                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } == 1;
-                let zeta_delta = config_key(meta_ctx) >> 15 & 1 == 1;
-                if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, meta_ctx, id)? {
-                    inc(e);
-                    return ok(e);
-                }
-                if unsafe { *ctor_scalar(meta_ctx, MCTX_OBJS, 0) } != 0 {
-                    add_zeta_delta_fvar(rt, ms_ref, id)?;
-                }
-                e = unsafe { ctor_get(decl, 4) };
+                if irreducible_local(rt, a[a.len() - 5] as O, e)? { inc(e); return ok(e); }
+                break;
             }
-            2 => {
-                let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
-                let name = terms::field(rt, e, 0)?;
-                let v = rt.call_borrowing(rt.host.fns.assignment_helpers[0], &[mctx as u64, name as u64])? as O;
-                if is_scalar(v) {
-                    inc(e);
-                    return ok(e);
-                }
-                // The value stays alive with Lean's metavariable context, which holds it.
-                e = unsafe { ctor_get(v, 0) };
-                dec(v);
-            }
-            // Applications, constants, projections and lets.
-            _ => {
-                for &o in &[k, e, meta_ctx, ms_ref, a[4] as O, a[5] as O] {
-                    inc(o);
-                }
-                return Ok(rt.apply(k, &[e, meta_ctx, ms_ref, a[4] as O, a[5] as O, bx(0)])? as u64);
-            }
+            10 => e = terms::field(rt, e, 1)?,
+            _ => break,
         }
     }
+    let f = rt.current();
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    rt.call_ir(f, a)
 }
 
-/// Whether the free variable `id` is in the caller's `zetaDeltaSet` (all borrowed).
-fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> {
-    if is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
-        return Ok(false);
-    }
-    inc(meta_ctx);
-    let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(ctor_get(x, 0), id) });
-    dec(ids);
-    Ok(found)
-}
-
-/// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
-fn add_zeta_delta_fvar<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, id: O) -> R<()> {
-    inc(id);
-    let ids = lean_rt::prims::array::mk_array(&[id]);
-    let st = unsafe { *cell_val(ms_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.addZetaDeltaFVarIds").expect("Leap.addZetaDeltaFVarIds");
-    let st2 = rt.call(f, &[st as u64, ids as u64])? as O;
-    unsafe {
-        dec(*cell_val(ms_ref));
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
-}
+fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_easy(rt, a, false) }
+fn whnf_core_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { whnf_easy(rt, a, true) }
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
 fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> R<u64> {
@@ -527,7 +520,7 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let e = to_expr_here(rt, a[0] as O)?;
     let r = rt.host.elab().m.infer(e);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -565,22 +558,9 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let x = to_expr(&mut rt.host, a[0] as O)?;
-    let y = to_expr(&mut rt.host, a[1] as O)?;
+    let x = to_expr_here(rt, a[0] as O)?;
+    let y = to_expr_here(rt, a[1] as O)?;
     let r = rt.host.elab().m.is_def_eq(x, y);
-    if std::env::var_os("LEAP_DEBUG_DEFEQ").is_some() && matches!(r, Ok(false)) {
-        let m = &mut rt.host.elab().m;
-        for z in [x, y] {
-            let h = m.st_ref().app_fn(z);
-            if let E::MVar(k) = m.st_ref().get(h) {
-                let d = m.mdecl(k).clone();
-                eprintln!("LEAP_DEBUG_DEFEQ failed with ?{k}: assigned {} delayed {} depth {} (assignable {}) undeclared {} kind {:?} lctx {:?} (current {:?}) name {}",
-                    m.assignment(k).is_some(), m.delayed(k).is_some(), d.depth, m.is_assignable(k), d.lctx == crate::meta::UNDECLARED, d.kind, d.lctx, m.lctx(),
-                    lean_rt::name::name_string(super::handles::mvar_name(&mut rt.host, k)));
-                break;
-            }
-        }
-    }
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -625,7 +605,7 @@ pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let ty = to_expr(&mut rt.host, a[0] as O)?;
+    let ty = to_expr_here(rt, a[0] as O)?;
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
     // `isRedundantLocalInst?` does) are not candidates.
     let lean_insts: Vec<u32> = unsafe {
@@ -1484,26 +1464,17 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
         inc(a[1] as O);
         return ok(a[1] as O);
     }
-    if std::env::var_os("LEAP_X_OLDBIND").is_some() {
-        let defaults = !o.used_only && o.used_let_only && !o.eta_reduce && o.generalize_nondep && o.mvar_bi == crate::expr::BI::Implicit;
-        let all_fvars = xs.iter().all(|&x| terms::tag_of(rt, x).ok() == Some(1));
-        if !defaults || !all_fvars {
-            let f = rt.current();
-            inc(a[1] as O);
-            return rt.call_ir(f, a);
-        }
-    }
     let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O)?;
     let mut bound = Vec::with_capacity(xs.len());
     for &x in xs.iter() {
-        let x = to_expr(&mut rt.host, x)?;
+        let x = to_expr_here(rt, x)?;
         bound.push(match rt.host.elab().m.st_ref().get(x) {
             E::FVar(i) => Bound::FVar(i),
             E::MVar(m) => Bound::MVar(m),
             _ => return trap("mkBinding of a term that is neither a free variable nor a metavariable"),
         });
     }
-    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let e = to_expr_here(rt, a[1] as O)?;
     // Lean's `mkFreshBinderName` for each bound metavariable without a user name, from the last to the first.
     let anonymous = bound.iter().filter(|x| matches!(x, Bound::MVar(m) if rt.host.elab().m.mdecl(*m).user_name == crate::name::Name::ANON)).count();
     let mut fresh = Vec::with_capacity(anonymous);
@@ -1581,8 +1552,8 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// as the native tactics' are, applied to what it closes over.
 fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter_independent(rt, a[5] as O, a[6] as O)?;
-    let ty = to_expr(&mut rt.host, a[0] as O)?;
-    let value = to_expr(&mut rt.host, a[1] as O)?;
+    let ty = to_expr_here(rt, a[0] as O)?;
+    let value = to_expr_here(rt, a[1] as O)?;
     let kind = match a[3] as O {
         k if is_scalar(k) => "_proof".to_string(),
         k => {
@@ -1709,9 +1680,10 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfI", whnf_fixed::<C, 3>),
         ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const),
         ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex),
-        ("Lean.Meta.whnfCore", whnf_core),
-        ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases),
+        ("Lean.Meta.whnfEasyCases._at_.Lean.Meta.whnfImp.spec_3", whnf_easy_cases),
+        ("Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3", whnf_core_easy_cases),
+        ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core_easy_cases),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations),
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
@@ -1733,7 +1705,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
     ];
     for (n, f) in ps {
-        if std::env::var_os("LEAP_X_OLDWHNF").is_some() && (n.contains("whnfCore") || n.contains("whnfEasyCases")) { continue; }
         rt.over(n, *f, b);
     }
 }
@@ -1990,6 +1961,8 @@ mod expression_tests {
             let get_type = super::super::fun(rt, "Lean.FVarId.getType");
             let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
             for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
+            let whnf = super::super::fun(rt, "Lean.Meta.whnfEasyCases._at_._private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go.spec_3");
+            let whnf_go = super::super::fun(rt, "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go");
             let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
             let core_ctx = unsafe {
                 let cold = alloc_ctor(0, 12, 0);
@@ -2006,7 +1979,7 @@ mod expression_tests {
                 let id = terms::field(rt, e, 0).unwrap();
                 let Some(decl) = local_decl(lctx, id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>)] {
+                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>), (whnf, e, whnf_core_easy_cases::<Native>), (whnf, app, whnf_core_easy_cases::<Native>), (whnf_go, e, whnf_core_easy_cases::<Native>), (whnf_go, app, whnf_core_easy_cases::<Native>)] {
                     let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
                     for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
                     let expected = rt.call_ir(f, &args).unwrap() as O;
