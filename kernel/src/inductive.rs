@@ -231,12 +231,20 @@ fn positive(
     mut xs: Vec<Expr>,
     argument: (Name, usize),
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
-    let e = ck.whnf(e)?;
+    let w = ck.reduce(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    if !has_occ(&ck.en.t, ck.en.env, e, &names) {
-        independent(&ck.en.t, e, earlier)?;
+    if !has_occ(&ck.en.t, ck.en.env, w, &names) {
+        independent(&ck.en.t, w, earlier)?;
+        // A field that mentions an earlier recursive field only before
+        // reduction is read through its reduct, which is then certified.
+        if w != e && independent(&ck.en.t, e, earlier).is_err() {
+            ck.certify(e, w)?;
+        }
         return Ok(None);
     }
+    // A reduct mentioning the block is read by positivity, so it is certified.
+    ck.certify(e, w)?;
+    let e = w;
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, ck.en.env, a, &names) {
             return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
@@ -413,7 +421,9 @@ fn check_block(
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
-    let (generated, recursive, reflexive, nested, result) =
+    // The formers' index levels are part of the checked generation; the
+    // installed metadata does not keep them.
+    let (generated, recursive, reflexive, nested, result, _index_levels) =
         generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
     match recursors {
         BlockRecords::Export(recs) => {
@@ -753,7 +763,7 @@ fn generate(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool, Level)> {
+) -> Result<(Vec<Decl>, bool, bool, Level, Vec<Level>)> {
     generate_inner(input, inds, ctors, recnames)
         .map_err(|error| generation_error(input, inds, ctors, recnames, error))
 }
@@ -763,7 +773,7 @@ fn generate_inner(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool, Level)> {
+) -> Result<(Vec<Decl>, bool, bool, Level, Vec<Level>)> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
@@ -780,7 +790,7 @@ fn generate_inner(
     let saved_locals = ck.en.locals.clone();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
-    let result = result?;
+    let (result, index_levels) = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result)?;
     let mut ck = Checker::new(
@@ -831,7 +841,7 @@ fn generate_inner(
     declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
     install_rules(input, &generated);
-    Ok((generated, recursive, reflexive, result))
+    Ok((generated, recursive, reflexive, result, index_levels))
 }
 /// Whether the block's recursor eliminates only into `Prop`, given the
 /// universe `result` of its type formers.
@@ -890,11 +900,13 @@ fn check_type_formers(
     inds: &[Ind],
     np: usize,
     params: &mut Vec<Expr>,
-) -> Result<Level> {
+) -> Result<(Level, Vec<Level>)> {
     let mut result = 0;
+    let mut index_levels = Vec::with_capacity(inds.len());
     for (idx, i) in inds.iter().enumerate() {
         ck.infer_sort(i.d.ty, true)?;
-        let (count, ty) = type_former_telescope(ck, i.d.ty, np, idx == 0, params)?;
+        let (count, ty, index_level) = type_former_telescope(ck, i.d.ty, np, idx == 0, params)?;
+        index_levels.push(index_level);
         if count < np {
             return Err("number of parameters mismatch in inductive datatype declaration".into());
         }
@@ -908,7 +920,7 @@ fn check_type_formers(
             return Err("mutually inductive types must live in the same universe".into());
         }
     }
-    Ok(result)
+    Ok((result, index_levels))
 }
 /// Whether a binder of a constructor's type mentions the block's types.
 fn has_recursive_ctor(t: &Terms, env: &Environment, ctors: &[Ctor], names: &[Name]) -> bool {
@@ -1024,7 +1036,7 @@ fn check_ctor(
     let (values, ty) = ck.telescope(c.d.ty, |ck, count, a, binder| {
         if count < np {
             let p = params[count];
-            let pt = ck.infer(p, false)?;
+            let pt = ck.annotation(p);
             if !ck.defeq(a, pt)? {
                 return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
                     count + 1, ck.en.env.names[c.d.name as usize]).into());
@@ -1105,9 +1117,10 @@ fn type_former_telescope(
     np: usize,
     first: bool,
     params: &mut Vec<Expr>,
-) -> Result<(usize, Expr)> {
+) -> Result<(usize, Expr, Level)> {
     let mut ty = ck.whnf(ty)?;
     let mut count = 0;
+    let mut index_level = None;
     while let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] {
         let x = if count < np {
             if first {
@@ -1116,20 +1129,27 @@ fn type_former_telescope(
                 x
             } else {
                 let p = params[count];
-                let pt = ck.infer(p, false)?;
+                let pt = ck.annotation(p);
                 if !ck.defeq(a, pt)? {
                     return Err("parameters of all inductive datatypes must match".into());
                 }
                 p
             }
         } else {
+            // Each index's domain is checked to be a type, and the maximum of
+            // their sorts is the former's index level.
+            let l = ck.infer_sort(a, true)?;
+            index_level = Some(match index_level {
+                None => l,
+                Some(m) => ck.en.t.max(m, l),
+            });
             ck.local(a, None, Some(ty))
         };
         ty = ck.en.t.subst(b, x);
         ty = ck.whnf(ty)?;
         count += 1;
     }
-    Ok((count, ty))
+    Ok((count, ty, index_level.unwrap_or(0)))
 }
 /// The indices and major premise of a recursor, and the motive over them.
 struct Info {
@@ -2388,7 +2408,7 @@ fn generate_nested(
     ctors: &[Ctor],
     recnames: &[Name],
     records: &BlockRecords,
-) -> Result<(Vec<Decl>, bool, bool, usize, Level)> {
+) -> Result<(Vec<Decl>, bool, bool, usize, Level, Vec<Level>)> {
     let mut nested = Nested::new(input, inds, ctors)?;
     nested.replace_ctors(input)?;
     let nnested = nested.mapping.len();
@@ -2398,13 +2418,14 @@ fn generate_nested(
         }
     }
     if nnested == 0 {
-        let (generated, recursive, reflexive, result) = generate(input, inds, ctors, recnames)?;
-        return Ok((generated, recursive, reflexive, nnested, result));
+        let (generated, recursive, reflexive, result, index_levels) =
+            generate(input, inds, ctors, recnames)?;
+        return Ok((generated, recursive, reflexive, nnested, result, index_levels));
     }
     nested.set_nested_count(nnested);
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
     let original = input.env.decls.clone();
-    let (generated, recursive, reflexive, result) =
+    let (generated, recursive, reflexive, result, index_levels) =
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)
             .map_err(|error| nested.source_error(input, inds, ctors, error))?;
     nested.check_container_levels(input, result)?;
@@ -2428,7 +2449,7 @@ fn generate_nested(
     check_computation_rules(input, &restored)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     install_rules(input, &restored);
-    Ok((restored, recursive, reflexive, nnested, result))
+    Ok((restored, recursive, reflexive, nnested, result, index_levels))
 }
 /// Publish the metadata derived from the checked constructor expansion.
 fn install_inductive_metadata(

@@ -4161,15 +4161,19 @@ impl<'a> Engine<'a> {
         }
         let t = self.value_type(x)?;
         let t = self.whnf(t)?;
-        let Val::Neutral(Head::Const(i, _, Class::Inductive), _) = self.view().val(t) else {
+        let Val::Neutral(Head::Const(i, _, Class::Inductive), sp) = self.view().val(t) else {
             return Ok(false);
         };
         if !self.view().nonrec_structure(i) {
             return Ok(false);
         }
-        let Kind::Inductive { ref ctors, .. } = self.view().decl(i)?.kind else {
+        let Kind::Inductive { params, ref ctors, .. } = self.view().decl(i)?.kind else {
             return Ok(false);
         };
+        // The structure type is applied to exactly its parameters.
+        if self.view().has_projections(sp) || self.view().spine_len(sp) as usize != params {
+            return Ok(false);
+        }
         if !matches!(
             self.view().decl(ctors[0])?.kind,
             Kind::Constructor { fields: 0, .. }

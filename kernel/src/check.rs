@@ -170,6 +170,10 @@ impl<'a> Checker<'a> {
         }
         self.en.t.node(Node::Free(i))
     }
+    /// The annotation of local `v`.
+    pub fn annotation(&self, v: Expr) -> Expr {
+        self.en.locals[self.free(v) as usize].0
+    }
     /// The index of local `v`.
     fn free(&self, v: Expr) -> u32 {
         match self.en.t.nodes[v as usize] {
@@ -292,7 +296,14 @@ impl<'a> Checker<'a> {
         let ty = en.infer_term(check, e)?;
         en.read_back(ty)
     }
+    /// The weak head normal form of the type `e`, certified by `certify`.
     pub fn whnf(&mut self, e: Expr) -> Result<Expr> {
+        let w = self.reduce(e)?;
+        self.certify(e, w)?;
+        Ok(w)
+    }
+    /// The weak head normal form of `e`, read back without a certificate.
+    pub fn reduce(&mut self, e: Expr) -> Result<Expr> {
         if self.is_whnf(e) {
             return Ok(e);
         }
@@ -300,6 +311,19 @@ impl<'a> Checker<'a> {
         let v = en.eval_term(e)?;
         let w = en.weak_head(v)?;
         en.read_back(w)
+    }
+    /// Check that a weak head reduct `w` of the type `e` is a type that
+    /// converts with it.
+    pub fn certify(&mut self, e: Expr, w: Expr) -> Result<()> {
+        if w == e {
+            return Ok(());
+        }
+        self.infer_sort(e, true)?;
+        self.infer_sort(w, true)?;
+        if !self.defeq(e, w)? {
+            return Err("weak head reduct does not convert with the type it was reduced from".into());
+        }
+        Ok(())
     }
     /// Whether `e` is syntactically in weak head normal form: a binder, sort
     /// or literal, or an application of a constant that neither unfolds nor

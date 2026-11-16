@@ -526,7 +526,8 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
         }
         match m.st_ref().get(e) {
             E::MVar(j) => {
-                if (j as usize >= known || skipped.contains(&j)) && out.insert(j) {
+                // An undeclared metavariable is Lean's own, declared in Lean's context.
+                if (j as usize >= known || skipped.contains(&j)) && m.mdecl(j).lctx != crate::meta::UNDECLARED && out.insert(j) {
                     let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
                     stack.push(ty);
                     while ctxs.insert(c.0) {
@@ -864,10 +865,20 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
         for (k, d, old) in decls {
             let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
+            let undeclared = before.is_some_and(|j| rt.host.elab().m.mdecl(j).lctx == crate::meta::UNDECLARED);
             if let Some(j) = before
-                && rt.host.elab().m.mdecl(j).lctx == crate::meta::UNDECLARED
+                && !undeclared
+                && !redeclared(old, d, 6)
+                && !retyped(rt, j, old, d, &moved)?
             {
-                // A metavariable Lean's terms mentioned before its declaration reached the engine: declared in place.
+                continue;
+            }
+            // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, and
+            // one of the engine's names (only the engine makes them; the type Lean has may be the engine's under
+            // other assignments, from a context the engine wrote back to before).
+            if let Some(j) = before
+                && (undeclared || rt.host.hs.generated_mvar_name(j, k))
+            {
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
                 let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
@@ -876,12 +887,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 rt.host.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
                 open.insert(j);
                 skipped.remove(&j);
-                continue;
-            }
-            if let Some(j) = before
-                && !redeclared(old, d, 6)
-                && !retyped(rt, j, old, d, &moved)?
-            {
                 continue;
             }
             if before.is_none()

@@ -44,7 +44,7 @@ struct View {
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     layers_ready: bool,
-    order: crate::shared::Shared<Vec<(String, bool)>>,
+    order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     scoped_dependency_layer: usize,
     scoped_entries_layer: usize,
     initial: rustc_hash::FxHashSet<usize>,
@@ -52,7 +52,7 @@ struct View {
     record_module: Option<(Name, String)>,
     visible: Option<crate::shared::Shared<FxHashMap<usize, bool>>>,
     module_error: Option<String>,
-    project: crate::shared::Shared<Vec<(String, bool)>>,
+    project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     carried: rustc_hash::FxHashSet<usize>,
     entries_layer: usize,
     applied: FxHashMap<usize, (O, usize)>,
@@ -164,8 +164,9 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         if let Some(&image) = rt.host.exts.module_indices.get(&current) {
             if let Some(visible) = &mut view.visible { visible.remove(&image); }
         }
-        view.project.retain(|(m, _)| m != &current);
-        view.order.retain(|(m, _)| m != &current);
+        let current_id = rt.host.exts.module_names.ids.get(current.as_str()).copied();
+        view.project.retain(|(m, _)| Some(*m) != current_id);
+        view.order.retain(|(m, _)| Some(*m) != current_id);
         records.remove(&current);
         view.base.clear();
         view.initial.clear();
@@ -454,7 +455,8 @@ mod tests {
         exts.consts.insert(2, bx(12));
         exts.found.insert(13);
         exts.checked_env = 14;
-        exts.order = vec![("Dependency".into(), true)].into();
+        let dependency = exts.intern_module("Dependency");
+        exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
         assert_eq!(captured.epoch, 7);
         assert_eq!(captured.added_at.get(&10), Some(&3));
@@ -467,7 +469,8 @@ mod tests {
         assert!(exts.found.contains(&13));
         assert_eq!(exts.checked_env, 14);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
-        exts.order.push(("Project".into(), false));
+        let project = exts.intern_module("Project");
+        exts.order.push((project, false));
         assert_eq!(captured.order.len(), 1);
         exts.added_at.insert(10, 8);
         exts.added_at.insert(20, 9);

@@ -19,6 +19,7 @@ fn lb(b: bool) -> LB {
     if b { LB::True } else { LB::False }
 }
 
+/// The engine's `Meta.Config` beyond transparency, `zetaDelta` and `etaStruct := .none`.
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
     pub fo_approx: bool,
@@ -37,14 +38,34 @@ pub struct Cfg {
     /// Whether whnfCore leaves matchers, recursors and quotients alone (`iota := false`), as simp indexes global
     /// theorems (`simpGlobalConfig`).
     pub no_iota: bool,
+    /// `beta := false`: whnfCore beta-reduces only a head it reduced to a lambda.
+    pub no_beta: bool,
+    /// `zeta := false`: whnfCore leaves `let`s alone.
+    pub no_zeta: bool,
+    /// `zetaHave := false`: whnfCore leaves nondependent `let`s (`have`s) alone.
+    pub no_zeta_have: bool,
+    /// `zetaUnused := false`.
+    pub no_zeta_unused: bool,
+    /// `proofIrrelevance := false`.
+    pub no_proof_irrel: bool,
+    /// `offsetCnstrs := false`: no `Nat` offset constraints (`isDefEqOffsetNat`).
+    pub no_offset: bool,
+    /// `proj := .yes`: whnfCore reduces a projection's structure with whnfCore only.
+    pub proj_yes: bool,
+    /// `etaStruct := .notClasses` (with the engine's `eta_struct` on): no structure eta for classes.
+    pub eta_not_classes: bool,
 }
 
 impl Cfg {
+    fn flags(&self) -> [bool; 19] {
+        [
+            self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx,
+            self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota, self.no_beta, self.no_zeta,
+            self.no_zeta_have, self.no_zeta_unused, self.no_proof_irrel, self.no_offset, self.proj_yes, self.eta_not_classes,
+        ]
+    }
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota]
-            .iter()
-            .enumerate()
-            .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
+        self.flags().iter().enumerate().fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
     }
     pub fn of_bits(x: u32) -> Cfg {
         let b = |i: u32| x & (1 << i) != 0;
@@ -60,7 +81,24 @@ impl Cfg {
             proj_i: b(8),
             proj_none: b(9),
             no_iota: b(10),
+            no_beta: b(11),
+            no_zeta: b(12),
+            no_zeta_have: b(13),
+            no_zeta_unused: b(14),
+            no_proof_irrel: b(15),
+            no_offset: b(16),
+            proj_yes: b(17),
+            eta_not_classes: b(18),
         }
+    }
+    /// Whether whnf results may differ from the default configuration's: Lean keys its caches by the configuration.
+    pub fn whnf_variant(&self) -> bool {
+        self.proj_none || self.proj_i || self.proj_yes || self.no_iota || self.no_beta || self.no_zeta || self.no_zeta_have || self.no_zeta_unused
+    }
+    /// The configuration with Lean's `withImplicitConfig`, `withExactInstancesConfig` and `withInferTypeConfig`
+    /// settings: `beta`, `iota`, `zeta` and `zetaHave` on, `proj := .yesWithDelta`.
+    pub fn full_reduction(&self) -> Cfg {
+        Cfg { no_beta: false, no_iota: false, no_zeta: false, no_zeta_have: false, proj_i: false, proj_none: false, proj_yes: false, ..*self }
     }
 }
 
@@ -78,6 +116,14 @@ impl Default for Cfg {
             proj_i: false,
             proj_none: false,
             no_iota: false,
+            no_beta: false,
+            no_zeta: false,
+            no_zeta_have: false,
+            no_zeta_unused: false,
+            no_proof_irrel: false,
+            no_offset: false,
+            proj_yes: false,
+            eta_not_classes: false,
         }
     }
 }
@@ -190,12 +236,21 @@ impl Meta {
         r
     }
 
+    /// Lean's `useEtaStruct`: whether structure eta applies to the structure `induct`.
+    pub(crate) fn use_eta_struct(&self, induct: Name) -> bool {
+        self.eta_struct && !(self.cfg.eta_not_classes && self.info.is_class(induct))
+    }
+
     /// Lean's `withExactInstancesConfig` (`t` instances) and, through `with_at_least`, `withImplicitConfig` and
-    /// `withInferTypeConfig`: transparency `t` with `zetaDelta` on.
+    /// `withInferTypeConfig`: transparency `t` with `beta`, `iota`, `zeta`, `zetaHave` and `zetaDelta` on and
+    /// `proj := .yesWithDelta`.
     fn with_trans<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let old = self.transparency;
         self.transparency = t;
+        let cfg = self.cfg;
+        self.cfg = cfg.full_reduction();
         let r = if self.zeta_delta { f(self) } else { self.with_zeta_delta(true, Default::default(), f) };
+        self.cfg = cfg;
         self.transparency = old;
         r
     }
@@ -472,7 +527,7 @@ impl Meta {
     // Binders.
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
-        let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 10, self.depth, self.at_matcher);
+        let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 31, self.depth, self.at_matcher);
         if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
             && epoch == self.assign_epoch
         {
@@ -1307,14 +1362,13 @@ impl Meta {
 
     // Quick checks.
 
-    fn consume_let(&mut self, mut e: Expr) -> Expr {
-        while let E::Let(_, _, _, b, _) = self.st.get(e) {
-            if self.st.ex.lbr(b) > 0 {
-                break;
-            }
-            e = b;
+    /// Lean's `consumeLetIfZeta`: unused `let`s consumed as `zeta`, `zetaHave` and `zetaUnused` allow.
+    fn consume_let(&mut self, e: Expr) -> Expr {
+        if self.cfg.no_zeta && self.cfg.no_zeta_unused {
+            return e;
         }
-        e
+        let nondep = !self.cfg.no_zeta_unused || !self.cfg.no_zeta_have;
+        self.consume_unused_let(e, nondep)
     }
 
     fn quick(&mut self, t: Expr, s: Expr) -> R<LB> {
@@ -1455,7 +1509,7 @@ impl Meta {
     }
 
     fn proof_irrel(&mut self, t: Expr, s: Expr) -> R<LB> {
-        if !self.is_proof(t) {
+        if self.cfg.no_proof_irrel || !self.is_proof(t) {
             return Ok(LB::Undef);
         }
         let tt = self.infer(t)?;
@@ -1744,6 +1798,9 @@ impl Meta {
         self.st.apps(hadd, &[nat, nat, nat, inst, e, lit])
     }
     fn defeq_offset(&mut self, s: Expr, t: Expr) -> R<LB> {
+        if self.cfg.no_offset {
+            return Ok(LB::Undef);
+        }
         let is_nat = |me: &mut Self, e: Expr| -> R<bool> {
             let ty = me.infer(e)?;
             let nat = me.k.nat;
@@ -2180,6 +2237,9 @@ impl Meta {
         let (bf, bargs) = self.st.app_args(b);
         let E::Const(c, us) = self.st.get(bf) else { return Ok(false) };
         let Some(&Kind::Ctor { induct, nparams, nfields, .. }) = self.find(c).map(|x| &x.kind) else { return Ok(false) };
+        if !self.use_eta_struct(induct) {
+            return Ok(false);
+        }
         let af = self.st.app_fn(a);
         if let E::Const(ac, _) = self.st.get(af)
             && matches!(self.find(ac).map(|x| &x.kind), Some(Kind::Ctor { .. }))
