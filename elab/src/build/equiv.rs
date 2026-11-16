@@ -397,16 +397,85 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         m
     };
     let (a, b) = (set(stock, true), set(ours, false));
+    let mut missing = Vec::new();
     for (k, &n) in &a {
         for _ in b.get(k).copied().unwrap_or(0)..n {
-            r.missing_records.push(k.clone());
+            missing.push(k.clone());
         }
     }
+    let mut extra = Vec::new();
     for (k, &n) in &b {
         for _ in a.get(k).copied().unwrap_or(0)..n {
-            r.extra_records.push(k.clone());
+            extra.push(k.clone());
         }
     }
+    // Macro-scoped names only records mention (a private `meta` initializer's, say) are paired as the constants' are:
+    // records equal but for such names match, the pairing one-to-one and apart from the constants' renaming.
+    missing.sort();
+    extra.sort();
+    let taken: FxHashSet<String> = to.0.values().map(canonical).collect();
+    let mut pairs: FxHashMap<String, String> = FxHashMap::default();
+    let mut back: FxHashMap<String, String> = FxHashMap::default();
+    let mut used = vec![false; extra.len()];
+    for m in missing {
+        let mv: serde_json::Value = serde_json::from_str(&m).expect("a JSON record");
+        let (ms, mn) = scoped_skeleton(&mv);
+        let mut found = None;
+        if !mn.is_empty() {
+            for (j, e) in extra.iter().enumerate() {
+                if used[j] {
+                    continue;
+                }
+                let ev: serde_json::Value = serde_json::from_str(e).expect("a JSON record");
+                let (es, en) = scoped_skeleton(&ev);
+                if es != ms || en.len() != mn.len() {
+                    continue;
+                }
+                let consistent = mn.iter().zip(&en).all(|(x, y)| {
+                    pairs.get(x).is_none_or(|z| z == y) && back.get(y).is_none_or(|z| z == x) && (pairs.contains_key(x) || !taken.contains(y))
+                });
+                if consistent {
+                    found = Some((j, en));
+                    break;
+                }
+            }
+        }
+        match found {
+            Some((j, en)) => {
+                used[j] = true;
+                for (x, y) in mn.into_iter().zip(en) {
+                    back.insert(y.clone(), x.clone());
+                    pairs.insert(x, y);
+                }
+            }
+            None => r.missing_records.push(m),
+        }
+    }
+    for (j, e) in extra.into_iter().enumerate() {
+        if !used[j] {
+            r.extra_records.push(e);
+        }
+    }
+}
+
+/// A record with each macro-scoped name (a name array with a `_hyg` component) replaced by a placeholder, and those
+/// names in order.
+fn scoped_skeleton(v: &serde_json::Value) -> (String, Vec<String>) {
+    use serde_json::Value;
+    fn go(v: &Value, out: &mut Vec<String>) -> Value {
+        match v {
+            Value::Array(a) if a.iter().all(|x| x.is_string() || x.as_u64().is_some()) && a.iter().any(|x| x.as_str() == Some("_hyg")) => {
+                out.push(canonical(v));
+                Value::String("\u{0}scoped".into())
+            }
+            Value::Array(a) => Value::Array(a.iter().map(|x| go(x, out)).collect()),
+            Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), go(x, out))).collect()),
+            v => v.clone(),
+        }
+    }
+    let mut names = Vec::new();
+    let s = go(v, &mut names);
+    (canonical(&s), names)
 }
 
 /// How a module exports its constants, as `visibility.jsonl` has it: `{"module": bool, "absent": [name…], "axioms":

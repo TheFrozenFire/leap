@@ -2044,7 +2044,8 @@ impl<C: Core> Elab<C> {
     /// whose key is `private`. The environment's values carry no metadata (the export drops it), so the values are
     /// compared without it.
     fn find_module_matcher(&mut self, c: &Closure, private: bool) -> R<Option<Name>> {
-        let ours = self.m.st().strip_mdata(c.value);
+        // `matcherExt`'s key: the value as it is, metadata included.
+        let ours = c.value;
         for n in self.module_matchers.clone() {
             if !self.m.info().matchers.contains_key(&n) {
                 continue;
