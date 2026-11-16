@@ -155,6 +155,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         hints: Interner::from_base(hints),
         ..Storage::default()
     };
+    for pair in image.u32s(FREE_NAMES).chunks_exact(2) {
+        terms.scope.free_names.insert((pair[0], 0, 0), pair[1]);
+    }
     terms.u = Universes {
         levels,
         map: Interner::from_base(level_map),
@@ -408,10 +411,18 @@ fn encode(input: &Input) -> Image {
         bytes: Vec::new(),
     };
     let mut nodes = Vec::with_capacity(input.t.nodes.len() * 5);
+    // The canonical free-variable node of each variable, so that a loaded
+    // input interns locals onto the same nodes as the input it was saved from.
+    let mut free_names = Vec::new();
     for i in 0..input.t.nodes.len() {
         let r = match &input.t.nodes[i] {
             Node::Bound(a) => [0, *a, 0, 0, 0],
-            Node::Free(a) => [1, *a, 0, 0, 0],
+            Node::Free(a) => {
+                if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
+                    free_names.extend_from_slice(&[*a, i as u32]);
+                }
+                [1, *a, 0, 0, 0]
+            }
             Node::Sort(a) => [2, *a, 0, 0, 0],
             Node::Const(a, us) => {
                 let (off, len) = pool.words(us);
@@ -616,6 +627,7 @@ fn encode(input: &Input) -> Image {
             u64s(table(&name_hashes)),
             u64s(table(&display_hashes)),
             u32s(decl_index),
+            u32s(free_names),
         ],
     }
 }
@@ -724,6 +736,19 @@ mod tests {
         }
         input
     }
+    #[test]
+    fn loading_restores_canonical_free_variable_nodes() {
+        let f = Fixture::new();
+        let mut original = fixture();
+        let free = original.t.free_variable(5).unwrap();
+        write(&original, &f.0).unwrap();
+        let mut loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        assert_eq!(loaded.t.free_names.get(&(5, 0, 0)), Some(free));
+        let len = loaded.t.nodes.len();
+        assert_eq!(loaded.t.free_variable(5), Some(free));
+        assert_eq!(loaded.t.nodes.len(), len);
+    }
+
     #[test]
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
         let f = Fixture::new();
