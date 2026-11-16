@@ -4278,8 +4278,12 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(());
         }
-        if !self.m.is_def_eq(r.expr, t)? {
-            return err(format!("simpa: type mismatch: {} expected {}", self.show(r.expr), self.show(t)));
+        // `Term.synthesizeSyntheticMVarsNoPostponing` before the types are compared: the term's pending problems
+        // (default instances among them) are solved.
+        self.synthesize(super::Postpone::No)?;
+        let rt = self.m.instantiate_mvars(r.expr);
+        if !self.m.is_def_eq(rt, t)? {
+            return err(format!("simpa: type mismatch: {} expected {}", self.show(rt), self.show(t)));
         }
         self.m.assign(ng, h);
         goals.remove(0);
