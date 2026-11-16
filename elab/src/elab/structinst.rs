@@ -165,7 +165,9 @@ impl<C: Core> Elab<C> {
             let f = fields.iter_mut().find(|g| g.name == head).expect("the nested field");
             f.val = FieldVal::Term(inst);
         }
-        self.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false)
+        // `..`: fields without a value or default are left as metavariables (`unsynthesizedAsMVars`).
+        let ellipsis = stx.arg(3).arg(0).nargs() > 0;
+        self.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false, ellipsis)
     }
 
     /// Lean's `elabModifyOp`: `{ src with [i] rest := v }` is `src.modifyOp (idx := i) (fun s => v')`, `v'` being `v`
@@ -260,13 +262,13 @@ impl<C: Core> Elab<C> {
         if !self.m.info().structures.contains_key(&sname) {
             return err("invalid structure instance: not a structure");
         }
-        self.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true)
+        self.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true, false)
     }
 
     /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
     /// `fields` and sources `srcs`, at the type `expected`; `use_inhabited` lets the fields without a value or
     /// default, and the parents, come from `Inhabited`.
-    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool) -> R<Expr> {
+    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool, ellipsis: bool) -> R<Expr> {
         let (us, params, wt) = self.ctor_header(sname, sty)?;
         let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
         fields = fields_expanded;
@@ -281,7 +283,7 @@ impl<C: Core> Elab<C> {
             let order = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
             let top = Top { name: sname, ty: wt, order };
             let e = self.build_struct(&top, sname, &us, &params, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
-            self.resolve_defaults(sname, &us, &params, &values, &holes, use_inhabited)?;
+            self.resolve_defaults(sname, &us, &params, &values, &holes, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
@@ -818,7 +820,7 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: Name, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool) -> R<()> {
+    fn resolve_defaults(&mut self, top: Name, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
         let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
         loop {
             let mut progress = false;
@@ -855,6 +857,9 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             if !progress {
+                if ellipsis {
+                    return Ok(());
+                }
                 let names: Vec<String> = rest.iter().map(|(_, f, _)| self.m.st().names.display(*f)).collect();
                 return err(format!("fields missing: {}", names.join(", ")));
             }
