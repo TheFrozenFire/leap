@@ -73,6 +73,8 @@ impl<C: Core> Elab<C> {
         // declarations enter them (`elabDeclaration`).
         self.set_exporting(false);
         self.decl_name = Name::ANON;
+        // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
+        self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());

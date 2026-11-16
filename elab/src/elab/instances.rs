@@ -181,11 +181,14 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
         let vars = self.scope.vars.clone();
+        // `runTermElabM`'s `sectionFVars`: the variables' unique names stand for these locals.
+        let section_fvars = std::mem::take(&mut self.section_fvars);
         let header = self.with_auto_bound(|me| {
             for v in &vars {
                 let t = me.elab_type(&v.ty)?;
                 me.synthesize(Postpone::Yes)?;
-                me.m.push_local(v.name, t, None, v.bi, false);
+                let x = me.m.push_local(v.name, t, None, v.bi, false);
+                me.section_fvars.push((v.uid, x));
             }
             let xs = me.elab_binders(binders)?;
             let t = me.elab_type(ty)?;
@@ -199,6 +202,7 @@ impl<C: Core> Elab<C> {
         };
         self.m.set_lctx(lctx);
         self.level_names = univs;
+        self.section_fvars = section_fvars;
         self.reset();
         self.restore_elab(&saved);
         self.unused_base_name(name?)
