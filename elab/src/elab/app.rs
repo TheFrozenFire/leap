@@ -400,6 +400,12 @@ impl<C: Core> Elab<C> {
                     if let Some(&c) = cands.first() {
                         return self.mk_const(c, &[]);
                     }
+                    // `resolveLocalName`: a local of that name, such as the function a recursive definition defines.
+                    if let Some((x, fs)) = self.resolve_local(full)
+                        && fs.is_empty()
+                    {
+                        return Ok(x);
+                    }
                     if let Some(u) = self.m.unfold_definition(t2) {
                         t = u;
                         continue;

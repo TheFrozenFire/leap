@@ -681,6 +681,16 @@ impl<C: Core> Elab<C> {
 
     /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
     fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
+        // `.n`, which the expected type can resolve to the function `T.n` itself.
+        if stx.kind() == self.k.dot_ident
+            && let Some(n) = stx.arg(1).ident_name()
+        {
+            let n = self.m.st().names.erase_macro_scopes(n);
+            let last = self.m.st_ref().names.last_str(x).map(str::to_string);
+            if last.is_some() && self.m.st_ref().names.last_str(n).map(str::to_string) == last {
+                return true;
+            }
+        }
         if let Some(n) = stx.ident_name() {
             let mut n = self.m.st().names.erase_macro_scopes(n);
             while !n.is_anon() {
