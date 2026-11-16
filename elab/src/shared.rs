@@ -92,9 +92,119 @@ impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Append
     }
 }
 
+/// Immutable imported metadata with persistent overrides for saved declaration environments.
+#[derive(Clone)]
+pub struct LayeredMap<K, V> {
+    base: Rc<rustc_hash::FxHashMap<K, V>>,
+    changes: im::HashMap<K, Option<Rc<V>>, rustc_hash::FxBuildHasher>,
+    len: usize,
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
+    fn default() -> Self { Self::from(rustc_hash::FxHashMap::default()) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>> for LayeredMap<K, V> {
+    fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
+        Self { len: base.len(), base: Rc::new(base), changes: Default::default() }
+    }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
+    /// Leave spare buckets for failed lookups before sharing imported metadata.
+    pub fn reserve_imported(&mut self) {
+        assert!(self.changes.is_empty());
+        let base = Rc::get_mut(&mut self.base).expect("unshared imported metadata");
+        base.reserve(base.len());
+    }
+
+    #[inline]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        if self.changes.is_empty() { return self.base.get(key); }
+        if let Some(value) = self.changes.get(key) { value.as_deref() }
+        else { self.base.get(key) }
+    }
+
+    pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
+
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+            let old = base.insert(key, value);
+            self.len += usize::from(old.is_none());
+            return old;
+        }
+        let old = self.get(&key).cloned();
+        self.len += usize::from(old.is_none());
+        self.changes.insert(key, Some(Rc::new(value)));
+        old
+    }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+            let old = base.remove(key);
+            self.len -= usize::from(old.is_some());
+            return old;
+        }
+        let old = self.get(key)?.clone();
+        if self.base.contains_key(key) { self.changes.insert(key.clone(), None); }
+        else { self.changes.remove(key); }
+        self.len -= 1;
+        Some(old)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.base.iter().filter(|(key, _)| !self.changes.contains_key(*key))
+            .chain(self.changes.iter().filter_map(|(key, value)| value.as_deref().map(|value| (key, value))))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> { self.iter().map(|(key, _)| key) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Clone> std::ops::Index<&K> for LayeredMap<K, V> {
+    type Output = V;
+    fn index(&self, key: &K) -> &V { self.get(key).expect("environment metadata key") }
+}
+
+impl<K: Clone + Eq + std::hash::Hash + serde::Serialize, V: Clone + serde::Serialize> serde::Serialize for LayeredMap<K, V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.len))?;
+        for (key, value) in self.iter() { map.serialize_entry(key, value)?; }
+        map.end()
+    }
+}
+
+impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for LayeredMap<K, V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashMap::<K, V>::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_branches_share_imports_and_isolate_replacements_and_removals() {
+        let mut current = LayeredMap::from([(1, vec![10]), (2, vec![20])].into_iter().collect::<rustc_hash::FxHashMap<_, _>>());
+        let saved = current.clone();
+        assert_eq!(current.insert(1, vec![11]), Some(vec![10]));
+        assert_eq!(current.insert(3, vec![30]), None);
+        assert_eq!(current.remove(&2), Some(vec![20]));
+        assert_eq!(current.remove(&2), None);
+        assert_eq!(current.remove(&3), Some(vec![30]));
+        assert_eq!(current.insert(2, vec![21]), None);
+        assert!(Rc::ptr_eq(&current.base, &saved.base));
+        assert_eq!(saved[&1], vec![10]);
+        assert_eq!(saved[&2], vec![20]);
+        assert!(!saved.contains_key(&3));
+        let restored: LayeredMap<i32, Vec<i32>> = bincode::deserialize(&bincode::serialize(&current).unwrap()).unwrap();
+        assert_eq!(restored.len, 2);
+        assert_eq!(restored[&1], vec![11]);
+        assert_eq!(restored[&2], vec![21]);
+        let decoded: rustc_hash::FxHashMap<i32, Vec<i32>> = bincode::deserialize(&bincode::serialize(&current).unwrap()).unwrap();
+        assert_eq!(decoded, [(1, vec![11]), (2, vec![21])].into_iter().collect());
+    }
 
     #[test]
     fn environment_vector_branches_share_prefix_and_isolate_updates() {

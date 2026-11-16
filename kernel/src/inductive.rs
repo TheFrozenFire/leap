@@ -70,7 +70,7 @@ fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
     false
 }
 /// Whether the sorts and constants of `e` mention only universe parameters `ps`.
-fn params_within(t: &Terms, e: Expr, ps: &[Name]) -> bool {
+pub(crate) fn params_within(t: &Terms, e: Expr, ps: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {

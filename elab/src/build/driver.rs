@@ -623,8 +623,9 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
     checked?;
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
+    // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
     for l in records.lines().filter(|l| !l.is_empty()) {
-        meta.add_entry(&serde_json::from_str(l).expect("a JSON record"));
+        meta.add_held_entry(&serde_json::from_str(l).expect("a JSON record"));
     }
     crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
     cx.export.add(m.to_string(), parse);

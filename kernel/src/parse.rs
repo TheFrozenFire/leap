@@ -713,8 +713,12 @@ impl Input {
             }
         } else {
             self.check_dependencies(d.ty)?;
+            self.check_universe_scope(d.ty, &d.params, d.name)?;
             if let Some(value) = value {
                 self.check_dependencies(value)?;
+                if matches!(d.kind, Kind::Definition { .. }) {
+                    self.check_universe_scope(value, &d.params, d.name)?;
+                }
             }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
@@ -765,6 +769,19 @@ impl Input {
         }
         Ok(())
     }
+    /// A safe declaration's type or definition body uses only the
+    /// declaration's own universe parameters. The structural scanner, run only
+    /// on rejection, supplies the error.
+    fn check_universe_scope(&self, root: Expr, params: &[Name], name: Name) -> Result<()> {
+        if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
+            return Ok(());
+        }
+        match self.check_uninterpreted_expr(root, params, &[]) {
+            Err(error) => Err(self.declaration_scope_error(error, name, root)),
+            Ok(()) => unreachable!("params_within rejects only disallowed universes"),
+        }
+    }
+
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
         if self.t.meta[expr as usize].free != 0 {
             error.replace_exception(crate::error::KernelException::DeclHasFVars { name, expr })
@@ -986,6 +1003,19 @@ impl Input {
         let result = crate::verified_driver::Results::finish(result);
         result.map_err(|mut error| { error.import(&mut self.t); error })
     }
+    /// Return the memory of the checking value stores: the pooled worker
+    /// stores and the store of the last inductive or quotient declaration's
+    /// checks. They hold only values and caches; declarations, handles and the
+    /// environment are kept, and later checks start with empty stores. Call it
+    /// after [`Input::flush`], with no checks queued.
+    pub fn release_checking_memory(&mut self) -> Result<()> {
+        if !self.jobs.is_empty() || !self.pending.is_empty() {
+            return Err("flush before releasing checking memory".into());
+        }
+        self.stores = Vec::new();
+        self.checks = Store::default();
+        Ok(())
+    }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order. After failure, roll back the active
     /// checkpoint or discard the input.
@@ -1147,6 +1177,35 @@ mod tests {
     }
 
     #[test]
+    fn released_checking_memory_leaves_declarations_and_later_checks_working() {
+        use crate::declaration::{Declaration, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(2);
+        let prop = input.t.node(Node::Sort(0));
+        let ty = input.t.node(Node::Pi(prop, prop));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let first = input.env.name("first");
+        input.declare(Declaration::Definition {
+            signature: Signature { name: first, params: vec![], ty }, value,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        assert!(input.release_checking_memory().is_err());
+        input.flush().unwrap();
+        assert!(!input.stores.is_empty());
+        input.release_checking_memory().unwrap();
+        assert!(input.stores.is_empty() && input.stores.capacity() == 0);
+        let second = input.env.name("second");
+        let uses = input.t.constant(first, &[]);
+        input.declare(Declaration::Definition {
+            signature: Signature { name: second, params: vec![], ty }, value: uses,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
+    }
+
+    #[test]
     fn pooled_worker_store_survives_two_flushes_with_reused_scratch_ids() {
         use crate::declaration::{Declaration, Signature};
         use crate::env::Hints;
@@ -1305,7 +1364,7 @@ mod tests {
         ];
         let declarations = [
             r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
-            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[3],"name":2,"safety":"safe","type":1,"value":2}}"#,
             r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
         ];
         let (mut fast, mut general) = (input_with(1), input_with(1));

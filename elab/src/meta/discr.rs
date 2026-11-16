@@ -82,13 +82,83 @@ impl Key {
     }
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Node {
+    #[serde(deserialize_with = "node_values")]
     vals: Rc<Vec<u32>>,
     star: Option<u32>,
-    children: crate::shared::AppendVec<(Key, u32)>,
+    children: Children,
     /// `children` by key, kept for nodes with many children.
-    index: Option<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>,
+    index: Option<Rc<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>>,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self { vals: empty_values(), star: None, children: Children::Empty, index: None }
+    }
+}
+
+fn empty_values() -> Rc<Vec<u32>> {
+    thread_local! { static EMPTY: Rc<Vec<u32>> = Rc::new(Vec::new()); }
+    EMPTY.with(Clone::clone)
+}
+
+fn node_values<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Rc<Vec<u32>>, D::Error> {
+    let values = <Vec<u32> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(if values.is_empty() { empty_values() } else { Rc::new(values) })
+}
+
+/// Short edge lists share one flat allocation. Branching nodes use persistent append storage.
+#[derive(Clone, Default)]
+enum Children {
+    #[default]
+    Empty,
+    Small(Rc<Vec<(Key, u32)>>),
+    Large(Rc<crate::shared::AppendVec<(Key, u32)>>),
+}
+
+impl Children {
+    fn len(&self) -> usize {
+        match self { Self::Empty => 0, Self::Small(xs) => xs.len(), Self::Large(xs) => xs.len() }
+    }
+    fn is_empty(&self) -> bool { self.len() == 0 }
+    fn iter(&self) -> impl Iterator<Item = &(Key, u32)> {
+        let (small, large) = match self {
+            Self::Empty => (&[][..], None),
+            Self::Small(xs) => (xs.as_slice(), None),
+            Self::Large(xs) => (&[][..], Some(xs)),
+        };
+        small.iter().chain(large.into_iter().flat_map(|xs| xs.iter()))
+    }
+    fn push(&mut self, value: (Key, u32)) {
+        match self {
+            Self::Empty => *self = Self::Small(Rc::new(vec![value])),
+            Self::Small(xs) if xs.len() + 1 < INDEX_MIN => Rc::make_mut(xs).push(value),
+            Self::Small(xs) => {
+                let mut edges = crate::shared::AppendVec::from((**xs).clone());
+                edges.push(value);
+                *self = Self::Large(Rc::new(edges));
+            }
+            Self::Large(xs) => Rc::make_mut(xs).push(value),
+        }
+    }
+}
+
+impl serde::Serialize for Children {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len()))?;
+        for edge in self.iter() { seq.serialize_element(edge)?; }
+        seq.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for Children {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let xs = <Vec<(Key, u32)> as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(if xs.is_empty() { Self::Empty }
+            else if xs.len() < INDEX_MIN { Self::Small(Rc::new(xs)) }
+            else { Self::Large(Rc::new(xs.into())) })
+    }
 }
 
 /// Nodes with at least this many children also index them by key.
@@ -374,9 +444,9 @@ impl Trie {
         self.edit(n, |node| {
             node.children.push((k, c));
             if node.children.len() == INDEX_MIN {
-                node.index = Some(node.children.iter().copied().collect());
+                node.index = Some(Rc::new(node.children.iter().copied().collect()));
             } else if let Some(index) = &mut node.index {
-                index.insert(k, c);
+                Rc::make_mut(index).insert(k, c);
             }
         });
         c
@@ -846,6 +916,23 @@ impl Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_storage_forks_preserve_order_and_sequence_encoding() {
+        let mut edges = Children::default();
+        for i in 0..2 * INDEX_MIN {
+            let saved = edges.clone();
+            let before: Vec<_> = saved.iter().copied().collect();
+            edges.push((Key::Const(Name(i as u32), 0), i as u32));
+            assert_eq!(saved.iter().copied().collect::<Vec<_>>(), before);
+            let expected: Vec<_> = (0..=i).map(|j| (Key::Const(Name(j as u32), 0), j as u32)).collect();
+            assert_eq!(edges.iter().copied().collect::<Vec<_>>(), expected);
+            let bytes = bincode::serialize(&edges).unwrap();
+            assert_eq!(bytes, bincode::serialize(&expected).unwrap());
+            let restored: Children = bincode::deserialize(&bytes).unwrap();
+            assert_eq!(restored.iter().copied().collect::<Vec<_>>(), expected);
+        }
+    }
 
     #[test]
     fn instance_trie_forks_preserve_children_and_leaf_values() {

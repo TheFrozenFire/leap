@@ -671,6 +671,12 @@ impl Info {
     }
 
     /// Save the visible entries without the run's memo of other module views.
+    /// Go back to `saved`, a clone of this one, keeping the module views built since.
+    pub(crate) fn restore(&mut self, saved: Self) {
+        let views = std::mem::take(&mut self.views);
+        *self = saved;
+        self.views = views;
+    }
     pub(crate) fn clone_for_realization(&self) -> Self {
         let mut info = self.clone();
         info.views = Default::default();

@@ -686,3 +686,28 @@ fn declaration_validation_other_payloads_have_leans_exact_text() {
         assert_other(input.flush().unwrap_err(), expected);
     }
 }
+
+#[test]
+fn safe_declarations_reject_undefined_universes_at_declare() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let u = input.env.name("u");
+    let level = input.t.level(leap_kernel::term::Univ::Param(u));
+    let sort = input.t.node(Node::Sort(level));
+    let name = input.env.name("Bad");
+    let checkpoint = input.checkpoint().unwrap();
+    assert_other(input.declare(Declaration::Axiom {
+        signature: signature(name, sort), unsafe_: false,
+    }).unwrap_err(), "invalid reference to undefined universe level parameter 'u'");
+    input.rollback(checkpoint).unwrap();
+    let ty = type0(&mut input);
+    let name = input.env.name("BadBody");
+    let checkpoint = input.checkpoint().unwrap();
+    assert_other(input.declare(Declaration::Definition {
+        signature: signature(name, ty), value: sort, hints: Hints::Abbrev, safety: Safety::Safe,
+    }).unwrap_err(), "invalid reference to undefined universe level parameter 'u'");
+    input.rollback(checkpoint).unwrap();
+    let prop = input.t.node(Node::Sort(0));
+    let name = input.env.name("Good");
+    definition(&mut input, name, ty, prop);
+    input.flush().unwrap();
+}

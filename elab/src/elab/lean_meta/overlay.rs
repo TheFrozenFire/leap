@@ -1,0 +1,96 @@
+//! What the environment of Lean code has beyond the module's, in force for a native run the Lean code calls
+//! (`evalTactic`, `elabTerm`, `synthInstance`, …): the entries Lean code added to the extensions, global, scoped or
+//! local, and the namespaces it activated (`Leap.envOverlay`, `instances::added_since`). The native elaborator's
+//! records and scope come back when the run returns, whatever it returns.
+use super::{env::State, MetaHost};
+use crate::core::{Core, EntriesSaved};
+use lean_rt::{interp::{R, Rt}, obj::*};
+use std::rc::Rc;
+
+type H<C> = MetaHost<C>;
+
+/// The calling environments whose additions the cache holds, at most.
+const CACHED: usize = 4;
+
+/// What an environment adds to the module's (`Leap.envOverlay`'s records and namespaces, and the instances).
+#[derive(Default)]
+pub(super) struct Additions {
+    records: Vec<serde_json::Value>,
+    namespaces: Vec<crate::name::Name>,
+    instances: Vec<(crate::name::Name, u32)>,
+}
+
+/// The additions of the latest calling environments (each retained), all of the same module environment.
+#[derive(Default)]
+pub(super) struct Cache {
+    module_env: Option<State>,
+    entries: Vec<(State, Rc<Additions>)>,
+}
+
+/// The native elaborator's state an `enter` replaced, for `leave`.
+pub(super) struct Entered(Option<EntriesSaved>);
+
+/// Bring what `env` (borrowed) has beyond the module environment into force for a native run.
+pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
+    let module = rt.host.elab().module;
+    let env0 = super::env::environment(rt, module)?;
+    if env == env0.0 {
+        return Ok(Entered(None));
+    }
+    let additions = additions(rt, env0, env)?;
+    if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() {
+        return Ok(Entered(None));
+    }
+    Ok(Entered(Some(rt.host.elab().m.enter_entries(&additions.records, &additions.namespaces, &additions.instances))))
+}
+
+/// Bring back the native elaborator's state `enter` replaced.
+pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) {
+    if let Some(saved) = entered.0 {
+        rt.host.elab().m.exit_entries(saved);
+    }
+}
+
+/// Run `f` with what `env` (borrowed) has beyond the module environment in force, on every way out of `f`.
+pub(super) fn with<C: Core, T>(rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let entered = enter(rt, env)?;
+    let r = f(rt);
+    leave(rt, entered);
+    r
+}
+
+/// The additions of `env` (borrowed) to `env0`, the module environment: cached while the module environment stays.
+fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>> {
+    let cache = &mut rt.host.overlays;
+    if cache.module_env.as_ref().is_none_or(|m| m.0 != env0.0) {
+        cache.entries.clear();
+        cache.module_env = Some(env0.clone());
+    }
+    if let Some((_, a)) = cache.entries.iter().find(|(e, _)| e.0 == env) {
+        return Ok(a.clone());
+    }
+    let changed = super::env::changed_extensions(rt, env0.0, env)?;
+    let names: Vec<O> = changed.iter().map(|&(_, n, _)| { inc(n); n }).collect();
+    let names = lean_rt::prims::array::mk_array(&names);
+    let f = rt.find_str("Leap.envOverlay").expect("Leap.envOverlay");
+    let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, bx(0) as u64]);
+    dec(names);
+    let out = super::env::est_value(rt, out? as O, "Leap.envOverlay")?;
+    let (records, namespaces) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
+    let records = (0..unsafe { array_size(records) })
+        .map(|i| serde_json::from_str(unsafe { str_ref(array_get(records, i)) }).map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}"))))
+        .collect::<R<Vec<_>>>()?;
+    let namespaces = (0..unsafe { array_size(namespaces) })
+        .map(|i| super::syntax::native_name(&mut rt.host, unsafe { array_get(namespaces, i) }))
+        .collect();
+    dec(out);
+    let instances = super::instances::added_since(rt, env0.0, env)?;
+    let a = Rc::new(Additions { records, namespaces, instances });
+    inc(env);
+    let cache = &mut rt.host.overlays;
+    if cache.entries.len() == CACHED {
+        cache.entries.remove(0);
+    }
+    cache.entries.push((State(env), a.clone()));
+    Ok(a)
+}
