@@ -1,0 +1,1056 @@
+//! Native info trees (`elab::info_tree`) as Lean `InfoTree`s, made where Lean saves a tree's context
+//! (`withSaveInfoContext`) or the declaration whose terms they refer to ends. Their terms, metavariables instantiated,
+//! and local contexts are materialized as Lean objects, so that the trees outlive the declaration; a tree Lean code
+//! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
+//! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
+use super::{MetaHost, env, handles, parser, syntax};
+use crate::core::Core;
+use crate::elab::info_tree::{Context, Elaborator, Info, LeanTree, Tree};
+use crate::expr::{E, Expr};
+use crate::level::{LNode, Level};
+use crate::meta::Ctx;
+use crate::syntax::Syntax;
+use handles::tags;
+use lean_rt::interp::{Own, R, Rt};
+use lean_rt::name::NameKey;
+use lean_rt::obj::*;
+use rustc_hash::FxHashMap;
+
+type H<C> = MetaHost<C>;
+
+/// The LeapMeta functions building Lean's info objects.
+#[derive(Default, Clone, Copy)]
+pub struct Fns {
+    node: u32,
+    context: u32,
+    hole: u32,
+    term_info: u32,
+    partial_term_info: u32,
+    command_info: u32,
+    tactic_info: u32,
+    macro_expansion_info: u32,
+    field_info: u32,
+    fvar_alias_info: u32,
+    body_info: u32,
+    command_ctx: u32,
+    parent_decl_ctx: u32,
+    auto_implicit_ctx: u32,
+    elaborator_of: u32,
+    empty_mctx: u32,
+    freeze_tree: u32,
+    freeze_lctx_core: u32,
+    push_command_trees: u32,
+    substitute: u32,
+    pub scope_linters: u32,
+    push_core_trees: u32,
+    command_trees: u32,
+    set_command_trees: u32,
+}
+
+impl Fns {
+    pub fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
+        let mut f = |n: &str| super::fun(rt, n);
+        Fns {
+            node: f("Leap.infoNode"),
+            context: f("Leap.infoContext"),
+            hole: f("Leap.infoHole"),
+            term_info: f("Leap.termInfo"),
+            partial_term_info: f("Leap.partialTermInfo"),
+            command_info: f("Leap.commandInfo"),
+            tactic_info: f("Leap.tacticInfo"),
+            macro_expansion_info: f("Leap.macroExpansionInfo"),
+            field_info: f("Leap.fieldInfo"),
+            fvar_alias_info: f("Leap.fvarAliasInfo"),
+            body_info: f("Leap.bodyInfo"),
+            command_ctx: f("Leap.commandCtx"),
+            parent_decl_ctx: f("Leap.parentDeclCtx"),
+            auto_implicit_ctx: f("Leap.autoImplicitCtx"),
+            elaborator_of: f("Leap.elaboratorOf"),
+            empty_mctx: f("Leap.emptyMCtx"),
+            freeze_tree: f("Leap.freezeInfoTree"),
+            freeze_lctx_core: f("Leap.freezeLCtxCore"),
+            push_command_trees: f("Leap.pushCommandInfoTrees"),
+            substitute: f("Leap.substituteInfoTrees"),
+            scope_linters: f("Leap.scopeLinters"),
+            push_core_trees: f("Leap.pushCoreInfoTrees"),
+            command_trees: f("Leap.commandInfoTrees"),
+            set_command_trees: f("Leap.setCommandInfoTrees"),
+        }
+    }
+}
+
+/// One conversion: its materialized objects, each map holding one reference.
+pub struct Conv {
+    fvar_prefix: O,
+    mvar_prefix: O,
+    lmvar_prefix: O,
+    /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
+    /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
+    ngen_prefix: O,
+    exprs: FxHashMap<u32, O>,
+    levels: FxHashMap<u32, O>,
+    lctxs: FxHashMap<u32, O>,
+    stxs: FxHashMap<(usize, crate::syntax::Info), O>,
+    elaborators: FxHashMap<(u8, u32), O>,
+    /// Lean objects (terms, levels, local contexts) of Lean code's trees, by address, as materialized; the keys
+    /// are held too, so that their addresses are not reused while the conversion runs.
+    lean: FxHashMap<usize, O>,
+    /// The engine's metavariables and universe metavariables the conversion's objects mention, which its
+    /// metavariable context declares.
+    mvars: Vec<u32>,
+    mvars_seen: rustc_hash::FxHashSet<u32>,
+    lmvars: Vec<u32>,
+    lmvars_seen: rustc_hash::FxHashSet<u32>,
+    insts: FxHashMap<u32, O>,
+    env: O,
+    /// The conversion's metavariable context, made empty and given its declarations once the trees are made; for a
+    /// live conversion, the Lean caller's.
+    mctx: O,
+    /// A conversion for Lean code running in the declaration: the engine's terms, local contexts and variables as
+    /// the meta layer gives them to Lean code, which the trees are frozen with when the declaration ends.
+    live: bool,
+}
+
+impl Drop for Conv {
+    fn drop(&mut self) {
+        let maps = [&self.exprs, &self.levels, &self.lctxs, &self.insts];
+        for o in maps.into_iter().flat_map(|m| m.values()).chain(self.stxs.values()).chain(self.lean.values()) {
+            dec(*o);
+        }
+        for &k in self.lean.keys() {
+            dec(k as O);
+        }
+        for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.ngen_prefix, self.env, self.mctx] {
+            dec(o);
+        }
+    }
+}
+
+fn some(x: O) -> O {
+    unsafe {
+        let o = alloc_ctor(1, 1, 0);
+        ctor_set(o, 0, x);
+        o
+    }
+}
+
+fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
+    rt.call(f, args).map(|r| r as O)
+}
+
+/// `f` on the running conversion.
+fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let mut c = rt.host.info_conv.take().expect("an info tree conversion running");
+    let r = f(&mut c, rt);
+    rt.host.info_conv = Some(c);
+    r
+}
+
+impl Conv {
+    fn var(prefix: O, i: u32) -> O {
+        inc(prefix);
+        lean_rt::name::mk_name_num(prefix, i as usize)
+    }
+
+    /// The conversion's name for metavariable `m`, which its context declares.
+    fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
+        if self.live {
+            let n = handles::mvar_name(&mut rt.host, m);
+            inc(n);
+            return n;
+        }
+        if self.mvars_seen.insert(m) {
+            self.mvars.push(m);
+        }
+        Self::var(self.mvar_prefix, m)
+    }
+
+    /// Remember Lean object `o` materialized as `r`.
+    fn remember(&mut self, o: O, r: O) {
+        inc(o);
+        inc(r);
+        self.lean.insert(o as usize, r);
+    }
+
+    fn level<C: Core>(&mut self, rt: &mut Rt<H<C>>, l: Level) -> R<O> {
+        if let Some(&o) = self.levels.get(&l.0) {
+            inc(o);
+            return Ok(o);
+        }
+        let n = rt.host.elab().m.st_ref().lv.get(l);
+        let ctor = rt.host.hs.level_ctor;
+        let o = match n {
+            LNode::Zero => bx(0),
+            LNode::Succ(u) => {
+                let u = self.level(rt, u)?;
+                call(rt, ctor[1], &[u as u64])?
+            }
+            LNode::Max(u, v) | LNode::IMax(u, v) => {
+                let (u, v) = (self.level(rt, u)?, self.level(rt, v)?);
+                call(rt, ctor[if matches!(n, LNode::Max(..)) { 2 } else { 3 }], &[u as u64, v as u64])?
+            }
+            LNode::Param(p) => {
+                let p = syntax::lean_name(&mut rt.host, p);
+                call(rt, ctor[4], &[p as u64])?
+            }
+            LNode::MVar(m) => {
+                if self.lmvars_seen.insert(m) {
+                    self.lmvars.push(m);
+                }
+                call(rt, ctor[5], &[Self::var(self.lmvar_prefix, m) as u64])?
+            }
+        };
+        inc(o);
+        self.levels.insert(l.0, o);
+        Ok(o)
+    }
+
+    fn levels<C: Core>(&mut self, rt: &mut Rt<H<C>>, us: crate::level::Levels) -> R<O> {
+        let us = rt.host.elab().m.st_ref().lv.list_get(us).to_vec();
+        let mut l = bx(0);
+        for u in us.into_iter().rev() {
+            let u = self.level(rt, u)?;
+            l = unsafe {
+                let c = alloc_ctor(1, 2, 0);
+                ctor_set(c, 0, u);
+                ctor_set(c, 1, l);
+                c
+            };
+        }
+        Ok(l)
+    }
+
+    /// `e`, its metavariables instantiated first by the caller, as a Lean term: children first, with an explicit
+    /// stack since terms can be very deep.
+    fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
+        if self.live {
+            return Ok(handles::expr(&mut rt.host, e));
+        }
+        let mut stack = vec![(e, false)];
+        while let Some((x, ready)) = stack.pop() {
+            if self.exprs.contains_key(&x.0) {
+                continue;
+            }
+            let n = rt.host.elab().m.st_ref().get(x);
+            if !ready {
+                stack.push((x, true));
+                match n {
+                    E::App(f, a) => stack.extend([(a, false), (f, false)]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
+                    E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
+                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            let ctor = rt.host.hs.expr_ctor;
+            let kid = |s: &Self, k: Expr| {
+                let o = s.exprs[&k.0];
+                inc(o);
+                o as u64
+            };
+            let o = match n {
+                E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
+                E::FVar(i) => call(rt, ctor[tags::FVAR], &[Self::var(self.fvar_prefix, i) as u64])?,
+                E::MVar(m) => {
+                    let n = self.mvar(rt, m);
+                    call(rt, ctor[tags::MVAR], &[n as u64])?
+                }
+                E::Sort(l) => {
+                    let l = self.level(rt, l)?;
+                    call(rt, ctor[tags::SORT], &[l as u64])?
+                }
+                E::Const(c, us) => {
+                    let (c, us) = (syntax::lean_name(&mut rt.host, c), self.levels(rt, us)?);
+                    call(rt, ctor[tags::CONST], &[c as u64, us as u64])?
+                }
+                E::App(f, a) => call(rt, ctor[tags::APP], &[kid(self, f), kid(self, a)])?,
+                E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
+                    let c = ctor[if matches!(n, E::Lam(..)) { tags::LAM } else { tags::FORALL }];
+                    let y = syntax::lean_name(&mut rt.host, y);
+                    call(rt, c, &[y as u64, kid(self, t), kid(self, b), handles::bi_byte(bi)])?
+                }
+                E::Let(y, t, v, b, nondep) => {
+                    let y = syntax::lean_name(&mut rt.host, y);
+                    call(rt, ctor[tags::LET], &[y as u64, kid(self, t), kid(self, v), kid(self, b), nondep as u64])?
+                }
+                E::Nat(_) | E::BigNat(_) | E::Str(_) => {
+                    let l = handles::literal(&mut rt.host, x, n);
+                    call(rt, ctor[tags::LIT], &[l as u64])?
+                }
+                E::MData(kv, y) => {
+                    let kv = handles::kvmap(&mut rt.host, kv);
+                    call(rt, ctor[tags::MDATA], &[kv as u64, kid(self, y)])?
+                }
+                E::Proj(s, j, y) => {
+                    let s = syntax::lean_name(&mut rt.host, s);
+                    call(rt, ctor[tags::PROJ], &[s as u64, bx(j as usize) as u64, kid(self, y)])?
+                }
+            };
+            self.exprs.insert(x.0, o);
+        }
+        let o = self.exprs[&e.0];
+        inc(o);
+        Ok(o)
+    }
+
+    /// `e` with its metavariables instantiated, as a Lean term.
+    fn term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
+        if self.live {
+            return self.expr(rt, e);
+        }
+        let e = rt.host.elab().m.instantiate_mvars(e);
+        self.expr(rt, e)
+    }
+
+    fn opt_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Option<Expr>) -> R<O> {
+        Ok(match e {
+            Some(e) => some(self.term(rt, e)?),
+            None => bx(0),
+        })
+    }
+
+    /// The type or value `e` of the last declaration of context `c`, instantiated when that mentions only the
+    /// declarations before it, as Lean's contexts always do. The engine's assignments can break that (Lean's
+    /// `checkAssignment` keeps them from it): the term is kept as it is, its metavariables declared, so that the
+    /// context stays one Lean can have.
+    fn decl_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, c: Ctx) -> R<O> {
+        if !rt.host.elab().m.st_ref().ex.has_any_mvar(e) {
+            return self.expr(rt, e);
+        }
+        let i = rt.host.elab().m.instantiate_mvars(e);
+        let before: rustc_hash::FxHashSet<u32> = {
+            let xs = rt.host.elab().m.ctx_fvars(c);
+            xs[..xs.len().saturating_sub(1)].iter().copied().collect()
+        };
+        let mut stack = vec![i];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(x) = stack.pop() {
+            let st = rt.host.elab().m.st_ref();
+            if !st.ex.has_fvar(x) || !seen.insert(x) {
+                continue;
+            }
+            match st.get(x) {
+                E::FVar(f) if !before.contains(&f) => return self.expr(rt, e),
+                E::App(a, b) => stack.extend([a, b]),
+                E::Lam(_, _, a, b) | E::Pi(_, _, a, b) => stack.extend([a, b]),
+                E::Let(_, a, b, c, _) => stack.extend([a, b, c]),
+                E::Proj(_, _, a) | E::MData(_, a) => stack.push(a),
+                _ => {}
+            }
+        }
+        self.expr(rt, i)
+    }
+
+    /// The local context `c` as Lean's, built on its predecessor's.
+    fn lctx<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
+        if self.live {
+            let l = super::state::lean_lctx(rt, c)?;
+            inc(l);
+            return Ok(l);
+        }
+        let mut suffix = Vec::new();
+        let mut prefix = c;
+        while !self.lctxs.contains_key(&prefix.0) {
+            let Some((prev, x)) = rt.host.elab().m.ctx_tail(prefix) else { break };
+            suffix.push((prefix, x));
+            prefix = prev;
+        }
+        let f = rt.host.sync.f;
+        let mut l = match self.lctxs.get(&prefix.0) {
+            Some(&l) => {
+                inc(l);
+                l
+            }
+            None => call(rt, f.lctx_empty, &[])?,
+        };
+        for (ctx, x) in suffix.into_iter().rev() {
+            let d = rt.host.elab().m.fdecl(x).clone();
+            let id = Self::var(self.fvar_prefix, x);
+            let un = syntax::lean_name(&mut rt.host, d.name);
+            let ty = self.decl_term(rt, d.ty, ctx)?;
+            l = match d.val {
+                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), 0])?,
+                Some(v) => {
+                    let v = self.decl_term(rt, v, ctx)?;
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
+                }
+            };
+            inc(l);
+            self.lctxs.insert(ctx.0, l);
+        }
+        Ok(l)
+    }
+
+    /// Native syntax as Lean's, a subtree converted once.
+    fn syntax<C: Core>(&mut self, rt: &mut Rt<H<C>>, s: &Syntax) -> O {
+        use crate::syntax::Node;
+        let key = (std::rc::Rc::as_ptr(&s.0) as usize, s.1);
+        if let Some(&o) = self.stxs.get(&key) {
+            inc(o);
+            return o;
+        }
+        let inp = rt.host.source;
+        let o = unsafe {
+            match &*s.0 {
+                Node::Missing => bx(0),
+                Node::Node(k, args) => {
+                    let xs: Vec<O> = args.iter().map(|a| self.syntax(rt, a)).collect();
+                    let o = alloc_ctor(1, 3, 0);
+                    ctor_set(o, 0, parser::encode_info(inp, s.1));
+                    ctor_set(o, 1, syntax::lean_name(&mut rt.host, *k));
+                    ctor_set(o, 2, lean_rt::prims::array::mk_array(&xs));
+                    o
+                }
+                Node::Atom(v) => {
+                    let o = alloc_ctor(2, 2, 0);
+                    ctor_set(o, 0, parser::encode_info(inp, s.1));
+                    ctor_set(o, 1, mk_string(v));
+                    o
+                }
+                Node::Ident(n, pre) => {
+                    let (a, b) = match s.1 {
+                        crate::syntax::Info::Orig { pos, end, .. } => (pos, end),
+                        _ => (0, 0),
+                    };
+                    let o = alloc_ctor(3, 4, 0);
+                    ctor_set(o, 0, parser::encode_info(inp, s.1));
+                    ctor_set(o, 1, parser::substring(inp, a, b));
+                    ctor_set(o, 2, syntax::lean_name(&mut rt.host, *n));
+                    ctor_set(o, 3, parser::encode_preresolved(&mut rt.host, pre));
+                    o
+                }
+            }
+        };
+        inc(o);
+        self.stxs.insert(key, o);
+        o
+    }
+
+    fn elaborator<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Elaborator) -> R<O> {
+        let (cat, kind) = match e {
+            Elaborator::Anonymous => return Ok(bx(0)),
+            Elaborator::Decl(n) => return Ok(syntax::lean_name(&mut rt.host, n)),
+            Elaborator::TermKind(k) => (0u8, k),
+            Elaborator::CommandKind(k) => (1, k),
+            Elaborator::TacticKind(k) => (2, k),
+        };
+        if let Some(&o) = self.elaborators.get(&(cat, kind.0)) {
+            return Ok(o);
+        }
+        let k = syntax::lean_name(&mut rt.host, kind);
+        inc(self.env);
+        let o = call(rt, rt.host.info_fns.elaborator_of, &[self.env as u64, bx(cat as usize) as u64, k as u64])?;
+        mark_persistent(o);
+        self.elaborators.insert((cat, kind.0), o);
+        Ok(o)
+    }
+
+    fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info) -> R<O> {
+        let f = rt.host.info_fns;
+        match i {
+            Info::Term { elaborator, stx, lctx, expected, expr, is_binder, displayable } => {
+                let el = self.elaborator(rt, *elaborator)?;
+                let stx = self.syntax(rt, stx);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expected = self.opt_term(rt, *expected)?;
+                let expr = self.term(rt, *expr)?;
+                let flags = *is_binder as usize | (*displayable as usize) << 1;
+                call(rt, f.term_info, &[el as u64, stx as u64, lctx as u64, expected as u64, expr as u64, bx(flags) as u64])
+            }
+            Info::PartialTerm { elaborator, stx, lctx, expected } => {
+                let el = self.elaborator(rt, *elaborator)?;
+                let stx = self.syntax(rt, stx);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expected = self.opt_term(rt, *expected)?;
+                call(rt, f.partial_term_info, &[el as u64, stx as u64, lctx as u64, expected as u64])
+            }
+            Info::Command { elaborator, stx } => {
+                let el = self.elaborator(rt, *elaborator)?;
+                let stx = self.syntax(rt, stx);
+                call(rt, f.command_info, &[el as u64, stx as u64])
+            }
+            Info::Tactic { elaborator, stx, goals_before, goals_after } => {
+                let el = self.elaborator(rt, *elaborator)?;
+                let stx = self.syntax(rt, stx);
+                let goals = |s: &mut Self, rt: &mut Rt<H<C>>, gs: &[u32]| {
+                    let v: Vec<O> = gs.iter().map(|&m| s.mvar(rt, m)).collect();
+                    lean_rt::prims::array::mk_array(&v)
+                };
+                let (before, after) = (goals(self, rt, goals_before), goals(self, rt, goals_after));
+                inc(self.mctx);
+                inc(self.mctx);
+                call(rt, f.tactic_info, &[el as u64, stx as u64, self.mctx as u64, before as u64, self.mctx as u64, after as u64])
+            }
+            Info::MacroExpansion { lctx, stx, output } => {
+                let lctx = self.lctx(rt, *lctx)?;
+                let (stx, output) = (self.syntax(rt, stx), self.syntax(rt, output));
+                call(rt, f.macro_expansion_info, &[lctx as u64, stx as u64, output as u64])
+            }
+            Info::Field { proj, field, lctx, val, stx } => {
+                let (proj, field) = (syntax::lean_name(&mut rt.host, *proj), syntax::lean_name(&mut rt.host, *field));
+                let lctx = self.lctx(rt, *lctx)?;
+                let val = self.term(rt, *val)?;
+                let stx = self.syntax(rt, stx);
+                call(rt, f.field_info, &[proj as u64, field as u64, lctx as u64, val as u64, stx as u64])
+            }
+            Info::FVarAlias { user_name, id, base } => {
+                let un = syntax::lean_name(&mut rt.host, *user_name);
+                let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
+                    let n = handles::fvar_name(&mut rt.host, x);
+                    inc(n);
+                    n
+                } else {
+                    Self::var(s.fvar_prefix, x)
+                };
+                let (id, base) = (fvar(self, rt, *id), fvar(self, rt, *base));
+                call(rt, f.fvar_alias_info, &[un as u64, id as u64, base as u64])
+            }
+            Info::Body { stx, value } => {
+                let stx = self.syntax(rt, stx);
+                let value = self.opt_term(rt, *value)?;
+                call(rt, f.body_info, &[stx as u64, value as u64])
+            }
+        }
+    }
+
+    fn context<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: &Context) -> R<O> {
+        let f = rt.host.info_fns;
+        match c {
+            Context::Command => {
+                let opts = super::options::caller(rt)?;
+                let ns = rt.host.elab().scope.ns;
+                let ns = syntax::lean_name(&mut rt.host, ns);
+                let opens = super::open_decls(&mut rt.host);
+                inc(self.env);
+                inc(self.mctx);
+                inc(self.ngen_prefix);
+                let args = [self.env as u64, self.mctx as u64, opts, ns as u64, opens as u64, self.ngen_prefix as u64, bx(0) as u64];
+                let out = call(rt, f.command_ctx, &args)?;
+                env::est_value(rt, out, "an info tree's command context")
+            }
+            Context::ParentDecl(n) => {
+                let n = syntax::lean_name(&mut rt.host, *n);
+                call(rt, f.parent_decl_ctx, &[n as u64])
+            }
+            Context::AutoImplicit(xs) => {
+                let mut v = Vec::with_capacity(xs.len());
+                for &x in xs {
+                    v.push(self.term(rt, x)?);
+                }
+                let a = lean_rt::prims::array::mk_array(&v);
+                call(rt, f.auto_implicit_ctx, &[a as u64])
+            }
+        }
+    }
+
+    /// A free variable or metavariable ID of Lean code's trees: the conversion's name for an engine variable, Lean's
+    /// own ones as they are.
+    fn lean_var_id<C: Core>(&mut self, rt: &mut Rt<H<C>>, n: O, mvar: bool) -> O {
+        let hs = &rt.host.hs;
+        let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
+        match known {
+            Some(&i) if mvar => self.mvar(rt, i),
+            Some(&i) => Self::var(self.fvar_prefix, i),
+            None => {
+                inc(n);
+                n
+            }
+        }
+    }
+
+    /// The local instances of context `c` (`LocalInstances`), their variables the conversion's.
+    fn insts<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
+        if let Some(&o) = self.insts.get(&c.0) {
+            inc(o);
+            return Ok(o);
+        }
+        let mut v = Vec::new();
+        for x in rt.host.elab().m.ctx_insts(c) {
+            let d = rt.host.elab().m.fdecl(x).clone();
+            if !d.inst {
+                continue;
+            }
+            let saved = rt.host.elab().m.lctx();
+            rt.host.elab().m.set_lctx(c);
+            let cls = rt.host.elab().m.is_class(d.ty);
+            rt.host.elab().m.set_lctx(saved);
+            let Some(cls) = cls else { continue };
+            let fv = rt.host.elab().m.st().fvar(x);
+            let fv = self.expr(rt, fv)?;
+            unsafe {
+                let li = alloc_ctor(0, 2, 0);
+                ctor_set(li, 0, syntax::lean_name(&mut rt.host, cls));
+                ctor_set(li, 1, fv);
+                v.push(li);
+            }
+        }
+        v.reverse();
+        let a = lean_rt::prims::array::mk_array(&v);
+        inc(a);
+        self.insts.insert(c.0, a);
+        Ok(a)
+    }
+
+    /// The conversion's metavariable context given the declarations of the metavariables its objects mention,
+    /// and of those their declarations mention in turn.
+    fn declare<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<()> {
+        let f = rt.host.sync.f;
+        // Each declaration's parts first (they can mention more metavariables), then the declarations in the order
+        // the metavariables were made (Lean's `MetavarDecl.index`), so that each one's context and type mention only
+        // earlier ones.
+        let mut decls = Vec::new();
+        let mut i = 0;
+        while i < self.mvars.len() {
+            let x = self.mvars[i];
+            i += 1;
+            let d = rt.host.elab().m.mdecl(x).clone();
+            let un = syntax::lean_name(&mut rt.host, d.user_name);
+            let lctx = self.lctx(rt, d.lctx)?;
+            let insts = self.insts(rt, d.lctx)?;
+            let ty = self.term(rt, d.ty)?;
+            let kind = match d.kind {
+                crate::meta::MKind::Natural => 0,
+                crate::meta::MKind::Synthetic => 1,
+                crate::meta::MKind::SyntheticOpaque => 2,
+            };
+            decls.push((x, [un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64]));
+        }
+        // Each declaration after the metavariables its type and context mention, as declared (instantiated).
+        let declared: rustc_hash::FxHashSet<u32> = decls.iter().map(|(x, _)| *x).collect();
+        let mut deps: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for &(x, _) in &decls {
+            let d = rt.host.elab().m.mdecl(x).clone();
+            let mut terms = vec![d.ty];
+            for y in rt.host.elab().m.ctx_fvars(d.lctx) {
+                let fd = rt.host.elab().m.fdecl(y).clone();
+                terms.push(fd.ty);
+                terms.extend(fd.val);
+            }
+            let mut ds = Vec::new();
+            for t in terms {
+                let t = rt.host.elab().m.instantiate_mvars(t);
+                ds.extend(rt.host.elab().m.collect_mvars(t).into_iter().filter(|y| *y != x && declared.contains(y)));
+            }
+            deps.insert(x, ds);
+        }
+        let mut order = Vec::with_capacity(decls.len());
+        let mut done = rustc_hash::FxHashSet::default();
+        let mut open = rustc_hash::FxHashSet::default();
+        let mut ids: Vec<u32> = decls.iter().map(|(x, _)| *x).collect();
+        ids.sort();
+        for x in ids {
+            let mut stack = vec![(x, false)];
+            while let Some((y, ready)) = stack.pop() {
+                if done.contains(&y) {
+                    continue;
+                }
+                if ready {
+                    done.insert(y);
+                    order.push(y);
+                    continue;
+                }
+                if !open.insert(y) {
+                    continue;
+                }
+                stack.push((y, true));
+                stack.extend(deps[&y].iter().filter(|z| !done.contains(z)).map(|&z| (z, false)));
+            }
+        }
+        let mut parts_of: FxHashMap<u32, [u64; 6]> = decls.into_iter().collect();
+        let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+        for x in order {
+            let parts = parts_of.remove(&x).expect("a declaration's parts");
+            let name = Self::var(self.mvar_prefix, x);
+            let mut args = vec![m as u64, name as u64];
+            args.extend_from_slice(&parts);
+            m = call(rt, f.add_mvar_decl, &args)?;
+        }
+        for &l in &self.lmvars {
+            let name = Self::var(self.lmvar_prefix, l);
+            m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
+        }
+        // The context every object of the conversion shares, which no one has read yet, takes the declarations, and
+        // the counter that marks it frozen.
+        unsafe {
+            for k in 0..ctor_num_objs(m) {
+                let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
+                let b = if k == MVAR_COUNTER { bx(FROZEN_COUNTER + unbx(b)) } else { inc(b); b };
+                ctor_set(self.mctx, k, b);
+                dec(a);
+            }
+        }
+        dec(m);
+        Ok(())
+    }
+
+    /// A universe level of Lean code's trees, materialized.
+    fn lean_level<C: Core>(&mut self, rt: &mut Rt<H<C>>, o: O) -> R<O> {
+        if is_scalar(o) {
+            return Ok(o);
+        }
+        if let Some(&r) = self.lean.get(&(o as usize)) {
+            inc(r);
+            return Ok(r);
+        }
+        let r = unsafe {
+            if tag(o) == EXTERNAL {
+                let (_, l) = handles::handle_id(&mut rt.host, o)?;
+                let l = rt.host.elab().m.instantiate_level(Level(l));
+                self.level(rt, l)?
+            } else {
+                let ctor = rt.host.hs.level_ctor;
+                match tag(o) as usize {
+                    1 => {
+                        let u = self.lean_level(rt, ctor_get(o, 0))?;
+                        call(rt, ctor[1], &[u as u64])?
+                    }
+                    t @ (2 | 3) => {
+                        let u = self.lean_level(rt, ctor_get(o, 0))?;
+                        let v = self.lean_level(rt, ctor_get(o, 1))?;
+                        call(rt, ctor[t], &[u as u64, v as u64])?
+                    }
+                    5 if rt.host.hs.lmvar_of.contains_key(&NameKey(ctor_get(o, 0))) => {
+                        let m = rt.host.hs.lmvar_of[&NameKey(ctor_get(o, 0))];
+                        let l = rt.host.elab().m.st().lv.mvar(m);
+                        let l = rt.host.elab().m.instantiate_level(l);
+                        self.level(rt, l)?
+                    }
+                    _ => {
+                        inc(o);
+                        o
+                    }
+                }
+            }
+        };
+        self.remember(o, r);
+        Ok(r)
+    }
+
+    /// A term of Lean code's trees, materialized: an engine term instantiated as the native trees' are, Lean's own
+    /// terms rebuilt around the engine terms and variables they contain.
+    fn lean_expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, o: O) -> R<O> {
+        if is_scalar(o) {
+            return Ok(o);
+        }
+        if let Some(&r) = self.lean.get(&(o as usize)) {
+            inc(r);
+            return Ok(r);
+        }
+        let r = unsafe {
+            if tag(o) == EXTERNAL {
+                let (_, e) = handles::handle_id(&mut rt.host, o)?;
+                self.term(rt, Expr(e))?
+            } else {
+                let ctor = rt.host.hs.expr_ctor;
+                let f = |i| ctor_get(o, i);
+                match tag(o) as usize {
+                    tags::FVAR => {
+                        let x = self.lean_var_id(rt, f(0), false);
+                        call(rt, ctor[tags::FVAR], &[x as u64])?
+                    }
+                    tags::MVAR => match rt.host.hs.mvar_of.get(&NameKey(f(0))) {
+                        Some(&m) => {
+                            let e = rt.host.elab().m.st().mvar(m);
+                            self.term(rt, e)?
+                        }
+                        None => {
+                            inc(o);
+                            o
+                        }
+                    },
+                    tags::SORT => {
+                        let l = self.lean_level(rt, f(0))?;
+                        call(rt, ctor[tags::SORT], &[l as u64])?
+                    }
+                    tags::CONST => {
+                        let mut us = Vec::new();
+                        let mut l = f(1);
+                        while !is_scalar(l) {
+                            us.push(self.lean_level(rt, ctor_get(l, 0))?);
+                            l = ctor_get(l, 1);
+                        }
+                        let mut list = bx(0);
+                        for u in us.into_iter().rev() {
+                            let c = alloc_ctor(1, 2, 0);
+                            ctor_set(c, 0, u);
+                            ctor_set(c, 1, list);
+                            list = c;
+                        }
+                        inc(f(0));
+                        call(rt, ctor[tags::CONST], &[f(0) as u64, list as u64])?
+                    }
+                    tags::APP => {
+                        let (a, b) = (self.lean_expr(rt, f(0))?, self.lean_expr(rt, f(1))?);
+                        call(rt, ctor[tags::APP], &[a as u64, b as u64])?
+                    }
+                    t @ (tags::LAM | tags::FORALL) => {
+                        let (ty, b) = (self.lean_expr(rt, f(1))?, self.lean_expr(rt, f(2))?);
+                        let bi = *ctor_scalar(o, 3, 8) as u64;
+                        inc(f(0));
+                        call(rt, ctor[t], &[f(0) as u64, ty as u64, b as u64, bi])?
+                    }
+                    tags::LET => {
+                        let (ty, v, b) = (self.lean_expr(rt, f(1))?, self.lean_expr(rt, f(2))?, self.lean_expr(rt, f(3))?);
+                        let nondep = *ctor_scalar(o, 4, 8) as u64;
+                        inc(f(0));
+                        call(rt, ctor[tags::LET], &[f(0) as u64, ty as u64, v as u64, b as u64, nondep])?
+                    }
+                    tags::MDATA => {
+                        let y = self.lean_expr(rt, f(1))?;
+                        inc(f(0));
+                        call(rt, ctor[tags::MDATA], &[f(0) as u64, y as u64])?
+                    }
+                    tags::PROJ => {
+                        let y = self.lean_expr(rt, f(2))?;
+                        inc(f(0));
+                        inc(f(1));
+                        call(rt, ctor[tags::PROJ], &[f(0) as u64, f(1) as u64, y as u64])?
+                    }
+                    _ => {
+                        inc(o);
+                        o
+                    }
+                }
+            }
+        };
+        self.remember(o, r);
+        Ok(r)
+    }
+}
+
+/// The Lean tree of `t`.
+fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
+    let f = rt.host.info_fns;
+    match t {
+        Tree::Context(c, t) => {
+            let c = with_conv(rt, |cv, rt| cv.context(rt, c))?;
+            let t = tree(rt, t)?;
+            call(rt, f.context, &[c as u64, t as u64])
+        }
+        Tree::Node(i, cs) => {
+            let i = with_conv(rt, |cv, rt| cv.info(rt, i))?;
+            let mut v = Vec::with_capacity(cs.len());
+            for c in cs {
+                v.push(tree(rt, c)?);
+            }
+            let a = lean_rt::prims::array::mk_array(&v);
+            call(rt, f.node, &[i as u64, a as u64])
+        }
+        Tree::Hole(m) => {
+            let m = with_conv(rt, |cv, rt| Ok(cv.mvar(rt, *m)))?;
+            call(rt, f.hole, &[m as u64])
+        }
+        Tree::Lean(t) => {
+            inc(t.0);
+            if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
+                return Ok(t.0);
+            }
+            call(rt, f.freeze_tree, &[t.0 as u64])
+        }
+        Tree::Frozen(t) => {
+            inc(t.0);
+            Ok(t.0)
+        }
+    }
+}
+
+/// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
+/// filled in by the trees `holes` assigns.
+pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+    let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+    let mctx = unsafe { copy_ctor(empty) };
+    dec(empty);
+    convert_with(rt, ts, holes, mctx, false)
+}
+
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>, mctx: O, live: bool) -> R<Vec<LeanTree>> {
+    rt.host.info_epoch += 1;
+    let epoch = rt.host.info_epoch;
+    let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
+    let module = rt.host.elab().module;
+    let env = env::environment(rt, module)?.into_object();
+    let outer = rt.host.info_conv.replace(Box::new(Conv {
+        fvar_prefix: prefix("_leap_info_fvar"),
+        mvar_prefix: prefix("_leap_info_mvar"),
+        lmvar_prefix: prefix("_leap_info_lmvar"),
+        ngen_prefix: prefix("_leap_info_uniq"),
+        exprs: FxHashMap::default(),
+        levels: FxHashMap::default(),
+        lctxs: FxHashMap::default(),
+        stxs: FxHashMap::default(),
+        elaborators: FxHashMap::default(),
+        lean: FxHashMap::default(),
+        mvars: Vec::new(),
+        mvars_seen: Default::default(),
+        lmvars: Vec::new(),
+        lmvars_seen: Default::default(),
+        insts: FxHashMap::default(),
+        env,
+        mctx,
+        live,
+    }));
+    let r = convert_all(rt, ts, holes).and_then(|ts| if live { Ok(ts) } else { with_conv(rt, |c, rt| c.declare(rt)).map(|()| ts) });
+    rt.host.info_conv = outer;
+    r
+}
+
+fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+    let mut out = Vec::with_capacity(ts.len());
+    for t in ts {
+        out.push(tree(rt, t)?);
+    }
+    if !holes.is_empty() {
+        let (mut ids, mut vals) = (Vec::with_capacity(holes.len()), Vec::with_capacity(holes.len()));
+        for (&m, t) in holes {
+            ids.push(with_conv(rt, |c, _| Ok(Conv::var(c.mvar_prefix, m)))?);
+            vals.push(tree(rt, t)?);
+        }
+        let (ts, ids, vals) = (lean_rt::prims::array::mk_array(&out), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&vals));
+        let a = call(rt, rt.host.info_fns.substitute, &[ts as u64, ids as u64, vals as u64])?;
+        out = unsafe {
+            (0..array_size(a)).map(|i| {
+                let t = array_get(a, i);
+                inc(t);
+                t
+            }).collect()
+        };
+        dec(a);
+    }
+    Ok(out.into_iter().map(LeanTree).collect())
+}
+
+/// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
+/// `s_ref` (`Command.State` in a reference) of that Lean code.
+pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<()> {
+    let ts = convert(rt, ts, holes)?;
+    let objs: Vec<O> = ts.iter().map(|t| {
+        inc(t.0);
+        t.0
+    }).collect();
+    let a = lean_rt::prims::array::mk_array(&objs);
+    let st = unsafe { *cell_val(s_ref) };
+    let st = call(rt, rt.host.info_fns.push_command_trees, &[st as u64, a as u64])?;
+    unsafe { *cell_val(s_ref) = st };
+    Ok(())
+}
+
+/// The trees of a Lean `Array InfoTree` (borrowed).
+pub(super) fn lean_trees(a: O) -> Vec<LeanTree> {
+    unsafe {
+        (0..array_size(a)).map(|i| {
+            let t = array_get(a, i);
+            inc(t);
+            LeanTree(t)
+        }).collect()
+    }
+}
+
+fn freeze_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if rt.host.info_conv.is_none() {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
+    with_conv(rt, |c, rt| c.lean_expr(rt, a[0] as O)).map(|o| o as u64)
+}
+
+fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if rt.host.info_conv.is_none() {
+        inc(a[0] as O);
+        return Ok(a[0]);
+    }
+    with_conv(rt, |c, rt| Ok(c.lean_var_id(rt, a[0] as O, MVAR) as u64))
+}
+
+/// The metavariable counter (`MetavarContext.mvarCounter`) a frozen tree's context starts from: freezing again keeps
+/// such a context, whose counter Lean code adding declarations to it only raises.
+const FROZEN_COUNTER: usize = 1 << 40;
+const MVAR_COUNTER: usize = 2;
+
+fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let m = a[0] as O;
+    let frozen = unsafe { let c = ctor_get(m, MVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
+    let o = match &rt.host.info_conv {
+        Some(c) if !frozen => c.mctx,
+        _ => m,
+    };
+    inc(o);
+    Ok(o as u64)
+}
+
+fn freeze_lctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let l = a[0] as O;
+    let Some(c) = &rt.host.info_conv else {
+        inc(l);
+        return Ok(l as u64);
+    };
+    if let Some(&r) = c.lean.get(&(l as usize)) {
+        inc(r);
+        return Ok(r as u64);
+    }
+    inc(l);
+    let r = call(rt, rt.host.info_fns.freeze_lctx_core, &[l as u64])?;
+    with_conv(rt, |c, _| {
+        c.remember(l, r);
+        Ok(())
+    })?;
+    Ok(r as u64)
+}
+
+pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Leap.freezeExpr", freeze_expr, Own::Borrow);
+    rt.over("Leap.freezeFVarId", freeze_var::<false, C>, Own::Borrow);
+    rt.over("Leap.freezeMVarId", freeze_var::<true, C>, Own::Borrow);
+    rt.over("Leap.frozenMCtx", frozen_mctx, Own::Borrow);
+    rt.over("Leap.freezeLCtx", freeze_lctx, Own::Borrow);
+}
+
+/// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to
+/// that code's `Core.State` (in the reference `s_ref`), whose metavariable context is `mctx` (borrowed): the trees
+/// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live.
+pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree]) -> R<()> {
+    if ts.is_empty() {
+        return Ok(());
+    }
+    inc(mctx);
+    let ts = convert_with(rt, ts, &FxHashMap::default(), mctx, true)?;
+    let objs: Vec<O> = ts.iter().map(|t| {
+        inc(t.0);
+        t.0
+    }).collect();
+    let a = lean_rt::prims::array::mk_array(&objs);
+    let st = unsafe { *cell_val(s_ref) };
+    let st = call(rt, rt.host.info_fns.push_core_trees, &[st as u64, a as u64])?;
+    unsafe { *cell_val(s_ref) = st };
+    Ok(())
+}
+
+/// The trees in the info state of the command state `s_ref` (`Command.State` in a reference) of Lean code, which can
+/// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
+/// the native elaborator elaborate ends the declaration their terms are of.
+pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()> {
+    let st = unsafe { *cell_val(s_ref) };
+    inc(st);
+    let a = call(rt, rt.host.info_fns.command_trees, &[st as u64])?;
+    let ts: Vec<Tree> = unsafe {
+        (0..array_size(a)).map(|i| {
+            let t = array_get(a, i);
+            inc(t);
+            Tree::Lean(LeanTree(t))
+        }).collect()
+    };
+    dec(a);
+    if ts.is_empty() {
+        return Ok(());
+    }
+    let frozen = convert(rt, &ts, &FxHashMap::default())?;
+    let objs: Vec<O> = frozen.iter().map(|t| {
+        inc(t.0);
+        t.0
+    }).collect();
+    let a = lean_rt::prims::array::mk_array(&objs);
+    let st = unsafe { *cell_val(s_ref) };
+    let st = call(rt, rt.host.info_fns.set_command_trees, &[st as u64, a as u64])?;
+    unsafe { *cell_val(s_ref) = st };
+    Ok(())
+}

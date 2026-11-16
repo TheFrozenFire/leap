@@ -294,7 +294,7 @@ impl<C: Core> Elab<C> {
                 explicit.push(self.m.fvar_id(x));
             }
             let (ps, mt2) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), mt))?;
-            let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &ps, mt2)?;
+            let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &pvars, &ps, mt2)?;
             let eqs = self.alt_eqs(discrs, &pats)?;
             let rhs = self.elab_do_seq(ctx, &alt.rhs, dec, true)?;
             let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();

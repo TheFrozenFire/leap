@@ -124,6 +124,7 @@ impl Drop for Owned {
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
+pub(super) const OUT_INFO_TREES: usize = 7;
 
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
 /// trace messages, and the value (borrowed from `Ran.out`) or the exception classified.
@@ -139,6 +140,9 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
         }
         crate::elab::hygiene::set_next_scope(unbx(ctor_get(out, 3)) as u64);
         state::sync(rt, ctor_get(out, 2))?;
+        // The info trees the run recorded, the native elaborator's where it ran the code.
+        let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
+        rt.host.elab().push_lean_info_trees(trees);
         let result = ctor_get(out, 0);
         if tag(result) == 1 {
             return Ok(ran(Ok(ctor_get(result, 0))));

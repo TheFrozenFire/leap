@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
         mv
     }
 
@@ -153,7 +153,29 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
+    /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        if stx.is_missing() || !self.info.enabled {
+            return self.eval_tactic_core(stx, goals);
+        }
+        let before = self.unsolved_goals(goals);
+        let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
+        self.push_info_frame();
+        let r = self.eval_tactic_core(stx, goals);
+        let after = self.unsolved_goals(goals);
+        let children = self.pop_info_frame();
+        let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
+        self.info.trees.push(super::info_tree::Tree::Node(info, children));
+        r
+    }
+
+    /// `getUnsolvedGoals`.
+    fn unsolved_goals(&self, goals: &Goals) -> Vec<u32> {
+        goals.iter().copied().filter(|&g| !self.m.is_assigned(g)).collect()
+    }
+
+    fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         // Each tactic starts in the main goal's context (`withMainContext`).
         if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
             self.enter_goal(g);
@@ -180,7 +202,7 @@ impl<C: Core> Elab<C> {
         // and Lean's own macros (natively ported ones among them), which run when the expansion fails.
         let mut macro_err = None;
         if let Some(x) = self.module_macro_expand(stx) {
-            match self.backtracking(goals, |me, gs| me.eval_tactic(&x, gs)) {
+            match self.backtracking(goals, |me, gs| me.with_macro_expansion_info(stx, &x, |me| me.eval_tactic(&x, gs))) {
                 Ok(()) => return Ok(()),
                 Err(e) => macro_err = Some(e),
             }

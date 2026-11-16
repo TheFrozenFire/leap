@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 /// Lean's `SourceInfo`: `Orig` spans `pos..end` with leading whitespace from `lead` and trailing whitespace to
 /// `trail`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Info {
     None,

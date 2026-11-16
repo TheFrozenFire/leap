@@ -13,6 +13,8 @@ use crate::syntax::Syntax;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpKind {
     Regular,
+    /// `binop_lazy%`: the right operand passed as `fun _ : Unit => b`.
+    Lazy,
     LeftAct,
     RightAct,
 }
@@ -1048,6 +1050,8 @@ impl<C: Core> Elab<C> {
                 OpKind::LeftAct
             } else if k == kk.rightact {
                 OpKind::RightAct
+            } else if k == kk.binop_lazy {
+                OpKind::Lazy
             } else {
                 OpKind::Regular
             };
@@ -1165,7 +1169,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn mk_binop(&mut self, f: Expr, l: Expr, r: Expr) -> R<Expr> {
+    /// `mkBinOp`: `f l r`, with `lazy` the right operand as `fun _ : Unit => r` (`mkFunUnit`).
+    fn mk_binop(&mut self, lazy: bool, f: Expr, l: Expr, r: Expr) -> R<Expr> {
+        let r = if lazy {
+            let x = self.macro_scoped("x");
+            let unit = self.m.n("Unit");
+            let unit = self.m.st().cnst(unit, &[]);
+            self.m.st().lam(x, crate::expr::BI::Default, unit, r)
+        } else {
+            r
+        };
         self.elab_app_args_ext(f, vec![Arg::Expr(l), Arg::Expr(r)])
     }
     fn mk_unop(&mut self, f: Expr, a: Expr) -> R<Expr> {
@@ -1178,10 +1191,10 @@ impl<C: Core> Elab<C> {
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
         match t {
             Tree::Term(e) => Ok(e),
-            Tree::BinOp(_, f, l, r) => {
+            Tree::BinOp(kind, f, l, r) => {
                 let l = self.to_expr_core(*l)?;
                 let r = self.to_expr_core(*r)?;
-                self.mk_binop(f, l, r)
+                self.mk_binop(kind == OpKind::Lazy, f, l, r)
             }
             Tree::UnOp(f, a) => {
                 let a = self.to_expr_core(*a)?;
@@ -1253,7 +1266,7 @@ impl<C: Core> Elab<C> {
                 } else {
                     let l = self.op_to_expr(*l, None)?;
                     let r = self.op_to_expr(*r, None)?;
-                    Ok(Tree::Term(self.mk_binop(g, l, r)?))
+                    Ok(Tree::Term(self.mk_binop(kind == OpKind::Lazy, g, l, r)?))
                 }
             }
             Tree::UnOp(g, a) => Ok(Tree::UnOp(g, Box::new(self.apply_coe_go(*a, max, None, false, false)?))),

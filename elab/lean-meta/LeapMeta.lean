@@ -276,6 +276,9 @@ structure Out (α : Type) where
   levelNames : List Name
   pending : Array PendingOut
   traces : String
+  /-- The info trees the run recorded (its `InfoState`, holes filled in), for the native caller to take into its
+  own where it ran the code. -/
+  infoTrees : Array Elab.InfoTree
 
 /-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its messages logged
 (`logMessages`), its declaration name generator the native elaborator's again. -/
@@ -291,11 +294,12 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     let traces ← cs.traceState.traces.toList.mapM fun t => t.msg.toString
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
-      pending := pendingOuts ts, traces := String.intercalate "\n" traces }
+      pending := pendingOuts ts, traces := String.intercalate "\n" traces,
+      infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment) }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
-      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], traces := "" }
+      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], traces := "", infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
 unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
@@ -497,11 +501,12 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
   return (ctx, st)
 
-/-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves and the next macro scope, or
-`none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
+/-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves, the next macro scope and the
+info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
 messages are logged (`logMessages`). -/
-def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) : IO (Option (Environment × Nat)) := do
+def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
+    IO (Option (Environment × Nat × Array Elab.InfoTree)) := do
   let (ctx, st) ← s.command
   let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
     if let .internal id _ := ex then
@@ -512,11 +517,11 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) : IO (
   | .ok (false, _) => return none
   | .ok (true, st) =>
     logMessages st.messages st.env st.scopes.head!.opts
-    return some (st.env, st.nextMacroScope)
+    return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
   | .error e =>
     let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
     logMessages (MessageLog.empty.add msg) s.env st.scopes.head!.opts
-    return some (s.env, s.nextMacroScope)
+    return some (s.env, s.nextMacroScope, #[])
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -619,7 +624,7 @@ command (the handler under `withExporting` when `decl` is public, as Lean runs i
 handler names auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents` (a
 declaration's attributes run under its `withDeclName`). -/
 def runAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name)
-    (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat)) :=
+    (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat × Array Elab.InfoTree)) :=
   runCommand s (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
       Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) do
@@ -1289,6 +1294,7 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
     else
       runInit env opts decl initDecl
 
+
 /-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
 def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
   IR.findEnvDecl env n
@@ -1318,5 +1324,155 @@ def realizationNativeOptions (opts : Options) : Array String := #[
 @[extern "leap_realize_value_isolated"]
 opaque realizeValueIsolated (realize : Environment → Options → BaseIO Dynamic)
     (env : Environment) (opts : Options) : BaseIO Dynamic
+
+
+/-! The native elaborator's info trees as Lean's `InfoTree`s (`elab/src/elab/lean_meta/info.rs`). -/
+
+def infoNode (i : Elab.Info) (children : Array Elab.InfoTree) : Elab.InfoTree := .node i children.toPArray'
+
+def infoContext (c : Elab.PartialContextInfo) (t : Elab.InfoTree) : Elab.InfoTree := .context c t
+
+def infoHole (m : MVarId) : Elab.InfoTree := .hole m
+
+/-- `flags`: bit 0 `isBinder`, bit 1 `isDisplayableTerm`. -/
+def termInfo (elaborator : Name) (stx : Syntax) (lctx : LocalContext) (expectedType? : Option Expr) (expr : Expr)
+    (flags : Nat) : Elab.Info :=
+  .ofTermInfo { elaborator, stx, lctx, expectedType?, expr, isBinder := flags % 2 == 1, isDisplayableTerm := flags / 2 % 2 == 1 }
+
+def partialTermInfo (elaborator : Name) (stx : Syntax) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofPartialTermInfo { elaborator, stx, lctx, expectedType? }
+
+def commandInfo (elaborator : Name) (stx : Syntax) : Elab.Info := .ofCommandInfo { elaborator, stx }
+
+def tacticInfo (elaborator : Name) (stx : Syntax) (mctxBefore : MetavarContext) (goalsBefore : Array MVarId)
+    (mctxAfter : MetavarContext) (goalsAfter : Array MVarId) : Elab.Info :=
+  .ofTacticInfo { elaborator, stx, mctxBefore, goalsBefore := goalsBefore.toList, mctxAfter, goalsAfter := goalsAfter.toList }
+
+def macroExpansionInfo (lctx : LocalContext) (stx output : Syntax) : Elab.Info := .ofMacroExpansionInfo { lctx, stx, output }
+
+def fieldInfo (projName fieldName : Name) (lctx : LocalContext) (val : Expr) (stx : Syntax) : Elab.Info :=
+  .ofFieldInfo { projName, fieldName, lctx, val, stx }
+
+def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
+
+def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
+
+/-- The command context of a native elaboration's trees, in the build's file. -/
+def commandCtx (env : Environment) (mctx : MetavarContext) (options : Options) (currNamespace : Name)
+    (openDecls : List OpenDecl) (namePrefix : Name) : IO Elab.PartialContextInfo := do
+  let (_, fileMap) ← fileRef.get
+  return .commandCtx { env, fileMap, mctx, options, currNamespace, openDecls, ngen := { namePrefix } }
+
+/-- `s` with the trees `ts` the native elaborator recorded for Lean code running in a declaration added to its info
+state. -/
+def pushCoreInfoTrees (s : Core.State) (ts : Array Elab.InfoTree) : Core.State :=
+  if s.infoState.enabled then
+    { s with infoState := { s.infoState with trees := ts.foldl (·.push ·) s.infoState.trees } }
+  else s
+
+/-- `s` with the trees `ts` the native elaborator recorded for a command added to its info state. -/
+def pushCommandInfoTrees (s : Command.State) (ts : Array Elab.InfoTree) : Command.State :=
+  if s.infoState.enabled then
+    { s with infoState := { s.infoState with trees := ts.foldl (·.push ·) s.infoState.trees } }
+  else s
+
+/-! A tree Lean code recorded, made to outlive the declaration whose engine terms it refers to: its terms
+materialized with their metavariables instantiated, its local contexts rebuilt from them, the engine's free variables
+and metavariables renamed as the native trees of the same conversion name them (`info.rs`). Outside a conversion these
+are the identity. -/
+
+@[noinline] opaque freezeExpr (e : Expr) : Expr := e
+@[noinline] opaque freezeFVarId (x : FVarId) : FVarId := x
+@[noinline] opaque freezeMVarId (m : MVarId) : MVarId := m
+/-- The conversion's metavariable context, standing for `m`. -/
+@[noinline] opaque frozenMCtx (m : MetavarContext) : MetavarContext := m
+/-- `freezeLCtxCore`, once per local context of a conversion. -/
+@[noinline] opaque freezeLCtx (lctx : LocalContext) : LocalContext := lctx
+
+def freezeLCtxCore (lctx : LocalContext) : LocalContext :=
+  lctx.foldl (init := {}) fun l d => match d with
+    | .cdecl _ x n ty bi k => l.mkLocalDecl (freezeFVarId x) n (freezeExpr ty) bi k
+    | .ldecl _ x n ty v nonDep k => l.mkLetDecl (freezeFVarId x) n (freezeExpr ty) (freezeExpr v) nonDep k
+
+def freezeTermInfo (i : Elab.TermInfo) : Elab.TermInfo :=
+  { i with lctx := freezeLCtx i.lctx, expectedType? := i.expectedType?.map freezeExpr, expr := freezeExpr i.expr }
+
+def freezeInfo : Elab.Info → Elab.Info
+  | .ofTermInfo i => .ofTermInfo (freezeTermInfo i)
+  | .ofPartialTermInfo i => .ofPartialTermInfo { i with lctx := freezeLCtx i.lctx, expectedType? := i.expectedType?.map freezeExpr }
+  | .ofTacticInfo i => .ofTacticInfo { i with
+      mctxBefore := frozenMCtx i.mctxBefore, goalsBefore := i.goalsBefore.map freezeMVarId,
+      mctxAfter := frozenMCtx i.mctxAfter, goalsAfter := i.goalsAfter.map freezeMVarId }
+  | .ofMacroExpansionInfo i => .ofMacroExpansionInfo { i with lctx := freezeLCtx i.lctx }
+  | .ofFieldInfo i => .ofFieldInfo { i with lctx := freezeLCtx i.lctx, val := freezeExpr i.val }
+  | .ofCompletionInfo c => .ofCompletionInfo <| match c with
+    | .dot ti e? => .dot (freezeTermInfo ti) (e?.map freezeExpr)
+    | .id stx id dot lctx e? => .id stx id dot (freezeLCtx lctx) (e?.map freezeExpr)
+    | .dotId stx id lctx e? => .dotId stx id (freezeLCtx lctx) (e?.map freezeExpr)
+    | .fieldId stx id lctx s => .fieldId stx id (freezeLCtx lctx) s
+    | c => c
+  | .ofFVarAliasInfo i => .ofFVarAliasInfo { i with id := freezeFVarId i.id, baseId := freezeFVarId i.baseId }
+  | .ofCustomInfo i => match i.value.get? Term.BodyInfo with
+    | some b => Term.mkBodyInfo i.stx (b.value?.map freezeExpr)
+    | none => .ofCustomInfo i
+  | .ofDelabTermInfo i => .ofDelabTermInfo { i with toTermInfo := freezeTermInfo i.toTermInfo }
+  | i => i
+
+def freezePartialContext : Elab.PartialContextInfo → Elab.PartialContextInfo
+  | .commandCtx c => .commandCtx { c with mctx := frozenMCtx c.mctx }
+  | .autoImplicitCtx xs => .autoImplicitCtx (xs.map freezeExpr)
+  | c => c
+
+partial def freezeInfoTree : Elab.InfoTree → Elab.InfoTree
+  | .context c t => .context (freezePartialContext c) (freezeInfoTree t)
+  | .node i cs => .node (freezeInfo i) (cs.map freezeInfoTree)
+  | .hole m => .hole (freezeMVarId m)
+
+/-- The trees `ts` with their holes filled in: hole `ids[i]` by `vals[i]` (`InfoTree.substitute`). -/
+def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : Array Elab.InfoTree) : Array Elab.InfoTree :=
+  let a : PersistentHashMap MVarId Elab.InfoTree := (ids.zip vals).foldl (fun m (i, t) => m.insert i t) {}
+  ts.map (·.substitute a)
+
+/-- Every linter registered: the meta layer runs the initializers of all the build's modules. -/
+initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
+
+/-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
+them: Lean's own (builtin) ones and those its imports declare. -/
+def scopeLinters (env : Environment) : IO Unit := do
+  let all ← allLintersRef.get
+  let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
+  allLintersRef.set all
+  -- A private declaration's name has its module: `_private.<module>.0.<name>`.
+  let rec privateModule? : Name → Option Name
+    | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
+    | .num p _ | .str p _ => privateModule? p
+    | .anonymous => none
+  let core (m : Name) := [`Lean, `Init, `Std].contains m.getRoot
+  Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
+    | some m => core m || (env.getModuleIdx? m).isSome
+    | none => core l.name || env.contains l.name
+
+/-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
+def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray
+
+def setCommandInfoTrees (s : Command.State) (ts : Array Elab.InfoTree) : Command.State :=
+  { s with infoState := { s.infoState with trees := ts.toPArray' } }
+
+/-- The metavariable context of native trees, whose terms have their metavariables instantiated. -/
+def emptyMCtx (_ : Unit) : MetavarContext := {}
+
+def parentDeclCtx (n : Name) : Elab.PartialContextInfo := .parentDeclCtx n
+
+def autoImplicitCtx (xs : Array Expr) : Elab.PartialContextInfo := .autoImplicitCtx xs
+
+/-- The first elaborator of syntax kind `kind` among the term (`cat` 0), command (1) or tactic (2) elaborators, the
+one whose declaration an `ElabInfo` names. -/
+def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
+  let first {γ} (a : KeyedDeclsAttribute γ) : Name :=
+    (a.getEntries env kind).head?.map (·.declName) |>.getD .anonymous
+  match cat with
+  | 0 => first Term.termElabAttribute
+  | 1 => first Command.commandElabAttribute
+  | _ => first Tactic.tacticElabAttribute
 
 end Leap

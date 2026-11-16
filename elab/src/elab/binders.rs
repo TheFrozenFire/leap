@@ -9,6 +9,8 @@ use crate::syntax::Syntax;
 /// One bound variable: its name, binder info and type syntax.
 #[derive(Clone)]
 pub struct BinderView {
+    /// The syntax the binder's info is recorded at (Lean's `BinderView.ref`): its identifier or hole.
+    pub stx: Syntax,
     pub id: Name,
     pub bi: BI,
     pub ty: Syntax,
@@ -37,20 +39,20 @@ impl<C: Core> Elab<C> {
         let k = b.kind();
         if b.is_ident() || k == self.k.hole {
             let id = self.binder_ident_name(b);
-            return Ok(vec![BinderView { id, bi: BI::Default, ty: self.hole(), tactic: None }]);
+            return Ok(vec![BinderView { stx: b.clone(), id, bi: BI::Default, ty: self.hole(), tactic: None }]);
         }
         if k == self.k.type_ascription
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y : T) => …`, parsed as an ascription: a binder for each identifier (Lean's `expandFunBinders`).
             let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
-            return Ok(ids.iter().map(|i| BinderView { id: self.binder_ident_name(i), bi: BI::Default, ty: ty.clone(), tactic: None }).collect());
+            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: ty.clone(), tactic: None }).collect());
         }
         if k == self.k.paren
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y) => …`, not a pattern (`expand_fun_binders` decided): binders of unknown types.
-            return Ok(ids.iter().map(|i| BinderView { id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole(), tactic: None }).collect());
+            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole(), tactic: None }).collect());
         }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))
@@ -62,11 +64,15 @@ impl<C: Core> Elab<C> {
             // `[x : C]` or `[C]`.
             let opt = b.arg(1);
             let id = if opt.nargs() > 0 { opt.arg(0).ident_name() } else { None };
-            let id = match id {
-                Some(n) => n,
-                None => self.macro_scoped("inst"),
+            let (id, stx) = match id {
+                Some(n) => (n, opt.arg(0)),
+                None => {
+                    // `expandOptIdent`'s fresh identifier, without a position.
+                    let n = self.macro_scoped("inst");
+                    (n, Syntax::ident(n))
+                }
             };
-            return Ok(vec![BinderView { id, bi: BI::Inst, ty: b.arg(2), tactic: None }]);
+            return Ok(vec![BinderView { stx, id, bi: BI::Inst, ty: b.arg(2), tactic: None }]);
         } else {
             return err(format!("unsupported binder {}", self.m.st().names.display(k)));
         };
@@ -81,7 +87,7 @@ impl<C: Core> Elab<C> {
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { id, bi, ty: ty.clone(), tactic: Some(d.arg(2)) });
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: Some(d.arg(2)) });
                     }
                     return Ok(out);
                 }
@@ -96,7 +102,7 @@ impl<C: Core> Elab<C> {
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { id, bi, ty: ty2.clone(), tactic: None });
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty2.clone(), tactic: None });
                     }
                     return Ok(out);
                 }
@@ -105,7 +111,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for i in ids.args() {
             let id = self.binder_ident_name(i);
-            out.push(BinderView { id, bi, ty: ty.clone(), tactic: None });
+            out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: None });
         }
         Ok(out)
     }
@@ -129,6 +135,11 @@ impl<C: Core> Elab<C> {
 
     /// Elaborate binders, pushing them on the local context; returns the fvars.
     pub fn elab_binders(&mut self, bs: &[Syntax]) -> R<Vec<Expr>> {
+        Ok(self.elab_binders_ex(bs)?.into_iter().map(|(_, x)| x).collect())
+    }
+
+    /// `elabBindersEx`: the binders' variables, each with the syntax it is recorded at.
+    pub fn elab_binders_ex(&mut self, bs: &[Syntax]) -> R<Vec<(Syntax, Expr)>> {
         let mut xs = Vec::new();
         for b in bs {
             let mut declared = None;
@@ -136,7 +147,8 @@ impl<C: Core> Elab<C> {
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
                 let x = self.m.push_local(v.id, t, None, v.bi, false);
-                xs.push(x);
+                self.add_local_var_info(&v.stx, x);
+                xs.push((v.stx, x));
             }
         }
         Ok(xs)
@@ -250,6 +262,7 @@ impl<C: Core> Elab<C> {
                 }
                 let t = self.m.instantiate_mvars(t);
                 let x = self.m.push_local(v.id, t, None, v.bi, false);
+                self.add_local_var_info(&v.stx, x);
                 xs.push(x);
                 exp = body_ty.map(|b2| self.m.st().instantiate1(b2, x));
             }
@@ -323,6 +336,9 @@ impl<C: Core> Elab<C> {
         };
         let r = (|| {
             let x = self.m.push_local(id, ty, Some(val), BI::Default, nondep);
+            if id_stx.arg(0).is_ident() {
+                self.add_local_var_info(&id_stx.arg(0), x);
+            }
             let b = self.elab_ensuring(&body, expected)?;
             let b = self.m.instantiate_mvars(b);
             let xid = self.m.fvar_id(x);

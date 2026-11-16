@@ -1189,6 +1189,7 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
+    let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
@@ -1199,6 +1200,7 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
+    hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
     match r {
         Ok(()) => {
             let gl = super::lean_goals(&mut rt.host, &goals);
@@ -1211,6 +1213,15 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Err(crate::meta::Ex::Error(s)) => meta_error(rt, &s),
         Err(e) => meta_error(rt, &format!("{e:?}")),
     }
+}
+
+/// The info trees the native elaborator recorded for the Lean caller since it had `trees0`: the caller's (its
+/// `Core.State` in `core_ref`, its metavariable context in `Meta.State` in `ms_ref`), where Lean's own elaborator
+/// would have recorded them.
+fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_ref: O) -> R<()> {
+    let trees = rt.host.elab().info.trees.split_off(trees0);
+    let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
+    super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
 fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
@@ -1254,7 +1265,15 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let epoch0 = rt.host.exts.epoch;
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
+    super::info::freeze_command_trees(rt, s_ref)?;
+    let trees0 = rt.host.elab().info.trees.len();
+    rt.host.elab().info_readers += 1;
     let r = super::overlay::with(rt, unsafe { ctor_get(state, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
+    rt.host.elab().info_readers -= 1;
+    // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
+    let trees = rt.host.elab().info.trees.split_off(trees0);
+    let holes = std::mem::take(&mut rt.host.elab().info.assignment);
+    super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;
@@ -1311,6 +1330,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let pending = enter_term_state(rt, a[5] as O);
+    let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1325,6 +1345,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
     }
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
+    hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
         Err(e) => ex_error(rt, e),
@@ -1340,12 +1361,14 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let pending = enter_term_state(rt, a[3] as O);
+    let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     let r = r?;
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
+    hand_info_trees(rt, trees0, a[7] as O, ms_ref)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
         Err(e) => ex_error(rt, e),
@@ -1382,10 +1405,12 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let outer = enter_term_state(rt, c[1] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
+    let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;
     leave(rt, c[3] as O, old, &[])?;
+    hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),

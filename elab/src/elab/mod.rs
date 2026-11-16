@@ -27,6 +27,7 @@ pub mod grind_attr;
 pub mod hygiene;
 pub mod induction;
 pub mod initialize;
+pub mod info_tree;
 pub mod injective;
 pub mod instances;
 pub mod match_elab;
@@ -152,9 +153,9 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
-    /// A `by` block: its tactic sequence, the local context it was written in and the declaration it belongs to
-    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads).
-    /// A `by` block; `delay_on_mvars`: it runs only once its goal has no unassigned metavariables.
+    /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
+    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
+    /// no unassigned metavariables.
     Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
 }
 
@@ -288,6 +289,11 @@ pub struct Elab<C: Core> {
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
+    /// The info trees of the command being elaborated.
+    pub info: info_tree::State,
+    /// How many Lean callers have the native elaborator elaborate a command (`elabCommand`), which read its info
+    /// trees: without one, no code reads a declaration's trees once it ends.
+    pub info_readers: u32,
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
@@ -429,6 +435,8 @@ impl<C: Core> Elab<C> {
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
+            info: Default::default(),
+            info_readers: 0,
             fixed_elabs: Vec::new(),
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
@@ -487,6 +495,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn reset(&mut self) {
+        // The info trees recorded so far outlive the declaration's terms as Lean's.
+        self.freeze_info_trees();
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
@@ -718,7 +728,8 @@ impl<C: Core> Elab<C> {
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
                 let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-                let r = self.run_tactic(id, &stx);
+                // `runTactic`: the block's info, one node for the `by` itself, is the hole's.
+                let r = self.with_info_hole(id, |me| me.with_by_info(id, &stx, |me| me.run_tactic(id, &stx.arg(1))));
                 self.decl_name = saved_name;
                 self.m.set_lctx(saved);
                 r.map(|()| true)
@@ -729,12 +740,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(lctx);
                 let expected = self.m.mdecl(id).ty;
                 let expected = self.m.instantiate_mvars(expected);
-                let r = (|| {
-                    let v = self.elab_term(&stx, Some(expected), false, true)?;
-                    let v = self.ensure_has_type(Some(expected), v)?;
-                    let v = self.m.instantiate_mvars(v);
-                    Ok(self.assign_checked(id, v))
-                })();
+                // `resumePostponed`: the term's info is the hole's.
+                let r = self.with_info_hole(id, |me| {
+                    let v = me.elab_term(&stx, Some(expected), false, true)?;
+                    let v = me.ensure_has_type(Some(expected), v)?;
+                    let v = me.m.instantiate_mvars(v);
+                    Ok(me.assign_checked(id, v))
+                });
                 self.m.set_lctx(saved_lctx);
                 match r {
                     Ok(b) => Ok(b),
@@ -1055,7 +1067,15 @@ impl<C: Core> Elab<C> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
-            return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+            let el = info_tree::Elaborator::Anonymous;
+            if self.in_pattern {
+                return self.elab_term(&x, expected, catch_postpone, implicit_lambda);
+            }
+            return self.with_info_context(
+                |me| me.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, catch_postpone, implicit_lambda)),
+                |me, &e| me.mk_term_info(el, stx, e, expected, None, false),
+                |me| me.mk_partial_term_info(el, stx, expected, None),
+            );
         }
         self.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
     }
@@ -1106,7 +1126,18 @@ impl<C: Core> Elab<C> {
             );
         }
         self.depth += 1;
-        let r = self.elab_dispatch(stx, expected);
+        // `elabUsingElabFnsAux`: a postponed term is the info node's result, its hole.
+        // `Syntax.getKind`: an identifier's is `ident`.
+        let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { stx.kind() };
+        let r = self.with_term_info_context(info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
+            match (me.elab_dispatch(stx, expected), &s) {
+                (Err(Ex::Postpone), Some(s)) if me.may_postpone => {
+                    me.restore_elab(s);
+                    me.postpone_elab(stx, expected)
+                }
+                (r, _) => r,
+            }
+        });
         self.depth -= 1;
         if self.trace {
             match &r {
@@ -1117,14 +1148,10 @@ impl<C: Core> Elab<C> {
                 Err(x) => eprintln!("{:w$}!! {:?}", "", x, w = self.depth * 2),
             }
         }
-        match (r, s) {
-            (Err(Ex::Postpone), Some(s)) if self.may_postpone => {
-                self.restore_elab(&s);
-                self.postpone_elab(stx, expected)
-            }
+        match r {
             // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
             // goes on, as a later name may be bound and the pass restarted.
-            (Err(Ex::Error(msg)), _) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
+            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
                 self.unknown_dotted = None;
                 self.auto_bound_sorries.push(msg);
                 let ty = match expected {
@@ -1136,7 +1163,7 @@ impl<C: Core> Elab<C> {
                 let tt = self.m.st().cnst(bt, &[]);
                 Ok(self.mk_const_app("sorryAx", &[u], &[ty, tt]))
             }
-            (r, _) => r,
+            r => r,
         }
     }
 

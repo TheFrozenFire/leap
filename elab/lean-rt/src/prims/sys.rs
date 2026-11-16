@@ -191,6 +191,15 @@ pub(crate) fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let r = rt.apply(a[3] as O, &[v])?;
     o(r)
 }
+/// `Task.spawn (fn) (prio)`: the task of `fn ()`, run now.
+pub(crate) fn task_spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    H::task_begin(rt);
+    let r = rt.apply(a[1] as O, &[bx(0)]);
+    H::task_end(rt);
+    let r = r?;
+    dec(a[2] as O);
+    o(cell(rt, TASK, r, bx(0)))
+}
 /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
 pub(crate) fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     H::task_begin(rt);

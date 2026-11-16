@@ -359,7 +359,7 @@ fn decode_error<C: Core>(h: &mut H<C>, o: O) -> R<Error> {
 }
 
 /// `Substring.Raw` of input `inp` (borrowed) from `a` to `b`.
-fn substring(inp: O, a: u32, b: u32) -> O {
+pub(super) fn substring(inp: O, a: u32, b: u32) -> O {
     inc(inp);
     unsafe {
         let o = alloc_ctor(0, 3, 0);
@@ -371,7 +371,7 @@ fn substring(inp: O, a: u32, b: u32) -> O {
 }
 
 /// `SourceInfo`: `original` (leading, pos, trailing, endPos), `synthetic` (pos, endPos; canonical), `none`.
-fn encode_info(inp: O, i: Info) -> O {
+pub(super) fn encode_info(inp: O, i: Info) -> O {
     unsafe {
         match i {
             Info::None => bx(2),
@@ -431,38 +431,44 @@ pub(super) fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
                 ctor_set(o, 0, encode_info(inp, *i));
                 ctor_set(o, 1, substring(inp, *a, *b));
                 ctor_set(o, 2, lean_name(h, *n));
-                // `List Syntax.Preresolved`: `namespace ns` (tag 0) and `decl n fields` (tag 1).
-                let mut l = bx(0);
-                for p in pre.iter().rev() {
-                    let x = match p {
-                        crate::syntax::Pre::Namespace(ns) => {
-                            let x = alloc_ctor(0, 1, 0);
-                            ctor_set(x, 0, lean_name(h, *ns));
-                            x
-                        }
-                        crate::syntax::Pre::Decl(d, fs) => {
-                            let mut fl = bx(0);
-                            for f in fs.iter().rev() {
-                                let c = alloc_ctor(1, 2, 0);
-                                ctor_set(c, 0, mk_string(f));
-                                ctor_set(c, 1, fl);
-                                fl = c;
-                            }
-                            let x = alloc_ctor(1, 2, 0);
-                            ctor_set(x, 0, lean_name(h, *d));
-                            ctor_set(x, 1, fl);
-                            x
-                        }
-                    };
-                    let c = alloc_ctor(1, 2, 0);
-                    ctor_set(c, 0, x);
-                    ctor_set(c, 1, l);
-                    l = c;
-                }
-                ctor_set(o, 3, l);
+                ctor_set(o, 3, encode_preresolved(h, pre));
                 o
             }
         }
+    }
+}
+/// An identifier's preresolved names as Lean's `List Syntax.Preresolved`.
+pub(super) fn encode_preresolved<C: Core>(h: &mut H<C>, pre: &[crate::syntax::Pre]) -> O {
+    unsafe {
+        // `List Syntax.Preresolved`: `namespace ns` (tag 0) and `decl n fields` (tag 1).
+        let mut l = bx(0);
+        for p in pre.iter().rev() {
+            let x = match p {
+                crate::syntax::Pre::Namespace(ns) => {
+                    let x = alloc_ctor(0, 1, 0);
+                    ctor_set(x, 0, lean_name(h, *ns));
+                    x
+                }
+                crate::syntax::Pre::Decl(d, fs) => {
+                    let mut fl = bx(0);
+                    for f in fs.iter().rev() {
+                        let c = alloc_ctor(1, 2, 0);
+                        ctor_set(c, 0, mk_string(f));
+                        ctor_set(c, 1, fl);
+                        fl = c;
+                    }
+                    let x = alloc_ctor(1, 2, 0);
+                    ctor_set(x, 0, lean_name(h, *d));
+                    ctor_set(x, 1, fl);
+                    x
+                }
+            };
+            let c = alloc_ctor(1, 2, 0);
+            ctor_set(c, 0, x);
+            ctor_set(c, 1, l);
+            l = c;
+        }
+        l
     }
 }
 pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
