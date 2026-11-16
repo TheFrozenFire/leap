@@ -698,11 +698,17 @@ pub struct Kernel {
 impl Kernel {
     /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
     pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
-        let input = leap_kernel::snapshot::load(path, threads)
+        let load = || {
+            let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
+            // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
+            let map = unsafe { memmap2::Mmap::map(&file)? };
+            leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
+        };
+        let input = load()
             .or_else(|e| {
                 eprintln!("kernel base of {}: {e}; making it", path.display());
                 leap_kernel::snapshot::create(path)?;
-                leap_kernel::snapshot::load(path, threads)
+                load()
             })
             .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
         Ok(Kernel { input, to: ToKernel::new() })

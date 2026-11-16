@@ -939,13 +939,6 @@ impl<H: Host> Rt<H> {
                 let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
                 let result = p(self, args);
                 self.meter_switch(metered);
-                let r = result?;
-                if self.fns[f as usize].host
-                    && let Some(p) = &mut self.profile
-                {
-                    p.sample(&self.frames);
-                }
-                self.frames.pop();
                 if own == Own::Borrow {
                     if let Some(h) = &self.fns[f as usize].head {
                         for (p, &a) in h.params.iter().zip(args) {
@@ -955,6 +948,13 @@ impl<H: Host> Rt<H> {
                         }
                     }
                 }
+                let r = result?;
+                if self.fns[f as usize].host
+                    && let Some(p) = &mut self.profile
+                {
+                    p.sample(&self.frames);
+                }
+                self.frames.pop();
                 Ok(r)
             }
             Kind::Alias(imp) => {
@@ -972,11 +972,11 @@ impl<H: Host> Rt<H> {
                         }
                     }
                 }
-                let r = self.call(imp, args)?;
+                let r = self.call(imp, args);
                 for a in after {
                     dec(a as O);
                 }
-                Ok(r)
+                r
             }
             Kind::Expand(full) => {
                 let (red, fh) = (self.fns[f as usize].head.as_ref().unwrap(), self.fns[full as usize].head.as_ref().unwrap());
@@ -998,11 +998,11 @@ impl<H: Host> Rt<H> {
                     }
                     all.push(a);
                 }
-                let r = self.call(full, &all)?;
+                let r = self.call(full, &all);
                 for a in after {
                     dec(a as O);
                 }
-                Ok(r)
+                r
             }
             Kind::Missing => {
                 if fun.head.is_none() && H::resolve(self, f)? {
@@ -1149,13 +1149,13 @@ impl<H: Host> Rt<H> {
                         let metered = self.meter_switch(if self.fns[g as usize].host { 2 } else { 1 });
                         let result = pf(self, vs);
                         self.meter_switch(metered);
-                        let r = result?;
-                        self.frames.pop();
                         let mut m = owned;
                         while m != 0 {
                             dec(vs[m.trailing_zeros() as usize] as O);
                             m &= m - 1;
                         }
+                        let r = result?;
+                        self.frames.pop();
                         Ok(r)
                     })
                 };
@@ -1752,11 +1752,9 @@ impl<H: Host> Rt<H> {
                     let result = p(self, args);
                     self.meter_switch(metered);
                     self.unwind_frames(base, result.is_err());
-                    if result.is_ok() {
-                        while owned != 0 {
-                            dec(args[owned.trailing_zeros() as usize] as O);
-                            owned &= owned - 1;
-                        }
+                    while owned != 0 {
+                        dec(args[owned.trailing_zeros() as usize] as O);
+                        owned &= owned - 1;
                     }
                     return result;
                 }
@@ -2297,11 +2295,58 @@ mod tests {
                 dec(out);
                 assert!(rt.frames.is_empty());
             }
-            dec(parent);
             rt.fns[f as usize].kind = Kind::Prim(fail, Own::Borrow);
-            assert_eq!(rt.call_borrowing(f, &[bx(0) as u64]).unwrap_err().0, "borrowed failure");
+            rt.entry[f as usize] = Entry::Slow;
+            for _ in 0..3 {
+                inc(parent);
+                assert_eq!(rt.call(f, &[parent as u64]).unwrap_err().0, "borrowed failure");
+                unsafe { assert_eq!((*parent).rc, 1); }
+            }
+            dec(parent);
             assert!(rt.frames.is_empty());
             assert_eq!(rt.trapped_frames, [f]);
+        }
+    }
+
+    #[test]
+    fn failed_native_calls_release_owned_arguments_through_ir_and_abi_adapters() {
+        fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("native failure") }
+        fn clock() -> u64 { 0 }
+        for profiled in [false, true] {
+            for adapter in 0..3 {
+                let mut rt = Rt::new(TestHost);
+                if profiled { rt.profile = Some(Profile::new(1, clock)); }
+                let target = ir(&mut rt, "failed_native", 1, vec![], vec![]);
+                rt.fns[target as usize].kind = Kind::Prim(fail, Own::Borrow);
+                rt.fns[target as usize].host = true;
+                rt.entry[target as usize] = Entry::Slow;
+                let param = &mut rt.fns[target as usize].head.as_mut().unwrap().params[0];
+                param.ty = Ty::Object;
+                param.borrow = adapter != 0;
+                let callee = if adapter == 0 { target } else {
+                    let f = ir(&mut rt, "owned_adapter", 1, vec![], vec![]);
+                    let param = &mut rt.fns[f as usize].head.as_mut().unwrap().params[0];
+                    param.ty = Ty::Object;
+                    param.borrow = false;
+                    rt.fns[f as usize].kind = if adapter == 1 { Kind::Alias(target) } else { Kind::Expand(target) };
+                    rt.entry[f as usize] = Entry::Slow;
+                    f
+                };
+                let caller = ir(&mut rt, "failed_ir_caller", 1, vec![
+                    Op::Fap { x: 1, f: callee, a: 0, n: 1 }, Op::Ret { y: 1 },
+                ], vec![0]);
+                // The first call resolves the primitive; subsequent calls take its cached entry.
+                for f in [callee, caller, caller] {
+                    let value = mk_string("owned argument");
+                    inc(value);
+                    assert_eq!(rt.call(f, &[value as u64]).unwrap_err().0, "native failure");
+                    unsafe { assert_eq!((*value).rc, 1); }
+                    dec(value);
+                    assert!(rt.frames.is_empty());
+                    assert!(rt.trap_frames().starts_with("failed_native"));
+                    assert_eq!(rt.stack.top, 0);
+                }
+            }
         }
     }
 
@@ -2399,12 +2444,21 @@ mod tests {
                     let fail = named(&mut rt, "closure_failure");
                     rt.fns[fail as usize].head = Some(DeclHead {
                         name: rt.fns[fail as usize].name,
-                        params: vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: Ty::Object }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
                     });
                     for _ in 0..2 {
-                        let closure = unsafe { alloc_closure(fail as usize, 1, 0) };
-                        assert_eq!(rt.apply(closure, &[bx(0)]).unwrap_err().0, "closure failure");
+                        let values: Vec<_> = (0..n).map(|i| mk_string(&format!("failed argument {i}"))).collect();
+                        let closure = unsafe { alloc_closure(fail as usize, n as u16, fixed as u16) };
+                        for (i, &value) in values[..fixed].iter().enumerate() {
+                            inc(value);
+                            unsafe { *closure_args(closure).add(i) = value; }
+                        }
+                        if shared { inc(closure); }
+                        for &value in &values[fixed..] { inc(value); }
+                        assert_eq!(rt.apply(closure, &values[fixed..]).unwrap_err().0, "closure failure");
+                        if shared { dec(closure); }
+                        for value in values { unsafe { assert_eq!((*value).rc, 1); } dec(value); }
                         assert!(rt.frames.is_empty());
                         assert_eq!(rt.trap_frames(), "closure_failure");
                     }
