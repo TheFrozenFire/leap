@@ -216,6 +216,22 @@ impl<C: Core> Elab<C> {
                 _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
             };
         }
+        if k == self.k.state_ref_t {
+            // `elabStateRefT`: `StateRefT' ω σ m` for a fresh `ω` and a pending `STWorld ω m` instance.
+            let sigma = self.elab_type(&stx.arg(1))?;
+            let mut m_stx = stx.arg(2);
+            if m_stx.kind() == self.k.macro_dollar_arg {
+                m_stx = m_stx.arg(1);
+            }
+            let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+            let ty1 = self.m.st().sort(one);
+            let arrow = self.m.st().pi(Name::ANON, crate::expr::BI::Default, ty1, ty1);
+            let m = self.elab_term(&m_stx, Some(arrow), true, true)?;
+            let omega = self.m.new_mvar(ty1, MKind::Natural);
+            let st_world = self.mk_app_m("STWorld", &[omega, m])?;
+            self.mk_inst_mvar(st_world)?;
+            return self.mk_app_m("StateRefT'", &[omega, sigma, m]);
+        }
         if k == kk.borrowed {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
             return Ok(self.m.st().mark_borrowed(e));
