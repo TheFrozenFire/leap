@@ -107,6 +107,14 @@ impl Meta {
     pub(super) fn pop_instance_lparams(&mut self) {
         self.xcands.lparams.pop();
     }
+    /// The number of instances whose universe parameters are counted.
+    pub(super) fn instance_lparams_len(&self) -> usize {
+        self.xcands.lparams.len()
+    }
+    /// Count only the first `n` instances' universe parameters.
+    pub(super) fn truncate_instance_lparams(&mut self, n: usize) {
+        self.xcands.lparams.truncate(n);
+    }
 
     /// The number of universe parameters of instance `i`, `None` when it is not in the environment.
     pub(crate) fn instance_lparams(&self, i: u32) -> Option<usize> {

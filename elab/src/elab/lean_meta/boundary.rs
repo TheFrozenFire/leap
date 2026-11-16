@@ -562,22 +562,11 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);
     }
-    // The instances Lean code brought into force in a scope it pushed (`classical`, `open … in`).
+    // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let added = env_local_instances(rt, env)?;
-    let outer = (!added.is_empty()).then(|| {
-        let m = &mut rt.host.elab().m;
-        let (active, local, erased) = m.instance_scope();
-        let mut inner = local.clone();
-        inner.extend(added.iter().filter(|x| !local.iter().any(|y| y.0 == x.0)));
-        m.set_scope(&active, &inner, &erased);
-        (active, local, erased)
-    });
-    let r = rt.host.elab().m.synth_instance(ty);
-    if let Some((active, local, erased)) = outer {
-        rt.host.elab().m.set_scope(&active, &local, &erased);
-    }
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)));
     rt.host.elab().m.set_lctx(c);
+    let r = r?;
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -596,27 +585,6 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     ok(v)
 }
-/// The instances (with priorities) Lean code brought into force in a scope it pushed on the instance extension in
-/// `env` (borrowed), as `classical` and `open … in` do, when that extension differs from the module environment's.
-fn env_local_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<(crate::name::Name, u32)>> {
-    let module = rt.host.elab().module;
-    let env0_root = super::env::environment(rt, module)?;
-    let env0 = env0_root.0;
-    if !super::instances::changed(rt, env0, env)? {
-        return Ok(Vec::new());
-    }
-    inc(env);
-    let arr = rt.call(rt.host.fns.local_instances, &[env as u64])? as O;
-    let mut out = Vec::new();
-    for i in 0..unsafe { array_size(arr) } {
-        let p = unsafe { array_get(arr, i) };
-        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
-        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
-    }
-    dec(arr);
-    Ok(out)
-}
-
 /// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`, on Lean's objects where `e` mentions variables the engine
 /// does not know (those of instance search's own local context, in its traces).
 pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1266,7 +1234,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let epoch0 = rt.host.exts.epoch;
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
-    let r = super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;
@@ -1292,6 +1260,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
+    let r = r?;
     // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
     match r {
         Ok(()) => ok(bx(0)),

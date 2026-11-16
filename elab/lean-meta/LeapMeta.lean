@@ -379,16 +379,16 @@ it; the body uses every argument so that the compiler keeps them all. -/
 def nativeMethods : Simp.Methods :=
   { pre := nativeSimpStep 0, post := nativeSimpStep 1, discharge? := nativeDischarge }
 
-/-- The instances Lean code brought into force in a scope it pushed on `env`'s instance extension, with their
-priorities: local ones (`classical`: `pushScope`, then `addInstance Classical.propDecidable .local 10`) and scoped
-ones it activated (`open Classical in`: `pushScope`, then `activateScoped`). Those of the innermost level of its state
-stack that the level below lacks: a global instance reaches every level. -/
-def addedScopeInstances (env : Environment) : Array (Name × Nat) :=
-  match (Meta.instanceExtension.ext.getState env).stateStack with
-  | top :: below :: _ =>
+/-- The instances the innermost scope of `env`'s instance extension has beyond the innermost scope of `env₀`'s, with
+their priorities: Lean code's new ones, local ones (`classical`: `pushScope`, then
+`addInstance Classical.propDecidable .local 10`) and scoped ones it activated (`open Classical in`: `pushScope`, then
+`activateScoped`). -/
+def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
+  match (Meta.instanceExtension.ext.getState env).stateStack, (Meta.instanceExtension.ext.getState env₀).stateStack with
+  | top :: _, top₀ :: _ =>
     top.state.instanceNames.foldl (init := #[]) fun acc n e =>
-      if !below.state.instanceNames.contains n then acc.push (n, e.priority) else acc
-  | _ => #[]
+      if !top₀.state.instanceNames.contains n then acc.push (n, e.priority) else acc
+  | _, _ => #[]
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the frame's Meta and Core
@@ -1073,6 +1073,24 @@ unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
 @[implemented_by tagStateUnsafe]
 opaque tagState (ext : Name) (env : Environment) : IO NameSet
 
+/-- The record of simp set `attr`'s entry `e`, global when `scope` is `null`. -/
+def simpRecord (attr : Name) (scope : Json) : SimpEntry → String
+  | .thm t =>
+    let (n, inv) := match t.origin with
+      | .decl n _ inv => (nameToJson n, inv)
+      | _ => (Json.null, false)
+    let proof := match t.proof with
+      | .const p _ => nameToJson p
+      | _ => Json.null
+    record [("simp", nameToJson attr), ("thm", n), ("proof", proof),
+      ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
+      ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+      ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+  | .toUnfold n => record [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+  | .toUnfoldThms n thms =>
+    record [("simp", nameToJson attr), ("unfoldThms", nameToJson n), ("thms", Json.arr (thms.map nameToJson)),
+      ("scope", scope)]
+
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`). -/
 unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
@@ -1082,22 +1100,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for entry in newEntries ext env₀ env do
       let es := #[recordEntry ext.ext.name entry]
       let (scope, e) := scopeOf entry
-      match e with
-      | .thm t =>
-        let (n, inv) := match t.origin with
-          | .decl n _ inv => (nameToJson n, inv)
-          | _ => (Json.null, false)
-        let proof := match t.proof with
-          | .const p _ => nameToJson p
-          | _ => Json.null
-        out := out.push (record [("simp", nameToJson attr), ("thm", n), ("proof", proof),
-          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
-          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
-          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)], es)
-      | .toUnfold n => out := out.push (record [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)], es)
-      | .toUnfoldThms n thms =>
-        out := out.push (record [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
-          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)], es)
+      out := out.push (simpRecord attr scope e, es)
   for (attr, ext) in (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1) do
     unless changed.contains ext.ext.name do continue
     for entry in newEntries ext env₀ env do
@@ -1171,6 +1174,36 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext n])
   return out
+
+/-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
+run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
+sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
+`env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
+(`activateScoped`, as `open … in` does). -/
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String × Array Name) := do
+  let sets ← simpSets
+  let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
+  let mut out := (← newRecords env₀ env changed).map (·.1)
+  for (attr, ext) in sets do
+    let s₀ := ext.getState env₀
+    let s := ext.getState env
+    if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
+    for t in s.post.values ++ s.pre.values do
+      unless s₀.lemmaNames.contains t.origin do
+        out := out.push (simpRecord attr Json.null (.thm t))
+    for n in s.toUnfold.toList do
+      unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
+        out := out.push (simpRecord attr Json.null (.toUnfold n))
+    for (n, thms) in s.toUnfoldThms.toList do
+      unless s₀.toUnfoldThms.contains n do
+        out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
+  let active (env : Environment) : NameSet :=
+    match (instanceExtension.ext.getState env).stateStack with
+    | top :: _ => top.activeScopes
+    | [] => {}
+  let active₀ := active env₀
+  let namespaces := (active env).toList.filter (!active₀.contains ·)
+  return (out, namespaces.toArray)
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"

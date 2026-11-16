@@ -1498,16 +1498,6 @@ fn exts_version(exts: O) -> R<usize> {
     }
 }
 
-/// Whether one extension's state differs between environments, using the same version guards as
-/// `changed_extensions` without enumerating the persistent-extension registry.
-pub(super) fn extension_changed<C: Core>(rt: &Rt<H<C>>, ext: O, env0: O, env: O) -> R<bool> {
-    let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
-    if v == v0 || v == 0 || v & (1 << 63) != 0 { return Ok(false); }
-    let i = ext_idx(ext);
-    Ok(rt.host.exts.versions[v - 1].contains_key(&i)
-        && realize::version_state(rt, v, i) != realize::version_state(rt, v0, i))
-}
-
 /// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {

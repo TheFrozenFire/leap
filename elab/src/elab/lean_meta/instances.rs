@@ -1,4 +1,4 @@
-//! Instance entries added by an extension scope, skipping the maps' shared branches.
+//! The instances Lean code's environment adds to the module's, skipping the maps' shared branches.
 use super::{MetaHost, env::State};
 use crate::core::Core;
 use lean_rt::{interp::{Own, R, Rt}, obj::*};
@@ -23,32 +23,44 @@ fn added_names(top: O, below: O) -> O {
     }
 }
 
-pub(super) fn changed<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<bool> {
-    if env == env0 { return Ok(false); }
-    let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[])? as O);
-    let ext = unsafe { ctor_get(ctor_get(extension.0, 1), 0) };
-    super::env::extension_changed(rt, ext, env0, env)
-}
-
-fn local_instances<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// The instance map of the innermost scope of the instance extension's state in `env` (borrowed), when `env` has a
+/// scope.
+fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Option<State>> {
     let [extension, get_state] = rt.host.fns.local_instance_helpers;
     let extension = State(rt.call(extension, &[])? as O);
     unsafe {
         let persistent = ctor_get(extension.0, 1);
         let mode = ctor_get(ctor_get(persistent, 0), 2);
-        let state = State(rt.call_borrowing(get_state, &[bx(0) as u64, persistent as u64, a[0], mode as u64, bx(0) as u64])? as O);
+        let state = State(rt.call_borrowing(get_state, &[bx(0) as u64, persistent as u64, env as u64, mode as u64, bx(0) as u64])? as O);
         let stack = ctor_get(state.0, 0);
-        if is_scalar(stack) { return Ok(lean_rt::prims::array::mk_array(&[]) as u64); }
-        let rest = ctor_get(stack, 1);
-        if is_scalar(rest) { return Ok(lean_rt::prims::array::mk_array(&[]) as u64); }
-        let top = ctor_get(ctor_get(ctor_get(stack, 0), 0), 1);
-        let below = ctor_get(ctor_get(ctor_get(rest, 0), 0), 1);
-        Ok(added_names(top, below) as u64)
+        if is_scalar(stack) { return Ok(None); }
+        Ok(Some(State::retain(ctor_get(ctor_get(ctor_get(stack, 0), 0), 1))))
     }
 }
 
+/// `Leap.addedInstances (env₀) (env)` (both borrowed).
+fn added_instances<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (Some(top), Some(top0)) = (top_instances(rt, a[1] as O)?, top_instances(rt, a[0] as O)?) else {
+        return Ok(lean_rt::prims::array::mk_array(&[]) as u64);
+    };
+    Ok(added_names(top.0, top0.0) as u64)
+}
+
+/// The instances (with priorities) the innermost scope of `env`'s instance extension has beyond `env0`'s (both
+/// borrowed): Lean code's new, local and activated ones (`Leap.addedInstances`).
+pub(super) fn added_since<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(crate::name::Name, u32)>> {
+    let arr = State(added_instances(rt, &[env0 as u64, env as u64])? as O);
+    let mut out = Vec::new();
+    for i in 0..unsafe { array_size(arr.0) } {
+        let p = unsafe { array_get(arr.0, i) };
+        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
+        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
+    }
+    Ok(out)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Leap.addedScopeInstances", local_instances, Own::Borrow);
+    rt.over("Leap.addedInstances", added_instances, Own::Borrow);
 }
 
 #[cfg(test)]
@@ -91,7 +103,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn scoped_local_instance_differences_match_lean_in_fold_order() {
+    fn added_instance_differences_match_lean_in_fold_order() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             super::super::set_imports(&["Lean".into()]);
@@ -104,7 +116,7 @@ mod tests {
             let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[]).unwrap() as O);
             let get_state = rt.host.fns.local_instance_helpers[1];
             let set_state = super::super::fun(rt, "Lean.PersistentEnvExtension.setState._redArg");
-            let pure = rt.host.fns.local_instances;
+            let pure = super::super::fun(rt, "Leap.addedInstances");
             let persistent = unsafe { ctor_get(extension.0, 1) };
             let mode = unsafe { ctor_get(ctor_get(persistent, 0), 2) };
             let state = State(rt.call_borrowing(get_state, &[bx(0) as u64, persistent as u64, env.0 as u64, mode as u64, bx(0) as u64]).unwrap() as O);
@@ -114,32 +126,33 @@ mod tests {
             let mut top = State::retain(below.0);
             for i in (100..500).step_by(3) { top = insert(top, i, (i % 3) as u8); }
             let independent = insert(State::retain(empty.0), 1, 1);
-            for (top, below) in [(empty.0, empty.0), (below.0, below.0), (top.0, below.0), (below.0, top.0), (top.0, independent.0)] {
+            let with_stack = |rt: &mut Rt<H<Native>>, maps: &[O]| {
+                let mut stack = State(bx(0));
+                for &map in maps.iter().rev() {
+                    let instances = State(object(&[bx(0), map, empty.0], 0));
+                    let frame = State(object(&[instances.0, empty.0], 1));
+                    stack = State(cons(frame.0, stack.0));
+                }
+                let payload = unsafe { copy_ctor(state.0) };
+                unsafe { dec(ctor_get(payload, 0)); inc(stack.0); ctor_set(payload, 0, stack.0); }
+                let payload = State(payload);
+                State(rt.call_borrowing(set_state, &[persistent as u64, env.0 as u64, payload.0 as u64]).unwrap() as O)
+            };
+            for (top, top0) in [(empty.0, empty.0), (below.0, below.0), (top.0, below.0), (below.0, top.0), (top.0, independent.0)] {
                 for depth in 0..=3 {
-                    let mut stack = State(bx(0));
-                    for index in (0..depth).rev() {
-                        let map = if index == 0 { top } else { below };
-                        let instances = State(object(&[bx(0), map, empty.0], 0));
-                        let frame = State(object(&[instances.0, empty.0], 1));
-                        stack = State(cons(frame.0, stack.0));
-                    }
-                    let payload = unsafe { copy_ctor(state.0) };
-                    unsafe { dec(ctor_get(payload, 0)); inc(stack.0); ctor_set(payload, 0, stack.0); }
-                    let payload = State(payload);
-                    let env0 = State::retain(env.0);
-                    let env = State(rt.call_borrowing(set_state, &[persistent as u64, env.0 as u64, payload.0 as u64]).unwrap() as O);
-                    if !rt.fns[pure as usize].head.as_ref().unwrap().params[0].borrow { unsafe { inc(env.0); } }
-                    let registry_changed = super::super::env::changed_extensions(rt, env0.0, env.0).unwrap()
-                        .iter().any(|c| c.0 == "Lean.Meta.instanceExtension");
-                    assert_eq!(changed(rt, env0.0, env.0).unwrap(), registry_changed);
-                    let expected = State(rt.call_ir(pure, &[env.0 as u64]).unwrap() as O);
-                    let actual = State(local_instances(rt, &[env.0 as u64]).unwrap() as O);
-                    unsafe {
-                        assert_eq!(array_size(expected.0), array_size(actual.0));
-                        for i in 0..array_size(expected.0) {
-                            let (a, b) = (array_get(expected.0, i), array_get(actual.0, i));
-                            assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
-                            assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
+                    let maps: Vec<O> = (0..depth).map(|i| if i == 0 { top } else { below.0 }).collect();
+                    let env = with_stack(rt, &maps);
+                    for depth0 in 0..=1 {
+                        let env0 = with_stack(rt, &vec![top0; depth0]);
+                        let expected = State(rt.call_borrowing(pure, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
+                        let actual = State(added_instances(rt, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
+                        unsafe {
+                            assert_eq!(array_size(expected.0), array_size(actual.0));
+                            for i in 0..array_size(expected.0) {
+                                let (a, b) = (array_get(expected.0, i), array_get(actual.0, i));
+                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
+                            }
                         }
                     }
                 }

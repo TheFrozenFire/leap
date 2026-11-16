@@ -137,3 +137,41 @@ mod tests {
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
     }
 }
+
+/// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
+/// index, the scope's local instances taken out.
+pub struct EntriesSnapshot {
+    info: crate::info::Info,
+    inst_trie: super::discr::Trie,
+    base: usize,
+    by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
+    lparams: usize,
+}
+
+impl Meta {
+    /// Save the environment's entries, before records that last only until `restore_entries`; the scope's local
+    /// instances are taken out (`set_scope` brings them back).
+    pub fn save_entries(&mut self) -> EntriesSnapshot {
+        self.set_local_instances(&[]);
+        EntriesSnapshot {
+            info: self.info.clone(),
+            inst_trie: self.inst_trie.clone(),
+            base: self.local.base,
+            by_name: self.local.by_name.clone(),
+            lparams: self.instance_lparams_len(),
+        }
+    }
+
+    /// Go back to the entries `save_entries` saved, the scope's local instances taken out.
+    pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
+        self.set_local_instances(&[]);
+        self.info.restore(saved.info);
+        self.inst_trie = saved.inst_trie;
+        self.local.base = saved.base;
+        self.local.by_name = saved.by_name;
+        self.truncate_instance_lparams(saved.lparams);
+        self.prepare_instance_indexes();
+        self.xcache.clear_answers();
+        self.xcands.clear();
+    }
+}

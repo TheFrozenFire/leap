@@ -85,6 +85,11 @@ pub trait Core: 'static {
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
+    /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
+    /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
+    /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
+    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
@@ -269,6 +274,12 @@ pub trait Core: 'static {
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
 }
 
+/// The engine's records and scope `Core::enter_entries` replaced.
+pub struct EntriesSaved {
+    entries: crate::meta::localinst::EntriesSnapshot,
+    scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+}
+
 /// The reference core: Lean's `MetaM` on terms.
 /// The engine's Meta settings `Core::enter_meta_config` replaced.
 pub struct MetaConfigSaved {
@@ -386,6 +397,23 @@ impl Core for Meta {
     }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
+    }
+    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+        let scope = Core::instance_scope(self);
+        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        for r in records {
+            Meta::add_held_entry(self, r);
+        }
+        let (mut act, mut local, erased) = scope;
+        act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
+        local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
+        Meta::set_scope(self, &act, &local, &erased);
+        saved
+    }
+    fn exit_entries(&mut self, saved: EntriesSaved) {
+        self.restore_entries(saved.entries);
+        let (active, local, erased) = saved.scope;
+        Meta::set_scope(self, &active, &local, &erased);
     }
     fn opts(&self) -> &Opts {
         &self.opts
