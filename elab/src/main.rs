@@ -307,9 +307,14 @@ pub fn load(env_dir: &str) -> meta::Meta {
     macro_rules! reserve {
         ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
     }
-    reserve!(big_lits, classes, structures, projections, aux_recursors, no_confusion,
-        elab_as_elim, elab_without_expected_type, coe_decls, protected, structural_rec,
-        no_index_keys, defeq, wf_rec, partial_fixpoint);
+    reserve!(big_lits, aux_recursors, no_confusion,
+        elab_as_elim, elab_without_expected_type, coe_decls, protected,
+        defeq, wf_rec, partial_fixpoint);
+    info.classes.reserve_imported();
+    info.structures.reserve_imported();
+    info.projections.reserve_imported();
+    info.structural_rec.reserve_imported();
+    info.no_index_keys.reserve_imported();
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;

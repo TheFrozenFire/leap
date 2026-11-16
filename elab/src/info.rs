@@ -637,11 +637,11 @@ pub struct Info {
     pub inst_trie: crate::meta::discr::Trie,
     pub inst_index: SharedMap<Name, u32>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
-    pub classes: crate::shared::Shared<FxHashMap<Name, ClassInfo>>,
-    pub structures: crate::shared::Shared<FxHashMap<Name, StructInfo>>,
-    pub projections: crate::shared::Shared<FxHashMap<Name, ProjInfo>>,
+    pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
+    pub structures: crate::shared::LayeredMap<Name, StructInfo>,
+    pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
-    pub sparse_cases_on: crate::shared::Shared<FxHashMap<Name, SparseCasesOnInfo>>,
+    pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
@@ -653,7 +653,7 @@ pub struct Info {
     pub aliases: SharedMap<Name, Vec<Name>>,
     pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: crate::name::NameSet,
-    pub structural_rec: crate::shared::Shared<FxHashMap<Name, u32>>,
+    pub structural_rec: crate::shared::LayeredMap<Name, u32>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
     /// later entries replacing earlier ones. Scoped entries are left out.
@@ -672,7 +672,7 @@ pub struct Info {
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
-    pub no_index_keys: crate::shared::Shared<FxHashMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>>,
+    pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
     pub defeq: crate::shared::Shared<FxHashSet<Name>>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
