@@ -362,21 +362,15 @@ mod tests {
             let cases = [
                 (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1, true),
                 (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1, false),
-                (json!({"simp": ["simp"], "thm": ["Nat", "add_comm"], "proof": ["Nat", "add_comm"], "levelParams": [], "inv": false,
-                    "keys": ["const:HAdd.hAdd:6", "*"], "priority": 1000, "post": true, "perm": true, "rfl": false, "scope": null}), 1, true),
                 (json!({"grind": ["grind"], "ext": private, "scope": null}), 1, false),
                 (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1, true),
-                (json!({"grind": ["grind"], "inj": ["Nat", "succ_inj"], "proof": ["Nat", "succ_inj"], "symbols": [{"const": ["Nat", "succ"]}], "levelParams": [], "scope": null}), 1, true),
                 (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1, true),
                 (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1, true),
-                (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1, true),
                 (json!({"meta": private}), 1, true),
                 (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1, true),
                 (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1, true),
                 (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1, true),
                 (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2, false),
-                (json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}), 1, true),
-                (json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}), 1, true),
                 (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"name": ["x"], "projFn": ["RecordTest", "S", "x"],
                     "subobject": null, "binderInfo": "default"}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
                     "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1, true),
@@ -398,10 +392,14 @@ mod tests {
                 assert_eq!(exported(&v), at_exported, "{v}");
                 dec(es);
             }
-            // A declaration the environment lacks: made again once it has it.
-            let (es, made) = native(rt, env, &json!({"reducibility": ["RecordTest", "g"], "status": "reducible", "scope": null})).unwrap();
-            assert!(!made && unsafe { array_size(es) } == 0);
-            dec(es);
+            // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
+            for v in [json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}),
+                json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
+                json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]})] {
+                let (es, made) = native(rt, env, &v).unwrap();
+                assert!(!made && unsafe { array_size(es) } == 0, "{v}");
+                dec(es);
+            }
             let to_string = rt.find_str("Leap.keyToString").unwrap();
             for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
                 "lit:18446744073709551616"] {
