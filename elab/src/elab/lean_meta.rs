@@ -145,8 +145,6 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
-    /// The metavariable contexts of the module's frozen trees (a reference held each), which freezing again keeps.
-    info_frozen_mctxs: rustc_hash::FxHashSet<usize>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     /// Syntax kinds whose imported macro entries are all from Lean core.
@@ -510,7 +508,6 @@ impl<C: Core> Meta<C> {
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
-            info_frozen_mctxs: Default::default(),
             macros: FxHashMap::default(),
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
@@ -1370,9 +1367,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
-    for m in std::mem::take(&mut rt.host.info_frozen_mctxs) {
-        dec(m as O);
-    }
     let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| env::run_initializers(rt, e.module))

@@ -88,6 +88,9 @@ pub struct Conv {
     fvar_prefix: O,
     mvar_prefix: O,
     lmvar_prefix: O,
+    /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
+    /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
+    ngen_prefix: O,
     exprs: FxHashMap<u32, O>,
     levels: FxHashMap<u32, O>,
     lctxs: FxHashMap<u32, O>,
@@ -121,7 +124,7 @@ impl Drop for Conv {
         for &k in self.lean.keys() {
             dec(k as O);
         }
-        for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.env, self.mctx] {
+        for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.ngen_prefix, self.env, self.mctx] {
             dec(o);
         }
     }
@@ -525,8 +528,8 @@ impl Conv {
                 let opens = super::open_decls(&mut rt.host);
                 inc(self.env);
                 inc(self.mctx);
-                inc(self.mvar_prefix);
-                let args = [self.env as u64, self.mctx as u64, opts, ns as u64, opens as u64, self.mvar_prefix as u64, bx(0) as u64];
+                inc(self.ngen_prefix);
+                let args = [self.env as u64, self.mctx as u64, opts, ns as u64, opens as u64, self.ngen_prefix as u64, bx(0) as u64];
                 let out = call(rt, f.command_ctx, &args)?;
                 env::est_value(rt, out, "an info tree's command context")
             }
@@ -617,9 +620,51 @@ impl Conv {
             };
             decls.push((x, [un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64]));
         }
-        decls.sort_by_key(|(x, _)| *x);
+        // Each declaration after the metavariables its type and context mention, as declared (instantiated).
+        let declared: rustc_hash::FxHashSet<u32> = decls.iter().map(|(x, _)| *x).collect();
+        let mut deps: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for &(x, _) in &decls {
+            let d = rt.host.elab().m.mdecl(x).clone();
+            let mut terms = vec![d.ty];
+            for y in rt.host.elab().m.ctx_fvars(d.lctx) {
+                let fd = rt.host.elab().m.fdecl(y).clone();
+                terms.push(fd.ty);
+                terms.extend(fd.val);
+            }
+            let mut ds = Vec::new();
+            for t in terms {
+                let t = rt.host.elab().m.instantiate_mvars(t);
+                ds.extend(rt.host.elab().m.collect_mvars(t).into_iter().filter(|y| *y != x && declared.contains(y)));
+            }
+            deps.insert(x, ds);
+        }
+        let mut order = Vec::with_capacity(decls.len());
+        let mut done = rustc_hash::FxHashSet::default();
+        let mut open = rustc_hash::FxHashSet::default();
+        let mut ids: Vec<u32> = decls.iter().map(|(x, _)| *x).collect();
+        ids.sort();
+        for x in ids {
+            let mut stack = vec![(x, false)];
+            while let Some((y, ready)) = stack.pop() {
+                if done.contains(&y) {
+                    continue;
+                }
+                if ready {
+                    done.insert(y);
+                    order.push(y);
+                    continue;
+                }
+                if !open.insert(y) {
+                    continue;
+                }
+                stack.push((y, true));
+                stack.extend(deps[&y].iter().filter(|z| !done.contains(z)).map(|&z| (z, false)));
+            }
+        }
+        let mut parts_of: FxHashMap<u32, [u64; 6]> = decls.into_iter().collect();
         let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-        for (x, parts) in decls {
+        for x in order {
+            let parts = parts_of.remove(&x).expect("a declaration's parts");
             let name = Self::var(self.mvar_prefix, x);
             let mut args = vec![m as u64, name as u64];
             args.extend_from_slice(&parts);
@@ -629,11 +674,12 @@ impl Conv {
             let name = Self::var(self.lmvar_prefix, l);
             m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
         }
-        // The context every object of the conversion shares, which no one has read yet, takes the declarations.
+        // The context every object of the conversion shares, which no one has read yet, takes the declarations, and
+        // the counter that marks it frozen.
         unsafe {
             for k in 0..ctor_num_objs(m) {
                 let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
-                inc(b);
+                let b = if k == MVAR_COUNTER { bx(FROZEN_COUNTER + unbx(b)) } else { inc(b); b };
                 ctor_set(self.mctx, k, b);
                 dec(a);
             }
@@ -819,8 +865,6 @@ pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
-    inc(mctx);
-    rt.host.info_frozen_mctxs.insert(mctx as usize);
     convert_with(rt, ts, holes, mctx, false)
 }
 
@@ -834,6 +878,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, 
         fvar_prefix: prefix("_leap_info_fvar"),
         mvar_prefix: prefix("_leap_info_mvar"),
         lmvar_prefix: prefix("_leap_info_lmvar"),
+        ngen_prefix: prefix("_leap_info_uniq"),
         exprs: FxHashMap::default(),
         levels: FxHashMap::default(),
         lctxs: FxHashMap::default(),
@@ -925,11 +970,17 @@ fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
     with_conv(rt, |c, rt| Ok(c.lean_var_id(rt, a[0] as O, MVAR) as u64))
 }
 
+/// The metavariable counter (`MetavarContext.mvarCounter`) a frozen tree's context starts from: freezing again keeps
+/// such a context, whose counter Lean code adding declarations to it only raises.
+const FROZEN_COUNTER: usize = 1 << 40;
+const MVAR_COUNTER: usize = 2;
+
 fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    // A frozen tree's context stays its own.
+    let m = a[0] as O;
+    let frozen = unsafe { let c = ctor_get(m, MVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
     let o = match &rt.host.info_conv {
-        Some(c) if !rt.host.info_frozen_mctxs.contains(&(a[0] as usize)) => c.mctx,
-        _ => a[0] as O,
+        Some(c) if !frozen => c.mctx,
+        _ => m,
     };
     inc(o);
     Ok(o as u64)
