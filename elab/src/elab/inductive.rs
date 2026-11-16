@@ -60,7 +60,8 @@ impl<C: Core> Elab<C> {
         self.struct_inherited_defaults.clear();
         self.struct_auto_params.clear();
         self.struct_protected.clear();
-        // The universe names: the scope's, then the declaration's own (`expandDeclId`), the same for every type.
+        // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
+        // (`expandDeclId` inside `runTermElabM`), the same for every type.
         let decl_univs = |d: &Syntax| -> Vec<Name> {
             let us = d.arg(1).arg(1);
             if us.nargs() > 0 { us.arg(1).args().iter().filter_map(|u| u.ident_name()).collect() } else { Vec::new() }
@@ -69,9 +70,7 @@ impl<C: Core> Elab<C> {
         if views.iter().any(|v| decl_univs(&v.d) != own) {
             return err("invalid mutual inductive declaration, all types must have the same universe parameters");
         }
-        let mut univs = self.scope.univs.clone();
-        univs.extend(own);
-        self.level_names = univs.clone();
+        self.level_names = self.scope.univs.clone();
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -85,6 +84,7 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        self.add_decl_univs(&own)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // The headers (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
