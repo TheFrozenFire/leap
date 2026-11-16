@@ -662,11 +662,18 @@ impl Info {
     /// constructed. The memo belongs to the run, rather than to any saved environment.
     pub(crate) fn clone_module_view(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, instances: usize) -> Self {
-        let mut info = self.clone();
+        let mut info = self.clone_for_realization();
         if info.instances.len() > instances { info.instances.truncate(instances); }
         info.views = std::mem::take(&mut self.views);
         info.module_view(names, modules, visible);
         self.views = std::mem::take(&mut info.views);
+        info
+    }
+
+    /// Save the visible entries without the run's memo of other module views.
+    pub(crate) fn clone_for_realization(&self) -> Self {
+        let mut info = self.clone();
+        info.views = Default::default();
         info
     }
 }

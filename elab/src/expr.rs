@@ -72,7 +72,7 @@ pub enum KVal {
     Int(num_bigint::BigInt),
 }
 
-/// The stored form of a node.
+/// The snapshot form of a node. In local storage, an application's unused `c` and `d` cache its head and arity.
 #[derive(Clone, Copy, Eq, Pod, Zeroable, Hash, Debug)]
 #[repr(C)]
 pub struct Node {
@@ -108,6 +108,20 @@ pub(crate) const T_PROJ: u32 = 12;
 pub(crate) const T_MDATA: u32 = 13;
 
 impl Node {
+    /// Match a canonical node against a stored node, whose application fields `c` and `d` cache its spine.
+    #[inline(always)]
+    fn same_term(&self, canonical: &Node) -> bool {
+        let prefix = |n: &Node| n.tag as u64 | (n.a as u64) << 32;
+        let suffix = |n: &Node| n.c as u64 | (n.d as u64) << 32;
+        prefix(self) == prefix(canonical) && self.b == canonical.b
+            && (canonical.tag == T_APP || suffix(self) == suffix(canonical))
+    }
+    #[inline]
+    fn canonical(mut self) -> Self {
+        if self.tag == T_APP { self.c = 0; self.d = 0; }
+        self
+    }
+
     pub fn of(e: E) -> Node {
         let n = |tag, a, b, c, d| Node { tag, a, b, c, d };
         match e {
@@ -187,14 +201,21 @@ pub fn hash_node(n: &Node) -> u32 {
     (h >> 32) as u32
 }
 
-/// The declaration's part of the hash-consing table: linear probing over `(hash << 32) | (index + 1)` slots, where
-/// `index` is the node's position in the local node vector and `0` marks an empty slot.
+/// Linear probing over local node indices and hash fingerprints. Empty slots are zero; occupied slots hold
+/// `(index + 1)` above the fingerprint. Full node equality resolves fingerprint collisions.
 struct LocalTable {
-    slots: Vec<u64>,
+    slots: Vec<u32>,
     len: usize,
 }
 
+const LOCAL_HASH_BITS: u32 = 3;
+const _: () = assert!(LOCAL_CAP < 1 << (32 - LOCAL_HASH_BITS));
+
 impl LocalTable {
+    #[inline]
+    fn entry(h: u32, idx: u32) -> u32 {
+        ((idx + 1) << LOCAL_HASH_BITS) | (h >> (32 - LOCAL_HASH_BITS))
+    }
     fn new() -> LocalTable {
         LocalTable { slots: vec![0; 1 << 12], len: 0 }
     }
@@ -203,7 +224,7 @@ impl LocalTable {
         ((h as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (self.slots.len() - 1)
     }
     /// The local index of a node equal to `n`, or the slot where it would go.
-    #[inline]
+    #[inline(always)]
     fn find(&self, h: u32, n: &Node, nodes: &[Node]) -> Result<u32, usize> {
         let mask = self.slots.len() - 1;
         let mut i = self.start(h);
@@ -212,8 +233,10 @@ impl LocalTable {
             if s == 0 {
                 return Err(i);
             }
-            if (s >> 32) as u32 == h && nodes[(s as u32 - 1) as usize] == *n {
-                return Ok(s as u32 - 1);
+            if s & ((1 << LOCAL_HASH_BITS) - 1) == h >> (32 - LOCAL_HASH_BITS)
+                && nodes[((s >> LOCAL_HASH_BITS) - 1) as usize].same_term(n)
+            {
+                return Ok((s >> LOCAL_HASH_BITS) - 1);
             }
             i = (i + 1) & mask;
         }
@@ -221,7 +244,7 @@ impl LocalTable {
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
     fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
-        self.slots[slot] = (h as u64) << 32 | (idx as u64 + 1);
+        self.slots[slot] = Self::entry(h, idx);
         self.len += 1;
         if self.len * 2 > self.slots.len() {
             self.rebuild(self.slots.len() * 2, infos);
@@ -229,6 +252,8 @@ impl LocalTable {
     }
     /// Re-insert every node of `infos` into a table of `cap` slots.
     fn rebuild(&mut self, cap: usize, infos: &[Info]) {
+        // Rebuilding uses only `infos`; release the old index before allocating its replacement.
+        drop(std::mem::take(&mut self.slots));
         self.slots = vec![0; cap];
         self.len = 0;
         let mask = cap - 1;
@@ -237,7 +262,7 @@ impl LocalTable {
             while self.slots[i] != 0 {
                 i = (i + 1) & mask;
             }
-            self.slots[i] = (inf.hash as u64) << 32 | (idx as u64 + 1);
+            self.slots[i] = Self::entry(inf.hash, idx as u32);
             self.len += 1;
         }
     }
@@ -426,9 +451,6 @@ pub struct Exprs {
     base_table: &'static [u32],
     nodes: Slab<Node>,
     info: Slab<Info>,
-    /// The head and the number of arguments of each term made after the environment (a term that is not an
-    /// application is its own head).
-    spine: Slab<(u32, u32)>,
     local: LocalTable,
     /// The persistent segment's table: terms kept across declarations.
     ptable: LocalTable,
@@ -460,7 +482,6 @@ impl Exprs {
             base_table: base.table,
             nodes: Slab::new(),
             info: Slab::new(),
-            spine: Slab::new(),
             local: LocalTable::new(),
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
@@ -514,21 +535,22 @@ impl Exprs {
     fn inst1_slot(e: Expr, v: Expr) -> usize {
         ((e.0 as u64 | (v.0 as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - INST1_BITS)) as usize
     }
-    /// The head of a node to be stored as `id`, and its number of arguments.
+    /// Cache an application's head and argument count in its otherwise unused fields.
     #[inline]
-    fn spine_of(&self, n: &Node, id: Expr) -> (u32, u32) {
-        if n.tag & 0xff != T_APP {
-            return (id.0, 0);
+    fn cache_spine(&self, mut n: Node) -> Node {
+        if n.tag == T_APP {
+            let (h, k) = self.app_head(Expr(n.a));
+            n.c = h.0;
+            n.d = k + 1;
         }
-        let (h, k) = self.app_head(Expr(n.a));
-        (h.0, k + 1)
+        n
     }
     /// The head of `e` and its number of arguments.
     #[inline]
     pub fn app_head(&self, e: Expr) -> (Expr, u32) {
         if e.0 >= self.base_len {
-            let &(h, k) = self.spine.at((e.0 - self.base_len) as usize);
-            return (Expr(h), k);
+            let n = self.node(e);
+            return if n.tag == T_APP { (Expr(n.c), n.d) } else { (e, 0) };
         }
         let (mut e, mut k) = (e, 0);
         while let E::App(f, _) = self.get(e) {
@@ -556,11 +578,18 @@ impl Exprs {
     pub fn base_table_len(&self) -> usize {
         self.base_table.len()
     }
-    /// The nodes in id order: the base's, then those made since.
-    pub fn node_parts(&self) -> [&[Node]; 2] {
-        [self.base_nodes, self.nodes.local()]
+    /// Write canonical snapshot nodes in id order, excluding application spine caches.
+    pub fn write_nodes(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        out.write_all(bytemuck::cast_slice(self.base_nodes))?;
+        let mut buffer = Vec::with_capacity(4096);
+        for chunk in self.nodes.local().chunks(4096) {
+            buffer.clear();
+            buffer.extend(chunk.iter().map(|n| n.canonical()));
+            out.write_all(bytemuck::cast_slice(&buffer))?;
+        }
+        Ok(())
     }
-    /// The infos of `node_parts`.
+    /// The infos in id order: the base's, then those made since.
     pub fn info_parts(&self) -> [&[Info]; 2] {
         [self.base_info, self.info.local()]
     }
@@ -598,7 +627,7 @@ impl Exprs {
     }
 
     /// The cached data of a node from its children's.
-    pub fn compute_info(&self, lv: &LevelStore, n: &Node) -> Info {
+    fn compute_info(&self, lv: &LevelStore, n: &Node, hash: u32) -> Info {
         let lflags = |f: u8| {
             (if f & level::HAS_MVAR != 0 { F_LMVAR } else { 0 }) | (if f & level::HAS_PARAM != 0 { F_LPARAM } else { 0 })
         };
@@ -630,7 +659,7 @@ impl Exprs {
                 (x.lbr(), x.flags() | F_MDATA)
             }
         };
-        Info { hash: hash_node(n), data: (lbr.min(0xff_ffff) << 8) | flags }
+        Info { hash, data: (lbr.min(0xff_ffff) << 8) | flags }
     }
 
     fn base_find(&self, n: &Node, h: u32) -> Option<Expr> {
@@ -679,7 +708,7 @@ impl Exprs {
         let h = hash_node(&n);
         let slot = (h >> (32 - FRONT_BITS)) as usize;
         let f = self.front[slot];
-        if f != FRONT_EMPTY && *self.node(Expr(f)) == n {
+        if f != FRONT_EMPTY && self.node(Expr(f)).same_term(&n) {
             return Expr(f);
         }
         let e = self.intern_slow(lv, n, h);
@@ -705,12 +734,10 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
-        let info = self.compute_info(lv, &n);
+        let info = self.compute_info(lv, &n, h);
         let idx = self.nodes.len() as u32;
-        let sp = self.spine_of(&n, Expr(self.base_len + self.nodes.len() as u32));
-        self.nodes.push(n);
+        self.nodes.push(self.cache_spine(n));
         self.info.push(info);
-        self.spine.push(sp);
         self.local.insert(slot, h, idx, self.info.local());
         Expr(self.base_len + idx)
     }
@@ -745,12 +772,10 @@ impl Exprs {
         if self.nodes.plen >= PERSIST_CAP {
             return None;
         }
-        let info = self.compute_info(lv, &n);
+        let info = self.compute_info(lv, &n, h);
         let idx = self.nodes.plen as u32;
-        let sp = self.spine_of(&n, Expr(self.persist_start() + self.nodes.plen as u32));
-        self.nodes.persist(n);
+        self.nodes.persist(self.cache_spine(n));
         self.info.persist(info);
-        self.spine.persist(sp);
         self.ptable.insert(slot, h, idx, self.info.persisted());
         self.pbits[(h >> (32 - PBITS)) as usize >> 6] |= 1 << ((h >> (32 - PBITS)) & 63);
         let e = Expr(self.persist_start() + idx);
@@ -797,7 +822,6 @@ impl Exprs {
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.info.truncate(n);
-        self.spine.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
@@ -817,7 +841,6 @@ impl Exprs {
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
         self.info.release_unused();
-        self.spine.release_unused();
     }
 }
 
@@ -867,6 +890,68 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_spines_share_node_storage_and_preserve_canonical_snapshot_bytes() {
+        let lv = LevelStore::new();
+        let nodes = Box::leak(vec![Node::of(E::Nat(7)), Node::of(E::App(Expr(0), Expr(0)))].into_boxed_slice());
+        let infos = Box::leak(vec![Info::default(); nodes.len()].into_boxed_slice());
+        let mut ex = Exprs::new(Base { nodes, info: infos, table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(ex.app_head(Expr(1)), (Expr(0), 1));
+        let kept = ex.intern(&lv, Node::of(E::App(Expr(1), Expr(0))));
+        assert_eq!(ex.app_head(kept), (Expr(0), 2));
+        ex.set_checkpoint();
+        let mut expected = nodes.to_vec();
+        expected.push(Node::of(ex.get(kept)));
+        let mut e = kept;
+        for k in 3..8192 {
+            let n = Node::of(E::App(e, Expr(0)));
+            expected.push(n);
+            e = ex.intern(&lv, n);
+            assert_eq!(ex.app_head(e), (Expr(0), k));
+            assert_eq!(ex.get(e), n.view());
+        }
+        let mut bytes = Vec::new();
+        ex.write_nodes(&mut bytes).unwrap();
+        assert_eq!(bytes, bytemuck::cast_slice::<Node, u8>(&expected));
+        for (i, n) in expected.iter().enumerate().skip(nodes.len()) {
+            assert_eq!(ex.intern(&lv, *n), Expr(i as u32));
+        }
+        ex.rewind();
+        ex.release_unused_pages();
+        assert_eq!(ex.app_head(kept), (Expr(0), 2));
+        assert_eq!(ex.intern(&lv, Node::of(E::App(Expr(1), Expr(0)))), kept);
+        let persisted = ex.intern_persisted(&lv, Node::of(E::App(Expr(1), Expr(0)))).unwrap();
+        assert_eq!(ex.app_head(persisted), (Expr(0), 2));
+        assert_eq!(ex.intern(&lv, Node::of(E::App(Expr(1), Expr(0)))), persisted);
+        let next = ex.intern_persisted(&lv, Node::of(E::App(persisted, Expr(0)))).unwrap();
+        ex.rewind();
+        assert_eq!(ex.app_head(next), (Expr(0), 3));
+        assert_eq!(ex.intern_persisted(&lv, Node::of(E::App(persisted, Expr(0)))), Some(next));
+    }
+
+    #[test]
+    fn local_table_resolves_fingerprint_collisions_through_growth_and_rebuild() {
+        let mut table = LocalTable::new();
+        let mut nodes = Vec::new();
+        let mut infos = Vec::new();
+        for i in 0..32768 {
+            let n = Node::of(E::Nat(i));
+            // The first chain collides even in the full hash, including the zero fingerprint.
+            let h = if i < 64 { 0 } else { hash_node(&n) };
+            let slot = table.find(h, &n, &nodes).unwrap_err();
+            nodes.push(n);
+            infos.push(Info { hash: h, data: 0 });
+            table.insert(slot, h, i as u32, &infos);
+        }
+        for _ in 0..2 {
+            for (i, (n, info)) in nodes.iter().zip(&infos).enumerate() {
+                assert_eq!(table.find(info.hash, n, &nodes), Ok(i as u32));
+            }
+            assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
+            table.rebuild(table.slots.len() * 2, &infos);
+        }
+    }
 
     #[test]
     fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
