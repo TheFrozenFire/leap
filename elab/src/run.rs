@@ -93,11 +93,15 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars))
             }
         })();
-        // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails.
-        let r = r.and_then(|d| match crate::elab::lean_meta::command_logged_errors() {
-            errs if errs.is_empty() => Ok(d),
-            errs => Err(Ex::Error(errs.join("\n"))),
-        });
+        // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails;
+        // they are the declaration's whether or not it failed otherwise (an abort's message is made of them).
+        let r = match r {
+            Err(Ex::Abort) => r,
+            r => match (r, crate::elab::lean_meta::command_logged_errors()) {
+                (Ok(_), errs) if !errs.is_empty() => Err(Ex::Error(errs.join("\n"))),
+                (r, _) => r,
+            },
+        };
         let i1 = crate::instr::count();
         if profiling { profile_declaration(i, false); }
         let instr = i1 - i0;
