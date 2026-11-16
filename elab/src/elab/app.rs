@@ -400,9 +400,9 @@ impl<C: Core> Elab<C> {
                     if let Some(&c) = cands.first() {
                         return self.mk_const(c, &[]);
                     }
-                    // A local of that name: the function a recursive definition calls (Lean's `resolveLocalName`).
-                    if let Some((x, projs)) = self.resolve_local(full)
-                        && projs.is_empty()
+                    // `resolveLocalName`: a local of that name, such as the function a recursive definition defines.
+                    if let Some((x, fs)) = self.resolve_local(full)
+                        && fs.is_empty()
                     {
                         return Ok(x);
                     }

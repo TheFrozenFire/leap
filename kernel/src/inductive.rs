@@ -1123,6 +1123,9 @@ fn type_former_telescope(
                 p
             }
         } else {
+            // Each index's domain is checked to be a type, so that its sort
+            // bounds the universe of the block's indices.
+            ck.infer_sort(a, true)?;
             ck.local(a, None, Some(ty))
         };
         ty = ck.en.t.subst(b, x);

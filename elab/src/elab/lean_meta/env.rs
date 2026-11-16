@@ -32,11 +32,22 @@ pub const K_OPAQUE: usize = 12;
 /// The extension states of the imported modules' IR (`irBaseExts`).
 pub const K_IR_EXTS: usize = 14;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+/// An interned module name shared by import views and layer edges.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct ModuleId(u32);
+
+#[derive(Default)]
+struct ModuleNames {
+    ids: FxHashMap<std::rc::Rc<str>, ModuleId>,
+    names: Vec<std::rc::Rc<str>>,
+    images: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
     /// A build module's exported entries (`Exts::module_entries`).
-    Entries(String, bool),
+    Entries(ModuleId, bool),
 }
 
 #[derive(Default)]
@@ -50,7 +61,7 @@ impl ImportLayers {
     fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
         let next = self.nodes.len() + 1;
         let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
-        *self.edges.entry((parent, source.clone())).or_insert_with(|| {
+        *self.edges.entry((parent, source)).or_insert_with(|| {
             self.nodes.push((parent, source));
             self.project.push(project);
             next
@@ -156,6 +167,8 @@ pub struct Exts {
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
     headers: FxHashMap<u32, Imported>,
+    /// Immutable imported-module descriptors shared by headers with the same effective import flags.
+    imported_modules: FxHashMap<(Name, u8), O>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
     build_data: FxHashMap<(u32, bool), O>,
     /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
@@ -193,13 +206,14 @@ pub struct Exts {
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
     public_axioms: FxHashMap<u32, O>,
     module_indices: FxHashMap<String, usize>,
+    module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
     dependency_layer: usize,
     layers_ready: bool,
     /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
     /// each one's private part is visible.
-    order: crate::shared::Shared<Vec<(String, bool)>>,
+    order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     /// The layers of the scoped extensions, which fold every module's entries in that order (the build's modules
     /// among the dependencies): of the dependencies' entries alone, and with the build's modules' exported entries.
     scoped_dependency_layer: usize,
@@ -219,7 +233,7 @@ pub struct Exts {
     module_constant_map: Option<(u32, usize, State)>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
-    entry_keys: FxHashMap<(usize, usize), usize>,
+    entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
     entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     /// Each entry key's parent, immutable entry array and non-empty source depth.
     entry_sources: Vec<(usize, O, usize)>,
@@ -246,7 +260,7 @@ pub struct Exts {
     pub module_error: Option<String>,
     /// The modules of the current view outside the images (a file build's own), each with whether the view sees
     /// its private part, in import order, the current one last: their simp and `grind` entries come from records.
-    pub project: crate::shared::Shared<Vec<(String, bool)>>,
+    project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
     carried: rustc_hash::FxHashSet<usize>,
@@ -276,6 +290,18 @@ pub struct Exts {
 }
 
 impl Exts {
+    fn intern_module(&mut self, name: &str) -> ModuleId {
+        if let Some(&id) = self.module_names.ids.get(name) { return id; }
+        let id = ModuleId(u32::try_from(self.module_names.names.len()).expect("module name index"));
+        let name: std::rc::Rc<str> = name.into();
+        self.module_names.names.push(name.clone());
+        self.module_names.images.push(self.module_indices.get(name.as_ref()).copied());
+        self.module_names.ids.insert(name, id);
+        id
+    }
+
+    fn module_name(&self, id: ModuleId) -> std::rc::Rc<str> { self.module_names.names[id.0 as usize].clone() }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"baseStates": self.base.len(), "versions": self.versions.len(), "freeVersions": self.free_versions.len(),
             "environments": self.envs.len(), "constants": self.consts.len(), "importedConstants": self.imported_consts.len(),
@@ -308,6 +334,14 @@ impl Exts {
                 false
             });
         }
+    }
+
+    fn cached_entry_key(&self, extension: usize, layer: usize) -> Option<usize> {
+        self.entry_keys.get(&extension)?.get(layer)
+    }
+
+    fn cache_entry_key(&mut self, extension: usize, layer: usize, key: usize) {
+        self.entry_keys.entry(extension).or_default().insert(layer, key);
     }
 
     fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
@@ -456,7 +490,7 @@ fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
 /// Where an imported module's data comes from: a dependency's image, or a module of the build.
 #[derive(Clone, Copy)]
 enum Src {
-    Image(usize),
+    Image(u32),
     Build(Name),
 }
 
@@ -468,7 +502,6 @@ pub(super) struct Imported {
     /// Each module, and whether its data is imported (else only its IR).
     srcs: Vec<(Src, bool)>,
     image_pos: FxHashMap<usize, usize>,
-    by_name: FxHashMap<String, usize>,
     by_native_module: FxHashMap<Name, usize>,
 }
 
@@ -503,11 +536,11 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
             for (name, e) in &h.modules {
                 let text = rt.host.elab().m.st_ref().names.display(*name);
                 let src = match module_indices(rt).get(&text) {
-                    Some(&i) => Src::Image(i),
+                    Some(&i) => Src::Image(u32::try_from(i).expect("image module index")),
                     None => Src::Build(*name),
                 };
                 let n = match src {
-                    Src::Image(i) => rt.host.im.modules[i].name,
+                    Src::Image(i) => rt.host.im.modules[i as usize].name,
                     Src::Build(n) => lean_name(&mut rt.host, n),
                 };
                 mods.push((src, n, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
@@ -520,23 +553,29 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         }
         None => {
             for i in 0..rt.host.im.modules.len() {
-                mods.push((Src::Image(i), rt.host.im.modules[i].name, true, true, false, IrPhases::All, true));
+                mods.push((Src::Image(u32::try_from(i).expect("image module index")), rt.host.im.modules[i].name, true, true, false, IrPhases::All, true));
             }
             (true, Vec::new())
         }
     };
     let (mut modules, mut all, mut data) = (Vec::with_capacity(mods.len()), Vec::new(), Vec::with_capacity(mods.len()));
-    let (mut image_pos, mut by_name) = (FxHashMap::default(), FxHashMap::default());
+    let mut image_pos = FxHashMap::default();
     let mut by_native_module = FxHashMap::default();
     for (k, &(src, name, import_all, exported, meta, phases, has_data)) in mods.iter().enumerate() {
-        by_name.insert(lean_rt::name::name_string(name), k);
-        by_native_module.insert(native_name(&mut rt.host, name), k);
-        let import = import_obj(name, import_all, exported, meta);
-        let e = mk(0, &[import], 2);
-        unsafe {
-            *ctor_scalar(e, 1, 0) = phases as u8;
-            *ctor_scalar(e, 1, 1) = has_data as u8;
-        }
+        let native = native_name(&mut rt.host, name);
+        by_native_module.insert(native, k);
+        let flags = import_all as u8 | (exported as u8) << 1 | (meta as u8) << 2
+            | (phases as u8) << 3 | (has_data as u8) << 5;
+        let e = *rt.host.exts.imported_modules.entry((native, flags)).or_insert_with(|| {
+            let import = import_obj(name, import_all, exported, meta);
+            let e = mk(0, &[import], 2);
+            unsafe {
+                *ctor_scalar(e, 1, 0) = phases as u8;
+                *ctor_scalar(e, 1, 1) = has_data as u8;
+            }
+            mark_persistent(e);
+            e
+        });
         if import_all {
             inc(e);
             all.push(e);
@@ -545,6 +584,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         // `ImportedModule.mainModule?`: the data part at the level imported, or the IR.
         data.push(match src {
             Src::Image(i) => {
+                let i = i as usize;
                 image_pos.insert(i, k);
                 if has_data {
                     let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
@@ -568,7 +608,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     }
     mark_persistent(h);
     let srcs = mods.iter().map(|m| (m.0, m.6)).collect();
-    Ok(Imported { header: h, srcs, image_pos, by_name, by_native_module })
+    Ok(Imported { header: h, srcs, image_pos, by_native_module })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
@@ -623,8 +663,8 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     let mut out = Vec::with_capacity(srcs.len());
     for (src, has_data) in srcs {
         let es = match src {
-            Src::Image(i) if has_data => per_image(rt, i)?,
-            Src::Image(i) => ir_entries(rt, i, name),
+            Src::Image(i) if has_data => per_image(rt, i as usize)?,
+            Src::Image(i) => ir_entries(rt, i as usize, name),
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
                 build.get(&t).copied()
@@ -654,8 +694,8 @@ fn module_idx_of_name_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     check_env(a[0] as O)?;
     let module = rt.host.elab().module;
-    let name = lean_rt::name::name_string(a[1] as O);
-    Ok(match imported(rt, module)?.by_name.get(&name) {
+    let name = native_name(&mut rt.host, a[1] as O);
+    Ok(match imported(rt, module)?.by_native_module.get(&name) {
         Some(&k) => some(bx(k)) as u64,
         None => bx(0) as u64,
     })
@@ -1278,8 +1318,8 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
         None => match extra_owner(rt, n) {
             Some(i) => Some(i),
             None => {
-                let m = build_ir_owner(rt, n);
-                return Ok(m.and_then(|m| rt.host.exts.headers[&module.0].by_name.get(&m).copied()));
+                let owner = build_ir_owner(rt, n).map(|m| rt.host.elab().m.st().names.of(&m));
+                return Ok(owner.and_then(|m| rt.host.exts.headers[&module.0].by_native_module.get(&m).copied()));
             }
         },
     };
@@ -1302,14 +1342,15 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
-    for (m, _) in rt.host.exts.project.clone().iter().cloned() {
-        if !rt.host.exts.build_ir_names.contains_key(&m) {
+    for (m, _) in rt.host.exts.project.clone().iter().copied() {
+        let m = rt.host.exts.module_name(m);
+        if !rt.host.exts.build_ir_names.contains_key(m.as_ref()) {
             let Some(decls) = module_ir_entries(rt, &m, "Lean.IR.declMapExt") else { continue };
             let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
-            rt.host.exts.build_ir_names.insert(m.clone(), names);
+            rt.host.exts.build_ir_names.insert(m.to_string(), names);
         }
-        if rt.host.exts.build_ir_names[&m].contains(&NameKey(n)) {
-            return Some(m);
+        if rt.host.exts.build_ir_names[m.as_ref()].contains(&NameKey(n)) {
+            return Some(m.to_string());
         }
     }
     None
@@ -1420,12 +1461,12 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     }
     let current = current_module(rt);
     let (mut dependency, mut entries) = (0, 0);
-    for (module, private) in rt.host.exts.order.clone().iter().cloned() {
+    for (module, private) in rt.host.exts.order.clone().iter().copied() {
         let ls = &mut rt.host.exts.imports;
-        if let Some(&i) = rt.host.exts.module_indices.get(&module) {
+        if let Some(&i) = rt.host.exts.module_names.images[module.0 as usize].as_ref() {
             let source = ImportSource::Image(i, private);
             let d = dependency;
-            dependency = ls.extend(d, source.clone());
+            dependency = ls.extend(d, source);
             entries = if entries == d { dependency } else { ls.extend(entries, source) };
             continue;
         }
@@ -1436,8 +1477,9 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
 
 /// The entries build module `module` exports to extension `name` at the private level or the exported one
 /// (borrowed).
-fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, private: bool, name: &str) -> O {
-    if let Some(&es) = rt.host.exts.module_entries.get(module).and_then(|parts| parts[private as usize].get(name)) {
+fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: ModuleId, private: bool, name: &str) -> O {
+    let module = &rt.host.exts.module_names.names[module.0 as usize];
+    if let Some(&es) = rt.host.exts.module_entries.get(module.as_ref()).and_then(|parts| parts[private as usize].get(name)) {
         return es;
     }
     rt.host.exts.empty_entries()
@@ -1446,17 +1488,17 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, private: bool, name:
 /// The entries of an extension without records that the build modules the current module imports export, in import
 /// order (borrowed).
 fn imported_module_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<O> {
-    imported_project(rt).iter().map(|(m, private)| module_entries(rt, m, *private, name)).collect()
+    imported_project(rt).iter().map(|(m, private)| module_entries(rt, *m, *private, name)).collect()
 }
 
 /// The current module of the view: the last of its import order (`Modules::import_order`).
-fn current_module<C: Core>(rt: &Rt<H<C>>) -> Option<String> {
-    rt.host.exts.order.last().map(|p| p.0.clone())
+fn current_module<C: Core>(rt: &Rt<H<C>>) -> Option<ModuleId> {
+    rt.host.exts.order.last().map(|p| p.0)
 }
 
 /// The build modules of the view the current module imports, in the view's order, with whether it sees their
 /// private parts.
-fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(String, bool)> {
+fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(ModuleId, bool)> {
     let current = current_module(rt);
     rt.host.exts.project.iter().filter(|(m, _)| Some(m) != current.as_ref()).cloned().collect()
 }
@@ -1792,22 +1834,22 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
     // sources with entries (an entry key), which layer chains differing only in other modules share.
     let mut chain = Vec::new();
     let mut layer = target;
-    while layer != 0 && !rt.host.exts.entry_keys.contains_key(&(i, layer)) {
+    while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
         chain.push(layer);
         layer = rt.host.exts.imports.node(layer).0;
     }
-    let mut key = if layer == 0 { 0 } else { rt.host.exts.entry_keys[&(i, layer)] };
+    let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("a cached import prefix") };
     for layer in chain.into_iter().rev() {
-        let source = rt.host.exts.imports.node(layer).1.clone();
+        let source = rt.host.exts.imports.node(layer).1;
         let entries = match &source {
             ImportSource::Image(m, private) => image(rt, *m, *private)?,
             ImportSource::Entries(m, private) => {
                 let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-                module_entries(rt, m, *private, &name)
+                module_entries(rt, *m, *private, &name)
             }
         };
         key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
-        rt.host.exts.entry_keys.insert((i, layer), key);
+        rt.host.exts.cache_entry_key(i, layer, key);
     }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
@@ -1937,7 +1979,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     // Each imported build module's entries, by name.
     let mut build: FxHashMap<String, O> = FxHashMap::default();
     for ((m, _), &es) in imported_project(rt).iter().zip(&module_arrays) {
-        build.insert(m.clone(), es);
+        build.insert(rt.host.exts.module_name(*m).to_string(), es);
     }
     let from_entries = exported && !module_arrays_empty;
     let mut st = if let Some(descr) = scoped {
@@ -1994,8 +2036,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let mut st = rt.host.exts.dependency_states[&(target, i)];
         inc(st);
         for layer in pending.into_iter().rev() {
-            let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1.clone() else { unreachable!("a build module's entries") };
-            let es = module_entries(rt, &module, private, &name);
+            let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
+            let es = module_entries(rt, module, private, &name);
             let add_entry = unsafe { ctor_get(p, 3) };
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
@@ -2046,7 +2088,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     let mut project = Vec::new();
     for (n, private) in view {
         let Some(&i) = rt.host.exts.module_indices.get(n) else {
-            project.push((n.clone(), *private));
+            project.push((rt.host.exts.intern_module(n), *private));
             if !super::file_build() && missing.is_none() {
                 missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
             }
@@ -2055,9 +2097,13 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
         visible.insert(i, *private);
     }
     rt.host.exts.module_error = missing;
-    if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && rt.host.exts.order.as_slice() == order {
+    let same_order = rt.host.exts.order.len() == order.len() && rt.host.exts.order.iter().zip(order).all(|((id, private), (name, other))| {
+        private == other && rt.host.exts.module_names.names[id.0 as usize].as_ref() == name
+    });
+    if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && same_order {
         return;
     }
+    let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
     if let Some((module, _)) = order.last() { rt.host.exts.advance_import_plan(module); }
     rt.host.grind_simprocs.clear();
     rt.host.exts.envs.clear();
@@ -2067,7 +2113,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
     rt.host.exts.ir_states.clear();
-    rt.host.exts.order = order.to_vec().into();
+    rt.host.exts.order = compact_order.into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
     rt.host.exts.layers_ready = false;
@@ -2262,6 +2308,7 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> 
             rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
         }
     }
+    let module = rt.host.exts.intern_module(module);
     let es = module_entries(rt, module, true, POSTPONED);
     let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
     if unsafe { array_size(es) } > 0 {
@@ -2341,12 +2388,13 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut build = FxHashMap::default();
     // A build module's `.ir` as Lean's `mkIRData` makes it: `exportIREntries`, and every other extension's entries
     // at the private level.
-    for (m, _) in rt.host.exts.project.clone().iter().cloned() {
-        let es = match module_ir_entries(rt, &m, &name) {
+    for (m, _) in rt.host.exts.project.clone().iter().copied() {
+        let text = rt.host.exts.module_name(m);
+        let es = match module_ir_entries(rt, &text, &name) {
             Some(es) => es,
-            None => module_entries(rt, &m, true, &name),
+            None => module_entries(rt, m, true, &name),
         };
-        build.insert(m, es);
+        build.insert(text.to_string(), es);
     }
     let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| ir_entries(rt, m, &name)).collect();
     let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, |_, m| Ok(ir[m]), &build)?;
@@ -3346,7 +3394,8 @@ mod import_tests {
                 let extension = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
                 rt.host.exts.module_entries.insert("ImportTest.project".into(),
                     [FxHashMap::from_iter([(extension, b)]), FxHashMap::default()]);
-                let project = rt.host.exts.imports.extend(second, ImportSource::Entries("ImportTest.project".into(), false));
+                let module = rt.host.exts.intern_module("ImportTest.project");
+                let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
                 let got = scoped_state(rt, p, descr, ctx, project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)];
                 for o in [a, b, b] { inc(o); }

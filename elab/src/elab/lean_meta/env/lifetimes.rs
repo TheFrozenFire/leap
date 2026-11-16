@@ -2,6 +2,26 @@
 use super::*;
 use rustc_hash::FxHashSet;
 
+/// Import-layer IDs are dense within a chain; disjoint chains need not allocate one another's key slots.
+#[derive(Default)]
+pub(super) struct LayerKeys {
+    pages: Vec<Option<Box<[u32; 256]>>>,
+}
+
+impl LayerKeys {
+    pub(super) fn get(&self, layer: usize) -> Option<usize> {
+        let key = self.pages.get(layer >> 8)?.as_ref()?[layer & 255];
+        (key != u32::MAX).then_some(key as usize)
+    }
+
+    pub(super) fn insert(&mut self, layer: usize, key: usize) {
+        let index = layer >> 8;
+        if self.pages.len() <= index { self.pages.resize_with(index + 1, || None); }
+        let page = self.pages[index].get_or_insert_with(|| Box::new([u32::MAX; 256]));
+        page[layer & 255] = u32::try_from(key).ok().filter(|&key| key != u32::MAX).expect("extension entry key");
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ImportPlan {
     modules: FxHashMap<String, usize>,
@@ -184,6 +204,18 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_layer_keys_preserve_empty_prefixes_and_page_boundaries() {
+        let mut keys = LayerKeys::default();
+        for (layer, key) in [(0, 0), (255, 7), (256, 11), (1 << 20, 13)] { keys.insert(layer, key); }
+        for (layer, key) in [(0, 0), (255, 7), (256, 11), (1 << 20, 13)] { assert_eq!(keys.get(layer), Some(key)); }
+        for layer in [1, 254, 257, 1024, (1 << 20) + 1] { assert_eq!(keys.get(layer), None); }
+        assert_eq!(keys.pages.iter().flatten().count(), 3);
+        keys.insert(255, 0);
+        assert_eq!(keys.get(255), Some(0));
+        assert_eq!(keys.get(256), Some(11));
+    }
 
     #[test]
     fn last_reader_includes_descendants_and_visibility_branches() {
