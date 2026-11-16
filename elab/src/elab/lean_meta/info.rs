@@ -568,6 +568,7 @@ impl Conv {
         // the metavariables were made (Lean's `MetavarDecl.index`), so that each one's context and type mention only
         // earlier ones.
         let mut decls = Vec::new();
+        let mut assigns = Vec::new();
         let mut i = 0;
         while i < self.mvars.len() {
             let x = self.mvars[i];
@@ -583,6 +584,13 @@ impl Conv {
                 crate::meta::MKind::SyntheticOpaque => 2,
             };
             decls.push((x, [un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64]));
+            // Its assignment, instantiated (`mctxAfter.eAssignment`, where the unused variables linter finds the uses
+            // in a tactic's proof); the metavariables it mentions are declared too.
+            if let Some(v) = rt.host.elab().m.assignment(x) {
+                let v = rt.host.elab().m.instantiate_mvars(v);
+                let v = self.term(rt, v)?;
+                assigns.push((x, v));
+            }
         }
         // Each declaration after the metavariables its type and context mention, as declared (instantiated).
         let declared: rustc_hash::FxHashSet<u32> = decls.iter().map(|(x, _)| *x).collect();
@@ -637,6 +645,10 @@ impl Conv {
         for &l in &self.lmvars {
             let name = Self::var(self.lmvar_prefix, l);
             m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
+        }
+        for (x, v) in assigns {
+            let name = Self::var(self.mvar_prefix, x);
+            m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
         }
         // The context every object of the conversion shares, which no one has read yet, takes the declarations, and
         // the counter that marks it frozen.

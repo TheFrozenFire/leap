@@ -53,6 +53,11 @@ impl Meta {
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
         c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
     }
+    /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
+    /// sees the public environment.
+    pub fn public_scope(&self) -> bool {
+        self.exporting && self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| ms.is_module(c)))
+    }
     /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body. A
     /// constant the current declaration added (not indexed until it ends) is public unless private, as `addDecl`
     /// exports it.

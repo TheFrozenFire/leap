@@ -405,6 +405,15 @@ impl<C: Core> Elab<C> {
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }
+        // `elabQuot`: a quotation the command's expansion did not reach (syntax Lean code elaborates), expanded
+        // (`stxQuot.expand`) and the expansion elaborated.
+        {
+            let names = &self.m.st_ref().names;
+            if names.last_str(k) == Some("quot") || names.display(k) == "Lean.Parser.Term.dynamicQuot" {
+                let x = self.command_syntax(&stx.to_stx())?;
+                return self.elab_term(&x, expected, true, true);
+            }
+        }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
         match self.lean_meta_expand_macro(stx) {

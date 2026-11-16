@@ -25,6 +25,22 @@ pub enum Node {
 pub struct Syntax(pub Rc<Node>, pub Info);
 
 impl Syntax {
+    /// The parser's tree of this one (the inverse of `Stx::to_syntax`): an identifier's raw span is its source range.
+    pub fn to_stx(&self) -> crate::parse::stx::Stx {
+        use crate::parse::stx::Stx;
+        match &*self.0 {
+            Node::Missing => Stx::Missing,
+            Node::Atom(v) => Stx::Atom(self.1, v.clone()),
+            Node::Ident(n, pre) => {
+                let raw = match self.1 {
+                    Info::Orig { pos, end, .. } | Info::Synth { pos, end, .. } => (pos, end),
+                    Info::None => (0, 0),
+                };
+                Stx::Ident(self.1, raw, *n, pre.clone())
+            }
+            Node::Node(k, args) => Stx::Node(self.1, *k, args.iter().map(|a| a.to_stx()).collect()),
+        }
+    }
     pub fn of_node(node: Node) -> Syntax {
         Syntax(Rc::new(node), Info::None)
     }

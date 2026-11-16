@@ -317,9 +317,9 @@ impl<C: Core> Elab<C> {
                 let hmono = match &hints[i].1 {
                     Some(term) => {
                         // The monotonicity proofs are elaborated `withoutExporting`.
-                        let exporting = std::mem::replace(&mut self.exporting, false);
+                        let exporting = self.replace_exporting(false);
                         let h = self.with_synthesize(|me| me.elab_ensuring(term, Some(goal)));
-                        self.exporting = exporting;
+                        self.set_exporting(exporting);
                         let h = h?;
                         let h = self.m.instantiate_mvars(h);
                         if self.m.st_ref().ex.has_any_mvar(h) {

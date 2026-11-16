@@ -929,11 +929,11 @@ impl Meta {
 
     /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
     pub(crate) fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(&r) = self.caches.sunfold_marked.get(&(e, f)) {
+        if let Some(r) = self.caches.sunfold_marked.get(e, f) {
             return r;
         }
         let r = self.sunfold_marked_go(e, f, pos);
-        self.caches.sunfold_marked.insert((e, f), r);
+        self.caches.sunfold_marked.insert(e, f, r);
         r
     }
     fn sunfold_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {
@@ -953,8 +953,8 @@ impl Meta {
         r
     }
     /// Memoized for the declaration: the terms are shared, and a walk without memo is exponential.
-    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut rustc_hash::FxHashMap<(Expr, u32, Name), bool>) -> bool {
-        if let Some(&r) = memo.get(&(e, d, f)) {
+    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut super::boolcache::BoolCache<(u32, Name)>) -> bool {
+        if let Some(r) = memo.get(e, (d, f)) {
             return r;
         }
         let r = match self.st.get(e) {
@@ -973,16 +973,16 @@ impl Meta {
             E::Proj(_, _, x) | E::MData(_, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
         };
-        memo.insert((e, d, f), r);
+        memo.insert(e, (d, f), r);
         r
     }
 
     fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(&r) = self.caches.sunfold_contains.get(&(e, f)) {
+        if let Some(r) = self.caches.sunfold_contains.get(e, f) {
             return r;
         }
         let r = self.sunfold_contains_marked_go(e, f, pos);
-        self.caches.sunfold_contains.insert((e, f), r);
+        self.caches.sunfold_contains.insert(e, f, r);
         r
     }
     fn sunfold_contains_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {

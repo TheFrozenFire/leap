@@ -106,7 +106,7 @@ impl<C: Core> Elab<C> {
             Exported::Absent
         } else if kind == AuxKind::Axiom {
             Exported::AsIs
-        } else if kind == AuxKind::Thm || (!self.exporting && kind != AuxKind::ExposedThm) {
+        } else if kind == AuxKind::Thm || (!self.exporting() && kind != AuxKind::ExposedThm) {
             Exported::Axiom
         } else {
             Exported::AsIs
@@ -187,6 +187,9 @@ impl<C: Core> Elab<C> {
         let fresh = self.realizes(key);
         // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
         let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
+        // for a public declaration, whatever scope asks for it.
+        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
@@ -194,6 +197,7 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.tactic_hygienic = hygienic;
+        self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
@@ -213,7 +217,7 @@ impl<C: Core> Elab<C> {
             }
             s.push_str(&format!("_{}", self.aux_name_idx));
             let n = self.m.st().names.str(base, &s);
-            let n = if self.module_file && !self.exporting && !self.is_private_name(n) { self.mk_private_name(n) } else { n };
+            let n = if self.module_file && !self.exporting() && !self.is_private_name(n) { self.mk_private_name(n) } else { n };
             if !self.aux_name_conflict(n) {
                 return n;
             }
@@ -286,7 +290,7 @@ impl<C: Core> Elab<C> {
                 E::Const(c, _) if self.target_height.is_some_and(|(t, _)| t == c) => h = h.max(self.target_height.unwrap().1),
                 // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
                 // definition whose body is not exposed is an axiom.
-                E::Const(c, _) if !self.exporting || self.has_exposed_body(c) => {
+                E::Const(c, _) if !self.exporting() || self.has_exposed_body(c) => {
                     if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
                         h = h.max(*k);
                     }
@@ -497,9 +501,9 @@ impl<C: Core> Elab<C> {
     /// The section variables' types as `runTermElabM` elaborates them, on the command's name generator: a tactic
     /// default's syntax declared for each binder, outside an exporting context.
     pub(super) fn section_var_types(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
-        let exporting = std::mem::replace(&mut self.exporting, false);
+        let exporting = self.replace_exporting(false);
         let r = self.section_var_types_core(vars);
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r
     }
 
@@ -852,7 +856,7 @@ impl<C: Core> Elab<C> {
                 DeclKind::Theorem | DeclKind::Opaque => false,
             },
         };
-        self.exporting = self.exporting && exposed;
+        self.set_exporting(self.exporting() && exposed);
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls. Lean's
         // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
         // the body mentions the name. The parameters come after it, introduced again from the header (Lean's

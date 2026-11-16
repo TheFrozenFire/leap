@@ -20,7 +20,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_base = name;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
-        self.exporting = !private;
+        self.set_exporting(!private);
         let decl_id = d.arg(1);
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
@@ -102,7 +102,7 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
-        self.exporting = false;
+        self.set_exporting(false);
         let (entries, consts) = (self.new_entries.len(), self.effects.consts.len());
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();

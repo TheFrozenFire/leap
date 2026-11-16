@@ -683,6 +683,8 @@ impl Meta {
         let found = self.inst_unify(&trie, body);
         let found = found?;
         let maybe_hidden = self.hidden_may_be_instance();
+        // `getInstances`: in the public scope, an instance not in the public environment does not leak into it.
+        let public = self.public_scope();
         let mut out = Vec::with_capacity(found.len());
         let mut hid = false;
         for &i in found.iter() {
@@ -695,7 +697,10 @@ impl Meta {
             if self.erased_insts.contains(&name) || scope.is_some_and(|ns| !self.active_ns.contains(&ns)) {
                 continue;
             }
-            let synth_order = e.synth_order.clone();
+            if public && !self.contains_public(name) {
+                continue;
+            }
+            let synth_order = self.info.instances[i as usize].synth_order.clone();
             let Some(nl) = self.instance_lparams(i) else { continue };
             out.push(Cand { val: CandVal::Const(name, nl), synth_order });
         }

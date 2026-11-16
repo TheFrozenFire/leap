@@ -5,7 +5,8 @@
 use crate::name::name_string;
 use crate::obj::*;
 
-#[derive(Clone, Debug, PartialEq)]
+/// Runtime storage classes. Aggregate values use object slots; their field types belong to the IR image.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ty {
     Float,
     U8,
@@ -17,15 +18,15 @@ pub enum Ty {
     Object,
     TObject,
     Float32,
-    Struct(Vec<Ty>),
-    Union(Vec<Ty>),
+    Struct,
+    Union,
     Tagged,
     Void,
 }
 impl Ty {
     /// Whether values of this type are boxed objects or scalars in a pointer-sized slot.
     pub fn is_obj(&self) -> bool {
-        matches!(self, Ty::Object | Ty::TObject | Ty::Tagged | Ty::Struct(_) | Ty::Union(_))
+        matches!(self, Ty::Object | Ty::TObject | Ty::Tagged | Ty::Struct | Ty::Union)
     }
 }
 
@@ -152,11 +153,9 @@ pub unsafe fn decode_ty(o: O) -> Ty {
                 k => panic!("IR type {k}"),
             };
         }
-        let tys = ctor_get(o, 1);
-        let v = (0..array_size(tys)).map(|i| decode_ty(array_get(tys, i))).collect();
         match tag(o) {
-            10 => Ty::Struct(v),
-            11 => Ty::Union(v),
+            10 => Ty::Struct,
+            11 => Ty::Union,
             k => panic!("IR type {k}"),
         }
     }
@@ -375,8 +374,8 @@ pub fn ty_string(t: &Ty) -> &'static str {
         Ty::Object => "obj",
         Ty::TObject => "tobj",
         Ty::Float32 => "float32",
-        Ty::Struct(_) => "struct",
-        Ty::Union(_) => "union",
+        Ty::Struct => "struct",
+        Ty::Union => "union",
         Ty::Tagged => "tagged",
         Ty::Void => "void",
     }

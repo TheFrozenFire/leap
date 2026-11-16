@@ -192,7 +192,7 @@ impl<C: Core> Elab<C> {
     /// context also reuses a public one) when it has the same universe parameters. A `_simp` lemma is exposed
     /// (`forceExpose`); `defeq` tags it `@[defeq]`, `infer_rfl` when `inferDefEqAttr` gives the tag.
     pub(crate) fn mk_aux_lemma_kind(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, kind: &str, cache: bool, infer_rfl: bool, defeq: bool) -> Name {
-        let private = !(self.module_file && self.exporting);
+        let private = !(self.module_file && self.exporting());
         if cache && let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
             return n;
         }

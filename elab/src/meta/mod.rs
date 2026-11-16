@@ -3,6 +3,7 @@
 //! synthesis) on the store's terms.
 pub mod aux;
 pub mod binding;
+pub mod boolcache;
 pub mod realize;
 pub mod defeq;
 pub mod discr;
@@ -448,6 +449,9 @@ pub struct Meta {
     pub visible: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
     pub import_all_modules: Vec<Name>,
+    /// Lean's `env.isExporting`: elaboration in the public scope of a `module` file sees the public environment
+    /// (only constants and instances its public imports export).
+    pub exporting: bool,
     /// The position of each module in the current module's import order (`Modules::import_rank`): the order its
     /// imported instances entered Lean's instance tree.
     pub import_rank: Rc<[u32]>,
@@ -593,6 +597,7 @@ impl Meta {
             kernel_pending: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
+            exporting: true,
             import_rank: Rc::from([]),
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),

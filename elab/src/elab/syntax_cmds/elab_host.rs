@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
-        self.exporting = !private && self.syntax_exposed(attrs);
+        self.set_exporting(!private && self.syntax_exposed(attrs));
         let ty = self.m.st().cnst(ty, &[]);
         let value = self.expand_term_macros(value)?;
         let r = (|| {

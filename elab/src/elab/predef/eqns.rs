@@ -49,7 +49,7 @@ impl<C: Core> Elab<C> {
             return true;
         }
         if c == self.decl_name || self.aux_decls.iter().any(|d| d.name == c) {
-            return self.exporting;
+            return self.exporting();
         }
         self.m.has_exposed_body(c)
     }

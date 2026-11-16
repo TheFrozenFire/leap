@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
                 _ => false,
             },
         });
-        self.exporting = self.exporting && exposed;
+        self.set_exporting(self.exporting() && exposed);
         let mut values = Vec::new();
         for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
             self.m.set_lctx(funs_lctx);

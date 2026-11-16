@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
             }
             let Some(short) = decl.arg(0).arg(0).ident_name() else { return err("'let rec' expressions must be named") };
             let mut decl_name = self.m.st().names.append(self.decl_name, short);
-            if self.module_file && !self.exporting {
+            if self.module_file && !self.exporting() {
                 decl_name = self.mk_private_name(decl_name);
             }
             if views.iter().any(|v| v.decl_name == decl_name) || self.let_recs_to_lift.iter().flatten().any(|l| l.decl_name == decl_name) {

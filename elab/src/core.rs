@@ -276,6 +276,9 @@ pub trait Core: 'static {
     fn visible_module_named(&self, module: Name) -> bool;
     /// Effective `import all` modules whose private names may resolve in the current module.
     fn import_all_modules(&self) -> &[Name];
+    /// Lean's `env.isExporting` (see `Meta::exporting`).
+    fn exporting(&self) -> bool;
+    fn set_exporting(&mut self, exporting: bool);
     /// Whether the current declaration sees an entry module `m` added on declaration `n` (see `Meta::visible_entry`).
     fn visible_entry(&self, m: u32, n: Name) -> bool;
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
@@ -867,6 +870,12 @@ impl Core for Meta {
     }
     fn import_all_modules(&self) -> &[Name] {
         &self.import_all_modules
+    }
+    fn exporting(&self) -> bool {
+        self.exporting
+    }
+    fn set_exporting(&mut self, exporting: bool) {
+        self.exporting = exporting;
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)

@@ -176,6 +176,7 @@ impl Meta {
         }
         toks.push(self.erased_insts.len() as u32);
         toks.extend(self.erased_insts.iter().map(|n| n.0));
+        toks.push(self.public_scope() as u32);
         Some(XKey { toks, vars, lvars })
     }
 

@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
         if self.exists(r) {
             return Some(r);
         }
-        if self.module_file && !self.exporting {
+        if self.module_file && !self.exporting() {
             for i in 0..self.m.import_all_modules().len() {
                 let module = self.m.import_all_modules()[i];
                 let p = self.m.k().private_prefix;
@@ -400,7 +400,7 @@ mod tests {
         m.import_all_modules = vec![imported];
         let mut e = Elab::new(m);
         e.new_file(module, true);
-        e.exporting = false;
+        e.set_exporting(false);
         (e, id, private)
     }
 
@@ -426,9 +426,9 @@ mod tests {
     #[test]
     fn imported_private_name_requires_nonexporting_module_context() {
         let (mut e, id, _) = imported_private();
-        e.exporting = true;
+        e.set_exporting(true);
         assert!(e.resolve_global(id).is_empty());
-        e.exporting = false;
+        e.set_exporting(false);
         e.module_file = false;
         assert!(e.resolve_global(id).is_empty());
     }

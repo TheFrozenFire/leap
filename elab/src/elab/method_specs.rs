@@ -168,12 +168,12 @@ impl<C: Core> Elab<C> {
         }
         self.realize_const(key, |me| {
             let info = me.method_specs_info(inst)?;
-            let exporting = me.exporting;
+            let exporting = me.exporting();
             if info.private_specs {
-                me.exporting = false;
+                me.set_exporting(false);
             }
             let r = me.gen_specs_core(inst, &info);
-            me.exporting = exporting;
+            me.set_exporting(exporting);
             r
         })
     }

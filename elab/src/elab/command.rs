@@ -69,6 +69,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
+        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
+        // declarations enter them (`elabDeclaration`).
+        self.set_exporting(false);
+        self.decl_name = Name::ANON;
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
@@ -115,13 +119,16 @@ impl<C: Core> Elab<C> {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
             };
-            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting);
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) =
-                (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone(), ctx.exporting);
+            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting());
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
+                (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
+            self.set_exporting(ctx.exporting);
             let before = self.aux_decls.len();
             let r = self.lean_attribute(decl, &inst, &name).and_then(|()| self.commit_aux_since(before));
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.exporting) = saved;
+            let exporting;
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, exporting) = saved;
+            self.set_exporting(exporting);
             r?;
         }
         for rec in std::mem::take(&mut self.new_entries) {
@@ -304,7 +311,7 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&[name]);
         self.decl_name = name;
-        self.exporting = !private;
+        self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -372,7 +379,7 @@ impl<C: Core> Elab<C> {
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
             }
-            me.exporting = privates.iter().any(|p| !p);
+            me.set_exporting(privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
             me.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -417,7 +424,7 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting || el.as_is));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting() || el.as_is));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -547,7 +554,7 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_hidden(&names);
         self.decl_name = name;
-        self.exporting = !private;
+        self.set_exporting(!private);
         // `elabInductiveViews` under `withDeclName` of the first type.
         self.aux_name_base = name;
         self.aux_name_idx = 1;
@@ -1099,7 +1106,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
         // In the exporting context of a public declaration: what the attributes make for it is public.
-        let exporting = std::mem::replace(&mut self.exporting, !self.m.st_ref().names.is_private(decl));
+        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(decl));
         // `applyAttributesCore` under `withDeclName`.
         let r = self.with_aux_name_base(decl, |me| {
             for a in attrs {
@@ -1112,7 +1119,7 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         });
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r
     }
 
