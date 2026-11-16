@@ -843,8 +843,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `deltaExpand`: unfold every occurrence of `c` (`delta?`, beta with the arguments),
-    /// revisiting the result.
+    /// Lean's `deltaExpand`: unfold every occurrence of `c` (`delta?`, `betaRev (useZeta := true)` with the
+    /// arguments), revisiting the result.
     fn delta_expand(&mut self, e: Expr, c: Name, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if let Some(&r) = cache.get(&e) {
             return r;
@@ -854,7 +854,7 @@ impl<C: Core> Elab<C> {
             && d == c
             && let Some(v) = self.m.instantiate_value(d, us)
         {
-            let b = self.m.st().beta(v, &args);
+            let b = self.m.st().beta_zeta(v, &args);
             self.delta_expand(b, c, cache)
         } else {
             match self.m.st_ref().get(e) {
