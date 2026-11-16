@@ -1003,6 +1003,19 @@ impl Input {
         let result = crate::verified_driver::Results::finish(result);
         result.map_err(|mut error| { error.import(&mut self.t); error })
     }
+    /// Return the memory of the checking value stores: the pooled worker
+    /// stores and the store of the last inductive or quotient declaration's
+    /// checks. They hold only values and caches; declarations, handles and the
+    /// environment are kept, and later checks start with empty stores. Call it
+    /// after [`Input::flush`], with no checks queued.
+    pub fn release_checking_memory(&mut self) -> Result<()> {
+        if !self.jobs.is_empty() || !self.pending.is_empty() {
+            return Err("flush before releasing checking memory".into());
+        }
+        self.stores = Vec::new();
+        self.checks = Store::default();
+        Ok(())
+    }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order. After failure, roll back the active
     /// checkpoint or discard the input.
@@ -1161,6 +1174,35 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    #[test]
+    fn released_checking_memory_leaves_declarations_and_later_checks_working() {
+        use crate::declaration::{Declaration, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(2);
+        let prop = input.t.node(Node::Sort(0));
+        let ty = input.t.node(Node::Pi(prop, prop));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let first = input.env.name("first");
+        input.declare(Declaration::Definition {
+            signature: Signature { name: first, params: vec![], ty }, value,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        assert!(input.release_checking_memory().is_err());
+        input.flush().unwrap();
+        assert!(!input.stores.is_empty());
+        input.release_checking_memory().unwrap();
+        assert!(input.stores.is_empty() && input.stores.capacity() == 0);
+        let second = input.env.name("second");
+        let uses = input.t.constant(first, &[]);
+        input.declare(Declaration::Definition {
+            signature: Signature { name: second, params: vec![], ty }, value: uses,
+            hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
     }
 
     #[test]
