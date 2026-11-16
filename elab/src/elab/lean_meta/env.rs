@@ -78,26 +78,6 @@ struct PersistentRegistry {
     extensions: FxHashMap<usize, O>,
 }
 
-/// The record kind and, for simp/grind, the attributes registered for this extension. Records carry
-/// their attribute first, so unrelated sets need not decode each other's theorem expressions.
-struct RecordDecoder {
-    kinds: Vec<String>,
-    attributes: Vec<serde_json::Value>,
-}
-
-impl RecordDecoder {
-    fn accepts(&self, record: &str) -> bool {
-        let kind = record_kind(record);
-        if !self.kinds.iter().any(|k| k == kind) { return false; }
-        if !matches!(kind, "simp" | "grind") { return true; }
-        use serde::Deserialize;
-        let (_, value) = record.split_once(':').expect("a record's first value");
-        let attribute = serde_json::Value::deserialize(&mut serde_json::Deserializer::from_str(value));
-        // The Lean decoder supplies diagnostics for an invalid attribute.
-        attribute.is_err() || self.attributes.contains(&attribute.unwrap())
-    }
-}
-
 /// An owned extension-state root. Persistent map branches retain the versions they share.
 #[derive(PartialEq, Eq)]
 pub(super) struct State(pub(super) O);
@@ -272,9 +252,11 @@ pub struct Exts {
     /// extensions without records.
     entries_layer: usize,
     empty: Option<O>,
-    /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, with the kind of their records, on
-    /// first use.
-    decoded: Option<FxHashMap<String, RecordDecoder>>,
+    /// The extensions whose module states take the current module's records (`LeapMeta.decodedExtensions`), on first
+    /// use.
+    decoded: Option<rustc_hash::FxHashSet<String>>,
+    /// The `RecordEntry`s (`LeapMeta`'s) of the logged records, by record id (`Logged::id`), until their module ends.
+    record_entries: FxHashMap<u64, O>,
     /// Sorted attribute registries, retained until their source reference changes.
     registries: FxHashMap<u32, RegistryArray>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
@@ -1619,18 +1601,20 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
-    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, true, true, &recs)?;
+    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     let imported = unsafe { ctor_get(s, 0) };
     let mut st = unsafe { ctor_get(s, 1) };
     inc(st);
     let add = unsafe { ctor_get(p, 3) };
-    for k in 0..unsafe { array_size(entries) } {
-        let e = unsafe { array_get(entries, k) };
-        inc(e);
-        inc(add);
-        st = rt.apply(add, &[st, e])?;
+    for rec in &recs {
+        let es = record_entries(rt, env, rec)?;
+        for e in entries_of(es, &name, RECORD_ENTRY_ADD) {
+            inc(e);
+            inc(add);
+            st = rt.apply(add, &[st, e])?;
+        }
+        dec(es);
     }
-    dec(entries);
     inc(imported);
     let out = mk(0, &[imported, st], 0);
     if let Some(old) = rt.host.exts.base.insert(i, out) {
@@ -1640,32 +1624,46 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     Ok(out)
 }
 
-/// `LeapMeta.recordEntriesUnsafe`: the entries of the extension named `ext` that the records `recs` hold, decoded in
-/// `env`, as the module exports them, or as it adds them when `adding`.
-fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, adding: bool, recs: &[String]) -> R<O> {
-    // Only the records of the extension's kind hold its entries.
-    let name = lean_rt::name::name_string(ext);
-    decoded(rt, &name)?;
-    let decoder = &rt.host.exts.decoded.as_ref().unwrap()[&name];
-    let strs: Vec<O> = recs.iter().filter(|r| decoder.accepts(r)).map(|r| mk_string(r)).collect();
-    let arr = lean_rt::prims::array::mk_array(&strs);
-    inc(ext);
-    let out = rt.call(rt.host.fns.record_entries, &[borrowed_argument(rt, rt.host.fns.record_entries, 0, env), ext as u64, private as u64, adding as u64, arr as u64, bx(0) as u64])? as O;
-    est_value(rt, out, "the entries of a module's records")
+/// `RecordEntry`'s fields: the extension's name, the entry as the module exports it and as the state adds it.
+const RECORD_ENTRY_OLEAN: usize = 1;
+const RECORD_ENTRY_ADD: usize = 2;
+
+/// The `field` forms (borrowed) of the entries of extension `name` among the `RecordEntry`s `es` (borrowed).
+fn entries_of(es: O, name: &str, field: usize) -> Vec<O> {
+    (0..unsafe { array_size(es) }).map(|k| unsafe { array_get(es, k) })
+        .filter(|&r| lean_rt::name::name_string(unsafe { ctor_get(r, 0) }) == name)
+        .map(|r| unsafe { ctor_get(r, field) })
+        .collect()
 }
 
-/// A record's kind: its first key.
-fn record_kind(r: &str) -> &str {
-    let key = r.strip_prefix("{\"").expect("a record is a JSON object");
-    &key[..key.find('"').expect("a record's first key")]
+/// The `RecordEntry`s of the logged record `rec` (owned): the cached ones, or those the native record holds, made in
+/// `env` (borrowed).
+fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<O> {
+    if let Some(&es) = rt.host.exts.record_entries.get(&rec.id) {
+        inc(es);
+        return Ok(es);
+    }
+    let (es, made) = super::records::native(rt, env, &rec.record)?;
+    if made {
+        inc(es);
+        rt.host.exts.record_entries.insert(rec.id, es);
+    }
+    Ok(es)
 }
 
-/// Whether record `v` holds an entry of an extension whose module states take the module's records
-/// (`catch_up`).
-pub(super) fn record_decoded<C: Core>(rt: &mut Rt<H<C>>, v: &serde_json::Value) -> R<bool> {
-    decoded(rt, "")?;
-    let r = v.to_string();
-    Ok(rt.host.exts.decoded.as_ref().expect("the record decoders").values().any(|d| d.accepts(&r)))
+/// Cache the `RecordEntry`s Lean code gave with the logged record `id`.
+pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) {
+    inc(entries.0);
+    if let Some(old) = rt.host.exts.record_entries.insert(id, entries.0) {
+        dec(old);
+    }
+}
+
+/// Forget the cached entries of the records of the modules that ended.
+fn forget_record_entries<C: Core>(rt: &mut Rt<H<C>>) {
+    for (_, es) in rt.host.exts.record_entries.drain() {
+        dec(es);
+    }
 }
 
 /// Whether the entries of extension `name` come from records for the build's own modules.
@@ -1673,33 +1671,11 @@ pub(super) fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
     if rt.host.exts.decoded.is_none() {
         let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
         let arr = est_value(rt, out, "the decoded extensions")?;
-        // An extension's records of each kind it is listed with.
-        let mut kinds: FxHashMap<String, RecordDecoder> = FxHashMap::default();
-        for k in 0..unsafe { array_size(arr) } {
-            let pair = unsafe { array_get(arr, k) };
-            let (ext, kind) = unsafe { (lean_rt::name::name_string(ctor_get(pair, 0)), str_ref(ctor_get(pair, 1)).to_string()) };
-            kinds.entry(ext).or_insert_with(|| RecordDecoder { kinds: Vec::new(), attributes: Vec::new() }).kinds.push(kind);
-        }
+        let names = (0..unsafe { array_size(arr) }).map(|k| lean_rt::name::name_string(unsafe { array_get(arr, k) })).collect();
         dec(arr);
-        for registry in ["Leap.simpSets", "Leap.grindExtensions"] {
-            let f = rt.find_str(registry).expect("record extension registry");
-            let out = rt.call(f, &[bx(0) as u64])? as O;
-            let entries = est_value(rt, out, "the record extension registry")?;
-            for j in 0..unsafe { array_size(entries) } {
-                unsafe {
-                    let pair = array_get(entries, j);
-                    let ext = ctor_get(ctor_get(pair, 1), 1);
-                    let name = lean_rt::name::name_string(ctor_get(ext, 1));
-                    let attr = native_name(&mut rt.host, ctor_get(pair, 0));
-                    let attr = crate::run::name_json(&rt.host.elab().m.st_ref().names, attr);
-                    kinds.get_mut(&name).expect("decoded registry extension").attributes.push(attr);
-                }
-            }
-            dec(entries);
-        }
-        rt.host.exts.decoded = Some(kinds);
+        rt.host.exts.decoded = Some(names);
     }
-    Ok(rt.host.exts.decoded.as_ref().unwrap().contains_key(name))
+    Ok(rt.host.exts.decoded.as_ref().expect("the decoded extensions").contains(name))
 }
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
@@ -2186,7 +2162,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
     let mut levels = [Vec::new(), Vec::new()];
-    let current = rt.host.elab().m.st_ref().names.display(module);
+    let current = rt.host.elab().m.st_ref().names.display(module).to_string();
     let records = super::records_of(&current, 0);
     for k in 0..unsafe { array_size(pexts) } {
         let p = unsafe { array_get(pexts, k) };
@@ -2195,8 +2171,24 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
         // carries exports what its state exports.
         let i = ext_idx(unsafe { ctor_get(p, 0) });
         let ext_name = unsafe { ctor_get(p, 1) };
-        let parts = if decoded(rt, &lean_rt::name::name_string(ext_name))? {
-            [record_entries(rt, env, ext_name, false, false, &records)?, record_entries(rt, env, ext_name, true, false, &records)?]
+        let name = lean_rt::name::name_string(ext_name);
+        let parts = if decoded(rt, &name)? {
+            let mut parts = [Vec::new(), Vec::new()];
+            for rec in &records {
+                let es = record_entries(rt, env, rec)?;
+                let exported = super::records::exported(&rec.record);
+                for e in entries_of(es, &name, RECORD_ENTRY_OLEAN) {
+                    for (level, part) in parts.iter_mut().enumerate() {
+                        if level == 1 || exported {
+                            inc(e);
+                            part.push(e);
+                        }
+                    }
+                }
+                dec(es);
+            }
+            let [exported, private] = parts.map(|p| lean_rt::prims::array::mk_array(&p));
+            [super::records::export_order(rt, ext_name, exported)?, super::records::export_order(rt, ext_name, private)?]
         } else if rt.host.exts.carried.contains(&i) {
             inc(env);
             inc(p);
@@ -2243,6 +2235,7 @@ const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
 pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> R<()> {
     // Its importers take its entries from what it exports; its records were the module's own while it elaborated.
     super::drop_records(module);
+    forget_record_entries(rt);
     let parts = [0, 1].map(|k| index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
@@ -2278,6 +2271,7 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 
 /// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
 pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
+    forget_record_entries(rt);
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let entries = [parts[0], parts[2]].map(|r| index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
@@ -2950,16 +2944,21 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 inc(env0);
                 inc(env1);
                 let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64])? as O;
-                let entries = est_value(rt, out, "a realization's declaration metadata")?;
-                let records: Vec<String> = (0..unsafe { array_size(entries) }).map(|i| unsafe { str_ref(array_get(entries, i)) }.to_string()).collect();
-                dec(entries);
-                for record in records {
+                let records = est_value(rt, out, "a realization's declaration metadata")?;
+                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records) }).map(|i| unsafe {
+                    let pair = array_get(records, i);
+                    let entries = ctor_get(pair, 1);
+                    inc(entries);
+                    (str_ref(ctor_get(pair, 0)).to_string(), entries)
+                }).collect();
+                dec(records);
+                for (record, entries) in pairs {
+                    let entries = super::frame::Owned(entries);
                     let record = serde_json::from_str(&record).map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     let elab = rt.host.elab();
                     // An enclosing realization can include a nested realization's same map entry.
-                    if !elab.effects.entries.contains(&record) {
-                        elab.m.add_entry(&record);
-                        elab.effects.entries.push(record);
+                    if !elab.effects.entries.contains(&record) && let Some(id) = elab.take_lean_record(record, &entries) {
+                        cache_record_entries(rt, id, entries);
                     }
                 }
             }
@@ -3292,7 +3291,7 @@ mod import_tests {
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
                     rt.host.exts.dependency_layer = target;
-                    let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, target).unwrap();
+                    let got = scoped_state(rt, p, descr, ctx, dependency_entries, target).unwrap();
                     if target == first { first_state = Some(got); }
                     if target == alternate { assert_eq!(Some(got), first_state); }
                     let add = unsafe { ctor_get(p, 2) };
@@ -3317,7 +3316,7 @@ mod import_tests {
                     if extra { arrays.push(a); }
                     for &es in &arrays { inc(es); }
                     let expected_entries = lean_rt::prims::array::mk_array(&arrays);
-                    let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, target).unwrap();
+                    let got = scoped_state(rt, p, descr, ctx, dependency_entries, target).unwrap();
                     let add = unsafe { ctor_get(p, 2) };
                     for o in [add, ctx] { inc(o); }
                     let out = rt.apply(add, &[expected_entries, ctx, bx(0)]).unwrap();
@@ -3331,7 +3330,7 @@ mod import_tests {
                 rt.host.exts.module_entries.insert("ImportTest.project".into(),
                     [FxHashMap::from_iter([(extension, b)]), FxHashMap::default()]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries("ImportTest.project".into(), false));
-                let got = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                let got = scoped_state(rt, p, descr, ctx, dependency_entries, project).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)];
                 for o in [a, b, b] { inc(o); }
                 let expected_entries = lean_rt::prims::array::mk_array(&[a, b, b]);
@@ -3343,7 +3342,7 @@ mod import_tests {
                 assert_eq!(rt.host.exts.dependency_states[&(second, i)], dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                 assert!(same(got, expected));
-                let rebuilt = scoped_state(rt, p, descr, env, ctx, dependency_entries, project).unwrap();
+                let rebuilt = scoped_state(rt, p, descr, ctx, dependency_entries, project).unwrap();
                 assert!(same(rebuilt, expected));
                 for o in [got, rebuilt, expected] { dec(o); }
                 dec(dependency_entries);
@@ -3352,15 +3351,6 @@ mod import_tests {
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
-    #[test]
-    fn record_attribute_filter_preserves_name_components_and_escapes() {
-        let decoder = RecordDecoder { kinds: vec!["simp".into()], attributes: vec![serde_json::json!(["foo.bar", 0, "x\"y"]), serde_json::json!(["alias"])] };
-        assert!(decoder.accepts(r#"{"simp":["foo.bar",0,"x\"y"],"unfold":["f"]}"#));
-        assert!(decoder.accepts(r#"{"simp":["alias"],"unfold":["f"]}"#));
-        assert!(!decoder.accepts(r#"{"simp":["foo.bar","0","x\"y"],"unfold":["f"]}"#));
-        assert!(!decoder.accepts(r#"{"grind":["alias"],"ext":["f"]}"#));
-    }
-
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn sorted_extension_registries_follow_reference_updates() {
@@ -3418,52 +3408,5 @@ mod import_tests {
         }).unwrap().join().unwrap();
     }
 
-    #[test]
-    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn record_attribute_filter_equals_lean_for_registered_extensions() {
-        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
-            super::super::set_imports(&["Lean".into()]);
-            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
-            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
-            let rt = &mut layer.rt;
-            decoded(rt, "").unwrap();
-            let mut records = Vec::new();
-            for decoder in rt.host.exts.decoded.as_ref().unwrap().values() {
-                let kind = &decoder.kinds[0];
-                for attr in &decoder.attributes {
-                    for (decl, scope) in [(r#"["RecordTest","f"]"#, "null"), (r#"["_private","RecordTest",0,"f"]"#, r#"["RecordTest","ns"]"#)] {
-                        let entry = if kind == "simp" { "unfold" } else { "ext" };
-                        records.push(format!("{{\"{}\":{attr},\"{entry}\":{decl},\"scope\":{scope}}}", kind));
-                    }
-                }
-            }
-            let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
-            let registered = unsafe { *cell_val(r) };
-            let env_root = environment(rt, Name::ANON).unwrap();
-            let env = env_root.0;
-            for j in 0..unsafe { array_size(registered) } {
-                let ext = unsafe { ctor_get(array_get(registered, j), 1) };
-                let name = lean_rt::name::name_string(ext);
-                let Some(decoder) = rt.host.exts.decoded.as_ref().unwrap().get(&name) else { continue; };
-                let kind = decoder.kinds[0].as_str();
-                if !matches!(kind, "simp" | "grind") { continue; }
-                let raw: Vec<_> = records.iter().filter(|r| record_kind(r) == kind).map(|r| mk_string(r)).collect();
-                let raw = lean_rt::prims::array::mk_array(&raw);
-                for private in [false, true] {
-                    for o in [env, ext, raw] { inc(o); }
-                    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, 0, raw as u64, bx(0) as u64]).unwrap() as O;
-                    let expected = est_value(rt, out, "reference record entries").unwrap();
-                    let actual = record_entries(rt, env, ext, private, false, &records).unwrap();
-                    assert!(same(actual, expected), "{name}");
-                    dec(expected);
-                    dec(actual);
-                }
-                dec(raw);
-            }
-            rt.host.elab = std::ptr::null_mut();
-        }).unwrap().join().unwrap();
-    }
 
 }

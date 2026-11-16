@@ -1464,22 +1464,12 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(x) => x,
         Err(e) => return ex_error(rt, e),
     };
-    let record = rt.host.elab().matcher_record(eqns.splitter, &eqns.splitter_info).to_string();
+    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
     let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
     let f = rt.find_str("Leap.matchEqnsOf").expect("Leap.matchEqnsOf");
-    let out = rt.call(f, &[names as u64, splitter as u64, mk_string(&record) as u64])? as O;
-    let value = unsafe { ctor_get(out, 0) };
-    inc(value);
-    let failed = unsafe { tag(out) } == 0;
-    dec(out);
-    if failed {
-        let msg = unsafe { str_ref(value) }.to_string();
-        dec(value);
-        let msg = format!("the native match equations of {}: {msg}", rt.host.elab().m.st_ref().names.display(n));
-        return meta_error(rt, &msg);
-    }
+    let value = rt.call(f, &[names as u64, splitter as u64, info as u64])? as O;
     ok(value)
 }
 
@@ -1530,9 +1520,12 @@ fn matcher_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = super::syntax::native_name(&mut rt.host, a[1] as O);
     let e = rt.host.elab();
     let Some(mi) = e.m.info().matchers.get(&n).cloned() else { return Ok(r as u64) };
-    let record = e.matcher_record(n, &mi).to_string();
-    let f = rt.find_str("Leap.matcherInfoOfRecord").expect("Leap.matcherInfoOfRecord");
-    rt.call(f, &[mk_string(&record) as u64])
+    let info = super::records::matcher_info(rt, &mi)?;
+    unsafe {
+        let some = alloc_ctor(1, 1, 0);
+        ctor_set(some, 0, info);
+        Ok(some as u64)
+    }
 }
 
 /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
