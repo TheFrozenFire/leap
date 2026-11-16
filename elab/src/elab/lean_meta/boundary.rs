@@ -375,13 +375,41 @@ fn whnf_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf_core(e);
     leave(rt, a[2] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r))
+    let out = expr(&mut rt.host, r);
+    if std::env::var_os("LEAP_DEBUG_WHNFCORE").is_some() {
+        let lean = rt.fallback(a)? as O;
+        if unsafe { tag(lean) } == 0 && !terms::eq(rt, unsafe { ctor_get(lean, 0) }, out, false)? {
+            let l = to_expr(&mut rt.host, unsafe { ctor_get(lean, 0) })?;
+            let fr = rt.current_frames();
+            let el = rt.host.elab();
+            eprintln!("LEAP_DEBUG_WHNFCORE {}: input {}\n  engine {}\n  lean   {}", fr, el.show(e), el.show(r), el.show(l));
+        }
+        dec(lean);
+    }
+    ok(out)
 }
 
 /// `whnfEasyCases (e) (k)` and the Meta and Core contexts and states (all borrowed): binders, sorts, literals and
 /// unassigned metavariables as they are, through annotations, assigned metavariables and the let variables
 /// `zetaDelta` unfolds (recorded under `trackZetaDelta`), `k` on the rest.
 fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if std::env::var_os("LEAP_DEBUG_WHNFCORE").is_some() {
+        let mine = whnf_easy_cases_go(rt, a)? as O;
+        let lean = rt.fallback(a)? as O;
+        if unsafe { tag(mine) } == 0 && unsafe { tag(lean) } == 0 && !terms::eq(rt, unsafe { ctor_get(lean, 0) }, unsafe { ctor_get(mine, 0) }, false)? {
+            let (x, y, z) = (to_expr(&mut rt.host, a[0] as O)?, to_expr(&mut rt.host, unsafe { ctor_get(mine, 0) })?, to_expr(&mut rt.host, unsafe { ctor_get(lean, 0) })?);
+            let fr = rt.current_frames();
+            let el = rt.host.elab();
+            eprintln!("LEAP_DEBUG_WHNFEASY {}: input {}\n  native {}\n  lean   {}", fr, el.show(x), el.show(y), el.show(z));
+        } else if unsafe { tag(mine) != tag(lean) } {
+            eprintln!("LEAP_DEBUG_WHNFEASY result kinds differ {} {}", unsafe { tag(mine) }, unsafe { tag(lean) });
+        }
+        dec(lean);
+        return Ok(mine as u64);
+    }
+    whnf_easy_cases_go(rt, a)
+}
+fn whnf_easy_cases_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (k, meta_ctx, ms_ref) = (a[1] as O, a[2] as O, a[3] as O);
     let mut e = a[0] as O;
     loop {
@@ -540,6 +568,19 @@ pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let x = to_expr(&mut rt.host, a[0] as O)?;
     let y = to_expr(&mut rt.host, a[1] as O)?;
     let r = rt.host.elab().m.is_def_eq(x, y);
+    if std::env::var_os("LEAP_DEBUG_DEFEQ").is_some() && matches!(r, Ok(false)) {
+        let m = &mut rt.host.elab().m;
+        for z in [x, y] {
+            let h = m.st_ref().app_fn(z);
+            if let E::MVar(k) = m.st_ref().get(h) {
+                let d = m.mdecl(k).clone();
+                eprintln!("LEAP_DEBUG_DEFEQ failed with ?{k}: assigned {} delayed {} depth {} (assignable {}) undeclared {} kind {:?} lctx {:?} (current {:?}) name {}",
+                    m.assignment(k).is_some(), m.delayed(k).is_some(), d.depth, m.is_assignable(k), d.lctx == crate::meta::UNDECLARED, d.kind, d.lctx, m.lctx(),
+                    lean_rt::name::name_string(super::handles::mvar_name(&mut rt.host, k)));
+                break;
+            }
+        }
+    }
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -1443,6 +1484,15 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
         inc(a[1] as O);
         return ok(a[1] as O);
     }
+    if std::env::var_os("LEAP_X_OLDBIND").is_some() {
+        let defaults = !o.used_only && o.used_let_only && !o.eta_reduce && o.generalize_nondep && o.mvar_bi == crate::expr::BI::Implicit;
+        let all_fvars = xs.iter().all(|&x| terms::tag_of(rt, x).ok() == Some(1));
+        if !defaults || !all_fvars {
+            let f = rt.current();
+            inc(a[1] as O);
+            return rt.call_ir(f, a);
+        }
+    }
     let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O)?;
     let mut bound = Vec::with_capacity(xs.len());
     for &x in xs.iter() {
@@ -1683,6 +1733,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
     ];
     for (n, f) in ps {
+        if std::env::var_os("LEAP_X_OLDWHNF").is_some() && (n.contains("whnfCore") || n.contains("whnfEasyCases")) { continue; }
         rt.over(n, *f, b);
     }
 }
