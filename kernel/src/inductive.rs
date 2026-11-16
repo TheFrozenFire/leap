@@ -231,12 +231,15 @@ fn positive(
     mut xs: Vec<Expr>,
     argument: (Name, usize),
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
-    let e = ck.whnf(e)?;
+    let w = ck.reduce(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    if !has_occ(&ck.en.t, ck.en.env, e, &names) {
-        independent(&ck.en.t, e, earlier)?;
+    if !has_occ(&ck.en.t, ck.en.env, w, &names) {
+        independent(&ck.en.t, w, earlier)?;
         return Ok(None);
     }
+    // A reduct mentioning the block is read by positivity, so it is certified.
+    ck.certify(e, w)?;
+    let e = w;
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, ck.en.env, a, &names) {
             return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
