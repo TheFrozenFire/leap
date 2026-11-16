@@ -557,10 +557,12 @@ impl Meta {
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
-        self.st.fvar_alias.clear();
+        if self.fvars.capacity() > 1 << 16 { self.fvars.shrink_to_fit(); }
+        crate::shared::clear_map(&mut self.st.fvar_alias);
         self.ctx_nodes.truncate(1);
+        if self.ctx_nodes.capacity() > 1 << 16 { self.ctx_nodes.shrink_to_fit(); }
         self.clear_ctx_membership();
-        self.ctx_names.clear();
+        crate::shared::clear_map(&mut self.ctx_names);
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.mvars);
         crate::shared::clear_vec(&mut self.massign);
