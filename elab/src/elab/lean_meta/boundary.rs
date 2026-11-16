@@ -277,6 +277,45 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     Ok(())
 }
 
+/// `e` with each free variable whose Lean ID the current context declares with another of the engine's variables (a
+/// declaration Lean code replaced, `fvar_alts`) as the context's: in Lean an ID means the declaration the context has.
+pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
+    if rt.host.hs.fvar_alts.is_empty() || !rt.host.elab().m.st_ref().has_fvar(e) {
+        return e;
+    }
+    let groups: Vec<Vec<u32>> = rt.host.hs.fvar_alts.values().cloned().collect();
+    let m = &mut rt.host.elab().m;
+    let have: rustc_hash::FxHashSet<u32> = m.ctx_fvars(m.lctx()).into_iter().collect();
+    let mut map = rustc_hash::FxHashMap::default();
+    for g in groups {
+        if let Some(&x) = g.iter().find(|y| have.contains(y)) {
+            for &y in &g {
+                if y != x {
+                    map.insert(y, x);
+                }
+            }
+        }
+    }
+    if map.is_empty() {
+        return e;
+    }
+    m.st().replace(e, &mut |st, s, _| {
+        if !st.has_fvar(s) {
+            return Some(s);
+        }
+        match st.get(s) {
+            E::FVar(y) => map.get(&y).map(|&x| st.fvar(x)),
+            _ => None,
+        }
+    })
+}
+
+/// The engine term of Lean code's `o` (borrowed) in the current context (`in_context`).
+fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<Expr> {
+    let e = to_expr(&mut rt.host, o)?;
+    Ok(in_context(rt, e))
+}
+
 fn ok(v: O) -> R<u64> {
     Ok(io_ok(v) as u64)
 }
@@ -306,7 +345,7 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let e = to_expr_here(rt, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
@@ -481,7 +520,7 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let e = to_expr_here(rt, a[0] as O)?;
     let r = rt.host.elab().m.infer(e);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -519,8 +558,8 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let x = to_expr(&mut rt.host, a[0] as O)?;
-    let y = to_expr(&mut rt.host, a[1] as O)?;
+    let x = to_expr_here(rt, a[0] as O)?;
+    let y = to_expr_here(rt, a[1] as O)?;
     let r = rt.host.elab().m.is_def_eq(x, y);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -566,7 +605,7 @@ pub(super) fn synth_pending<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let ty = to_expr(&mut rt.host, a[0] as O)?;
+    let ty = to_expr_here(rt, a[0] as O)?;
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
     // `isRedundantLocalInst?` does) are not candidates.
     let lean_insts: Vec<u32> = unsafe {
@@ -1428,14 +1467,14 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
     let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O)?;
     let mut bound = Vec::with_capacity(xs.len());
     for &x in xs.iter() {
-        let x = to_expr(&mut rt.host, x)?;
+        let x = to_expr_here(rt, x)?;
         bound.push(match rt.host.elab().m.st_ref().get(x) {
             E::FVar(i) => Bound::FVar(i),
             E::MVar(m) => Bound::MVar(m),
             _ => return trap("mkBinding of a term that is neither a free variable nor a metavariable"),
         });
     }
-    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let e = to_expr_here(rt, a[1] as O)?;
     // Lean's `mkFreshBinderName` for each bound metavariable without a user name, from the last to the first.
     let anonymous = bound.iter().filter(|x| matches!(x, Bound::MVar(m) if rt.host.elab().m.mdecl(*m).user_name == crate::name::Name::ANON)).count();
     let mut fresh = Vec::with_capacity(anonymous);
@@ -1513,8 +1552,8 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// as the native tactics' are, applied to what it closes over.
 fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter_independent(rt, a[5] as O, a[6] as O)?;
-    let ty = to_expr(&mut rt.host, a[0] as O)?;
-    let value = to_expr(&mut rt.host, a[1] as O)?;
+    let ty = to_expr_here(rt, a[0] as O)?;
+    let value = to_expr_here(rt, a[1] as O)?;
     let kind = match a[3] as O {
         k if is_scalar(k) => "_proof".to_string(),
         k => {
