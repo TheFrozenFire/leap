@@ -787,12 +787,7 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
-        for &u in decl_univs {
-            if self.level_names.contains(&u) {
-                return err(format!("a universe level named `{}` has already been declared", self.m.st_ref().names.display(u)));
-            }
-            self.level_names.push(u);
-        }
+        self.add_decl_univs(decl_univs)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let n_autos = var_fvars.len() - vars.len();
@@ -1344,6 +1339,17 @@ impl<C: Core> Elab<C> {
             }
         }
         out
+    }
+
+    /// `expandDeclId`'s universes, after those of the scope and the section variables.
+    pub(super) fn add_decl_univs(&mut self, us: &[Name]) -> R<()> {
+        for &u in us {
+            if self.level_names.contains(&u) {
+                return err(format!("a universe level named `{}` has already been declared", self.m.st_ref().names.display(u)));
+            }
+            self.level_names.push(u);
+        }
+        Ok(())
     }
 
     /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
