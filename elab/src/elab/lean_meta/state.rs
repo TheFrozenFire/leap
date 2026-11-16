@@ -526,7 +526,8 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
         }
         match m.st_ref().get(e) {
             E::MVar(j) => {
-                if (j as usize >= known || skipped.contains(&j)) && out.insert(j) {
+                // An undeclared metavariable is Lean's own, declared in Lean's context.
+                if (j as usize >= known || skipped.contains(&j)) && m.mdecl(j).lctx != crate::meta::UNDECLARED && out.insert(j) {
                     let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
                     stack.push(ty);
                     while ctxs.insert(c.0) {

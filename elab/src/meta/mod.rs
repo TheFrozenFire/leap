@@ -2,6 +2,7 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+pub mod binding;
 pub mod boolcache;
 pub mod realize;
 pub mod defeq;
@@ -34,6 +35,8 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Transparency {
+    /// Lean's `.none`: nothing unfolds.
+    None,
     Reducible,
     Instances,
     Implicit,
@@ -85,6 +88,25 @@ pub struct FVarDecl {
     pub home: Ctx,
     /// Whether its type is a class (a local instance).
     pub inst: bool,
+}
+
+/// The tracking and caches `exit_zeta_tracking` restores.
+pub struct ZetaTrackSaved {
+    outer: Option<FxHashSet<u32>>,
+    caches: inst::Caches,
+    memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
+}
+
+/// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`).
+pub type CanUnfold = Rc<dyn Fn(Name) -> bool>;
+
+/// The predicate and caches `exit_can_unfold` restores.
+pub struct CanUnfoldSaved {
+    p: Option<CanUnfold>,
+    caches: inst::Caches,
+    memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
 }
 
 /// The configuration and caches `exit_zeta_delta` restores.
@@ -348,6 +370,11 @@ pub struct Meta {
     whnf_let_mvar: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
+    /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
+    /// transparency's answer.
+    pub can_unfold_custom: Option<CanUnfold>,
+    /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
+    mvars_to_abstract: Vec<u32>,
     pub cfg: defeq::Cfg,
     pub opts: Opts,
     /// The project's options, which every declaration starts from.
@@ -526,6 +553,8 @@ impl Meta {
             zeta_tracked: None,
             whnf_let_mvar: false,
             at_matcher: false,
+            can_unfold_custom: None,
+            mvars_to_abstract: Vec::new(),
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
             project_opts: Opts::default(),
@@ -766,12 +795,14 @@ impl Meta {
         self.fvars[x as usize].home = c;
         self.lctx = c;
     }
-    /// A metavariable without a declaration, named `name` in Lean's errors.
+    /// A metavariable without a declaration, named `name` in Lean's errors; not assignable until declared.
     pub fn undeclared_mvar(&mut self, name: Name) -> Expr {
         let sort = self.st.prop();
         let e = self.new_mvar_in(sort, UNDECLARED, MKind::Natural, name);
         let m = match self.st.get(e) { E::MVar(m) => m, _ => unreachable!() };
+        // At no depth: assignable only once declared, as Lean's `isAssignable` fails on an unknown metavariable.
         self.mvars[m as usize].ty = e;
+        self.mvars[m as usize].depth = u32::MAX;
         e
     }
     pub fn fvar_id(&self, e: Expr) -> u32 {
@@ -1300,6 +1331,24 @@ impl Meta {
         self.whnf_memo = memo;
         r
     }
+    /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
+    /// caches hold results of the transparency's predicate.
+    pub fn enter_can_unfold(&mut self, p: CanUnfold) -> CanUnfoldSaved {
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
+    }
+    pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
+        let ticks = self.caches.ticks;
+        self.caches = saved.caches;
+        self.caches.ticks = ticks;
+        self.whnf_memo = saved.memo;
+        self.infer_memo = saved.infer_memo;
+        self.can_unfold_custom = saved.p;
+    }
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
     /// `with_eta_struct`).
     pub fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -1365,23 +1414,32 @@ impl Meta {
     /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables `whnf` unfolded in it, on fresh caches so
     /// that no cached result hides an unfolding.
     pub fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, FxHashSet<u32>) {
+        let saved = self.enter_zeta_tracking();
+        let r = f(self);
+        (r, self.exit_zeta_tracking(saved))
+    }
+    /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
+    pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
         let outer = self.zeta_tracked.replace(FxHashSet::default());
-        let r = f(self);
-        let set = std::mem::replace(&mut self.zeta_tracked, outer).unwrap_or_default();
+        ZetaTrackSaved { outer, caches, memo, infer_memo }
+    }
+    /// The let variables `whnf` unfolded since `enter_zeta_tracking` (added to an enclosing tracking's too).
+    pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
+        let set = std::mem::replace(&mut self.zeta_tracked, saved.outer).unwrap_or_default();
         if let Some(o) = &mut self.zeta_tracked {
             o.extend(set.iter().copied());
         }
         let ticks = self.caches.ticks;
-        self.caches = caches;
+        self.caches = saved.caches;
         self.caches.ticks = ticks;
-        self.whnf_memo = memo;
-        self.infer_memo = infer_memo;
-        (r, set)
+        self.whnf_memo = saved.memo;
+        self.infer_memo = saved.infer_memo;
+        set
     }
     /// Run `f` with the current local context restored afterwards.
     pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

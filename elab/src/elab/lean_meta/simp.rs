@@ -658,9 +658,6 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if unsafe { *ctor_scalar(context, 10, 8) } != 0 {
         return main_ir(rt, a, "inDSimp".into());
     }
-    if let Some(why) = boundary::config_unmapped(a[4] as O) {
-        return main_ir(rt, a, format!("Meta context {why}"));
-    }
     let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
     let cfg = match config(unsafe { ctor_get(context, 0) }, max_discharge) {
         Ok(cfg) => cfg,
@@ -689,7 +686,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for &o in &objs[4..] {
         inc(o);
     }
-    let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
+    let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
     let mctx = rt.host.sync.versions.last().expect("simp's entry state").obj;
     inc(mctx);
     let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx });
@@ -700,9 +697,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(m) => m,
         Err(why) => {
             drop(senv);
-            if let Some(old) = old {
-                rt.host.elab().m.exit_meta_config(old);
-            }
+            boundary::exit_config(rt, a[5] as O, old)?;
             return main_ir(rt, a, why);
         }
     };
@@ -728,9 +723,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let mctx = state::write_back(rt, v0, &roots)?;
     set_mctx(a[5] as O, mctx);
-    if let Some(old) = old {
-        rt.host.elab().m.exit_meta_config(old);
-    }
+    boundary::exit_config(rt, a[5] as O, old)?;
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
@@ -1132,7 +1125,7 @@ fn active_run<C: Core>(rt: &Rt<H<C>>, methods: O) -> Option<*mut SimpCtx> {
 /// metavariable context synchronized in, and back with what the engine added (`roots` of the value).
 fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
     f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let old = boundary::enter(rt, a[4] as O, a[5] as O)?;
+    let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
     let n = rt.host.sync.versions.len();
     // The entry checkpoint, pinned while the run adds versions after it.
     let v0 = rt.host.sync.versions[n - 1].obj;
@@ -1145,9 +1138,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     let rs = r.as_ref().map(&roots).unwrap_or_default();
     let mctx = state::write_back(rt, v0, &rs)?;
     set_mctx(a[5] as O, mctx);
-    if let Some(old) = old {
-        rt.host.elab().m.exit_meta_config(old);
-    }
+    boundary::exit_config(rt, a[5] as O, old)?;
     Ok(r)
 }
 
