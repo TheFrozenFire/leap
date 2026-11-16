@@ -311,10 +311,13 @@ mod tests {
         let mut info = Info::default();
         let mut records = vec![
             (ALWAYS, serde_json::json!({"namespace": ["Builtin"]})),
+            (ALWAYS, serde_json::json!({"reducibility": ["red"], "status": "implicitReducible"})),
             (a, serde_json::json!({"alias": ["x"], "target": ["a"]})),
+            (a, serde_json::json!({"reducibility": ["red"], "status": "reducible"})),
             (a, serde_json::json!({"instance": ["_private", "A", 0, "inst"], "class": ["Cls"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (a, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 900, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
+            (b, serde_json::json!({"reducibility": ["red"], "status": "irreducible"})),
             (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
         ];
         for (i, m) in pads.into_iter().enumerate() {
@@ -339,6 +342,9 @@ mod tests {
                 assert_eq!(info.aliases, replay.aliases);
                 assert_eq!(info.inst_index, replay.inst_index);
                 assert_eq!(info.namespaces, replay.namespaces);
+                let red = st.names.of("red");
+                assert_eq!(info.red.get(&red), replay.red.get(&red));
+                assert!(info.red.get(&red).is_some());
                 for &i in info.inst_index.values() {
                     assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
                 }
