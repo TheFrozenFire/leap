@@ -1642,6 +1642,34 @@ impl<C: Core> Elab<C> {
         if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
             return Ok(());
         }
+        // `apply lemma ‹_› (by second)` (`apply lemma; assumption; second`): the membership helpers of
+        // `Init.Data.Range.Polymorphic.Basic` (`trivial`) and `Init.Data.Range.Basic` (`rfl`).
+        let helper = |me: &mut Self, gs: &mut Goals, lemma: &str, rfl: bool| {
+            let g = me.main_goal(gs)?;
+            let mut main = vec![g];
+            let lemma = me.m.n(lemma);
+            me.apply_const_pub(lemma, &mut main)?;
+            me.tac_assumption(&mut main)?;
+            if rfl { me.tac_rfl(&mut main)? } else { me.tac_trivial(&mut main)? }
+            me.prune(&mut main);
+            if !main.is_empty() {
+                return err("get_elem_tactic: goals left");
+            }
+            gs.remove(0);
+            Ok(())
+        };
+        let poly = self.m.n("Init.Data.Range.Polymorphic.Basic");
+        if self.m.visible_module_named(poly) {
+            for lemma in ["Std.Rco.Internal.get_elem_helper_upper_open", "Std.Roo.Internal.get_elem_helper_upper_open", "Std.Rio.Internal.get_elem_helper_upper_open"] {
+                if self.backtracking(goals, |me, gs| helper(me, gs, lemma, false)).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let legacy = self.m.n("Init.Data.Range.Basic");
+        if self.m.visible_module_named(legacy) && self.backtracking(goals, |me, gs| helper(me, gs, "Membership.get_elem_helper", true)).is_ok() {
+            return Ok(());
+        }
         let fin_rule = |me: &mut Self, gs: &mut Goals| {
             let g = me.main_goal(gs)?;
             let mut main = vec![g];
