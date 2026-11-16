@@ -371,9 +371,6 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
-    /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
-    /// outside one are private in a `module` file.
-    pub exporting: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
     pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
     /// Elaborating a `match` pattern (Lean's `inPattern`): holes and `?x` make fresh natural metavariables.
@@ -387,6 +384,20 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Lean's `env.isExporting`, which the engine's environment view follows (`Meta::exporting`).
+    pub fn exporting(&self) -> bool {
+        self.m.exporting()
+    }
+    pub fn set_exporting(&mut self, exporting: bool) {
+        self.m.set_exporting(exporting);
+    }
+    /// `withExporting`'s swap: the flag set to `exporting`, the old one returned.
+    pub fn replace_exporting(&mut self, exporting: bool) -> bool {
+        let old = self.exporting();
+        self.set_exporting(exporting);
+        old
+    }
+
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
         Elab {
@@ -468,7 +479,6 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             module_file: false,
-            exporting: true,
             pending_matcher: None,
             in_pattern: false,
             method_specs: Default::default(),

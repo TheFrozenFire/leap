@@ -23,7 +23,7 @@ impl<C: Core> Elab<C> {
         };
         // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
         // private data back into it.
-        let delay_on_mvars = self.module_file && self.exporting && !self.m.opts().proofs_in_public;
+        let delay_on_mvars = self.module_file && self.exporting() && !self.m.opts().proofs_in_public;
         Ok(self.mk_tactic_mvar(stx, et, delay_on_mvars))
     }
 
@@ -40,7 +40,7 @@ impl<C: Core> Elab<C> {
     /// exporting context, so that the exported term mentions no private declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
-        let was_exporting = self.module_file && self.exporting;
+        let was_exporting = self.module_file && self.exporting();
         if !(was_exporting && self.m.is_prop(d.ty)) {
             return self.run_tactic_core(mvar, code);
         }
@@ -49,9 +49,9 @@ impl<C: Core> Elab<C> {
         let fresh = self.m.new_mvar(d.ty, d.kind);
         self.m.set_lctx(saved_lctx);
         let goal = self.mvar_id(fresh);
-        self.exporting = false;
+        self.set_exporting(false);
         let r = self.run_tactic_core(goal, code);
-        self.exporting = true;
+        self.set_exporting(true);
         r?;
         let e = self.m.instantiate_mvars(fresh);
         let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {

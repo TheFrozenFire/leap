@@ -917,7 +917,7 @@ impl<C: Core> Elab<C> {
     fn find_sparse_cases_on(&mut self, ind: Name, ctors: &[Name]) -> R<Option<Name>> {
         for n in self.module_matchers.clone() {
             let names = &self.m.st_ref().names;
-            if names.is_private(n) != (self.module_file && !self.exporting) {
+            if names.is_private(n) != (self.module_file && !self.exporting()) {
                 continue;
             }
             let crate::name::Part::Str(s) = names.part(n) else { continue };

@@ -154,11 +154,11 @@ impl<C: Core> Elab<C> {
     /// elsewhere `e` itself.
     pub(super) fn elab_private_decl(&mut self, stx: &crate::syntax::Syntax, expected: Option<Expr>) -> R<Expr> {
         let e = stx.arg(1);
-        if !(self.module_file && self.exporting) {
+        if !(self.module_file && self.exporting()) {
             return self.elab_term(&e, expected, true, true);
         }
         let name = self.mk_aux_decl_name("_private");
-        let exporting = std::mem::replace(&mut self.exporting, false);
+        let exporting = self.replace_exporting(false);
         let r = (|| {
             let v = self.with_synthesize(|me| me.elab_term(&e, expected, true, true))?;
             let v = self.m.instantiate_mvars(v);
@@ -171,7 +171,7 @@ impl<C: Core> Elab<C> {
             }
             Ok(v)
         })();
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r
     }
 
@@ -250,14 +250,14 @@ impl<C: Core> Elab<C> {
     fn mk_aux_definition(&mut self, name: Name, ty: Expr, value: Expr, red: Red, expose: bool) -> R<Expr> {
         let c = self.mk_value_type_closure(ty, value, false)?;
         let kind = AuxKind::Def(self.regular_hints(c.value));
-        let exporting = self.exporting;
-        self.exporting &= expose;
+        let exporting = self.exporting();
+        self.set_exporting(self.exporting() && expose);
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false }, None, Some(red));
         // `wrapInstance` compiles it after (`compileDecls`).
         self.fork_on_add(kind, true);
         self.compile_later(&[name]);
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         let f = self.m.st().cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
     }

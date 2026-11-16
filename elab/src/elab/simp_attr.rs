@@ -92,7 +92,7 @@ impl<C: Core> Elab<C> {
     /// applied in now.
     pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax, name: &str) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone(), exporting: self.exporting };
+            aux_name_parents: self.aux_name_parents.clone(), exporting: self.exporting() };
         self.after_compile.push((decl, inst.clone(), name.to_string(), ctx));
     }
 
@@ -133,19 +133,19 @@ impl<C: Core> Elab<C> {
         if !self.m.is_prop(ty) {
             return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
-        let exporting = self.exporting;
-        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let exporting = self.exporting();
+        self.set_exporting(!self.m.st_ref().names.is_private(decl));
         let r = self.add_simp_theorem(set, decl, post, inv, prio, kind);
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r
     }
 
     /// `@[grind norm]`: the theorem `decl` in grind's normalizer `set` (`addSimpTheorem normExt`, default priority).
     pub(super) fn grind_norm(&mut self, set: Name, decl: Name, post: bool, inv: bool, kind: AttrKind) -> R<()> {
-        let exporting = self.exporting;
-        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let exporting = self.exporting();
+        self.set_exporting(!self.m.st_ref().names.is_private(decl));
         let r = self.add_simp_theorem(set, decl, post, inv, 1000, kind);
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r
     }
 
@@ -178,10 +178,10 @@ impl<C: Core> Elab<C> {
             self.new_entries.push(unfold);
             return Ok(());
         };
-        let exporting = self.exporting;
-        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let exporting = self.exporting();
+        self.set_exporting(!self.m.st_ref().names.is_private(decl));
         let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
-        self.exporting = exporting;
+        self.set_exporting(exporting);
         r?;
         let names = &self.m.st_ref().names;
         let thms: Vec<serde_json::Value> = eqns.iter().map(|&e| crate::run::name_json(names, e)).collect();
@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
     /// transparency (`inferDefEqAttr`).
     fn mk_simp_aux_lemma(&mut self, decl: Name, lparams: Vec<Name>, ty: Expr, value: Expr, defeq: bool) -> R<Name> {
         let ty = self.m.st().strip_mdata(ty);
-        let private = !(self.module_file && self.exporting);
+        let private = !(self.module_file && self.exporting());
         if let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
             return Ok(n);
         }
