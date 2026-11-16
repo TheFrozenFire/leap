@@ -761,12 +761,14 @@ impl Meta {
         self.fvars[x as usize].home = c;
         self.lctx = c;
     }
-    /// A metavariable without a declaration, named `name` in Lean's errors.
+    /// A metavariable without a declaration, named `name` in Lean's errors; not assignable until declared.
     pub fn undeclared_mvar(&mut self, name: Name) -> Expr {
         let sort = self.st.prop();
         let e = self.new_mvar_in(sort, UNDECLARED, MKind::Natural, name);
         let m = match self.st.get(e) { E::MVar(m) => m, _ => unreachable!() };
+        // At no depth: assignable only once declared, as Lean's `isAssignable` fails on an unknown metavariable.
         self.mvars[m as usize].ty = e;
+        self.mvars[m as usize].depth = u32::MAX;
         e
     }
     pub fn fvar_id(&self, e: Expr) -> u32 {

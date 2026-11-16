@@ -73,8 +73,8 @@ pub(super) fn take() -> [u64; 3] {
     })
 }
 
-/// Calls into Lean's own implementation for what the engine does not take (an unmapped Meta configuration, a fast
-/// path's general case), by site and reason: how many, and their inclusive instructions. Always counted.
+// Calls into Lean's own implementation for what the engine does not take (an unmapped Meta configuration, a fast
+// path's general case), by site and reason: how many, and their inclusive instructions. Always counted.
 thread_local! {
     static LEAN_CALLS: std::cell::RefCell<rustc_hash::FxHashMap<(&'static str, &'static str), (u64, u64)>> =
         std::cell::RefCell::new(Default::default());

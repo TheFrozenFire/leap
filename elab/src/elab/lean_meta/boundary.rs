@@ -622,8 +622,9 @@ pub(super) fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
             let r = rt.host.elab().m.instantiate_mvars(e);
             expr(&mut rt.host, r)
         }
-        // A term of Lean code's own variables stays Lean's: its subterms the engine knows instantiated by the engine.
-        None => terms::instantiate_mvars(rt, a[1] as O)?,
+        // A term of Lean code's own variables stays Lean's, instantiated under Lean's metavariable context (its
+        // delayed assignments over those variables too).
+        None => terms::instantiate_mvars_in(rt, m, a[1] as O)?,
     };
     inc(m);
     unsafe {

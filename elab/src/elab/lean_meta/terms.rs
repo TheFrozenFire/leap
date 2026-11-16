@@ -723,6 +723,104 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
     })
 }
 
+/// `instantiateMVars e` under Lean's metavariable context `mctx` (borrowed), which assigns metavariables the engine
+/// leaves unassigned (values with locals it does not know): the engine's instantiation, then each application of a
+/// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
+/// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
+/// `instantiateMVars` does (owned).
+pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
+    let e = instantiate_mvars(rt, e)?;
+    let r = instantiate_lean_assigned(rt, mctx, e);
+    dec(e);
+    r
+}
+
+
+fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
+    let [assigned, delayed] = rt.host.fns.assignment_helpers;
+    replace(rt, e, &mut |rt, m, _| {
+        if !has_mvar(rt, m)? {
+            return keep(m);
+        }
+        let t = tag_of(rt, m)?;
+        if t != MVAR && t != APP {
+            return Ok(None);
+        }
+        let mut args = Vec::new();
+        let mut h = m;
+        while tag_of(rt, h)? == APP {
+            args.push(field(rt, h, 1)?);
+            h = field(rt, h, 0)?;
+        }
+        args.reverse();
+        if tag_of(rt, h)? != MVAR {
+            return Ok(None);
+        }
+        let name = field(rt, h, 0)?;
+        let v = rt.call_borrowing(assigned, &[mctx as u64, name as u64])? as O;
+        if !is_scalar(v) {
+            let value = instantiate_mvars_in(rt, mctx, unsafe { ctor_get(v, 0) });
+            dec(v);
+            let value = value?;
+            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<O>>>()?;
+            let r = beta(rt, value, &args);
+            dec(value);
+            for a in args {
+                dec(a);
+            }
+            return r.map(Some);
+        }
+        let d = rt.call_borrowing(delayed, &[mctx as u64, name as u64])? as O;
+        if is_scalar(d) {
+            return Ok(None);
+        }
+        // `DelayedMetavarAssignment { fvars, mvarIdPending }`.
+        let (fvars, pending) = unsafe { let a = ctor_get(d, 0); (ctor_get(a, 0), ctor_get(a, 1)) };
+        let n = unsafe { array_size(fvars) };
+        if args.len() < n {
+            dec(d);
+            return Ok(None);
+        }
+        inc(pending);
+        let pending = build(rt, MVAR, &[pending as u64])?;
+        let value = instantiate_mvars_in(rt, mctx, pending);
+        dec(pending);
+        let value = value?;
+        if has_mvar(rt, value)? {
+            dec(value);
+            dec(d);
+            return Ok(None);
+        }
+        let xs: Vec<O> = (0..n).map(|i| unsafe { array_get(fvars, i) }).collect();
+        let body = abstract_(rt, value, &xs);
+        dec(value);
+        dec(d);
+        let body = body?;
+        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<O>>>()?;
+        let mut r = instantiate(rt, body, 0, &args[..n], true);
+        dec(body);
+        if let Ok(x) = r {
+            r = apply(rt, x, &args[n..]);
+        }
+        for a in args {
+            dec(a);
+        }
+        r.map(Some)
+    })
+}
+
+/// `f args` with the leading lambdas of `f` (borrowed) applied (Lean's `betaRev`; owned; `args` borrowed).
+fn beta<C: Core>(rt: &mut Rt<H<C>>, f: O, args: &[O]) -> R<O> {
+    let mut body = f;
+    let mut k = 0;
+    while k < args.len() && tag_of(rt, body)? == LAM {
+        body = field(rt, body, 2)?;
+        k += 1;
+    }
+    let r = instantiate(rt, body, 0, &args[..k], true)?;
+    apply(rt, r, &args[k..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
