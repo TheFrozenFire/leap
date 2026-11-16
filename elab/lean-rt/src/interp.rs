@@ -2421,7 +2421,7 @@ mod tests {
                     let n = fixed + 2;
                     rt.fns[f as usize].head = Some(DeclHead {
                         name: rt.fns[f as usize].name,
-                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: Ty::Object }).collect(),
+                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
                     });
                     // Exercise both initial resolution and the cached primitive entry.
@@ -2444,7 +2444,7 @@ mod tests {
                     let fail = named(&mut rt, "closure_failure");
                     rt.fns[fail as usize].head = Some(DeclHead {
                         name: rt.fns[fail as usize].name,
-                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: Ty::Object }).collect(),
+                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
                     });
                     for _ in 0..2 {

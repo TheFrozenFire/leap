@@ -2,6 +2,7 @@
 //! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
 //! synthesis) on the store's terms.
 pub mod aux;
+pub mod boolcache;
 pub mod realize;
 pub mod defeq;
 pub mod discr;
