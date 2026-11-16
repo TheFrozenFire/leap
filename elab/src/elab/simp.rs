@@ -4278,8 +4278,10 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(());
         }
-        // `Term.synthesizeSyntheticMVarsNoPostponing` before the types are compared: the term's pending problems
-        // (default instances among them) are solved.
+        // Lean elaborates the renamed hypothesis against the goal (the app elaborator's expected-type propagation,
+        // whose failure is ignored), then `Term.synthesizeSyntheticMVarsNoPostponing` solves the term's pending
+        // problems (default instances among them) before the types are compared.
+        self.m.is_def_eq(t, r.expr)?;
         self.synthesize(super::Postpone::No)?;
         let rt = self.m.instantiate_mvars(r.expr);
         if !self.m.is_def_eq(rt, t)? {
