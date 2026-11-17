@@ -107,7 +107,7 @@ impl Default for Cfg {
         Cfg {
             fo_approx: true,
             ctx_approx: true,
-            quasi_pattern_approx: true,
+            quasi_pattern_approx: false,
             const_approx: false,
             stuck_ex: false,
             univ_approx: false,
@@ -611,12 +611,13 @@ impl Meta {
             Ok(false)
         }
     }
-    /// `fullApproxDefEq`: `isDefEq` with first-order, context and quasi-pattern approximations.
+    /// `fullApproxDefEq`: `approxDefEq` with the constant approximation too.
     pub fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         let old = self.cfg;
         self.cfg.fo_approx = true;
         self.cfg.ctx_approx = true;
         self.cfg.quasi_pattern_approx = true;
+        self.cfg.const_approx = true;
         let r = self.is_def_eq(t, s);
         self.cfg = old;
         r

@@ -455,7 +455,13 @@ impl<C: Core> Elab<C> {
                 let E::Pi(_, _, dom, b) = self.m.st_ref().get(t) else {
                     return err(format!("Invalid motive provided to match-expression: Function type with arity {} expected", discr_stxs.len()));
                 };
-                let e = self.elab_ensuring(&d.arg(1), Some(dom))?;
+                // `fullApproxDefEq <| elabTermEnsuringType discr d`.
+                let old = *self.m.cfg_mut();
+                let cfg = self.m.cfg_mut();
+                (cfg.fo_approx, cfg.ctx_approx, cfg.quasi_pattern_approx, cfg.const_approx) = (true, true, true, true);
+                let e = self.elab_ensuring(&d.arg(1), Some(dom));
+                *self.m.cfg_mut() = old;
+                let e = e?;
                 if self.m.st_ref().has_loose_bvar(b, 0) {
                     is_dep = true;
                 }
@@ -991,7 +997,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(c);
         let rhs = self.elab_ensuring(&alt.rhs, Some(mt2))?;
         self.m.set_lctx(lctx);
-        if !self.m.is_def_eq(mt2, mt)? {
+        // All approximations, so that the auxiliary type is defeq to the original one (`fullApproxDefEq`).
+        if !self.m.full_approx_def_eq(mt2, mt)? {
             let (a, b) = (self.m.instantiate_mvars(mt2), self.m.instantiate_mvars(mt));
             return err(format!("Type mismatch: Alternative has type {} but is expected to have type {}", self.show(a), self.show(b)));
         }

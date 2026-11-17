@@ -953,6 +953,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// `apply_core`, with `synthAssignedInstances` as `synth_assigned` (`ApplyConfig`).
+    /// `approxDefEq`: `isDefEq` with the first-order, context and quasi-pattern approximations.
+    pub(in crate::elab) fn approx_def_eq(&mut self, a: Expr, b: Expr) -> R<bool> {
+        let old = *self.m.cfg_mut();
+        let cfg = self.m.cfg_mut();
+        (cfg.fo_approx, cfg.ctx_approx, cfg.quasi_pattern_approx) = (true, true, true);
+        let r = self.m.is_def_eq(a, b);
+        *self.m.cfg_mut() = old;
+        r
+    }
+
     pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
@@ -967,7 +977,8 @@ impl<C: Core> Elab<C> {
         for i in start..=num {
             let s = self.m.save();
             let (ms, bis, t) = self.meta_telescope(ety, i);
-            if self.m.is_def_eq(t, target).unwrap_or(false) {
+            // `isDefEqApply` with `ApplyConfig.approx` (its default).
+            if self.approx_def_eq(t, target).unwrap_or(false) {
                 found = Some((ms, bis));
                 break;
             }
@@ -1533,7 +1544,7 @@ impl<C: Core> Elab<C> {
         if cname == "HEq" && !self.m.is_def_eq(args[0], args[2])? {
             return err("rfl: the types differ");
         }
-        if !self.m.is_def_eq(a, b)? {
+        if !self.approx_def_eq(a, b)? {
             return err("rfl: the two sides are not definitionally equal");
         }
         let r = self.m.n(refl);
