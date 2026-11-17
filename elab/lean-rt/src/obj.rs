@@ -5,9 +5,7 @@
 //! start with Lean's header; a reference count of 0 marks a persistent object (from an image, or a
 //! cached constant), which reference counting never touches.
 use num_bigint::BigInt;
-use std::alloc::{Layout, alloc};
-#[cfg(not(feature = "rc-check"))]
-use std::alloc::dealloc;
+use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
 
 #[repr(C)]
