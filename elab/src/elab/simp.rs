@@ -3512,6 +3512,10 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
+        // `SimpTheorems.addSimpTheorem`: an added theorem is no longer erased (an `attribute [-simp]` of the scope).
+        if let Some(o) = origin {
+            ctx.erased.remove(&o);
+        }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
         let thms = match self.simp_const_thms.get(&(c, inv)) {
             Some((t, found)) if self.m.shared_readable(found) => t.clone(),

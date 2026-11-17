@@ -293,6 +293,11 @@ engine. -/
 def zetaDeltaFVarIds (ctx : Meta.Context) : Array FVarId :=
   ctx.zetaDeltaSet.foldl (init := #[]) fun acc x => acc.push x
 
+/-- The auxiliary declarations of a local context (`LocalContext.auxDeclToFullName`): each local standing for a
+definition being defined, with the definition's full name. -/
+def auxDecls (lctx : LocalContext) : Array (FVarId × Name) :=
+  (lctx.auxDeclToFullName : Std.TreeMap FVarId Name _).foldl (init := #[]) fun acc x n => acc.push (x, n)
+
 /-- What a run leaves: its value, or the exception it threw with the states it threw in, and those states. -/
 structure Out (α : Type) where
   result : Except Exception α

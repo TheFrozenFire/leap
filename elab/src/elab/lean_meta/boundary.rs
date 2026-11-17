@@ -330,6 +330,36 @@ pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
     })
 }
 
+/// Add the caller's auxiliary declarations (`LocalContext.auxDeclToFullName` of `meta_ctx`'s local context, borrowed)
+/// to the native elaborator's for a term elaboration, as name resolution reads them; returns how many it had.
+fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
+    let before = rt.host.elab().aux_rec_decls.len();
+    let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
+    inc(lctx);
+    let f = rt.find_str("Leap.auxDecls").expect("Leap.auxDecls");
+    let ds = rt.call(f, &[lctx as u64])? as O;
+    let here: rustc_hash::FxHashSet<u32> = {
+        let m = &rt.host.elab().m;
+        m.ctx_fvars(m.lctx()).into_iter().collect()
+    };
+    for &d in objs(ds).iter() {
+        let (id, n) = unsafe { (ctor_get(d, 0), ctor_get(d, 1)) };
+        let key = lean_rt::name::NameKey(unsafe { ctor_get(id, 0) });
+        let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
+        let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
+            dec(ds);
+            return trap("an auxiliary declaration the engine does not know");
+        };
+        let n = super::syntax::native_name(&mut rt.host, n);
+        let e = rt.host.elab();
+        if !e.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+            e.aux_rec_decls.push((x, n));
+        }
+    }
+    dec(ds);
+    Ok(before)
+}
+
 /// The engine term of Lean code's `o` (borrowed) in the current context (`in_context`).
 fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<Expr> {
     let e = to_expr(&mut rt.host, o)?;
@@ -1429,9 +1459,11 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Term.Context.mayPostpone` (its first `Bool`): the caller's, as Lean's `elabTerm` runs under it.
     let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
+    rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
@@ -1460,9 +1492,11 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
     let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
+    rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;

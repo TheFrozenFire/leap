@@ -462,7 +462,8 @@ impl Meta {
         } else {
             return None;
         };
-        let k = self.nat_lit_value(b)?;
+        // `isOffset?`'s `evalNat`: a ground `Nat` expression (`2 * 1 + 1`), not only a literal.
+        let k = u64::try_from(self.eval_nat(b)?).ok()?;
         let (a2, k2) = self.is_nat_offset(a).unwrap_or((a, 0));
         Some((a2, k2.checked_add(k)?))
     }
