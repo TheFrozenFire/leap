@@ -847,17 +847,15 @@ impl<C: Core> Elab<C> {
         let val = self.tac_elab_ensuring(stx, Some(target))?;
         let mut new = Vec::new();
         for m in self.mvars_no_delayed(val) {
-            // `withCollectingNewGoalsFrom`: let-rec auxiliary variables are synthesized later, not goals.
-            if self.is_let_rec_aux_mvar(m) {
+            // `withCollectingNewGoalsFrom`: only the metavariables made during the elaboration (`collectFreshMVars`),
+            // less let-rec auxiliary variables, which are synthesized later.
+            if m < mark || self.is_let_rec_aux_mvar(m) {
                 continue;
             }
             if self.m.mdecl(m).kind == MKind::Natural {
-                if m >= mark {
-                    return err("refine: the term has unassigned metavariables");
-                }
-            } else {
-                new.push(m);
+                return err("refine: the term has unassigned metavariables");
             }
+            new.push(m);
         }
         let gm = self.m.st().mvar(g);
         if val == gm {
