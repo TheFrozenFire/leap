@@ -801,8 +801,9 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let module = rt.host.elab().module;
         let decls = env::environment(rt, module).and_then(|env| {
-            let k = kind_name(kind);
-            rt.call(rt.host.fns.keyed_decls, &[env.argument(rt, rt.host.fns.keyed_decls, 0), bx(which as usize) as u64, k as u64, bx(0) as u64])
+            let k = env::State(kind_name(kind));
+            rt.call(rt.host.fns.keyed_decls, &[env.argument(rt, rt.host.fns.keyed_decls, 0), bx(which as usize) as u64,
+                k.argument(rt, rt.host.fns.keyed_decls, 2), bx(0) as u64])
                 .and_then(|out| env::est_value(rt, out as O, "an attribute's entries"))
         }).unwrap_or_else(|Trap(t)| panic!("meta layer: keyedDecls: {t}"));
         let mut fs = Vec::new();
@@ -1059,12 +1060,13 @@ impl<C: Core> Meta<C> {
                 Vec::new()
             };
             taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-            let names = lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
+            let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
                 inc(o);
                 o
-            }).collect::<Vec<_>>());
+            }).collect::<Vec<_>>()));
             inc(env1);
-            let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64, names as u64, bx(0) as u64]).map_err(tr)? as O;
+            let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
+                names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
             env::carry(rt, env1, &carried).map_err(tr)?;
             dec(r);
             let arr = ctor_get(out, 0);

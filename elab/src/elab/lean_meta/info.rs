@@ -134,8 +134,17 @@ fn some(x: O) -> O {
     }
 }
 
+/// Call a helper with owned arguments, releasing those its declaration borrows.
 fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
-    rt.call(f, args).map(|r| r as O)
+    debug_assert!(args.len() <= 64);
+    let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
+        .filter(|(_, p)| p.borrow && p.ty.is_obj()).fold(0u64, |mask, (i, _)| mask | (1 << i));
+    let result = rt.call(f, args);
+    while borrowed != 0 {
+        dec(args[borrowed.trailing_zeros() as usize] as O);
+        borrowed &= borrowed - 1;
+    }
+    result.map(|r| r as O)
 }
 
 /// `f` on the running conversion.
@@ -1033,4 +1042,31 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     let st = call(rt, rt.host.info_fns.set_command_trees, &[st as u64, a as u64])?;
     unsafe { *cell_val(s_ref) = st };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn info_nodes_release_their_temporary_children() {
+        unsafe fn dropped(data: usize) {
+            let count = unsafe { Box::from_raw(data as *mut Arc<AtomicUsize>) };
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let count = Arc::new(AtomicUsize::new(0));
+            let child = unsafe { alloc_external_owned(240, Box::into_raw(Box::new(count.clone())) as usize, dropped) };
+            let children = lean_rt::prims::array::mk_array(&[child]);
+            let f = meta.rt.host.info_fns.node;
+            let node = call(&mut meta.rt, f, &[bx(0) as u64, children as u64]).unwrap();
+            assert_eq!(count.load(Ordering::Relaxed), 0);
+            dec(node);
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+        }).unwrap().join().unwrap();
+    }
 }
