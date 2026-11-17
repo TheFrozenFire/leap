@@ -114,7 +114,7 @@ struct View {
     entries_layer: usize,
     applied: FxHashMap<usize, (O, usize)>,
     found: rustc_hash::FxHashSet<usize>,
-    checked_env: usize,
+    checked_env: Option<State>,
 }
 
 impl Clone for View {
@@ -126,7 +126,7 @@ impl Clone for View {
             scoped_entries_layer: self.scoped_entries_layer, initial: self.initial.clone(), replay_local: self.replay_local.clone(),
             record_module: self.record_module.clone(), visible: self.visible.clone(), module_error: self.module_error.clone(),
             project: self.project.clone(), carried: self.carried.clone(), entries_layer: self.entries_layer,
-            applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env,
+            applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
         };
         for &s in out.base.values().chain(out.consts.values()) { inc(s); }
         for &(p, _) in out.applied.values() { inc(p); }
@@ -160,11 +160,12 @@ impl View {
         let envs = std::mem::take(&mut view.envs);
         let consts = std::mem::take(&mut view.consts);
         let found = std::mem::take(&mut view.found);
-        let mut out = view.clone();
-        out.checked_env = 0;
+        let checked_env = view.checked_env.take();
+        let out = view.clone();
         view.envs = envs;
         view.consts = consts;
         view.found = found;
+        view.checked_env = checked_env;
         view.swap(exts);
         out
     }
@@ -647,7 +648,8 @@ mod tests {
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         exts.found.insert(13);
-        exts.checked_env = 14;
+        let checked = State(mk_string("checked environment"));
+        exts.checked_env = Some(checked.clone());
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
@@ -656,11 +658,12 @@ mod tests {
         assert!(captured.envs.is_empty());
         assert!(captured.consts.is_empty());
         assert!(captured.found.is_empty());
-        assert_eq!(captured.checked_env, 0);
+        assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
         assert_eq!(exts.consts[&2], bx(12));
         assert!(exts.found.contains(&13));
-        assert_eq!(exts.checked_env, 14);
+        assert_eq!(exts.checked_env.as_ref().map(|s| s.0), Some(checked.0));
+        assert_eq!(unsafe { (*checked.0).rc }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
         let project = exts.intern_module("Project");
         exts.order.push((project, false));
@@ -669,6 +672,9 @@ mod tests {
         exts.added_at.insert(20, 9);
         assert_eq!(captured.added_at.get(&10), Some(&3));
         assert!(!captured.added_at.contains_key(&20));
+        exts.forget_terms();
+        assert!(exts.checked_env.is_none());
+        assert_eq!(unsafe { (*checked.0).rc }, 1);
     }
 
     #[test]

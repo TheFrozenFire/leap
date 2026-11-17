@@ -6,7 +6,6 @@ pub(super) enum Kind { Terms, Environment, ExtensionBuild }
 
 #[derive(Clone, Copy, Default)]
 struct Counts {
-    enabled: bool,
     active: Option<Kind>,
     since: u64,
     totals: [u64; 3],
@@ -19,18 +18,30 @@ impl Counts {
     }
 }
 
-thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts { enabled: false, active: None, since: 0, totals: [0; 3] }) }; }
+thread_local! {
+    static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static COUNTS: Cell<Counts> = const { Cell::new(Counts { active: None, since: 0, totals: [0; 3] }) };
+}
 
-pub(super) fn enable() { COUNTS.set(Counts { enabled: true, ..Counts::default() }); }
+pub(super) fn enable() {
+    COUNTS.set(Counts::default());
+    ENABLED.set(true);
+}
 
 /// A nested boundary charges only its own category; recursive calls in the same category need no counter read.
 pub(super) struct Span { previous: Option<Kind>, changed: bool }
 
 #[inline]
 pub(super) fn enter(kind: Kind) -> Span {
+    if !ENABLED.get() { return Span { previous: None, changed: false }; }
+    enter_enabled(kind)
+}
+
+#[cold]
+fn enter_enabled(kind: Kind) -> Span {
     COUNTS.with(|cell| {
         let mut counts = cell.get();
-        if !counts.enabled || counts.active == Some(kind) { return Span { previous: None, changed: false }; }
+        if counts.active == Some(kind) { return Span { previous: None, changed: false }; }
         counts.tick(crate::instr::raw());
         let previous = counts.active;
         counts.active = Some(kind);
@@ -41,9 +52,10 @@ pub(super) fn enter(kind: Kind) -> Span {
 
 /// Exclude an arbitrary Lean callback while still counting boundaries it reaches.
 pub(super) fn pause() -> Span {
+    if !ENABLED.get() { return Span { previous: None, changed: false }; }
     COUNTS.with(|cell| {
         let mut counts = cell.get();
-        if !counts.enabled || counts.active.is_none() { return Span { previous: None, changed: false }; }
+        if counts.active.is_none() { return Span { previous: None, changed: false }; }
         counts.tick(crate::instr::raw());
         let previous = counts.active.take();
         cell.set(counts);
