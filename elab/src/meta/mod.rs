@@ -375,6 +375,9 @@ pub struct Meta {
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
+    /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
+    /// (Lean code calling the engine advances its generator by those of the call).
+    pub lean_fresh: u64,
     /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
     mvars_to_abstract: Vec<u32>,
     pub cfg: defeq::Cfg,
@@ -557,6 +560,7 @@ impl Meta {
             whnf_let_mvar: false,
             at_matcher: false,
             can_unfold_custom: None,
+            lean_fresh: 0,
             mvars_to_abstract: Vec::new(),
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),

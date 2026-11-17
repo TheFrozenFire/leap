@@ -612,6 +612,8 @@ impl Meta {
         if args.len() < prefix + nalts {
             return Matcher::Partial;
         }
+        // Lean's `reduceMatcher?` names a local for each alternative (`forallBoundedTelescope`).
+        self.lean_fresh += nalts as u64;
         // The alternative taken and its arguments depend on the matcher's application to its parameters, motive
         // and discriminants alone; without metavariables, by transparency, they are reused.
         let mut head = e;
