@@ -5,6 +5,7 @@ use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
+mod index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hints {
@@ -432,8 +433,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     lit_strs.truncate(nstr);
     assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
     let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
-    let info: &'static [Info] = &bytemuck::cast_slice(map(&dir.join("info.bin")))[..nodes];
-    let table = Vec::leak(prefix_table(dir, nodes));
+    let (info, table) = index::load(dir, nodes);
     let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
@@ -564,15 +564,16 @@ pub(crate) fn replace_parts(path: &Path, parts: &[&[u8]]) -> std::io::Result<()>
     })
 }
 
-fn replace_with(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<T>) -> std::io::Result<T> {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.{}.new", std::process::id(), SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let result = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        write(&mut f)?;
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp)?;
+        let value = write(&mut f)?;
         drop(f);
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        Ok(value)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -644,8 +645,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let kvs = read_kvs(&mut r);
     assert!(r.done());
     let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
-    let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
-    let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
+    let (info, table) = index::load(dir, nodes.len());
     let mut ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs, kvs);
     // What the environment's terms can mention, so that interning probes the environment's table only for nodes
     // that may be there.

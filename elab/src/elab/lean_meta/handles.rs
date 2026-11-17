@@ -67,6 +67,9 @@ pub struct Handles {
     /// reference held each, so that none is freed, its address reused or its fields updated in place).
     conv: FxHashMap<usize, Expr>,
     conv_held: Vec<O>,
+    /// Live memo roots after the last sweep; doubling bounds the cost of scanning a live DAG.
+    conv_collected: usize,
+    conv_reclaimed: usize,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
     local_slots: Vec<Slot>,
@@ -111,12 +114,13 @@ impl Handles {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
             "lastingSlots": self.slots.len(), "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
-            "converted": self.conv_held.len(), "durable": self.durable.len(), "localDurable": self.local_durable.len(),
+            "converted": self.conv_held.len(), "reclaimedConversions": self.conv_reclaimed,
+            "durable": self.durable.len(), "localDurable": self.local_durable.len(),
             "fvarNames": self.fvar_name.len(), "mvarNames": self.mvar_name.len(), "levelNames": self.lmvar_name.len()})
     }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_held, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
+        fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
             lmvar_name, lmvar_of, lmvar_log, renamed, retired);
     }
     pub fn set_fvar_decl(&mut self, x: u32, d: O) {
@@ -194,6 +198,25 @@ impl Handles {
             dec(o);
         }
         self.conv.clear();
+        self.conv_collected = 0;
+    }
+    /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
+    /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
+    fn collect_conversions(&mut self) {
+        let mut kept = self.conv_held.len();
+        for i in (0..self.conv_held.len()).rev() {
+            let o = self.conv_held[i];
+            if unsafe { (*o).rc == 1 } {
+                self.conv.remove(&(o as usize));
+                dec(o);
+            } else {
+                kept -= 1;
+                self.conv_held[kept] = o;
+            }
+        }
+        self.conv_held.drain(..kept);
+        self.conv_reclaimed += kept;
+        self.conv_collected = self.conv_held.len();
     }
     fn collect_unused(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
@@ -750,9 +773,8 @@ pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Expr> {
         return if kind == K_EXPR { Ok(Expr(h.hs.slot(slot).id)) }
             else { trap(format!("an external object of kind {kind} as a term")) };
     }
-    // The converted objects are kept for the declaration, up to a bound.
-    if h.hs.conv_held.len() > 1 << 20 {
-        h.hs.release_conversions();
+    if h.hs.conv_held.len() > h.hs.conv_collected.saturating_mul(2).max(1 << 16) {
+        h.hs.collect_conversions();
     }
     let mut memo = std::mem::take(&mut h.hs.conv);
     let r = to_expr_go(h, o, &mut memo);
@@ -1032,6 +1054,37 @@ mod tests {
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
+    }
+
+    #[test]
+    fn conversion_collection_releases_dead_dags_and_keeps_live_roots() {
+        let mut h = Handles::default();
+        unsafe {
+            let leaf = alloc_ctor(tags::BVAR as u8, 1, 8);
+            ctor_set(leaf, 0, bx(7));
+            inc(leaf);
+            let dead = alloc_ctor(tags::APP as u8, 2, 8);
+            ctor_set(dead, 0, leaf); ctor_set(dead, 1, leaf);
+            let live = alloc_ctor(tags::APP as u8, 2, 8);
+            inc(leaf);
+            ctor_set(live, 0, leaf); ctor_set(live, 1, bx(0));
+            for (i, o) in [leaf, dead, live].into_iter().enumerate() {
+                inc(o);
+                h.conv.insert(o as usize, Expr(i as u32));
+                h.conv_held.push(o);
+            }
+            dec(dead);
+            h.collect_conversions();
+            assert_eq!(h.conv_held, vec![leaf, live]);
+            assert!(!h.conv.contains_key(&(dead as usize)));
+            assert_eq!((*leaf).rc, 2);
+            assert_eq!((*live).rc, 2);
+            dec(live);
+            h.collect_conversions();
+            assert!(h.conv.is_empty());
+            assert!(h.conv_held.is_empty());
+            assert_eq!(h.conv_collected, 0);
+        }
     }
 
     #[test]

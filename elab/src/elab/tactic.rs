@@ -810,9 +810,27 @@ impl<C: Core> Elab<C> {
     pub(super) fn mvars_no_delayed_pub(&mut self, e: Expr) -> Vec<u32> {
         self.mvars_no_delayed(e)
     }
+    /// Lean's `getMVarsNoDelayed`: the metavariables of `e` (`collectMVars`, which collects a delayed-assigned
+    /// metavariable's pending one instantiated, before it), less the delayed-assigned ones.
     fn mvars_no_delayed(&mut self, e: Expr) -> Vec<u32> {
-        let ms = self.m.collect_mvars(e);
-        ms.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
+        let mut out = Vec::new();
+        self.collect_mvars_pending(e, &mut out);
+        out.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
+    }
+    fn collect_mvars_pending(&mut self, e: Expr, out: &mut Vec<u32>) {
+        for m in self.m.collect_mvars(e) {
+            if out.contains(&m) {
+                continue;
+            }
+            if let Some(p) = self.m.delayed(m).map(|d| d.pending) {
+                let pm = self.m.st().mvar(p);
+                let pm = self.m.instantiate_mvars(pm);
+                self.collect_mvars_pending(pm, out);
+            }
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
     }
 
     fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
