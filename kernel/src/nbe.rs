@@ -2574,16 +2574,16 @@ impl<'a> Engine<'a> {
             }
             _ => major,
         };
-        let Val::Neutral(Head::Const(c, _, Class::Constructor), csp) = self.view().val(major) else {
+        let Val::Neutral(Head::Const(c, clevels, Class::Constructor), csp) = self.view().val(major) else {
             return Ok(None);
         };
         let Some(rule) = rules.iter().find(|r| r.ctor == c) else {
             return Ok(None);
         };
         let Kind::Constructor {
+            induct: ctor_induct,
             params: ctor_params,
             fields,
-            ..
         } = self.view().decl(c)?.kind
         else {
             return Ok(None);
@@ -2603,11 +2603,16 @@ impl<'a> Engine<'a> {
             let expected = self.major_premise(n, levels, &args[..major_index])?;
             let sort = self.value_type(expected)?;
             let level = self.value_sort_level(sort, expected)?;
-            if !self.s.u.positive(level) {
+            let inhabits = if self.s.u.positive(level) {
+                // Outside propositions it suffices that the constructor's
+                // universe levels and parameters are the major premise's.
+                self.constructor_of_family(ctor_induct, clevels, csp, ctor_params, expected)?
+            } else {
                 let actual = self.checked_type(major)?;
-                if !self.same_family_instance(actual, expected)? {
-                    return Err("recursor constructor does not inhabit the major premise".into());
-                }
+                self.same_family_instance(actual, expected)?
+            };
+            if !inhabits {
+                return Err("recursor constructor does not inhabit the major premise".into());
             }
         }
         let rhs = match self.s.rules.get(&(n, rule.rhs, levels.0)) {
@@ -2762,6 +2767,36 @@ impl<'a> Engine<'a> {
     }
 
     /// Same family, universe instances, parameters and indices.
+    /// Whether a constructor application with universe levels `levels` and
+    /// spine `sp` is headed by `induct`'s constructor at the universe levels
+    /// and parameters of the family application `expected`.
+    fn constructor_of_family(
+        &mut self,
+        induct: Name,
+        levels: List,
+        sp: u32,
+        params: usize,
+        expected: V,
+    ) -> Result<bool> {
+        let expected = self.whnf(expected)?;
+        let Val::Neutral(Head::Const(en, el, _), esp) = self.view().val(expected) else {
+            return Ok(false);
+        };
+        if en != induct
+            || self.view().has_projections(esp)
+            || (self.view().spine_len(esp) as usize) < params
+            || !self.levels_eq(levels, el)
+        {
+            return Ok(false);
+        }
+        let (ca, ea) = (self.view().args(sp), self.view().args(esp));
+        for i in 0..params {
+            if !self.conv_types(ca[i], ea[i])? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     fn same_family_instance(&mut self, actual: V, expected: V) -> Result<bool> {
         let actual = self.whnf(actual)?;
         let expected = self.whnf(expected)?;
