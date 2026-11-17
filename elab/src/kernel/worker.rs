@@ -444,14 +444,23 @@ impl ModuleTransaction {
     }
     fn commit(&mut self, kernel: &mut Kernel) -> Result<(), String> {
         let checkpoint = self.0.take().expect("active module");
-        kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())
+        kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+        release_checking_memory(kernel)
     }
     fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
         let checkpoint = self.0.take().expect("active module");
         kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
         kernel.to.rollback(checkpoint.memo);
-        Ok(())
+        release_checking_memory(kernel)
     }
+}
+
+fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
+    kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+    // Return the finished module's freed value-store pages to the operating system.
+    unsafe extern "C" { fn mi_collect(force: bool); }
+    unsafe { mi_collect(true); }
+    Ok(())
 }
 
 fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {

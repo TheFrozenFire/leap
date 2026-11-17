@@ -21,7 +21,7 @@ pub struct LetRecToLift {
     lctx: Ctx,
     ty: Expr,
     val: Expr,
-    mvar: u32,
+    pub(super) mvar: u32,
     termination: TerminationHints,
     binders: Syntax,
 }
