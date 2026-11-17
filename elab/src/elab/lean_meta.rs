@@ -1960,7 +1960,7 @@ impl<C: Core> Elab<C> {
                 None => {
                     if let Some(id) = self.take_lean_record(v, &r.entries) {
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
-                        env::cache_record_entries(&mut meta.rt, id, r.entries);
+                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")))?;
                     }
                 }
             }

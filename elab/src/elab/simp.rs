@@ -3417,11 +3417,15 @@ impl<C: Core> Elab<C> {
                 // realizes the equation lemmas, used here for a recursive definition.
                 let ignore = self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible;
                 let realized = if in_sets.is_none() && !ignore { self.eqns_for(c)? } else { None };
-                let eqns = in_sets.or_else(|| realized.filter(|_| self.is_recursive_definition(c)));
+                let eqns = in_sets.or(realized);
                 match eqns {
                     Some(thms) if !inv => {
-                        for t in thms {
-                            self.add_local_thm(ctx, t, false, !post, Some(c), DEFAULT_PRIO)?;
+                        // More specific equations first, all below the default priority (as unfolding comes after
+                        // rewriting); past 100 equations, priority 1 but for the last.
+                        let n = thms.len();
+                        for (i, t) in thms.into_iter().enumerate() {
+                            let prio = if n > 100 { if i + 1 == n { 0 } else { 1 } } else { 100 - i as u32 };
+                            self.add_local_thm(ctx, t, false, !post, Some(c), prio)?;
                         }
                         // `unfoldEvenWithEqns`: a definition with smart unfolding, or a non-recursive one, is unfolded
                         // too, where its equation theorems do not apply.
@@ -3509,6 +3513,10 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
+        // `SimpTheorems.addSimpTheorem`: an added theorem is no longer erased (an `attribute [-simp]` of the scope).
+        if let Some(o) = origin {
+            ctx.erased.remove(&o);
+        }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
         let thms = match self.simp_const_thms.get(&(c, inv)) {
             Some((t, found)) if self.m.shared_readable(found) => t.clone(),

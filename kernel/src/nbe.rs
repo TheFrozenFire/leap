@@ -2832,21 +2832,32 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         let m = self.whnf(args[major_index])?;
-        let Val::Neutral(Head::Const(_, _, Class::QuotMk), msp) = self.view().val(m) else {
+        let Val::Neutral(Head::Const(_, mlevels, Class::QuotMk), msp) = self.view().val(m) else {
             return Ok(None);
         };
         if self.view().spine_len(msp) != 3 || self.view().has_projections(msp) {
             return Ok(None);
         }
         let level = self.view().levels(levels).first().copied();
-        if let Some(level) = level
-            && !self.s.u.positive(level)
-        {
-            let expected = self.major_premise(n, levels, &args[..major_index])?;
-            let actual = self.checked_type(m)?;
-            if !self.same_family_instance(actual, expected)? {
-                return Err("quotient constructor does not inhabit the major premise".into());
+        let inhabits = match level {
+            Some(level) if self.s.u.positive(level) => {
+                // Outside propositions it suffices that `Quot.mk`'s universe
+                // level, type and relation are the eliminator's.
+                let mk_level = self.view().levels(mlevels).first().copied();
+                let margs = self.view().args(msp);
+                let (mtype, mrel) = (margs[0], margs[1]);
+                mk_level.is_some_and(|u| self.level_eq(u, level))
+                    && self.conv_types(mtype, args[0])?
+                    && self.conv_types(mrel, args[1])?
             }
+            _ => {
+                let expected = self.major_premise(n, levels, &args[..major_index])?;
+                let actual = self.checked_type(m)?;
+                self.same_family_instance(actual, expected)?
+            }
+        };
+        if !inhabits {
+            return Err("quotient constructor does not inhabit the major premise".into());
         }
         let rep = self.view().args(msp)[2];
         let r = self.apply(args[3], rep)?;

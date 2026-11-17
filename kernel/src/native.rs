@@ -353,6 +353,11 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
         return false;
     };
+    // Display text need not determine a name, so the queried name itself must
+    // be the reference root.
+    if !env.same_name(name, &reference.input.env, root) {
+        return false;
+    }
     let mut todo = vec![root];
     let mut visited = FxHashSet::default();
     while let Some(n) = todo.pop() {
