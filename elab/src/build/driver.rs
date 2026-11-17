@@ -200,7 +200,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Some(j) => Status::Blocked { by: layout.names[j].clone() },
             None => {
                 let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
-                module(&mut cx, project, m, layout.stock[k], exported, &mut stages)
+                // Messages Lean code logged outside a module's commands are not the module's.
+                drop(crate::elab::lean_meta::take_module_messages());
+                let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
+                // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
+                let msgs = crate::elab::lean_meta::take_module_messages();
+                if !msgs.is_empty() {
+                    std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
+                }
+                s
             }
         };
         present[k] = matches!(s, Status::Built { .. });

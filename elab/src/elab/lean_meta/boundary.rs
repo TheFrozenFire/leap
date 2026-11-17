@@ -198,7 +198,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     });
     let key = config_key(meta_ctx);
     let mark = rt.host.elab().m.lean_fresh();
-    rt.host.fresh_marks.push((mark, cs_ref));
+    rt.host.fresh_marks.push((mark, cs_ref, rt.host.messages.len()));
     Ok(Some(rt.host.elab().m.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold)))
 }
 
@@ -265,7 +265,19 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     let Some(old) = old else { return Ok(()) };
     let tracked = rt.host.elab().m.exit_meta_config(old);
     // The names Lean's implementation would have drawn during the call.
-    let (mark, cs_ref) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    let (mark, cs_ref, messages0) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    // The messages the Lean code it ran logged, in the caller's log, as Lean's one `Core.State` has them.
+    if rt.host.messages.len() > messages0 {
+        let msgs = rt.host.messages.split_off(messages0);
+        let arr = lean_rt::prims::array::mk_array(&msgs);
+        let st = unsafe { *cell_val(cs_ref) };
+        inc(st);
+        let st2 = rt.call(rt.host.fns.add_core_messages, &[st as u64, arr as u64])? as O;
+        unsafe {
+            dec(*cell_val(cs_ref));
+            *cell_val(cs_ref) = st2;
+        }
+    }
     let drawn = rt.host.elab().m.lean_fresh() - mark;
     if drawn > 0 {
         let st = unsafe { *cell_val(cs_ref) };
@@ -870,6 +882,15 @@ pub(super) fn set_core_decl_ngen(state: O, g: O) {
 fn aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(decl_ngen(&mut rt.host) as u64)
 }
+// `passMessages (msgs) : BaseIO Unit`: the messages a run logged, pending until Lean code that called the native
+// elaborator takes them into its log, or the module's messages do.
+fn pass_messages<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    for &m in objs(a[0] as O).iter() {
+        inc(m);
+        rt.host.messages.push(m);
+    }
+    Ok(bx(0) as u64)
+}
 // `setAuxDeclNGen (g) : BaseIO Unit`.
 fn set_aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     set_decl_ngen(&mut rt.host, a[0] as O)?;
@@ -1392,9 +1413,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
     let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
-    // The messages other than errors the command's runs log go to the Lean caller's log (`Leap.endForward`).
+    // The messages the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
-    let start = rt.call(f, &[bx(0) as u64, bx(0) as u64])? as O;
+    rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
+    rt.host.forward_depth += 1;
+    let messages0 = rt.host.messages.len();
     let epoch0 = rt.host.exts.epoch;
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
@@ -1429,8 +1452,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         *cell_val(s_ref) = st;
     }
     let st = unsafe { *cell_val(s_ref) };
+    rt.host.forward_depth -= 1;
+    let msgs = rt.host.messages.split_off(messages0.min(rt.host.messages.len()));
+    let arr = lean_rt::prims::array::mk_array(&msgs);
     let f = rt.host.fns.end_forward;
-    let st = rt.call(f, &[st as u64, start as u64, bx(0) as u64])? as O;
+    let st = rt.call(f, &[st as u64, arr as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
     let r = r?;
     // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
@@ -1788,6 +1814,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.initHeartbeats", init_heartbeats),
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
+        ("Leap.passMessages", pass_messages),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type),
         ("Lean.Meta.synthInstance?", synth_instance),
         ("Lean.Meta.synthInstanceCore?", synth_instance),
