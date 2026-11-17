@@ -134,6 +134,10 @@ pub trait Core: 'static {
     fn ctx_named(&self, c: Ctx) -> Vec<(u32, Name)>;
     /// The user name of fvar `x` in context `c`.
     fn local_name(&self, c: Ctx, x: u32) -> Name;
+    /// `c` extended by `x` under the user name `name` and binder info `bi` (`Meta::push_named_bi`).
+    fn ctx_push_bi(&mut self, c: Ctx, x: u32, name: Name, bi: crate::expr::BI) -> Ctx;
+    /// The binder info of `x` in context `c` (`Meta::local_bi`).
+    fn local_bi(&self, c: Ctx, x: u32) -> crate::expr::BI;
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
@@ -523,6 +527,12 @@ impl Core for Meta {
     }
     fn ctx_named(&self, c: Ctx) -> Vec<(u32, Name)> {
         Meta::ctx_named(self, c)
+    }
+    fn ctx_push_bi(&mut self, c: Ctx, x: u32, name: Name, bi: crate::expr::BI) -> Ctx {
+        Meta::push_named_bi(self, c, x, name, bi)
+    }
+    fn local_bi(&self, c: Ctx, x: u32) -> crate::expr::BI {
+        Meta::local_bi(self, c, x)
     }
     fn local_name(&self, c: Ctx, x: u32) -> Name {
         Meta::local_name(self, c, x)

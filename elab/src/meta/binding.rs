@@ -79,7 +79,7 @@ impl Meta {
                             }
                             let t = self.st.head_beta(d.ty);
                             let t = self.abstract_range(xs, fvars, i, t, &mut cache)?;
-                            let bi = if d.val.is_some() { BI::Default } else { d.bi };
+                            let bi = if d.val.is_some() { BI::Default } else { self.local_bi(self.lctx, x) };
                             r = self.mk_binder(o, name, bi, t, r);
                         }
                     }

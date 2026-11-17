@@ -102,7 +102,7 @@ pub struct Sync<C: Core> {
     ctx_of: FxHashMap<usize, Ctx>,
     /// Converted context prefixes, shared by their predecessor and immutable declaration ID.
     converted: Vec<Converted>,
-    converted_step: FxHashMap<(Option<usize>, u32, crate::name::Name), usize>,
+    converted_step: FxHashMap<(Option<usize>, u32, crate::name::Name, crate::expr::BI), usize>,
     converted_ctx: FxHashMap<u32, Option<usize>>,
     insts_of: FxHashMap<u32, O>,
     /// IR functions building Lean's objects.
@@ -247,7 +247,9 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     for (ctx, x) in suffix.into_iter().rev() {
         // The variable's user name in this context (`LocalDecl.userName`).
         let name = rt.host.elab().m.local_name(ctx, x);
-        if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x, name)) {
+        // And its binder info in this context (`LocalDecl.binderInfo`).
+        let local_bi = rt.host.elab().m.local_bi(ctx, x);
+        if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x, name, local_bi)) {
             dec(l);
             l = rt.host.sync.converted[e].lctx;
             inc(l);
@@ -259,7 +261,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         let id = fvar_name(&mut rt.host, x);
         let un = lean_name(&mut rt.host, name);
         let ty = expr(&mut rt.host, d.ty);
-        let bi = match d.bi {
+        let bi = match local_bi {
             crate::expr::BI::Default => 0,
             crate::expr::BI::Implicit => 1,
             crate::expr::BI::StrictImplicit => 2,
@@ -275,7 +277,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         inc(l);
         let e = rt.host.sync.converted.len();
         rt.host.sync.converted.push(Converted { lctx: l });
-        rt.host.sync.converted_step.insert((prev, x, name), e);
+        rt.host.sync.converted_step.insert((prev, x, name, local_bi), e);
         prev = Some(e);
         rt.host.sync.converted_ctx.insert(ctx.0, prev);
     }
@@ -338,6 +340,19 @@ unsafe fn pa_elems(pa: O, out: &mut Vec<O>) {
 /// The engine context of a Lean `LocalContext` (borrowed): its variables in Lean's order, those Lean added
 /// becoming the engine's. A context that starts with a subsequence of an engine context shares that context's
 /// nodes.
+/// The binder info of Lean's local declaration `d` (borrowed): a let variable's is the default.
+fn decl_bi(d: O) -> crate::expr::BI {
+    if unsafe { tag(d) } != 0 {
+        return crate::expr::BI::Default;
+    }
+    match unsafe { *ctor_scalar(d, 4, 0) } {
+        0 => crate::expr::BI::Default,
+        1 => crate::expr::BI::Implicit,
+        2 => crate::expr::BI::StrictImplicit,
+        _ => crate::expr::BI::Inst,
+    }
+}
+
 /// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
 /// the binder info or `nondep` scalar).
 fn impl_detail(d: O) -> bool {
@@ -375,6 +390,8 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     // context's).
     let names: Vec<crate::name::Name> = decls[..i].iter()
         .map(|&d| super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) })).collect();
+    // And their binder infos (`LocalDecl.binderInfo`, which Lean code changes per context: `setBinderInfosD`).
+    let bis: Vec<crate::expr::BI> = decls[..i].iter().map(|&d| decl_bi(d)).collect();
     let mut c = match known.last() {
         None => Ctx(0),
         Some(&last) => {
@@ -399,9 +416,13 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         }
     };
     let named: Vec<(u32, crate::name::Name)> = known.iter().copied().zip(names.iter().copied()).collect();
-    if rt.host.elab().m.ctx_named(c) != named {
-        // Another order, other engine contexts, or variables Lean code renamed: a context of their own.
-        c = named.iter().fold(Ctx(0), |c, &(x, n)| rt.host.elab().m.ctx_push(c, x, n));
+    let rebinds = known.iter().zip(&bis).any(|(&x, &bi)| rt.host.elab().m.local_bi(c, x) != bi);
+    if rebinds || rt.host.elab().m.ctx_named(c) != named {
+        // Another order, other engine contexts, or variables Lean code renamed or rebound: a context of their own.
+        c = Ctx(0);
+        for (&(x, n), &bi) in named.iter().zip(&bis) {
+            c = rt.host.elab().m.ctx_push_bi(c, x, n, bi);
+        }
     }
     if i < decls.len() {
         let saved = rt.host.elab().m.lctx();
@@ -409,7 +430,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             let id = unsafe { ctor_get(d, 1) };
             if let Some(x) = known_decl(rt, d)? {
                 let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
-                c = rt.host.elab().m.ctx_push(c, x, n);
+                c = rt.host.elab().m.ctx_push_bi(c, x, n, decl_bi(d));
                 continue;
             }
             rt.host.elab().m.set_lctx(c);
