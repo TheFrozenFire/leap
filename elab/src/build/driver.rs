@@ -68,6 +68,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let startup = crate::instr::count_with_workers();
     let mut phase = crate::instr::raw();
     std::fs::create_dir_all(out).expect("create OUT");
+    let memory = super::memory::Tracker::start(out);
     let layout = Layout::new(export, project);
     let selected = layout.closure(only);
     let deps = out.join("deps");
@@ -191,7 +192,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
-        let memory_before = super::memory::capture();
+        let memory_before = memory.begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
@@ -263,7 +264,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
         line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
         line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
-        line["memory"] = json!({"before": memory_before, "after": super::memory::capture()});
+        let (memory_after, peak_resident) = memory.end_module();
+        let growth = memory_after.total() as i64 - memory_before.total() as i64;
+        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
@@ -280,6 +283,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
     drop(cx);
+    drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
     if profiling {
