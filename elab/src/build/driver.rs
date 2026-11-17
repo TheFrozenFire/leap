@@ -225,6 +225,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        // Module exports own their live allocations; return the completed command's free pages.
+        unsafe extern "C" { fn mi_collect(force: bool); }
+        unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
         let line = match s {
             Status::Built { compatible, first_difference } => {
