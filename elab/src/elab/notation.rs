@@ -232,6 +232,9 @@ impl<C: Core> Elab<C> {
             self.mk_inst_mvar(st_world)?;
             return self.mk_app_m("StateRefT'", &[omega, sigma, m]);
         }
+        if k == kk.std_do_triple {
+            return self.elab_triple(stx);
+        }
         if k == kk.borrowed {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
             return Ok(self.m.st().mark_borrowed(e));
@@ -959,6 +962,53 @@ impl<C: Core> Elab<C> {
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
         Ok(self.m.st().apps(f, &[ty, lit, inst]))
+    }
+
+    /// Lean's `elabTriple`, for `⦃P⦄ x ⦃Q⦄` (`Std.Do.triple`): `Triple x spred(P) Q`, with the predicate shape `ps`
+    /// found first through the `outParam` of `WP m ps` for `x : m α`.
+    fn elab_triple(&mut self, stx: &Syntax) -> R<Expr> {
+        let (p, x, q) = (stx.arg(1), stx.arg(3), stx.arg(5));
+        let x = self.elab_term(&x, None, true, true)?;
+        let ty = self.m.infer(x)?;
+        self.try_postpone_if_mvar(ty)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let mut ty = ty;
+        while let E::MData(_, t) = self.m.st_ref().get(ty) {
+            ty = t;
+        }
+        let E::App(m, alpha) = self.m.st_ref().get(ty) else {
+            return err(format!("Type of {} is not a type application: {}", self.show(x), self.show(ty)));
+        };
+        let la = self.m.get_level(alpha)?;
+        let lt = self.m.get_level(ty)?;
+        let (Some(u), Some(v)) = (self.level_dec(la), self.level_dec(lt)) else {
+            return err(format!("Wrong level 0 {}", self.show(ty)));
+        };
+        let post_shape = self.mk_const_app("Std.Do.PostShape", &[u], &[]);
+        let ps = self.m.new_mvar(post_shape, MKind::Natural);
+        let wp = self.mk_const_app("Std.Do.WP", &[u, v], &[m, ps]);
+        let Some(inst) = self.m.synth_instance(wp)? else {
+            return err(format!("failed to synthesize {}", self.show(wp)));
+        };
+        let spred = Syntax::node(self.k.std_do_spred, vec![Syntax::atom("spred("), p, Syntax::atom(")")]);
+        let assertion = self.mk_const_app("Std.Do.Assertion", &[u], &[ps]);
+        let p = self.elab_term(&spred, Some(assertion), true, true)?;
+        let post = self.mk_const_app("Std.Do.PostCond", &[u], &[alpha, ps]);
+        let q = self.elab_term(&q, Some(post), true, true)?;
+        Ok(self.mk_const_app("Std.Do.Triple", &[u, v], &[m, ps, inst, alpha, x, p, q]))
+    }
+
+    /// Lean's `Level.dec`: `l - 1`, none for a level that may be zero (a parameter or metavariable among them).
+    fn level_dec(&mut self, l: Level) -> Option<Level> {
+        match self.m.st_ref().lv.get(l) {
+            crate::level::LNode::Zero | crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => None,
+            crate::level::LNode::Succ(a) => Some(a),
+            crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
+                let a = self.level_dec(a)?;
+                let b = self.level_dec(b)?;
+                Some(self.m.st().lv.max(a, b))
+            }
+        }
     }
 
     /// `getDecLevel`: the universe `u` with `ty : Sort (u+1)`.

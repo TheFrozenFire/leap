@@ -33,6 +33,8 @@ kinds! {
     double_quoted_name = "Lean.Parser.Term.doubleQuotedName",
     borrowed = "Lean.Parser.Term.borrowed",
     state_ref_t = "Lean.Parser.Term.stateRefT",
+    std_do_triple = "Std.Do.triple",
+    std_do_spred = "Std.Do.termSpred(_)",
     macro_dollar_arg = "Lean.Parser.Term.macroDollarArg",
     term_open = "Lean.Parser.Term.open",
     tactic_open = "Lean.Parser.Tactic.open",
