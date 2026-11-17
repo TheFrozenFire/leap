@@ -272,7 +272,7 @@ impl LocalTable {
 pub struct Base<'a> {
     pub nodes: &'a [Node],
     pub info: &'a [Info],
-    /// Open-addressing index of `nodes` by hash: slot holds `id + 1`, 0 empty.
+    /// Open-addressing index of `nodes` by hash, with fingerprints above `id + 1`, 0 empty.
     pub table: &'a [u32],
 }
 
@@ -449,6 +449,7 @@ pub struct Exprs {
     base_nodes: &'static [Node],
     base_info: &'static [Info],
     base_table: &'static [u32],
+    base_id_mask: u32,
     nodes: Slab<Node>,
     info: Slab<Info>,
     local: LocalTable,
@@ -480,6 +481,7 @@ impl Exprs {
             base_nodes: base.nodes,
             base_info: base.info,
             base_table: base.table,
+            base_id_mask: index_mask(base_len),
             nodes: Slab::new(),
             info: Slab::new(),
             local: LocalTable::new(),
@@ -668,15 +670,17 @@ impl Exprs {
             return None;
         }
         let mask = t.len() - 1;
+        let fingerprint = h & !self.base_id_mask;
         let mut i = h as usize & mask;
         loop {
             let s = t[i];
             if s == 0 {
                 return None;
             }
-            let id = s - 1;
-            if self.base_nodes[id as usize] == *n {
-                return Some(Expr(id));
+            // A different fingerprint decodes beyond the base, so the node's bound check rejects it.
+            let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+            if id < self.base_nodes.len() && self.base_nodes[id] == *n {
+                return Some(Expr(id as u32));
             }
             i = (i + 1) & mask;
         }
@@ -844,6 +848,17 @@ impl Exprs {
     }
 }
 
+fn index_mask(len: u32) -> u32 { u32::MAX >> len.leading_zeros().min(31) }
+
+/// Encode hash fingerprints in the index's spare ID bits, keeping its size and probe order.
+pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
+    let id_mask = index_mask(u32::try_from(info.len()).expect("dependency term count fits in an ID"));
+    raw.iter().map(|&s| {
+        if s == 0 { 0 }
+        else { s | (info[s as usize - 1].hash & !id_mask) }
+    }).collect()
+}
+
 const FRONT_BITS: u32 = 18;
 const INST1_BITS: u32 = 18;
 const INST1_SIZE: usize = 1 << INST1_BITS;
@@ -890,6 +905,34 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_fingerprints_preserve_collisions_empty_slots_and_missing_nodes() {
+        let nodes: Vec<_> = (0..2048).map(|n| Node::of(E::Nat(n))).collect();
+        let infos: Vec<_> = (0..nodes.len()).map(|i| Info {
+            hash: [0, u32::MAX, 0x4000_0000, 0x8000_0000][i % 4], data: 0,
+        }).collect();
+        let raw = build_table(&[&infos]);
+        let encoded = encode_index(&raw, &infos);
+        assert_eq!(raw.len(), encoded.len());
+        for (&s, &e) in raw.iter().zip(&encoded) { assert_eq!(s == 0, e == 0); }
+        let nodes = Vec::leak(nodes);
+        let infos = Vec::leak(infos);
+        let ex = Exprs::new(Base { nodes, info: infos, table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
+        for (i, n) in nodes.iter().enumerate() {
+            assert_eq!(ex.base_find(n, infos[i].hash), Some(Expr(i as u32)));
+            assert_eq!(ex.base_find(&Node::of(E::Nat(i as u64 + 2048)), infos[i].hash), None);
+        }
+        for len in [1, 2, 255, 256, 1 << 26, 1 << 28, u32::MAX] {
+            let mask = index_mask(len);
+            for s in [1, len] {
+                for h in [0u32, u32::MAX, 0x1234_5678] {
+                    let encoded = s | (h & !mask);
+                    assert_eq!(encoded & mask, s);
+                }
+            }
+        }
+    }
 
     #[test]
     fn application_spines_share_node_storage_and_preserve_canonical_snapshot_bytes() {
