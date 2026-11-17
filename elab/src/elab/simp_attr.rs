@@ -64,7 +64,7 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    pub(super) fn tag_defeq(&mut self, decl: Name) {
+    pub(in crate::elab) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
         self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
@@ -291,7 +291,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `inferDefEqAttr`: whether `value` is a `rfl` proof of the equation `ty`, definitionally true at
     /// implicit transparency.
-    pub(super) fn infers_defeq(&mut self, ty: Expr, value: Expr) -> bool {
+    pub(in crate::elab) fn infers_defeq(&mut self, ty: Expr, value: Expr) -> bool {
         self.is_rfl_proof(ty, value) && self.strict_defeq(ty).unwrap_or(false)
     }
 
