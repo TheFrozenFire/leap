@@ -1361,17 +1361,28 @@ impl Meta {
         self.hb.timeout = None;
     }
 
+    pub fn enter_task_heartbeats(&mut self) -> super::Heartbeats {
+        self.heartbeats();
+        std::mem::replace(&mut self.hb, super::Heartbeats { counted: self.st.ex.local_len(), ..Default::default() })
+    }
+
+    pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
+        // The task's allocations belong to its counter, including the native terms it added.
+        saved.counted = self.st.ex.local_len();
+        self.hb = saved;
+    }
+
     /// Whether a heartbeat budget is spent, recording which.
     fn over_heartbeats(&mut self) -> bool {
         let now = self.heartbeats();
         if let Some(s) = self.hb.synth_init
             && self.opts.synth_max_heartbeats != 0
-            && now - s > self.opts.synth_max_heartbeats * 1000
+            && now.saturating_sub(s) > self.opts.synth_max_heartbeats * 1000
         {
             self.hb.timeout = Some(super::Timeout::Synth);
             return true;
         }
-        if self.opts.max_heartbeats != 0 && now - self.hb.core_init > self.opts.max_heartbeats * 1000 {
+        if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats * 1000 {
             self.hb.timeout = Some(super::Timeout::Core);
             return true;
         }
@@ -1468,6 +1479,54 @@ mod tests {
             ));
         }
         lean_rt::obj::set_heartbeats(before);
+    }
+
+    #[test]
+    fn restored_heartbeat_counters_use_natural_subtraction() {
+        let before = lean_rt::obj::heartbeats();
+        for synth in [false, true] {
+            let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            m.opts.max_heartbeats = if synth { 0 } else { 1 };
+            m.opts.synth_max_heartbeats = if synth { 1 } else { 0 };
+            m.begin_heartbeats();
+            let start = m.heartbeats() + 1000;
+            m.hb.core_init = start;
+            m.hb.synth_init = synth.then_some(start);
+            // Realizations restore IO's counter; a saved context can start above the restored value.
+            lean_rt::obj::set_heartbeats(start - 1);
+            m.caches.ticks = 255;
+            assert!(m.tick());
+            assert!(m.hb.timeout.is_none());
+            lean_rt::obj::set_heartbeats(start + 1001);
+            m.caches.ticks = 511;
+            assert!(!m.tick());
+            assert!(matches!(
+                (synth, m.hb.timeout),
+                (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))
+            ));
+        }
+        lean_rt::obj::set_heartbeats(before);
+    }
+
+    #[test]
+    fn task_term_allocations_do_not_spend_the_parent_heartbeat_budget() {
+        let original = lean_rt::obj::heartbeats();
+        let (mut m, _) = nat_variable();
+        m.begin_heartbeats();
+        let start = m.heartbeats();
+        m.hb.synth_init = Some(start);
+        let saved = m.enter_task_heartbeats();
+        lean_rt::obj::set_heartbeats(0);
+        assert_eq!(m.hb.core_init, 0);
+        assert!(m.hb.synth_init.is_none());
+        m.st.nat_lit(123);
+        assert!(m.heartbeats() > 0);
+        m.leave_task_heartbeats(saved);
+        lean_rt::obj::set_heartbeats(start);
+        assert_eq!(m.heartbeats(), start);
+        assert_eq!(m.hb.core_init, start);
+        assert_eq!(m.hb.synth_init, Some(start));
+        lean_rt::obj::set_heartbeats(original);
     }
 
     #[test]

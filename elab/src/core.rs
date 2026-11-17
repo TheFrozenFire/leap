@@ -102,6 +102,9 @@ pub trait Core: 'static {
     fn begin_heartbeats(&mut self);
     /// The heartbeat count the command's budget starts from.
     fn hb_core_init(&self) -> u64;
+    /// Suspend the caller's budgets while an eagerly evaluated task runs in its own heartbeat context.
+    fn enter_task_heartbeats(&mut self) -> crate::meta::Heartbeats;
+    fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats);
 
     // Local contexts.
     fn lctx(&self) -> Ctx;
@@ -469,6 +472,12 @@ impl Core for Meta {
     }
     fn hb_core_init(&self) -> u64 {
         self.hb.core_init
+    }
+    fn enter_task_heartbeats(&mut self) -> crate::meta::Heartbeats {
+        Meta::enter_task_heartbeats(self)
+    }
+    fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats) {
+        Meta::leave_task_heartbeats(self, saved)
     }
 
     fn lctx(&self) -> Ctx {

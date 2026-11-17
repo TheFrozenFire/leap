@@ -124,6 +124,20 @@ pub(crate) fn thunk_get<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
 }
 
 // Tasks, run eagerly.
+/// A scheduled task has its own thread-local heartbeat count. Synchronous continuations keep the caller's.
+pub(crate) fn with_task<H: Host, T>(rt: &mut Rt<H>, isolated: bool, action: impl FnOnce(&mut Rt<H>) -> R<T>) -> R<T> {
+    H::task_begin(rt, isolated);
+    let saved = isolated.then(|| {
+        let saved = crate::obj::heartbeats();
+        crate::obj::set_heartbeats(0);
+        saved
+    });
+    let result = action(rt);
+    H::task_end(rt);
+    if let Some(saved) = saved { crate::obj::set_heartbeats(saved); }
+    result
+}
+
 pub(crate) fn task_pure<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(cell(rt, TASK, a[1] as O, bx(0)))
 }
@@ -142,9 +156,9 @@ fn task_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
         let kind = tag(continuation);
         let value = task_force(rt, source)?;
         inc(value); inc(f);
-        if kind >= 2 { H::task_begin(rt); }
-        let result = if kind >= 2 { rt.apply(f, &[value, bx(0)]) } else { rt.apply(f, &[value]) };
-        if kind >= 2 { H::task_end(rt); }
+        let result = with_task(rt, true, |rt| {
+            if kind >= 2 { rt.apply(f, &[value, bx(0)]) } else { rt.apply(f, &[value]) }
+        });
         let mut result = result?;
         if kind & 1 != 0 { result = task_value(rt, result)?; }
         let result = stored(rt, t, result)?;
@@ -180,7 +194,8 @@ pub(crate) fn task_map<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
     if pending(a[3] as O) { return o(continuation(rt, a[3] as O, a[2] as O, 0)); }
     let v = task_value(rt, a[3] as O)?;
-    let r = rt.apply(a[2] as O, &[v])?;
+    let r = if a[5] != 0 { rt.apply(a[2] as O, &[v]) }
+        else { with_task(rt, true, |rt| rt.apply(a[2] as O, &[v])) }?;
     o(cell(rt, TASK, r, bx(0)))
 }
 /// `Task.bind (t) (f) (prio) (sync)`.
@@ -188,24 +203,19 @@ pub(crate) fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
     if pending(a[2] as O) { return o(continuation(rt, a[2] as O, a[3] as O, 1)); }
     let v = task_value(rt, a[2] as O)?;
-    let r = rt.apply(a[3] as O, &[v])?;
+    let r = if a[5] != 0 { rt.apply(a[3] as O, &[v]) }
+        else { with_task(rt, true, |rt| rt.apply(a[3] as O, &[v])) }?;
     o(r)
 }
 /// `Task.spawn (fn) (prio)`: the task of `fn ()`, run now.
 pub(crate) fn task_spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    H::task_begin(rt);
-    let r = rt.apply(a[1] as O, &[bx(0)]);
-    H::task_end(rt);
-    let r = r?;
+    let r = with_task(rt, true, |rt| rt.apply(a[1] as O, &[bx(0)]))?;
     dec(a[2] as O);
     o(cell(rt, TASK, r, bx(0)))
 }
 /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
 pub(crate) fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    H::task_begin(rt);
-    let r = rt.apply(a[1] as O, &[bx(0)]);
-    H::task_end(rt);
-    let r = r?;
+    let r = with_task(rt, true, |rt| rt.apply(a[1] as O, &[bx(0)]))?;
     dec(a[2] as O);
     o(cell(rt, TASK, r, bx(0)))
 }
@@ -216,10 +226,7 @@ pub(crate) fn io_map_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
         return o(continuation(rt, a[3] as O, a[2] as O, 2));
     }
     let v = task_value(rt, a[3] as O)?;
-    H::task_begin(rt);
-    let r = rt.apply(a[2] as O, &[v, bx(0)]);
-    H::task_end(rt);
-    let r = r?;
+    let r = with_task(rt, a[5] == 0, |rt| rt.apply(a[2] as O, &[v, bx(0)]))?;
     dec(a[4] as O);
     o(cell(rt, TASK, r, bx(0)))
 }
@@ -230,10 +237,7 @@ pub(crate) fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
         return o(continuation(rt, a[2] as O, a[3] as O, 3));
     }
     let v = task_value(rt, a[2] as O)?;
-    H::task_begin(rt);
-    let r = rt.apply(a[3] as O, &[v, bx(0)]);
-    H::task_end(rt);
-    let r = r?;
+    let r = with_task(rt, a[5] == 0, |rt| rt.apply(a[3] as O, &[v, bx(0)]))?;
     dec(a[4] as O);
     o(r)
 }
