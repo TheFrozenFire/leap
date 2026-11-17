@@ -2162,7 +2162,7 @@ impl Nested {
             if !input.t.level_eq(level, result) {
                 return Err("nested container's universe level differs from its block's".into());
             }
-            let position = self.inds.iter().position(|i| i.d.name == *aux).unwrap();
+            let position = self.inds.iter().position(|i| i.d.name == *aux).ok_or("missing nested auxiliary")?;
             let index = input.t.subst_level(index, &params, us.as_slice());
             if !input.t.level_eq(index, index_levels[position]) {
                 return Err("nested container's index level differs from its auxiliary's".into());
