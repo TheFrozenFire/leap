@@ -507,6 +507,8 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.m.reset();
+        // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
+        self.m.st().ex.release_unused_pages();
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
             for (k, v) in &self.scope.options {
