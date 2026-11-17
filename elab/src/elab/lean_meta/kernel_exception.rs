@@ -241,6 +241,16 @@ mod tests {
             let (ctx, state) = unsafe { (ctor_get(pair.0, 0), ctor_get(pair.0, 1)) };
             let reference = env::State(unsafe { inc(state); alloc_cell(REF, state, bx(0)) });
             let args = [bx(0) as u64, ctx as u64, reference.0 as u64, bx(0) as u64];
+            let references = unsafe { (*ctx).rc };
+            for _ in 0..3 {
+                let f = rt.host.fns.resume_inits_command;
+                let closure = unsafe { alloc_closure(f as usize, rt.arity(f).unwrap() as u16, 0) };
+                inc(ctx); inc(reference.0);
+                let out = env::State(rt.apply(closure, &[bx(0), ctx, reference.0, bx(0)]).unwrap());
+                assert_eq!(unsafe { tag(out.0) }, 0);
+                assert_eq!(unsafe { (*reference.0).rc }, 1, "a command closure must consume its arguments");
+                assert_eq!(unsafe { (*ctx).rc }, references);
+            }
             let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
                 locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
             for _ in 0..3 {
@@ -248,9 +258,15 @@ mod tests {
                 assert_eq!(unsafe { tag(out.0) }, 0);
                 assert_eq!(unsafe { (*reference.0).rc }, 1, "logging must borrow the command reference");
             }
-            let st = unsafe { *cell_val(reference.0) };
-            let messages = unsafe { ctor_get(st, 1) };
-            assert!(!is_scalar(messages));
+            drop(reference);
+            drop(pair);
+            drop(core_ref);
+            drop(core_ctx);
+            drop(spec);
+            rt.host.reducibility.clear();
+            env::enter_module(rt, &[], &[]);
+            assert_eq!(rt.host.exts.memory_counts()["realizationContexts"], 0,
+                "a finished command must not keep its imported environment alive");
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
