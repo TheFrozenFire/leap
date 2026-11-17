@@ -1726,12 +1726,15 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
     Ok(es)
 }
 
-/// Cache the `RecordEntry`s Lean code gave with the logged record `id`.
-pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) {
+/// Cache the `RecordEntry`s Lean code gave with the logged record `id`, their terms outliving the declaration (the
+/// module's later declarations and its export read them).
+pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) -> R<()> {
+    super::handles::make_lasting(&mut rt.host, entries.0, bx(0))?;
     inc(entries.0);
     if let Some(old) = rt.host.exts.record_entries.insert(id, entries.0) {
         dec(old);
     }
+    Ok(())
 }
 
 /// Forget the cached entries of the records of the modules that ended.
@@ -3045,7 +3048,7 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                     let elab = rt.host.elab();
                     // An enclosing realization can include a nested realization's same map entry.
                     if !elab.effects.entries.contains(&record) && let Some(id) = elab.take_lean_record(record, &entries) {
-                        cache_record_entries(rt, id, entries);
+                        cache_record_entries(rt, id, entries)?;
                     }
                 }
             }
