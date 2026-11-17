@@ -1033,7 +1033,13 @@ impl<C: Core> Elab<C> {
     fn add_on_branch<T>(&mut self, fork: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if fork {
             let decl_name = self.decl_name;
-            self.with_aux_name_base(decl_name, f)
+            // On the proof's branch: what it adds to environment extensions with `asyncMode := .local` (namespaces among
+            // them) stays there.
+            let saved = self.async_proof;
+            self.async_proof = true;
+            let r = self.with_aux_name_base(decl_name, f);
+            self.async_proof = saved;
+            r
         } else {
             f(self)
         }

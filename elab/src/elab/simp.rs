@@ -1489,7 +1489,12 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 Kind::Eq => {
-                    let eq = self.mk_eq(xs[i], ys[i])?;
+                    // The congruence theorem's hypothesis, at the parameter's type (`forallBoundedTelescope` of the
+                    // function's type, annotations cleaned up), not the argument's inferred one.
+                    let ty = self.simp_param_type(f, &xs, i)?;
+                    let ty = self.cleanup_annotations(ty);
+                    let u = self.m.get_level(ty)?;
+                    let eq = self.mk_const_app("Eq", &[u], &[ty, xs[i], ys[i]]);
                     let h = self.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
                     goals.push(self.mvar_id(h));
                     changes.push((i, SRes { expr: ys[i], proof: Some(h) }));

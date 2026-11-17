@@ -318,6 +318,12 @@ impl<C: Core> Elab<C> {
             return err("subst: the variable occurs in the other side");
         }
         let (vars, g) = self.revert(g, &[a_id, h], true)?;
+        // The equation mentions a variable reverted after it (`h : n = ↑i`, `i : Fin (n + 1)`): out of scope once the
+        // two are introduced, where Lean's elimination fails on it.
+        let hty0 = self.m.fdecl(h).ty;
+        if vars[2..].iter().any(|&y| self.depends_on(hty0, y)) {
+            return err("subst: the equation mentions a variable that depends on the substituted one");
+        }
         let (two, g) = self.intro_n(g, 2, &[], false, true)?;
         let (a2, h2) = (two[0], two[1]);
         let a = self.m.st().fvar(a2);

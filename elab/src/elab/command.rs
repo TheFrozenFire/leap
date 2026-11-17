@@ -1498,6 +1498,11 @@ impl<C: Core> Elab<C> {
                     Some(_) => "invalid 'end', name mismatch".to_string(),
                 });
             }
+            // The scope's local simp theorems leave their sets.
+            let kept = outer.saved.local_simp.len();
+            for &(set, decl, inv) in &self.scope.local_simp[kept.min(self.scope.local_simp.len())..] {
+                self.m.info_mut().erase_simp(set, decl, inv);
+            }
             self.scope = outer.saved;
             self.scope_effect(ParserEffect::PopScope);
         }

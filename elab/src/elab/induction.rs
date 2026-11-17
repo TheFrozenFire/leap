@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `ElimApp.mkElimApp`.
-    fn mk_elim_app(&mut self, info: &ElimInfo, targets: &[Expr]) -> R<ElimApp> {
+    fn mk_elim_app(&mut self, info: &ElimInfo, targets: &[Expr], tag: Name) -> R<ElimApp> {
         let mut f = info.elim;
         let mut ft = info.elim_ty;
         let mut motive = None;
@@ -169,7 +169,9 @@ impl<C: Core> Elab<C> {
                         m
                     }
                     BI::Default => {
-                        let m = self.m.new_mvar(d, MKind::SyntheticOpaque);
+                        // `mkElimApp`: the alternative's goal tagged `appendTag tag altName`.
+                        let alt_tag = super::hygiene::append_tag(&mut self.m.st().names, tag, bn);
+                        let m = self.m.new_mvar_named(d, MKind::SyntheticOpaque, alt_tag);
                         let k = alts.len();
                         let Some(&ai) = info.alts.get(k) else { return err("induction: ill-formed eliminator") };
                         alts.push(Alt { name: bn, info: ai, goal: self.mvar_id(m) });
@@ -764,7 +766,7 @@ impl<C: Core> Elab<C> {
         }
         let (generalized, g) = self.generalize_vars(g, &user, &targets, elim)?;
         self.goal_type(g);
-        let app = self.mk_elim_app(&info, &targets)?;
+        let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
         self.set_motive_arg(g, app.motive, &ids)?;
         self.m.assign(g, app.app);
         goals.remove(0);
@@ -786,7 +788,7 @@ impl<C: Core> Elab<C> {
         let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, false)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
-        let app = self.mk_elim_app(&info, &targets)?;
+        let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
         let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
         let motive_ty = self.m.infer(app.args[info.motive_pos])?;
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
@@ -867,7 +869,7 @@ impl<C: Core> Elab<C> {
         let elim = self.elim_for(&targets, false)?;
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
-        let app = self.mk_elim_app(&info, &targets)?;
+        let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
         let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
         let motive_ty = self.m.infer(app.args[info.motive_pos])?;
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;

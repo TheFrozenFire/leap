@@ -123,14 +123,14 @@ impl<C: Core> Elab<C> {
         }
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
-        if kind == AttrKind::Local {
-            return err("local simp attribute not supported yet");
-        }
         let post = attr.arg(1).nargs() == 0 || attr.arg(1).arg(0).kind() == self.m.n("Lean.Parser.Tactic.simpPost");
         let inv = attr.arg(2).nargs() > 0;
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
         if !self.m.is_prop(ty) {
+            if kind == AttrKind::Local {
+                return err("local simp attribute on a definition not supported yet");
+            }
             return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
         let exporting = self.exporting();
@@ -225,7 +225,15 @@ impl<C: Core> Elab<C> {
                 "levelParams": [], "inv": inv, "keys": keys, "priority": prio, "post": post, "perm": perm, "rfl": rfl,
                 "scope": scope,
             });
-            self.new_entries.push(rec);
+            if kind == AttrKind::Local {
+                // `addLocalEntry`: in force in this scope, not exported.
+                self.m.add_entry(&rec);
+            } else {
+                self.new_entries.push(rec);
+            }
+        }
+        if kind == AttrKind::Local {
+            self.scope.local_simp.push((set, decl, inv));
         }
         Ok(())
     }

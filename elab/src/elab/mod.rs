@@ -96,6 +96,8 @@ pub struct Scope {
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
+    /// Local simp theorems (simp set, declaration, `←`), in force until the scope ends.
+    pub local_simp: Vec<(Name, Name, bool)>,
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
@@ -366,6 +368,8 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
+    pub in_example: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -475,6 +479,7 @@ impl<C: Core> Elab<C> {
             branch_realized: Default::default(),
             async_branch: false,
             async_proof: false,
+            in_example: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,

@@ -63,9 +63,10 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
-        } else if self.async_realized.remove(&n) {
+        } else if !self.in_example && self.async_realized.remove(&n) {
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
-            // found before the asynchronous one's original info (`allRealizations`).
+            // found before the asynchronous one's original info (`allRealizations`). Not in an `example`, whose
+            // environment is discarded.
             if self.in_file
                 && self.module_file
                 && !self.m.st_ref().names.is_private(n)
@@ -100,6 +101,10 @@ impl<C: Core> Elab<C> {
         } else if private {
             Exported::Absent
         } else if matches!(c.kind, Kind::Thm { .. }) {
+            Exported::Axiom
+        } else if self.m.module_of(for_const).is_some() && matches!(c.kind, Kind::Def { .. } | Kind::Opaque { .. }) {
+            // `addDeclCore` in the realization environment of an imported constant, the one just after importing,
+            // which is not exporting: a definition is exported as an axiom.
             Exported::Axiom
         } else {
             Exported::AsIs

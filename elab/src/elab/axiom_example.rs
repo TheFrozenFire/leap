@@ -110,7 +110,9 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
+        let outer = std::mem::replace(&mut self.in_example, true);
         let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
+        self.in_example = outer;
         self.scope = scope;
         self.new_entries.truncate(entries);
         self.effects.consts.truncate(consts);

@@ -202,8 +202,8 @@ pub struct MetaHost<C: Core> {
     /// The constants `realizeConst` must not realize for (`Elab::realizations_off`) while an attribute runs.
     realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
-    /// name generator as it began.
-    tasks: Vec<(usize, usize, usize, Vec<usize>)>,
+    /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
+    tasks: Vec<(usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
@@ -229,16 +229,18 @@ impl<C: Core> Host for MetaHost<C> {
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
-    fn task_begin(rt: &mut Rt<Self>) {
+    fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.host.elab();
-        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.aux_name_idx, e.aux_name_parents.clone());
+        let hb = isolated.then(|| e.m.enter_task_heartbeats());
+        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (decls, lemmas, idx, parents) = rt.host.tasks.pop().expect("a task began");
+        let (decls, lemmas, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
         let e = rt.host.elab();
+        if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
         e.aux_decls.truncate(decls);
         e.module_aux_lemmas.truncate(lemmas);
         e.aux_name_idx = idx + 1;
