@@ -61,10 +61,9 @@ impl<C: Core> Elab<C> {
                 Kind::Cast => "cast",
                 Kind::Subsingleton => "subsingletonInst",
             }).collect();
-            // Lean's `congrKindsExt.insert` runs in the realization's environment: the module's later code finds the
-            // kinds, its export does not have them.
             let rec = serde_json::json!({ "congrKinds": crate::run::name_json(&self.m.st_ref().names, name), "kinds": kinds });
             self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
         }
         Ok(())
     }
