@@ -1471,8 +1471,8 @@ impl<C: Core> Elab<C> {
         self.tac_apply_rfl(goals)
     }
 
-    /// `eq_refl` (`MVarId.refl`): the target in whnf (`getType'`) an equation whose sides are definitionally equal,
-    /// closed by `Eq.refl`.
+    /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
+    /// (`getType'`) an equation whose sides are definitionally equal, closed by `Eq.refl`.
     fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
@@ -1484,7 +1484,11 @@ impl<C: Core> Elab<C> {
             return err("eq_refl: equality expected");
         }
         let (a, l, r) = (args[0], self.m.instantiate_mvars(args[1]), self.m.instantiate_mvars(args[2]));
-        if !self.m.is_def_eq(l, r)? {
+        let old = self.m.cfg_mut().assign_synthetic_opaque;
+        self.m.cfg_mut().assign_synthetic_opaque = true;
+        let ok = self.m.is_def_eq(l, r);
+        self.m.cfg_mut().assign_synthetic_opaque = old;
+        if !ok? {
             return err("eq_refl: the two sides are not definitionally equal");
         }
         let refl = self.m.n("Eq.refl");
@@ -1901,6 +1905,8 @@ impl<C: Core> Elab<C> {
     /// The rewrite of `e` by the equation `stx` (Lean's `MVarId.rewrite`): the new term, the proof of
     /// `e = eNew`, and the new goals.
     pub(super) fn rewrite_core(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
+        // `elabRewrite`: only metavariables made from here on are new goals.
+        let mark = self.m.num_mvars() as u32;
         let heq_in = match rule {
             Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
             Rule::Term(t) => t,
@@ -1994,13 +2000,44 @@ impl<C: Core> Elab<C> {
                 new.push(m);
             }
         }
+        new.retain(|&m| m >= mark);
         Ok((e_new, prf, new))
+    }
+
+    /// Lean's `finishElabRewrite`: the new goals left unassigned, a proof goal made synthetic opaque (a fresh one of
+    /// its type standing for it), so that later unification assigns other metavariables to it rather than it.
+    fn finish_rewrite_goals(&mut self, new: Goals) -> R<Goals> {
+        let mut out = Vec::new();
+        for m in new {
+            if self.m.is_assigned(m) {
+                continue;
+            }
+            let d = self.m.mdecl(m);
+            let (ty, lctx, kind) = (d.ty, d.lctx, d.kind);
+            if kind == MKind::SyntheticOpaque {
+                out.push(m);
+                continue;
+            }
+            let saved = self.m.lctx();
+            self.m.set_lctx(lctx);
+            let ng = self.m.is_prop(ty).then(|| self.new_goal_of(m, ty));
+            self.m.set_lctx(saved);
+            match ng {
+                Some(ng) => {
+                    self.m.assign(m, ng);
+                    out.push(self.mvar_id(ng));
+                }
+                None => out.push(m),
+            }
+        }
+        Ok(out)
     }
 
     pub(super) fn rewrite_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(target, rule, symm))?;
+        let new = self.finish_rewrite_goals(new)?;
         self.replace_target_eq(g, target, t_new, prf, new, goals)
     }
 
@@ -2032,6 +2069,7 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
         let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
+        let new = self.finish_rewrite_goals(new)?;
         self.replace_hyp_eq(g, target, x, t_new, prf, new, goals)
     }
 

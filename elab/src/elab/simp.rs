@@ -1334,8 +1334,10 @@ impl<C: Core> Elab<C> {
     /// instances quantified and equated by `Subsingleton.elim`.
     fn simp_app_auto(&mut self, ctx: &mut SimpCtx, e: Expr, args: &[Expr], infos: &[ParamDeps], kinds: &[Kind]) -> R<SRes> {
         let (f, _) = self.m.st_ref().app_args(e);
+        // `tryAutoCongrTheorem?` has no theorem for more arguments than the function's type shows (an over-applied
+        // `dite` of functions); `congrDefault` then simplifies by `congrArgs`.
         if kinds.len() != args.len() {
-            return Ok(SRes::same(e));
+            return self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos));
         }
         let mut cur = args.to_vec();
         let mut changes: Vec<(usize, SRes)> = Vec::new();

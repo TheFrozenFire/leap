@@ -325,14 +325,14 @@ mod tests {
         }
         for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
         let cache = std::env::temp_dir().join(format!("leap-view-layers-{}", std::process::id()));
-        for run in 0..2 {
+        for run in 0..3 {
             if run > 0 {
                 info = Info::default();
                 for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
             }
             info.prepare_instance_priorities();
-            info.cache_views(&cache);
-            if run > 0 { info.plan_views(&modules, [a, b, c]); }
+            if run > 0 { info.cache_views(&cache); }
+            if run == 2 { info.plan_views(&modules, [a, b, c]); }
             for m in [b, c, a, b, c] {
                 if run > 0 { modules.current = Some(m); }
                 let visible = modules.visible(m);

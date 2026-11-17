@@ -601,25 +601,27 @@ impl LevelStore {
     }
 }
 
-/// Lean's lexicographic `Name.lt`.
+/// Lean's `Name.lt`.
 pub fn name_lt(names: &Names, a: Name, b: Name) -> bool {
-    let pa = names.parts(a);
-    let pb = names.parts(b);
-    for (x, y) in pa.iter().zip(pb.iter()) {
-        match (x, y) {
-            (Part::Num(i), Part::Num(j)) => {
-                if i != j {
-                    return i < j;
-                }
-            }
-            (Part::Num(_), Part::Str(_)) => return true,
-            (Part::Str(_), Part::Num(_)) => return false,
-            (Part::Str(i), Part::Str(j)) => {
-                if i != j {
-                    return names.sym_str(*i) < names.sym_str(*j);
-                }
-            }
-        }
+    name_cmp(names, a, b) == std::cmp::Ordering::Less
+}
+
+/// Lean's `Name.cmp`: a numeric last component before a string one; otherwise the prefixes first (a shorter name
+/// is smaller), then the last components.
+pub fn name_cmp(names: &Names, a: Name, b: Name) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if a == b {
+        return Ordering::Equal;
     }
-    pa.len() < pb.len()
+    match (a.is_anon(), b.is_anon()) {
+        (true, _) => return Ordering::Less,
+        (_, true) => return Ordering::Greater,
+        _ => {}
+    }
+    match (names.part(a), names.part(b)) {
+        (Part::Num(i), Part::Num(j)) => name_cmp(names, names.prefix(a), names.prefix(b)).then(i.cmp(&j)),
+        (Part::Num(_), Part::Str(_)) => Ordering::Less,
+        (Part::Str(_), Part::Num(_)) => Ordering::Greater,
+        (Part::Str(i), Part::Str(j)) => name_cmp(names, names.prefix(a), names.prefix(b)).then_with(|| names.sym_str(i).cmp(names.sym_str(j))),
+    }
 }

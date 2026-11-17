@@ -150,6 +150,10 @@ impl<C: Core> Sync<C> {
             f,
         }
     }
+    /// The reverse context map owns one reference per Lean context address.
+    fn cache_context(&mut self, lctx: O, ctx: Ctx) {
+        if self.ctx_of.insert(lctx as usize, ctx).is_none() { inc(lctx); }
+    }
     fn record(&mut self, version: Version<C::Saved>) {
         self.versions.push(version);
         if self.until_collection == 0 {
@@ -196,6 +200,9 @@ impl<C: Core> Sync<C> {
             dec(o);
         }
         crate::shared::clear_map(&mut self.insts_of);
+        for (lctx, _) in self.ctx_of.drain() {
+            dec(lctx as O);
+        }
         crate::shared::clear_map(&mut self.ctx_of);
     }
 }
@@ -273,7 +280,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         rt.host.sync.converted_ctx.insert(ctx.0, prev);
     }
     rt.host.sync.lctx_of.insert(c.0, l);
-    rt.host.sync.ctx_of.insert(l as usize, c);
+    rt.host.sync.cache_context(l, c);
     Ok(l)
 }
 
@@ -457,8 +464,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         }
         rt.host.elab().m.set_lctx(saved);
     }
-    inc(l);
-    rt.host.sync.ctx_of.insert(l as usize, c);
+    rt.host.sync.cache_context(l, c);
     Ok(c)
 }
 
