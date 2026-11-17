@@ -641,6 +641,16 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
     }
 }
 
+/// The brackets of a binder with binder info `bi`, as Lean prints them.
+fn binder_brackets(bi: crate::expr::BI) -> (&'static str, &'static str) {
+    match bi {
+        crate::expr::BI::Default => ("(", ")"),
+        crate::expr::BI::Implicit => ("{", "}"),
+        crate::expr::BI::StrictImplicit => ("⦃", "⦄"),
+        crate::expr::BI::Inst => ("[", "]"),
+    }
+}
+
 pub(crate) fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
     if depth == 0 {
         return "…".into();
@@ -665,8 +675,14 @@ pub(crate) fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
             }
             s + ")"
         }
-        E::Lam(x, _, t, b) => format!("(fun {} : {} => {})", n(x), show_expr(st, t, d), show_expr(st, b, d)),
-        E::Pi(x, _, t, b) => format!("(({} : {}) → {})", n(x), show_expr(st, t, d), show_expr(st, b, d)),
+        E::Lam(x, bi, t, b) => {
+            let (l, r) = binder_brackets(bi);
+            format!("(fun {l}{} : {}{r} => {})", n(x), show_expr(st, t, d), show_expr(st, b, d))
+        }
+        E::Pi(x, bi, t, b) => {
+            let (l, r) = binder_brackets(bi);
+            format!("({l}{} : {}{r} → {})", n(x), show_expr(st, t, d), show_expr(st, b, d))
+        }
         E::Let(x, t, v, b, nd) => format!("({} {} : {} := {}; {})", if nd { "have" } else { "let" }, n(x), show_expr(st, t, d), show_expr(st, v, d), show_expr(st, b, d)),
         E::Nat(x) => x.to_string(),
         E::BigNat(i) => st.ex.bignats[i as usize].to_string(),

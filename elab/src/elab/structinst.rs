@@ -868,7 +868,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The value of field `x` in Lean's `fieldMap` once it is known; `None` while it is a hole (the default using it
-    /// is not ready).
+    /// is not ready). A hole stands as its metavariable, as in Lean's `fieldMap`, so that the applications of it in a
+    /// default value are beta-reduced when it is instantiated.
     fn field_value(&mut self, x: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
         if let Some(&(_, a)) = values.iter().rev().find(|(n, _)| *n == x) {
             if let Some(&(_, _, mv)) = holes.iter().find(|(_, f, _)| *f == x) {
@@ -876,6 +877,7 @@ impl<C: Core> Elab<C> {
                 if !self.m.is_assigned(m) {
                     return Ok(None);
                 }
+                return Ok(Some(mv));
             }
             return Ok(Some(self.m.instantiate_mvars(a)));
         }
