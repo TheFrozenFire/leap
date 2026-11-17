@@ -67,6 +67,11 @@ impl Objects {
     }
 
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        self.copy_immutable(rt, root).map(|(value, _)| value)
+    }
+
+    /// The converted value, and whether no mutable cell or extension version can introduce local handles.
+    pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
@@ -77,15 +82,15 @@ impl Objects {
             }).map(|r| (r.begin, r.begin + r.size)));
             self.generation = rt.host.im.generation;
         }
-        if is_scalar(root) || root.is_null() { return Ok(root); }
+        if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         let key = root as usize;
         if self.images.contains(key) || self.persistent.contains(key) {
             inc(root);
-            return Ok(root);
+            return Ok((root, true));
         }
         if let Some(&(_, output)) = self.stable.get(&key) {
             inc(output);
-            return Ok(output);
+            return Ok((output, true));
         }
         let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
@@ -255,9 +260,9 @@ impl Objects {
                     self.stable.insert(key, (o, output));
                 }
             }
-            let output = value(root, &values).0;
+            let (output, immutable) = value(root, &values);
             inc(output);
-            Ok(output)
+            Ok((output, immutable))
         })();
         for (_, (object, _)) in values { if !object.is_null() { dec(object); } }
         result
