@@ -119,8 +119,7 @@ fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
 
 /// A native elaborator call made from CoreM retains both the Core state and its reader's options.
 pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    inc(ctx);
-    let opts = rt.call(rt.host.fns.core_options, &[ctx as u64])? as O;
+    let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;

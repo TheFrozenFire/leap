@@ -187,20 +187,16 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
         e.m.add_aux(c);
     }
     let lctx_native = rt.host.elab().m.lctx();
-    let lctx = state::lean_lctx(rt, lctx_native)?;
-    inc(lctx);
+    let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
     let lean_exprs: Vec<O> = exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
     let lean_names: Vec<O> = name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
     rt.host.elab().m.set_lctx(saved);
     let module = rt.host.elab().module;
     let env_root = env::environment(rt, module)?;
-    let env = env_root.argument(rt, rt.host.fns.log_kernel_exception, 1);
-    let (exprs, names) = (lean_rt::prims::array::mk_array(&lean_exprs), lean_rt::prims::array::mk_array(&lean_names));
-    inc(a[0] as O);
-    inc(a[1] as O);
-    inc(a[2] as O);
+    let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
+    let msg = env::State(mk_string(msg));
     let f = rt.host.fns.log_kernel_exception;
-    let out = rt.call(f, &[a[0], env, lctx as u64, bx(kind) as u64, names as u64, exprs as u64, mk_string(msg) as u64, a[1], a[2], bx(0) as u64]);
+    let out = rt.call_borrowing(f, &[a[0], env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, a[1], a[2], bx(0) as u64]);
     rt.host.elab().m.truncate_aux(aux);
     for n in provisional {
         if let Some(o) = rt.host.exts.consts.remove(&n.0) {
@@ -208,4 +204,54 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn boundary_helpers_release_the_callers_context_and_command_reference() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let spec = env::State(super::super::frame::spec(rt, super::super::frame::FrameIn {
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0),
+            }).unwrap());
+            let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
+            let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let core_ctx = env::State(env::est_value(rt, out, "core context").unwrap());
+            let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
+            let state = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let core_ref = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
+            let references = unsafe { (*core_ctx.0).rc };
+            for _ in 0..3 {
+                super::super::options::with_core(rt, core_ctx.0, core_ref.0, |_| Ok(())).unwrap().unwrap();
+                assert_eq!(unsafe { (*core_ctx.0).rc }, references, "an option query must borrow its context");
+            }
+            let f = super::super::fun(rt, "Leap.FrameSpec.command");
+            let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let pair = env::State(env::est_value(rt, out, "command state").unwrap());
+            let (ctx, state) = unsafe { (ctor_get(pair.0, 0), ctor_get(pair.0, 1)) };
+            let reference = env::State(unsafe { inc(state); alloc_cell(REF, state, bx(0)) });
+            let args = [bx(0) as u64, ctx as u64, reference.0 as u64, bx(0) as u64];
+            let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
+                locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
+            for _ in 0..3 {
+                let out = env::State(log(rt, &args, &report).unwrap() as O);
+                assert_eq!(unsafe { tag(out.0) }, 0);
+                assert_eq!(unsafe { (*reference.0).rc }, 1, "logging must borrow the command reference");
+            }
+            let st = unsafe { *cell_val(reference.0) };
+            let messages = unsafe { ctor_get(st, 1) };
+            assert!(!is_scalar(messages));
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 }
