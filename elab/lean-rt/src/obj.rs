@@ -113,7 +113,7 @@ pub unsafe fn is_persistent(o: O) -> bool {
 // Allocation.
 //
 // Cells up to `SMALL` bytes come from per-thread free lists by size class (multiples of 8 bytes), carved from
-// chunks; larger ones come from the global allocator. Empty chunks can be returned at declaration boundaries.
+// chunks; larger ones come from the global allocator. Empty chunks can be returned at module boundaries.
 // A cell is freed with the size it was allocated with, which `byte_size` recomputes from the object.
 
 const SMALL: usize = 512;
@@ -175,7 +175,7 @@ pub fn small_object_memory() -> (usize, usize) {
     })
 }
 
-/// Return completely empty small-object chunks at a declaration boundary. Geometric scan intervals bound
+/// Return completely empty small-object chunks at a module boundary. Geometric scan intervals bound
 /// the free-list traversal when live objects occupy most chunks. Allocation and release keep their fast paths.
 pub fn release_unused_small_objects() -> usize {
     FREE.with(|f| unsafe {

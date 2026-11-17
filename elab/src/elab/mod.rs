@@ -540,10 +540,6 @@ impl<C: Core> Elab<C> {
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
-        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
-        }
     }
 
     /// Syntax standing for an elaborated term.
