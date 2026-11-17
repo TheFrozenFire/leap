@@ -1103,7 +1103,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
-      noncomputableExt.name, defeqAttr.ext.name] ++
+      noncomputableExt.name, defeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1165,6 +1165,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let (scope, e) := scopeOf e
       out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
         ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[])
+  if changed.contains unificationHintExtension.ext.name then
+    for e in newEntries unificationHintExtension env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (record [("unificationHint", nameToJson e.val), ("scope", scope),
+        ("keys", toJson (e.keys.map keyToString))], #[])
   if changed.contains Term.termElabAttribute.ext.ext.name then
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
@@ -1224,6 +1229,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (defeqAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("defeq", nameToJson n)], #[recordEntry defeqAttr.ext.name n])
+  if changed.contains matchPatternAttr.ext.name then
+    let old := matchPatternAttr.ext.getState env₀
+    for n in (matchPatternAttr.ext.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
   for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
     if changed.contains ext then
       let old ← tagState ext env₀
