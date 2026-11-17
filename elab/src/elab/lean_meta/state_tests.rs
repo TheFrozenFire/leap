@@ -12,6 +12,25 @@ fn declaration(m: O) -> O {
 }
 
 #[test]
+fn context_maps_release_each_owned_reference_at_declaration_end() {
+    let mut sync = Sync::<crate::meta::Meta>::new(Fns::default());
+    let lctx = unsafe { alloc_ctor(0, 0, 0) };
+    sync.cache_context(lctx, Ctx(1));
+    assert_eq!(unsafe { (*lctx).rc }, 2);
+    sync.cache_context(lctx, Ctx(2));
+    assert_eq!(unsafe { (*lctx).rc }, 2);
+    assert_eq!(sync.ctx_of[&(lctx as usize)], Ctx(2));
+    inc(lctx);
+    sync.lctx_of.insert(2, lctx);
+    sync.end_declaration();
+    assert_eq!(unsafe { (*lctx).rc }, 1);
+    assert!(sync.ctx_of.is_empty());
+    sync.end_declaration();
+    assert_eq!(unsafe { (*lctx).rc }, 1);
+    dec(lctx);
+}
+
+#[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn fresh_and_retyped_goal_tags_survive_round_trip() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_goal_tags).unwrap().join().unwrap();
