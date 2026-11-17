@@ -1183,9 +1183,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
           #[recordEntry reducibilityCoreExt.name (n, status)])
   if changed.contains `eqnsAttribute then
     if let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == `eqnsAttribute) then
+      -- The declarations `env` gives equations beyond `env₀` (the extension exports its state as a whole).
+      let old : NameSet := (moduleEntries env₀ ext).foldl (fun s e => s.insert (eqnsEntry e).1) {}
       for e in moduleEntries env ext do
         let (n, thms) := eqnsEntry e
-        out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[])
+        unless old.contains n do
+          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
     for entry in newEntries ext env₀ env do

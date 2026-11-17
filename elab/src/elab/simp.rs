@@ -3500,7 +3500,8 @@ impl<C: Core> Elab<C> {
 
     /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
     /// definition), those of inactive scopes left out.
-    fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
+    /// The declarations simp set `set` unfolds (its `toUnfold`), in `ctx` as well.
+    pub(crate) fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.info().simp_set(set) else { return };
         let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);

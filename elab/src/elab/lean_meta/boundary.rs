@@ -1384,11 +1384,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer = std::mem::take(&mut rt.host.sync.versions);
     rt.host.sync.depth = 0;
     let command = std::mem::replace(&mut rt.host.command, false);
-    let state = unsafe { *cell_val(s_ref) };
+    let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
-    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state, 2), 0), 2)) };
-    inc(state);
-    let opts = rt.call(rt.host.fns.command_options, &[state as u64])? as O;
+    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
+    let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
     let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
     // The messages other than errors the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
@@ -1399,7 +1398,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
     rt.host.elab().info_readers -= 1;
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.host.elab().info.trees.split_off(trees0);
@@ -1439,12 +1438,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             if let Some(rep) = rt.host.elab().m.take_kernel_report() {
                 return super::kernel_exception::log(rt, a, &rep);
             }
-            let m = mk_string(&msg);
-            inc(a[0] as O);
-            inc(a[1] as O);
-            inc(a[2] as O);
+            let m = super::env::State(mk_string(&msg));
             let f = rt.host.fns.log_command_error;
-            rt.call(f, &[a[0], m as u64, a[1], a[2], bx(0) as u64])
+            rt.call_borrowing(f, &[a[0], m.0 as u64, a[1], a[2], bx(0) as u64])
         }
         Err(e) => ex_error(rt, e),
     }

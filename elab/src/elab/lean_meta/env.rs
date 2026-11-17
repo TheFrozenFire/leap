@@ -124,6 +124,7 @@ impl Drop for State {
 struct Version {
     index: usize,
     dead: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+    _scope: Option<realize::Root>,
 }
 
 unsafe fn drop_version(data: usize) {
@@ -137,6 +138,7 @@ struct Constants {
     epoch_scope: usize,
     materialized: std::cell::Cell<O>,
     retired: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
+    _scope: Option<realize::Root>,
 }
 
 unsafe fn drop_constants(data: usize) {
@@ -146,7 +148,9 @@ unsafe fn drop_constants(data: usize) {
 }
 
 fn constants_object<C: Core>(rt: &Rt<H<C>>, epoch_scope: usize) -> O {
-    let constants = Constants { epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: rt.host.exts.retired_objects.clone() };
+    let scope = epoch_scope >> 32;
+    let constants = Constants { epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: rt.host.exts.retired_objects.clone(),
+        _scope: (scope != 0).then(|| rt.host.exts.realizations.root(scope)) };
     unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(constants)) as usize, drop_constants) }
 }
 
@@ -366,7 +370,10 @@ impl Exts {
         })
     }
     fn version_object(&self, index: usize) -> O {
-        let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone() }));
+        let scope = if index & (1 << 63) != 0 { index & !(1 << 63) }
+            else if index != 0 { self.version_scopes[index - 1] } else { 0 };
+        let payload = Box::into_raw(Box::new(Version { index, dead: self.dead_versions.clone(),
+            _scope: (scope != 0).then(|| self.realizations.root(scope)) }));
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
@@ -399,10 +406,11 @@ impl Exts {
 
     pub fn forget_terms(&mut self) {
         for (_, o) in self.consts.drain() { dec(o); }
-        self.collect_versions();
         loop {
+            self.collect_versions();
+            let collected = self.realizations.collect();
             let retired = std::mem::take(&mut *self.retired_objects.borrow_mut());
-            if retired.is_empty() { break; }
+            if retired.is_empty() && !collected { break; }
             for o in retired { dec(o); }
         }
     }
@@ -447,6 +455,10 @@ fn opaque(what: usize) -> O {
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     if let Some(o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o.clone());
+    }
+    if let Some(env) = realize::active_environment(rt, module) {
+        rt.host.exts.envs.insert(module.0, env.clone());
+        return Ok(env);
     }
     let consts = constants_object(rt, rt.host.exts.epoch);
     let exts = rt.host.exts.version_object(0);
@@ -2106,6 +2118,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
     if let Some((module, _)) = order.last() { rt.host.exts.advance_import_plan(module); }
     rt.host.grind_simprocs.clear();
+    rt.host.exts.realizations.forget_imported();
     rt.host.exts.envs.clear();
     rt.host.exts.module_constant_map = None;
     rt.host.exts.ordered_entries.clear();
@@ -2723,7 +2736,14 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
                 }
             }
         }
-        k => unsafe { alloc_closure(f as usize, k as u16, 0) },
+        _ => {
+            // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
+            let boxed = super::boxed_function(rt, f)?;
+            if boxed != f {
+                load_reachable(rt, env, rt.fns[boxed as usize].name)?;
+            }
+            super::closure(rt, boxed)?
+        }
     };
     Ok(mk(1, &[v], 0) as u64)
 }
@@ -3158,7 +3178,7 @@ mod import_tests {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
         let map = mk(0, &[version], 0);
-        let payload = Constants { epoch_scope: 7, materialized: std::cell::Cell::new(map), retired: exts.retired_objects.clone() };
+        let payload = Constants { epoch_scope: 7, materialized: std::cell::Cell::new(map), retired: exts.retired_objects.clone(), _scope: None };
         let consts = unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(payload)) as usize, drop_constants) };
         let saved = State(mk(0, &[consts], 0));
         exts.envs.insert(0, saved.clone());
