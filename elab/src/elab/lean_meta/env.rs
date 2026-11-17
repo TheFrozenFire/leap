@@ -83,6 +83,13 @@ struct ScopedImports {
     lifetime: lifetimes::ScopedPlan,
 }
 
+#[derive(Clone)]
+struct CheckedEnvironment {
+    object: State,
+    scope: usize,
+    exporting: bool,
+}
+
 struct RegistryArray {
     source: u32,
     input: O,
@@ -294,7 +301,7 @@ pub struct Exts {
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
     /// The last environment whose shape was checked, owned until the declaration ends.
-    checked_env: Option<State>,
+    checked_env: Option<CheckedEnvironment>,
 }
 
 impl Exts {
@@ -1277,6 +1284,16 @@ fn is_imported_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let (env, name) = (a[0] as O, a[1] as O);
+    if let Some(checked) = &rt.host.exts.checked_env
+        && checked.object.0 == env && !checked.exporting
+        && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
+        && (a[2] & 1 == 0 || rt.host.elab().async_realized.is_empty())
+        && !is_scalar(name) && unsafe { (*name).rc } == 0
+        && rt.host.exts.found.contains(&(name as usize))
+    {
+        return Ok(1);
+    }
     realize::with_environment(rt, a[0] as O, |rt| contains_active(rt, a))
 }
 
@@ -1302,9 +1319,10 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 }
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
-    if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.0 != env) {
+    if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.object.0 != env) {
         check_env(env)?;
-        rt.host.exts.checked_env = Some(State::retain(env));
+        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::retain(env),
+            scope: realize::scope(env), exporting: exporting(env) });
     }
     if exporting(env) {
         let n = native_name(&mut rt.host, name);
@@ -3340,6 +3358,17 @@ mod import_tests {
             let rt = &mut layer.rt;
             let full = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(full) }, 1);
+            let env = environment(rt, Name::ANON).unwrap();
+            let query = [env.0 as u64, lean_name(&mut rt.host, name) as u64, 0];
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            e.async_realized.insert(name);
+            assert_eq!(contains(rt, &[query[0], query[1], 1]).unwrap(), 0);
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            e.branch_realized.insert(name);
+            assert_eq!(contains(rt, &[query[0], query[1], 1]).unwrap(), 1);
+            e.async_realized.clear();
+            e.branch_realized.clear();
             e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original });
             let axiom = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(axiom) }, 0);
