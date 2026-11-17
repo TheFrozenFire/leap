@@ -316,7 +316,7 @@ pub struct Fun<H: Host> {
     pub name: O,
     /// Name-based primitive classification, independent of the declaration's ownership ABI.
     primitive_builtin: std::cell::OnceCell<Option<Bi>>,
-    pub head: Option<DeclHead>,
+    pub head: Option<Head>,
     pub kind: Kind<H>,
     /// The decoded body, kept for the process.
     pub code: Option<&'static Prog>,
@@ -672,8 +672,7 @@ impl<H: Host> Rt<H> {
 
     /// Add an IR declaration (a `Lean.IR.Decl` object of a loaded image).
     pub fn add_decl(&mut self, d: O) {
-        let head = unsafe { decode_head(d) };
-        let name = head.name;
+        let name = unsafe { ctor_get(d, 0) };
         let id = self.fun_id(name);
         if self.fns[id as usize].head.is_some() {
             return;
@@ -681,14 +680,14 @@ impl<H: Host> Rt<H> {
         let f = &mut self.fns[id as usize];
         // `fun_id` resolves the registered implementation even before a declaration is available.
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
-        if !f.host && head.ext.is_none() { f.kind = Kind::Ir; }
-        f.head = Some(head);
+        if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
+        f.head = Some(unsafe { Head::new(d) });
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
     /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
     pub fn replace_decl(&mut self, d: O) {
-        let id = self.fun_id(unsafe { decode_head(d) }.name);
+        let id = self.fun_id(unsafe { ctor_get(d, 0) });
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -1921,7 +1920,7 @@ mod tests {
             name: rt.fns[f as usize].name,
             params: (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(),
             ret: Ty::U64, ext: None, body: bx(0),
-        });
+        }.into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
@@ -1977,7 +1976,7 @@ mod tests {
                     name: rt.fns[g as usize].name,
                     params: (0..4).map(|x| Param { x, borrow: true, ty: if x == 2 { Ty::Object } else { Ty::Erased } }).collect(),
                     ret: Ty::Object, ext: None, body: bx(0),
-                });
+                }.into());
                 let f = ir(&mut rt, "read_reference", 1, vec![], vec![]);
                 let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
                     instrs: vec![Instr::VDecl(1, Ty::Object, Expr::Fap(g, vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Erased]))],
@@ -2026,7 +2025,7 @@ mod tests {
                         params: (0..5).map(|x| Param { x, borrow: x != 3,
                             ty: if matches!(x, 2 | 3) { Ty::Object } else { Ty::Erased } }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
-                    });
+                    }.into());
                     let f = ir(&mut rt, "write_reference", 2, vec![], vec![]);
                     rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
                     rt.fns[f as usize].head.as_mut().unwrap().params[1].ty = Ty::Object;
@@ -2419,7 +2418,7 @@ mod tests {
                         name: rt.fns[f as usize].name,
                         params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
-                    });
+                    }.into());
                     // Exercise both initial resolution and the cached primitive entry.
                     for _ in 0..2 {
                         let values: Vec<_> = (0..n).map(|i| mk_string(&format!("argument {i}"))).collect();
@@ -2442,7 +2441,7 @@ mod tests {
                         name: rt.fns[fail as usize].name,
                         params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
                         ret: Ty::Object, ext: None, body: bx(0),
-                    });
+                    }.into());
                     for _ in 0..2 {
                         let values: Vec<_> = (0..n).map(|i| mk_string(&format!("failed argument {i}"))).collect();
                         let closure = unsafe { alloc_closure(fail as usize, n as u16, fixed as u16) };
@@ -2478,7 +2477,7 @@ mod tests {
             name: rt.fns[f as usize].name,
             params: (0..3).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
             ret: Ty::TObject, ext: None, body: bx(0),
-        });
+        }.into());
         for fixed in 0..=1 {
             for shared in [false, true] {
                 for partial in [false, true] {
@@ -2541,7 +2540,7 @@ mod tests {
         let p = Box::leak(Box::new(p));
         rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
             params: vec![Param { x: 0, borrow: false, ty: Ty::U8 }],
-            ret: Ty::U8, ext: None, body: bx(0) });
+            ret: Ty::U8, ext: None, body: bx(0) }.into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
         rt.entry[f as usize] = Entry::Ir(p);
@@ -2592,7 +2591,7 @@ mod tests {
                     let p = Box::leak(Box::new(p));
                     rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
                         params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
-                        ret: Ty::U32, ext: None, body: bx(0) });
+                        ret: Ty::U32, ext: None, body: bx(0) }.into());
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
                     rt.entry[f as usize] = Entry::Ir(p);
@@ -2650,7 +2649,7 @@ mod tests {
             name: rt.fns[cmp as usize].name,
             params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
             ret: Ty::U8, ext: None, body: bx(0),
-        });
+        }.into());
         let big = crate::prims::num::mk_nat_u64(u64::MAX);
         for explicit in 0..=1 {
             let f = named(&mut rt, &format!("branch{explicit}"));
@@ -2659,7 +2658,7 @@ mod tests {
                 name: rt.fns[f as usize].name,
                 params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
                 ret: Ty::U64, ext: None, body: bx(0),
-            });
+            }.into());
             let code = Code {
                 params: vec![0, 1], nvars: 3,
                 body: Block {
@@ -3196,7 +3195,7 @@ mod tests {
         rt.fns[f as usize].head = Some(DeclHead {
             name, params: (0..3).map(|x| Param { x, borrow: x == 0, ty: Ty::TObject }).collect(),
             ret: Ty::Object, ext: None, body: bx(0),
-        });
+        }.into());
         assert_eq!(rt.builtin(f), Some(Bi::ArrayInsert));
         rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = true;
         assert_eq!(rt.builtin(f), None);
@@ -3213,7 +3212,7 @@ mod tests {
             rt.fns[f as usize].head = Some(DeclHead {
                 name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
                 ret: Ty::U64, ext: None, body: bx(0),
-            });
+            }.into());
             assert_eq!(rt.builtin(f), Some(Bi::ExprHash));
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
@@ -3258,7 +3257,7 @@ mod tests {
             rt.fns[f as usize].kind = Kind::Ir;
             rt.fns[f as usize].head = Some(DeclHead {
                 name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }], ret: Ty::Object, ext: None, body: bx(0),
-            });
+            }.into());
             assert_eq!(rt.builtin(f), Some(bi));
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
@@ -3269,7 +3268,7 @@ mod tests {
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].head = Some(DeclHead {
             name, params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), ret: Ty::U8, ext: None, body: bx(0),
-        });
+        }.into());
         assert_eq!(rt.builtin(f), Some(Bi::ExprIsAppOf));
         rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
         assert_eq!(rt.builtin(f), None);
@@ -3327,7 +3326,7 @@ mod tests {
                             Param { x: 1, borrow: true, ty: Ty::Object },
                             Param { x: 2, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } },
                         ], ret: Ty::Object, ext: None, body: bx(0),
-                    });
+                    }.into());
                     let f = named(&mut rt, "reader");
                     let code = Code {
                         params: vec![0, 1], nvars: 3, jps: vec![],
@@ -3343,7 +3342,7 @@ mod tests {
                         params: vec![Param { x: 0, borrow: true, ty: Ty::Object },
                             Param { x: 1, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } }],
                         ret: Ty::Object, ext: None, body: bx(0),
-                    });
+                    }.into());
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
                     let first = mk_string("first");

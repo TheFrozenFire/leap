@@ -45,7 +45,7 @@ pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setu
     }
     for f in 0..rt.fns.len() {
         let syms = match &rt.fns[f].head {
-            Some(h) => h.ext.clone().unwrap_or_default(),
+            Some(h) => h.extern_symbols().unwrap_or_default().to_vec(),
             None => continue,
         };
         for s in syms {

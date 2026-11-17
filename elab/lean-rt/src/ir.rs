@@ -129,6 +129,52 @@ pub struct DeclHead {
     pub body: O,
 }
 
+/// A declaration signature decoded on first use. Imported declarations stay in their image;
+/// generated declarations retain their source object while the interpreter can call them.
+pub struct Head {
+    source: O,
+    decoded: std::cell::OnceCell<Box<DeclHead>>,
+}
+
+impl Head {
+    pub unsafe fn new(source: O) -> Self {
+        inc(source);
+        Self { source, decoded: Default::default() }
+    }
+
+    pub fn is_extern(&self) -> bool {
+        self.decoded.get().map_or_else(|| unsafe { tag(self.source) != 0 }, |h| h.ext.is_some())
+    }
+
+    pub fn extern_symbols(&self) -> Option<&[String]> {
+        if self.is_extern() { self.ext.as_deref() } else { None }
+    }
+}
+
+impl From<DeclHead> for Head {
+    fn from(head: DeclHead) -> Self {
+        Self { source: bx(0), decoded: std::cell::OnceCell::from(Box::new(head)) }
+    }
+}
+
+impl std::ops::Deref for Head {
+    type Target = DeclHead;
+    fn deref(&self) -> &DeclHead {
+        self.decoded.get_or_init(|| Box::new(unsafe { decode_head(self.source) }))
+    }
+}
+
+impl std::ops::DerefMut for Head {
+    fn deref_mut(&mut self) -> &mut DeclHead {
+        let _ = std::ops::Deref::deref(self);
+        self.decoded.get_mut().expect("decoded signature")
+    }
+}
+
+impl Drop for Head {
+    fn drop(&mut self) { dec(self.source); }
+}
+
 pub fn nat(o: O) -> u32 {
     assert!(is_scalar(o), "IR index is not a small number");
     unbx(o) as u32
@@ -388,4 +434,34 @@ pub fn head_string(h: &DeclHead) -> String {
     }
     s += &format!(" : {}", ty_string(&h.ret));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signatures_decode_on_use_and_keep_generated_sources_alive() {
+        unsafe {
+            let name = crate::images::mk_name("Deferred.signature");
+            let params = crate::prims::array::mk_array(&[]);
+            let declaration = alloc_ctor(0, 4, 0);
+            for (i, value) in [name, params, bx(7), bx(0)].into_iter().enumerate() {
+                ctor_set(declaration, i, value);
+            }
+            let mut head = Head::new(declaration);
+            dec(declaration);
+            assert!(head.decoded.get().is_none());
+            assert!(!head.is_extern());
+            assert!(head.extern_symbols().is_none());
+            assert!(head.decoded.get().is_none());
+            assert!(head.params.is_empty());
+            assert_eq!(name_string(head.name), "Deferred.signature");
+            assert!(head.ret.is_obj());
+            let decoded = &**head.decoded.get().unwrap() as *const DeclHead;
+            head.ret = Ty::Erased;
+            assert_eq!(decoded, &*head as *const DeclHead);
+            assert!(!head.ret.is_obj());
+        }
+    }
 }
