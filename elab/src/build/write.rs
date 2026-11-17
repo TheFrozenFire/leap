@@ -226,10 +226,12 @@ impl<'a> Writer<'a> {
                 }
                 continue;
             }
-            // Of metadata, only the compiler's `borrowed` annotations are written, as stock's exports keep them.
+            // Of metadata, only the compiler's `borrowed` annotations and `noindex` are written, as stock's exports
+            // keep them.
             if let E::MData(kv, y) = node
                 && !self.metadata
                 && !st.is_borrowed(kv)
+                && !crate::meta::discr::is_noindex(st, kv)
             {
                 let i = self.exprs[&y];
                 self.exprs.insert(x, i);
@@ -313,7 +315,7 @@ impl<'a> Writer<'a> {
                 self.nat(y);
             }
             E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
-            E::MData(kv, y) if self.metadata => {
+            E::MData(kv, y) if self.metadata || crate::meta::discr::is_noindex(st, kv) => {
                 use crate::expr::KVal;
                 let entries = st.ex.kvs[kv.0 as usize].to_vec();
                 let keys: Vec<_> = entries.iter().map(|(key, value)| {

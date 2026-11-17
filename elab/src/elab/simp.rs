@@ -3578,7 +3578,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The theorems `preprocess` makes of the constant `c`, with their keys and whether they are permutations.
-    fn const_thms(&mut self, c: Name, inv: bool) -> R<Vec<ConstThm>> {
+    pub(super) fn const_thms(&mut self, c: Name, inv: bool) -> R<Vec<ConstThm>> {
         let s = self.m.save();
         self.m.enter_depth();
         let val = self.const_fresh_levels(c);

@@ -981,6 +981,9 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(h)?;
         let t = self.m.whnf_r(t);
         let t = self.m.instantiate_mvars(t);
+        // Lean's `match_expr` sees through annotations (`no_index` in instantiated statements) at every subterm, and
+        // atoms are compared up to defeq: the fact is read without them.
+        let t = self.m.st().strip_mdata(t);
         if self.trace_omega {
             eprintln!("omega fact: {}", self.show(t));
         }

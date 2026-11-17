@@ -293,7 +293,8 @@ pub struct Exts {
     /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
-    pub checked_env: usize,
+    /// The last environment whose shape was checked, owned until the declaration ends.
+    checked_env: Option<State>,
 }
 
 impl Exts {
@@ -408,6 +409,7 @@ impl Exts {
     }
 
     pub fn forget_terms(&mut self) {
+        self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
             self.collect_versions();
@@ -1299,12 +1301,10 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     contains_any(rt, env, name)
 }
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
-    // A persistent environment object checked once stays one.
-    if env as usize != rt.host.exts.checked_env {
+    // Holding the checked object prevents its address from being reused and keeps its shape immutable.
+    if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.0 != env) {
         check_env(env)?;
-        if unsafe { (*env).rc } == 0 {
-            rt.host.exts.checked_env = env as usize;
-        }
+        rt.host.exts.checked_env = Some(State::retain(env));
     }
     if exporting(env) {
         let n = native_name(&mut rt.host, name);

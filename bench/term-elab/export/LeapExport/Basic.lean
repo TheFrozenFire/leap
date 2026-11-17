@@ -184,13 +184,15 @@ def dumpNames (uparams : List Name) : M Json := do
   let nameIdxs ← uparams.mapM dumpName
   return nameIdxs.toJson
 
-/-- `e` without metadata but the compiler's `borrowed` annotations (`@&`), which code generation reads. -/
+/-- `e` without metadata but the compiler's `borrowed` annotations (`@&`), which code generation reads, and the
+`no_index` annotations (`noindex`), from which simp's and grind's discrimination tree keys are computed. -/
 def removeMData (e : Expr) : M Expr := do
   if let some x := (← get).noMDataExprs[(e : ExprStructEq)]? then
     return x
   let e' ← match e with
   | .mdata _ e' =>
-    if isMarkedBorrowed e then pure <| e.updateMData! (← removeMData e') else removeMData e'
+    if isMarkedBorrowed e || Meta.DiscrTree.hasNoindexAnnotation e then pure <| e.updateMData! (← removeMData e')
+    else removeMData e'
   | .fvar .. | .mvar ..=> unreachable!
   | .bvar .. | .sort .. | .const .. | .lit _ => pure e
   | .app f a =>
@@ -219,7 +221,13 @@ public partial def dumpExprAux (e : Expr) : M Nat := do
     | .fvar .. | .mvar .. => panic! "cannot export free variables or metavariables"
     | .mdata a e' =>
       let x ← dumpExprAux e'
-      record (fun _ => Binary.nat (Binary.tag 10) x) fun _ => .mkObj [
+      -- The binary form keeps the two annotations `removeMData` keeps: `borrowed` (10, the annotated expression) and
+      -- `noindex` (21, metadata with its entries: the key's name, the value's kind, the value).
+      let bin ← if Meta.DiscrTree.hasNoindexAnnotation e then
+          let k ← dumpName `noindex
+          pure fun (_ : Unit) => Binary.bool ((Binary.nat (Binary.nat (Binary.nat (Binary.tag 21) x) 1) k).push 1) true
+        else pure fun (_ : Unit) => Binary.nat (Binary.tag 10) x
+      record bin fun _ => .mkObj [
         ("mdata", .mkObj [
             ("data", a.toJson),
             ("expr", x)

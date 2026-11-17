@@ -294,6 +294,9 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
         handles::expr_flags(rt, o)
     }
+    fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> lean_rt::interp::R<O> {
+        handles::app(rt, f, a)
+    }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
         let (head, _) = handles::app_spine(rt, o, mdata)?;
         Ok(handles::expr(&mut rt.host, head))
@@ -1538,9 +1541,10 @@ pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
 /// The live handles, synchronized contexts and extension caches at a module boundary.
 pub fn memory_counts<C: Core>() -> serde_json::Value {
     let Some(m) = Meta::<C>::get() else { return serde_json::Value::Null };
+    let (reserved, live) = lean_rt::obj::small_object_memory();
     serde_json::json!({"handles": m.rt.host.hs.memory_counts(), "contexts": m.rt.host.sync.memory_counts(),
         "extensions": m.rt.host.exts.memory_counts(), "functions": m.rt.fns.len(),
-        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": lean_rt::obj::small_object_reserved()})
+        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": reserved, "smallObjectLive": live})
 }
 
 /// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.
@@ -2099,7 +2103,7 @@ impl<C: Core> Elab<C> {
     /// call's `forceExpose`).
     pub(super) fn add_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<()> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
-        let (ty, value) = (self.m.st().strip_mdata(ty), self.m.st().strip_mdata(value));
+        let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), ty), crate::env::strip_unexported_mdata(self.m.st(), value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));

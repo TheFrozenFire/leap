@@ -37,6 +37,7 @@ fn command() {
     match args.get(1).map(String::as_str) {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
         Some("build") => {
+            lean_rt::obj::prepare_file_build_allocator();
             // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
             // PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
