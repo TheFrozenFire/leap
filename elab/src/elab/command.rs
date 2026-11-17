@@ -317,15 +317,25 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
-        // Outside the header and body (`withDeclName`), on the command's name generator.
+        // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
+        // drops what its local attributes added to the scope.
         self.with_command_aux_names(|me| {
+            let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
-            me.with_save_info_context(|me| {
+            let r = me.with_save_info_context(|me| {
                 let r = me.elab_declaration(c, &vars);
-                me.scope = scope;
+                if me.scope.ns == scope.as_ref().unwrap().ns {
+                    me.scope = scope.take().unwrap();
+                }
                 me.file_declaration_add(c, name, private, r)
-            })?;
-            me.def_deriving(c, name)
+            });
+            let r = r.and_then(|()| me.def_deriving(c, name));
+            if let Some(scope) = scope {
+                me.scope = scope;
+                me.m.set_scope(&me.scope.active.clone(), &me.scope.local_instances.clone(), &me.scope.erased_instances.clone());
+            }
+            r
         })
     }
 
@@ -563,8 +573,23 @@ impl<C: Core> Elab<C> {
         self.aux_name_parents.clear();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
         let ds: Vec<Syntax> = cmds.iter().map(|c| c.arg(1)).collect();
+        // `expandNamespacedDeclaration`: `structure A.B` elaborates inside namespace `A`, a `mutual` block when all its
+        // types share the namespace.
+        let prefixes: Vec<Name> = ds.iter().map(|d| {
+            let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
+            let id = self.m.st().names.erase_macro_scopes(id);
+            let root = self.m.k().root_prefix;
+            if self.m.st().names.root(id) == root { Name::ANON } else { self.m.st().names.prefix(id) }
+        }).collect();
+        if !prefixes[0].is_anon() && prefixes.iter().all(|&p| p == prefixes[0]) {
+            for p in self.m.st().names.parts(prefixes[0]) {
+                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
+                let ns = self.scope.ns;
+                self.scope.active.push(ns);
+            }
+        }
+        self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
         let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| {
@@ -578,6 +603,7 @@ impl<C: Core> Elab<C> {
         }).collect();
         let r = self.elab_inductives(&views, &vars);
         self.scope = scope;
+        self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let block = r?;
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
         let exported = if !self.module_file {
