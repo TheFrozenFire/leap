@@ -62,8 +62,8 @@ pub struct Handles {
     lists: FxHashMap<u32, O>,
     /// Literal objects of literal terms.
     lits: FxHashMap<u32, O>,
-    /// The store terms of the Lean objects converted in this declaration, by address, and those objects (one
-    /// reference held each, so that none is freed, its address reused or its fields updated in place).
+    /// The store terms of the Lean objects converted in this declaration, by address. Owning their immutable
+    /// expression roots keeps every cached descendant alive without retaining each node separately.
     conv: FxHashMap<usize, Expr>,
     conv_held: Vec<O>,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
@@ -709,11 +709,15 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
 /// has no metadata, and Lean's `whnf`, `isDefEq` and `inferType` look through it.
 pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    // The converted objects are kept for the declaration, up to a bound.
-    if h.hs.conv_held.len() > 1 << 20 {
+    // Retained roots keep cached descendants alive and immutable until the conversion cache is released.
+    if h.hs.conv.len() > 1 << 20 {
         h.hs.release_conversions();
     }
     let mut memo = std::mem::take(&mut h.hs.conv);
+    if unsafe { tag(o) != EXTERNAL && (*o).rc != 0 } && !memo.contains_key(&(o as usize)) {
+        inc(o);
+        h.hs.conv_held.push(o);
+    }
     let r = to_expr_go(h, o, &mut memo);
     h.hs.conv = memo;
     r
@@ -859,10 +863,6 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };
-    if unsafe { (*o).rc } != 0 {
-        inc(o);
-        h.hs.conv_held.push(o);
-    }
     memo.insert(o as usize, e);
     Ok(e)
 }
@@ -1095,6 +1095,36 @@ mod tests {
             memo.insert(o as usize, value);
             Ok(value)
         }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn cached_roots_keep_borrowed_descendants_alive_after_the_caller_releases_them() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let h = &mut layer.rt.host;
+            h.hs.release_conversions();
+            unsafe {
+                let child = alloc_ctor(tags::BVAR as u8, 1, 8);
+                ctor_set(child, 0, bx(3));
+                let root = alloc_ctor(tags::APP as u8, 2, 8);
+                inc(child);
+                ctor_set(root, 0, child);
+                ctor_set(root, 1, child);
+                let converted = to_expr(h, root).unwrap();
+                dec(root);
+                assert_eq!((*child).rc, 2);
+                assert_eq!(to_expr(h, child).unwrap(), elab.m.st().bvar(3));
+                assert_eq!(to_expr(h, root).unwrap(), converted);
+                assert_eq!(h.hs.conv_held.len(), 1);
+                h.hs.release_conversions();
+                assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty());
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]
