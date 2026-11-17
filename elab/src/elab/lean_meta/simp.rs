@@ -441,6 +441,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
             if rt.host.elab().m.info().simp_set(n).is_some() {
                 ctx.sets.push(n);
+                // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
+                rt.host.elab().add_set_unfolds(&mut ctx, n);
             } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1.0, 2)) && phm_empty(ctor_get(simp_bases[j].1.0, 3)) } {
                 return Err(format!("simp set {} with no native index", rt.host.elab().m.st_ref().names.display(n)));
             }
@@ -481,6 +483,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             let n = native_name(&mut rt.host, unsafe { ctor_get(o, 0) });
             if unsafe { tag(o) } == 0 {
                 ctx.erased_dir.insert((n, unsafe { *ctor_scalar(o, 1, 1) != 0 }));
+                // `SimpTheorems.eraseCore` takes an erased declaration out of `toUnfold` too.
+                ctx.unfold.remove(&n);
             } else {
                 ctx.erased.insert(n);
             }
