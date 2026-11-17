@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         };
         let mut out = Vec::new();
         for a in std::mem::take(&mut self.aux_decls) {
-            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             if self.m.st_ref().ex.has_any_mvar(ty) || self.m.st_ref().ex.has_any_mvar(value) {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }

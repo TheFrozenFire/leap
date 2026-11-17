@@ -839,6 +839,12 @@ impl Meta {
                     continue;
                 }
                 let was_root = root;
+                // `pushArgs`: a `no_index` term is a wildcard.
+                if has_noindex_annotation(&m.st, e) {
+                    root = false;
+                    keys.push(Key::Star);
+                    continue;
+                }
                 // `shouldAddAsStar`: a nested offset term is a wildcard, so that `Nat.succ x` and
                 // `x + 1` match each other and numerals.
                 if !was_root {
@@ -956,6 +962,42 @@ mod tests {
         assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
     }
+}
+
+/// Whether the metadata `kv` is Lean's `noindex` annotation (`mkNoindexAnnotation`, what `no_index` elaborates to).
+pub fn is_noindex(st: &crate::env::Store, kv: crate::expr::KV) -> bool {
+    matches!(st.kv_entries(kv), [(k, crate::expr::KVal::Bool(true))]
+        if st.names.prefix(*k).is_anon() && st.names.last_str(*k) == Some("noindex"))
+}
+
+/// Lean's `DiscrTree.hasNoindexAnnotation`.
+pub fn has_noindex_annotation(st: &crate::env::Store, e: Expr) -> bool {
+    matches!(st.get(e), E::MData(kv, _) if is_noindex(st, kv))
+}
+
+/// Whether `e` has a `noindex` annotation anywhere (`e.find? hasNoindexAnnotation`).
+pub fn contains_noindex(st: &crate::env::Store, e: Expr) -> bool {
+    let mut todo = vec![e];
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(x) = todo.pop() {
+        if st.ex.flags(x) & crate::expr::F_MDATA == 0 || !seen.insert(x) {
+            continue;
+        }
+        match st.get(x) {
+            E::MData(kv, y) => {
+                if is_noindex(st, kv) {
+                    return true;
+                }
+                todo.push(y);
+            }
+            E::App(f, a) => todo.extend([f, a]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+            E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+            E::Proj(_, _, y) => todo.push(y),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Lean's `Name.quickCmpAux`: from the last component, strings and numbers compared by value, numbers first.

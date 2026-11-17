@@ -463,6 +463,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 }
                 return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
             }
+            if let Err(x) = e.add_no_index_records() {
+                let reason = message(e, x);
+                return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
+            }
             let effects = e.take_effects();
             for p in effects.parser {
                 match p {

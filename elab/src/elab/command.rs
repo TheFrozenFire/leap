@@ -427,8 +427,8 @@ impl<C: Core> Elab<C> {
             _ if thm || !exposed => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
         };
-        let ty = self.m.st().strip_mdata(el.ty);
-        let value = self.m.st().strip_mdata(el.value);
+        let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
+        let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
         let kind = match el.kind {
             _ if theorem => crate::env::Kind::Thm { value },
@@ -443,7 +443,7 @@ impl<C: Core> Elab<C> {
             if i == el.aux_before {
                 consts.push(main.clone());
             }
-            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             let kind = match a.kind {
                 super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
@@ -1111,7 +1111,7 @@ impl<C: Core> Elab<C> {
         let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
         self.commit_aux_info();
         for a in made {
-            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
             let kind = match a.kind {
                 super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
@@ -1299,6 +1299,19 @@ impl<C: Core> Elab<C> {
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
         std::mem::take(&mut self.effects)
+    }
+
+    /// The `noIndex` records of the command's theorems whose statements have `no_index` annotations, with its
+    /// effects.
+    pub fn add_no_index_records(&mut self) -> R<()> {
+        let annotated: Vec<Name> = self.effects.consts.iter()
+            .filter(|c| matches!(c.kind, crate::env::Kind::Thm { .. }) && crate::meta::discr::contains_noindex(self.m.st_ref(), c.ty))
+            .map(|c| c.name).collect();
+        for n in annotated {
+            let recs = self.no_index_records(n)?;
+            self.effects.entries.extend(recs);
+        }
+        Ok(())
     }
 
     /// The scope as the parser sees it.

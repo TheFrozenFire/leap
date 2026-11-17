@@ -47,6 +47,23 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The records of a theorem whose statement has `no_index` annotations (`TermElab.lean meta`'s `noIndex`): the
+    /// keys of the simp theorems `simp [n]` and `simp [← n]` make of it, for each direction `mkSimpTheoremFromConst`
+    /// accepts.
+    pub(super) fn no_index_records(&mut self, n: Name) -> R<Vec<serde_json::Value>> {
+        let mut out = Vec::new();
+        for inv in [false, true] {
+            let Ok(thms) = self.const_thms(n, inv) else { continue };
+            let mut keys = Vec::new();
+            for (_, ks, _) in thms {
+                keys.push(ks.into_iter().map(|k| self.key_string(k)).collect::<R<Vec<_>>>()?);
+            }
+            let names = &self.m.st_ref().names;
+            out.push(serde_json::json!({ "noIndex": crate::run::name_json(names, n), "inv": inv, "keys": keys }));
+        }
+        Ok(out)
+    }
+
     pub(super) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
         self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
@@ -253,7 +270,7 @@ impl<C: Core> Elab<C> {
     /// the module tagged `@[defeq]` when its proof is a `rfl` proof of an equation definitionally true at implicit
     /// transparency (`inferDefEqAttr`).
     fn mk_simp_aux_lemma(&mut self, decl: Name, lparams: Vec<Name>, ty: Expr, value: Expr, defeq: bool) -> R<Name> {
-        let ty = self.m.st().strip_mdata(ty);
+        let ty = crate::env::strip_unexported_mdata(self.m.st(), ty);
         let private = !(self.module_file && self.exporting());
         if let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
             return Ok(n);
@@ -261,7 +278,7 @@ impl<C: Core> Elab<C> {
         // A fresh name generator for `decl` (the attribute's, not the elaboration's), past the names already taken.
         let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
         let value = self.m.instantiate_mvars(value);
-        let value = self.m.st().strip_mdata(value);
+        let value = crate::env::strip_unexported_mdata(self.m.st(), value);
         self.m.add_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, crate::modules::Exported::AsIs);
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
