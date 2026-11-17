@@ -3301,6 +3301,10 @@ impl<C: Core> Elab<C> {
             let k = it.kind();
             if k == k_star {
                 for x in self.m.ctx_fvars(self.m.lctx()) {
+                    // `getPropHyps`: not an implementation detail (the auxiliary declaration a recursive call uses).
+                    if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
+                        continue;
+                    }
                     let d = self.m.fdecl(x);
                     let (ty, name) = (d.ty, d.name);
                     if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {

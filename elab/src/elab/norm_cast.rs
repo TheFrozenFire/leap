@@ -398,6 +398,9 @@ impl<C: Core> Elab<C> {
         let xs = self.m.ctx_fvars(self.m.lctx());
         let mut out = Vec::new();
         for &x in &xs {
+            if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
+                continue;
+            }
             let ty = self.m.fdecl(x).ty;
             if !self.m.is_prop(ty) || self.depends_on(t, x) {
                 continue;
