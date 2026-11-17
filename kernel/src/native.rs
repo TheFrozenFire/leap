@@ -92,6 +92,8 @@ impl Reference {
                             nested: uint(d, "numNested").unwrap(),
                             all: input.names(d.field("all").unwrap()).unwrap(),
                             result,
+                            // References carry no index level.
+                            index: 0,
                         },
                     )
                     .unwrap();

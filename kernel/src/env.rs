@@ -33,6 +33,8 @@ pub enum Kind {
         all: Vec<Name>,
         /// The level of the former's result sort, as its block's former check found it.
         result: Level,
+        /// The level of the former's index sorts (their maximum, `0` without indices), as its block's former check found it.
+        index: Level,
     },
     Constructor {
         induct: Name,
