@@ -825,9 +825,68 @@ impl<C: Core> Elab<C> {
         }
         let copied: Vec<Name> = si.parents.iter().filter(|p| !p.subobject).map(|p| p.proj_fn).collect();
         for proj in copied {
+            self.copied_parent_let(proj, us, args, lets, taken, subobject_lets, 0);
             self.copied_parent_ancestors(proj, us, args, ancestors, 0);
         }
         Ok(())
+    }
+
+    /// Lean's `withStruct` for a parent that is not a subobject (`goParents`): the local `toP` valued by `P.mk` of the
+    /// locals of its fields, after the same for its own such parents; a local instance when `P` is a class, so the
+    /// later fields' instances are found as it. `None` when `P` depends on the structure's value or a field of `P` has
+    /// no local.
+    #[allow(clippy::too_many_arguments)]
+    fn copied_parent_let(
+        &mut self,
+        proj: Name,
+        us: &[Level],
+        args: &[Expr],
+        lets: &mut Vec<(u32, Expr)>,
+        taken: &mut Vec<Name>,
+        subobject_lets: &mut Vec<u32>,
+        depth: u32,
+    ) -> Option<Expr> {
+        if depth > 64 {
+            return None;
+        }
+        let last = self.m.st_ref().names.last_str(proj)?.to_string();
+        let name = self.m.n(&last);
+        if let Some(&(id, _)) = lets.iter().find(|&&(id, _)| self.m.fdecl(id).name == name) {
+            return Some(self.m.st().fvar(id));
+        }
+        if taken.contains(&name) {
+            return None;
+        }
+        let (b, bus, bargs) = self.parent_struct_of(proj, us, args)?;
+        let si = self.m.info().structures.get(&b).cloned()?;
+        let mut vals = Vec::new();
+        for f in si.field_names.clone() {
+            let found = lets.iter().find(|&&(id, _)| self.m.fdecl(id).name == f).map(|&(id, _)| id);
+            let v = match found {
+                Some(id) => self.m.st().fvar(id),
+                None => {
+                    let fi = si.field(f)?.clone();
+                    fi.subobject?;
+                    self.copied_parent_let(fi.proj_fn, &bus, &bargs, lets, taken, subobject_lets, depth + 1)?
+                }
+            };
+            vals.push(v);
+        }
+        for p in si.parents.iter().filter(|p| !p.subobject).map(|p| p.proj_fn).collect::<Vec<_>>() {
+            self.copied_parent_let(p, &bus, &bargs, lets, taken, subobject_lets, depth + 1);
+        }
+        let Kind::Induct { ctors, .. } = self.m.env().get(b)?.kind.clone() else { return None };
+        let ctor = self.m.st().cnst(ctors[0], &bus);
+        let ctor = self.m.st().apps(ctor, &bargs);
+        let v = self.m.st().apps(ctor, &vals);
+        let t = self.m.st().cnst(b, &bus);
+        let t = self.m.st().apps(t, &bargs);
+        let y = self.m.push_local(name, t, Some(v), BI::Default, false);
+        let id = self.m.fvar_id(y);
+        lets.push((id, v));
+        taken.push(name);
+        subobject_lets.push(id);
+        Some(y)
     }
 
     /// `withStructFields` through a parent that is not a subobject (its fields copied): the parent the projection
