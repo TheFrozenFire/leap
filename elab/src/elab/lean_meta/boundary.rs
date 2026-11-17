@@ -165,7 +165,8 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
             m.ctx_fvars(m.lctx()).into_iter().collect()
         };
         for &id in objs(ids).iter() {
-            let key = lean_rt::name::NameKey(unsafe { ctor_get(id, 0) });
+            // An `FVarId` is its unboxed name.
+            let key = lean_rt::name::NameKey(id);
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
             let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
@@ -523,7 +524,7 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
     }
     inc(meta_ctx);
     let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(ctor_get(x, 0), id) });
+    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(x, id) });
     dec(ids);
     Ok(found)
 }
