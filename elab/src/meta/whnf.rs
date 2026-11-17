@@ -144,7 +144,7 @@ impl Meta {
     /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
     /// (`trackZetaDelta`).
     fn unfolds_let(&mut self, x: u32) -> bool {
-        let r = self.zeta_delta || self.zeta_delta_set.contains(&x);
+        let r = self.zeta_delta || self.zeta_delta_set.contains(&x) || self.fvars[x as usize].impl_detail;
         if r && let Some(t) = &mut self.zeta_tracked {
             t.insert(x);
         }

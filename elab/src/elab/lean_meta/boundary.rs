@@ -162,9 +162,16 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
         inc(meta_ctx);
         let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
+        let here: rustc_hash::FxHashSet<u32> = {
+            let m = &rt.host.elab().m;
+            m.ctx_fvars(m.lctx()).into_iter().collect()
+        };
         for &id in objs(ids).iter() {
-            match rt.host.hs.fvar_of.get(&lean_rt::name::NameKey(unsafe { ctor_get(id, 0) })) {
-                Some(&x) => { zeta_set.insert(x); }
+            let key = lean_rt::name::NameKey(unsafe { ctor_get(id, 0) });
+            // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
+            let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
+            match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
+                Some(x) => { zeta_set.insert(x); }
                 None => { dec(ids); return trap("a zetaDeltaSet variable the engine does not know"); }
             }
         }
