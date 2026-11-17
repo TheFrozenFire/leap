@@ -486,6 +486,7 @@ mod tests {
                 nested: 0,
                 all: vec![both],
                 result: 0,
+                index: 0,
             },
             unsafe_: false,
             partial: false,

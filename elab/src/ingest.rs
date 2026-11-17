@@ -287,8 +287,13 @@ impl Builder {
 /// was built from are not ingested again: the snapshot up to them is the state after them, as ingesting appends.
 pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>, Vec<[u32; 2]>) {
     let n = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
-    let exports: Vec<&[u8]> = (0..n).map(|i| crate::env::map(&dir.join(format!("{i}.bin")))).collect();
-    let hashes: Vec<u64> = exports.iter().map(|e| hash(e)).collect();
+    let export = |i| {
+        let path = dir.join(format!("{i}.bin"));
+        let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // SAFETY: exports are immutable inputs, replaced by rename. The decoder owns every retained value.
+        unsafe { memmap2::Mmap::map(&file) }.expect("map module export")
+    };
+    let hashes: Vec<u64> = (0..n).map(|i| hash(&export(i))).collect();
     let mut recs = crate::env::read_modules(snap);
     // A snapshot without `wf.bin` predates it: nothing of it is kept.
     let old_wf = crate::env::read_wf(snap);
@@ -307,8 +312,9 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
         b.exprs.clear();
-        let mut r = R { b: exports[i], at: 0 };
-        while r.at < exports[i].len() {
+        let bytes = export(i);
+        let mut r = R { b: &bytes, at: 0 };
+        while r.at < bytes.len() {
             b.record(&mut r);
         }
         let st = &b.st;
