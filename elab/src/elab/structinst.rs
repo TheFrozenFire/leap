@@ -167,7 +167,9 @@ impl<C: Core> Elab<C> {
         }
         // `..`: fields without a value or default are left as metavariables (`unsynthesizedAsMVars`).
         let ellipsis = stx.arg(3).arg(0).nargs() > 0;
-        self.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false, ellipsis)
+        // `withSynthesize (postpone := .yes)`: the fields' pending problems are synthesized here, the enclosing ones
+        // are not.
+        self.with_synthesize_partial(|me| me.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false, ellipsis))
     }
 
     /// Lean's `elabModifyOp`: `{ src with [i] rest := v }` is `src.modifyOp (idx := i) (fun s => v')`, `v'` being `v`
@@ -262,7 +264,7 @@ impl<C: Core> Elab<C> {
         if !self.m.info().structures.contains_key(&sname) {
             return err("invalid structure instance: not a structure");
         }
-        self.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true, false)
+        self.with_synthesize_partial(|me| me.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true, false))
     }
 
     /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
