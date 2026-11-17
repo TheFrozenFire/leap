@@ -2846,9 +2846,11 @@ impl<'a> Engine<'a> {
                 let mk_level = self.view().levels(mlevels).first().copied();
                 let margs = self.view().args(msp);
                 let (mtype, mrel) = (margs[0], margs[1]);
-                mk_level.is_some_and(|u| self.level_eq(u, level))
-                    && self.conv_types(mtype, args[0])?
-                    && self.conv_types(mrel, args[1])?
+                let level_agrees = match mk_level {
+                    Some(u) => self.level_eq(u, level),
+                    None => false,
+                };
+                level_agrees && self.conv_types(mtype, args[0])? && self.conv_types(mrel, args[1])?
             }
             _ => {
                 let expected = self.major_premise(n, levels, &args[..major_index])?;
