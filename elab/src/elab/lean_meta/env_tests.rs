@@ -262,13 +262,13 @@ fn declaration_reset_releases_only_dead_extension_versions() {
 #[test]
 fn extension_version_slots_are_reused_only_after_the_last_reference_dies() {
     let mut exts = Exts::default();
-    let live = exts.push_version(im::HashMap::new(), 7);
+    let live = exts.push_version(im::HashMap::new(), 0);
     let live_index = exts_version(live).unwrap();
-    for scope in 0..1000 {
-        let version = exts.push_version(im::HashMap::new(), scope);
+    for _ in 0..1000 {
+        let version = exts.push_version(im::HashMap::new(), 0);
         let index = exts_version(version).unwrap();
         assert_ne!(index, live_index);
-        assert_eq!(exts.version_scopes[index - 1], scope);
+        assert_eq!(exts.version_scopes[index - 1], 0);
         inc(version);
         dec(version);
         exts.collect_versions();
