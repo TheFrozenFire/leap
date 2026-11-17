@@ -908,6 +908,26 @@ mod tests {
     }
 
     #[test]
+    fn foreign_free_cells_prevent_their_owner_chunk_from_being_reclaimed() {
+        let (mut owner, mut receiver) = (Free::new(), Free::new());
+        unsafe {
+            let foreign = carve(&mut owner, 24);
+            let local = carve(&mut owner, 24);
+            recycle(&mut owner, local, 24);
+            recycle(&mut receiver, foreign, 24);
+            let other = carve(&mut receiver, 24);
+            recycle(&mut receiver, other, 24);
+            assert_eq!(release_empty_chunks(&mut owner), 0);
+            assert_eq!(release_empty_chunks(&mut receiver), CHUNK);
+            assert_eq!(receiver.heads[3], foreign as *mut u8);
+            receiver.heads[3] = *(foreign as *const *mut u8);
+            recycle(&mut owner, foreign, 24);
+            assert_eq!(release_empty_chunks(&mut owner), CHUNK);
+            assert!(owner.heads.iter().chain(receiver.heads.iter()).all(|h| h.is_null()));
+        }
+    }
+
+    #[test]
     fn mixed_size_reuse_and_reclamation_preserve_live_cells() {
         let mut f = Free::new();
         let mut live = Vec::new();
