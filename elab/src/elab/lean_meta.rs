@@ -1538,9 +1538,10 @@ pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
 /// The live handles, synchronized contexts and extension caches at a module boundary.
 pub fn memory_counts<C: Core>() -> serde_json::Value {
     let Some(m) = Meta::<C>::get() else { return serde_json::Value::Null };
+    let (reserved, live) = lean_rt::obj::small_object_memory();
     serde_json::json!({"handles": m.rt.host.hs.memory_counts(), "contexts": m.rt.host.sync.memory_counts(),
         "extensions": m.rt.host.exts.memory_counts(), "functions": m.rt.fns.len(),
-        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": lean_rt::obj::small_object_reserved()})
+        "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": reserved, "smallObjectLive": live})
 }
 
 /// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.

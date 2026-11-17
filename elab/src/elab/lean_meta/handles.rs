@@ -468,6 +468,7 @@ fn live(o: O) -> R<(usize, usize)> {
 }
 
 /// `case` on a handle.
+#[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
     let (k, d) = live(o)?;
     match k {
@@ -477,9 +478,20 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
 }
 
 /// `proj[i]` on a handle.
+#[inline]
 pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let (k, d) = live(o)?;
+    if (k == K_EXPR || k == K_LEVEL) && i < 4 {
+        let field = rt.host.hs.slot(d).fields[i];
+        if field != 0 { return Ok(field as O); }
+    }
+    proj_uncached(rt, o, i, k, d)
+}
+
+/// Materialize a handle field, including the constants map's current-module projection.
+#[cold]
+fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d: usize) -> R<O> {
     // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
     // ones, is not.
     if k == super::env::K_CONSTS && i == 1 {
@@ -489,13 +501,7 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
         return trap(format!("projection of an external object of kind {k}"));
     }
     let h = &mut rt.host;
-    let (id, f) = {
-        let s = h.hs.slot(d);
-        (s.id, if i < 4 { s.fields[i] } else { 0 })
-    };
-    if f != 0 {
-        return Ok(f as O);
-    }
+    let id = h.hs.slot(d).id;
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
         // The slot owns its field; projections borrow it, as they do a Lean constructor's field.

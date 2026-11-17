@@ -10,6 +10,8 @@ const FROZEN: usize = 1 << 63;
 #[derive(Default)]
 pub(super) struct Scopes {
     contexts: Vec<Weak<Context>>,
+    free_contexts: Vec<usize>,
+    expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
     active: usize,
@@ -62,6 +64,16 @@ struct Context {
     view: View,
     epoch: usize,
     template: State,
+    _slot: ContextSlot,
+}
+
+struct ContextSlot {
+    id: usize,
+    expired: Rc<std::cell::RefCell<Vec<usize>>>,
+}
+
+impl Drop for ContextSlot {
+    fn drop(&mut self) { self.expired.borrow_mut().push(self.id); }
 }
 
 /// Native-backed environment fields retain their declaration-time context. Finalizers enqueue their roots;
@@ -185,8 +197,17 @@ impl Scopes {
     pub(super) fn collect(&mut self) -> bool {
         let mut collected = false;
         loop {
+            let expired = std::mem::take(&mut *self.expired.borrow_mut());
+            let any_expired = !expired.is_empty();
+            for id in expired {
+                debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
+                // Weak references keep the entire Context allocation reserved after its fields die.
+                // No native environment field can refer to the slot once the last context owner dies.
+                self.contexts[id - 1] = Weak::new();
+                self.free_contexts.push(id);
+            }
             let retired = std::mem::take(&mut *self.retired.borrow_mut());
-            if retired.is_empty() { break; }
+            if retired.is_empty() && !any_expired { break; }
             collected = true;
             drop(retired);
         }
@@ -305,11 +326,17 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
         if stable && !is_scalar(converted) && !converted.is_null() { immutable.push(converted as usize); }
     }
     let immutable = ImmutableRoots::new(rt.host.exts.realizations.immutable.clone(), immutable);
-    let id = rt.host.exts.realizations.contexts.len() + 1;
+    let id = rt.host.exts.realizations.free_contexts.pop()
+        .unwrap_or(rt.host.exts.realizations.contexts.len() + 1);
     let epoch = env_epoch(env);
     let context = Rc::new(Context { _immutable: immutable, module, module_file, native, records, view,
-        epoch, template: environment_template(env) });
-    rt.host.exts.realizations.contexts.push(Rc::downgrade(&context));
+        epoch, template: environment_template(env),
+        _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
+    if id <= rt.host.exts.realizations.contexts.len() {
+        rt.host.exts.realizations.contexts[id - 1] = Rc::downgrade(&context);
+    } else {
+        rt.host.exts.realizations.contexts.push(Rc::downgrade(&context));
+    }
     Ok(frozen_environment(rt, id, env, epoch))
 }
 
@@ -805,6 +832,27 @@ mod tests {
             rt.host.exts.forget_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             assert!(!rt.host.exts.realizations.immutable.borrow().contains_key(&(cached as usize)));
+            let held = State(freeze(rt, env, false).unwrap());
+            let held_id = scope(held.0);
+            let held_context = rt.host.exts.realizations.context(held_id);
+            let slots = rt.host.exts.realizations.contexts.len();
+            for _ in 0..8 {
+                let temporary = State(freeze(rt, env, false).unwrap());
+                let temporary_id = scope(temporary.0);
+                assert_ne!(temporary_id, held_id);
+                let context = rt.host.exts.realizations.context(temporary_id);
+                drop(temporary);
+                rt.host.exts.forget_terms();
+                assert!(rt.host.exts.realizations.contexts[temporary_id - 1].upgrade().is_some());
+                drop(context);
+                rt.host.exts.forget_terms();
+                assert!(Weak::ptr_eq(&rt.host.exts.realizations.contexts[temporary_id - 1], &Weak::new()));
+                assert!(Rc::ptr_eq(&held_context, &rt.host.exts.realizations.context(held_id)));
+            }
+            assert!(rt.host.exts.realizations.contexts.len() <= slots + 1);
+            drop(held_context);
+            drop(held);
+            rt.host.exts.forget_terms();
             let cell = unsafe { alloc_cell(REF, bx(0), bx(0)) };
             let (_, immutable) = owned_state(rt, cell).unwrap();
             assert!(!immutable);
