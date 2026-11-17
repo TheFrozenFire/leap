@@ -203,6 +203,9 @@ pub struct Exts {
     pub kept: rustc_hash::FxHashSet<u32>,
     /// The epoch at which Lean code added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
+    /// The highest constants epoch the environments of finished Lean frames ended at (`Out.env`): what Lean code the
+    /// native elaborator ran added and kept.
+    pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -953,6 +956,11 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
         rt.host.exts.kept.remove(&n.0);
     }
     rt.host.exts.envs.clear();
+    set_state_epoch(rt, state_ref, epoch);
+}
+
+/// The environment in the Core state reference `state_ref` at constants epoch `epoch`.
+fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     unsafe {
         let st = *cell_val(state_ref);
         let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
@@ -964,6 +972,25 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
         dec(env);
         ctor_set(st2, 0, env2);
         *cell_val(state_ref) = st2;
+    }
+}
+
+/// A Lean frame the native elaborator ran ended with environment `env` (borrowed, its `Out.env`).
+pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
+    let seen = env_epoch(env);
+    if seen > rt.host.exts.frames_epoch {
+        rt.host.exts.frames_epoch = seen;
+    }
+}
+
+/// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
+/// elaborator ran for it added, as the one `Core.State` they share in Lean (a `term_elab` adding a matcher, for
+/// instance).
+pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
+    let epoch = rt.host.exts.frames_epoch;
+    let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    if epoch > seen {
+        set_state_epoch(rt, state_ref, epoch);
     }
 }
 
