@@ -1043,3 +1043,30 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     unsafe { *cell_val(s_ref) = st };
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn info_nodes_release_their_temporary_children() {
+        unsafe fn dropped(data: usize) {
+            let count = unsafe { Box::from_raw(data as *mut Arc<AtomicUsize>) };
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let count = Arc::new(AtomicUsize::new(0));
+            let child = unsafe { alloc_external_owned(240, Box::into_raw(Box::new(count.clone())) as usize, dropped) };
+            let children = lean_rt::prims::array::mk_array(&[child]);
+            let f = meta.rt.host.info_fns.node;
+            let node = call(&mut meta.rt, f, &[bx(0) as u64, children as u64]).unwrap();
+            assert_eq!(count.load(Ordering::Relaxed), 0);
+            dec(node);
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+        }).unwrap().join().unwrap();
+    }
+}
