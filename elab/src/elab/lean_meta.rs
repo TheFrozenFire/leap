@@ -524,6 +524,42 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
     f
 }
 
+/// Lean's interpreter uses the boxed entry point for function values that require one.
+fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<u32> {
+    if rt.fns[f as usize].head.is_none() {
+        <MetaHost<C> as Host>::resolve(rt, f)?;
+    }
+    let head = rt.fns[f as usize].head.as_ref()
+        .ok_or_else(|| Trap(format!("closure of {} without a declaration", rt.name_of(f))))?;
+    let scalar = |t: &lean_rt::ir::Ty| matches!(t, lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32
+        | lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize);
+    // `LCNF.requiresBoxedVersion`, including Lean's closureMaxArgs (lean.h).
+    let needs_boxed = head.params.len() > 16 || (!head.params.is_empty() && (scalar(&head.ret) || head.is_extern()
+        || head.params.iter().any(|p| p.borrow || scalar(&p.ty) || p.ty == lean_rt::ir::Ty::Void)));
+    if !needs_boxed {
+        return Ok(f);
+    }
+    let name = rt.fns[f as usize].name;
+    inc(name);
+    let boxed = env::State(lean_rt::name::mk_name_str(name, "_boxed"));
+    let g = match rt.find(boxed.0) {
+        Some(g) if rt.fns[g as usize].head.is_some() => Some(g),
+        _ => {
+            mark_persistent(boxed.0);
+            let g = rt.fun_id(boxed.0);
+            <MetaHost<C> as Host>::resolve(rt, g)?.then_some(g)
+        }
+    };
+    Ok(g.unwrap_or(f))
+}
+
+/// A function value has the boxed, consuming ABI used by Lean's closure applications.
+fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<O> {
+    let f = boxed_function(rt, f)?;
+    let arity = rt.arity(f).ok_or_else(|| Trap(format!("closure of {} without a declaration", rt.name_of(f))))?;
+    Ok(unsafe { alloc_closure(f as usize, arity as u16, 0) })
+}
+
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
@@ -963,8 +999,7 @@ impl<C: Core> Meta<C> {
     /// Run the command elaborator `f` on `stx` (consumed): `Ok(Some(records))`, the records of what it added to
     /// extensions (its constants are added as it adds them), or `Ok(None)` when it throws `unsupportedSyntax`.
     fn run_command(&mut self, f: u32, stx: O) -> Result<Option<Vec<LeanRecord>>, String> {
-        let arity = self.rt.arity(f).unwrap_or(4);
-        let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let cmd = closure(&mut self.rt, f).map_err(|Trap(t)| format!("meta layer: {t}"))?;
         let run = self.rt.host.fns.run_command;
         inc(stx);
         self.run_lean_command(run, &[cmd as u64, stx as u64], stx)
@@ -1118,8 +1153,7 @@ impl<C: Core> Meta<C> {
                 o
             },
         };
-        let arity = rt.arity(f).unwrap_or(10);
-        let elab_fn = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let elab_fn = closure(rt, f).map_err(tr)?;
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
@@ -1179,8 +1213,7 @@ impl<C: Core> Meta<C> {
         inc(stx);
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
-        let arity = rt.arity(f).unwrap_or(10);
-        let tac = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.name_of(f);
         let elaborator = lean_rt::images::mk_name(&elaborator);
         if let Some(p) = &mut rt.profile {

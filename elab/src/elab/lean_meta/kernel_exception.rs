@@ -243,14 +243,30 @@ mod tests {
             let args = [bx(0) as u64, ctx as u64, reference.0 as u64, bx(0) as u64];
             let references = unsafe { (*ctx).rc };
             for _ in 0..3 {
-                let f = rt.host.fns.resume_inits_command;
-                let closure = unsafe { alloc_closure(f as usize, rt.arity(f).unwrap() as u16, 0) };
+                let f = super::super::fun(rt, "Leap.resumeInitsCommand");
+                let closure = super::super::closure(rt, f).unwrap();
                 inc(ctx); inc(reference.0);
                 let out = env::State(rt.apply(closure, &[bx(0), ctx, reference.0, bx(0)]).unwrap());
                 assert_eq!(unsafe { tag(out.0) }, 0);
                 assert_eq!(unsafe { (*reference.0).rc }, 1, "a command closure must consume its arguments");
                 assert_eq!(unsafe { (*ctx).rc }, references);
             }
+            let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
+            for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
+                let name = env::State(lean_rt::images::mk_name(name));
+                let result = env::State(env::eval_const(rt, &[bx(0) as u64, environment.0 as u64,
+                    bx(0) as u64, name.0 as u64]).unwrap() as O);
+                assert_eq!(unsafe { tag(result.0) }, 1);
+                let closure = unsafe { ctor_get(result.0, 0) };
+                inc(closure);
+                let input = if lean_rt::name::name_string(name.0) == "Leap.commandOptions" { state } else { name.0 };
+                let references = unsafe { (*input).rc };
+                inc(input);
+                let value = env::State(rt.apply(closure, &[input]).unwrap());
+                assert_eq!(unsafe { (*input).rc }, references, "evalConst closures consume their arguments");
+                if input == name.0 { assert_eq!(value.0, bx(0)); }
+            }
+            drop(environment);
             let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
                 locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
             for _ in 0..3 {
