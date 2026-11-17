@@ -30,8 +30,9 @@ impl<C: Core> Elab<C> {
         let name = self.m.st().names.str(c, "congr_simp");
         if let Some(k) = self.m.find(name).cloned() {
             // A synchronous branch replays the realization's public theorem view. An escaped async
-            // realization has its original proof until that replay; imported and private views stay scoped.
-            if self.in_file && self.module_file && !self.async_proof
+            // realization has its original proof until that replay; imported and private views stay scoped. An
+            // `example` replays nothing: its environment is discarded.
+            if self.in_file && self.module_file && !self.async_proof && !self.in_example
                 && self.m.module_of(name).is_none() && self.m.contains_public(c)
                 && !self.m.st_ref().names.is_private(name) && matches!(k.kind, CKind::Thm { .. })
             {
