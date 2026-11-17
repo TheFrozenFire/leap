@@ -242,7 +242,8 @@ impl Builder {
                 let kv = KV(self.st.ex.kvs.intern(entries.into_boxed_slice()));
                 E::MData(kv, child)
             }
-            // The export keeps one kind of metadata, the compiler's `borrowed` annotation (`@&`).
+            // The export keeps one kind of metadata as the annotated expression, the compiler's `borrowed` annotation
+            // (`@&`); `noindex` comes with its entries.
             10 => {
                 let x = self.expr(r);
                 return self.st.mark_borrowed(x);

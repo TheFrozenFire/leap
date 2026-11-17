@@ -2103,7 +2103,7 @@ impl<C: Core> Elab<C> {
     /// call's `forceExpose`).
     pub(super) fn add_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<()> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
-        let (ty, value) = (self.m.st().strip_mdata(ty), self.m.st().strip_mdata(value));
+        let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), ty), crate::env::strip_unexported_mdata(self.m.st(), value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
