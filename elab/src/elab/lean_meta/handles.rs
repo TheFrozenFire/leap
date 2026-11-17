@@ -715,6 +715,11 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
 /// has no metadata, and Lean's `whnf`, `isDefEq` and `inferType` look through it.
 pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
+    if unsafe { tag(o) } == EXTERNAL {
+        let (kind, slot) = live(o)?;
+        return if kind == K_EXPR { Ok(Expr(h.hs.slot(slot).id)) }
+            else { trap(format!("an external object of kind {kind} as a term")) };
+    }
     // The converted objects are kept for the declaration, up to a bound.
     if h.hs.conv_held.len() > 1 << 20 {
         h.hs.release_conversions();
