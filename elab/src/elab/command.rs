@@ -1081,8 +1081,8 @@ impl<C: Core> Elab<C> {
         self.m.st_ref().names.last_str(attr.kind()).unwrap_or_default().to_string()
     }
 
-    /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): simp sets, simprocs,
-    /// grind's, `elab_as_elim` and documentation's do; the others apply after type checking.
+    /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): of the builtin ones,
+    /// simp, simprocs, grind's, `elab_as_elim` and documentation's; any other as Lean's registry has it.
     fn attr_after_compilation(&mut self, inst: &Syntax) -> bool {
         let name = self.attr_inst_name(inst);
         if matches!(name.as_str(), "simp" | "simproc" | "elab_as_elim" | "inherit_doc" | "builtin_doc"
@@ -1090,8 +1090,10 @@ impl<C: Core> Elab<C> {
         {
             return true;
         }
+        // Otherwise the attribute's own application time (`AttributeImpl.applicationTime`): a dependency's simp set or
+        // grind attribute (`register_grind_attr`) is applied after compilation.
         let n = self.m.st().names.str(Name::ANON, &name);
-        matches!(self.dependency_attribute(n), Some(super::lean_meta::AttrKind::Simp))
+        self.lean_after_compilation(n)
     }
 
     /// Lean's `applyAttributesAt` for a declaration: the attributes `attrs` applied after type checking, then the
