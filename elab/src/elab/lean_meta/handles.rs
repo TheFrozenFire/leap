@@ -808,7 +808,10 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
             return if k == K_EXPR { Ok(Expr(h.hs.slot(d).id)) } else { trap(format!("an external object of kind {k} as a term")) };
         }
     }
-    if let Some(&e) = memo.get(&(o as usize)) {
+    // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
+    // expression alive and prevent Lean's interpreter from updating it in place.
+    let shared = unsafe { is_shared(o) };
+    if shared && let Some(&e) = memo.get(&(o as usize)) {
         return Ok(e);
     }
     let f = |i| unsafe { ctor_get(o, i) };
@@ -900,11 +903,13 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };
-    if unsafe { (*o).rc } != 0 {
-        inc(o);
-        h.hs.conv_held.push(o);
+    if shared {
+        if unsafe { (*o).rc } != 0 {
+            inc(o);
+            h.hs.conv_held.push(o);
+        }
+        memo.insert(o as usize, e);
     }
-    memo.insert(o as usize, e);
     Ok(e)
 }
 
@@ -1027,6 +1032,50 @@ mod tests {
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn conversion_memo_reuses_shared_terms_without_pinning_unique_spines() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.elab = &mut elab;
+            let h = &mut layer.rt.host;
+            unsafe {
+                let leaf = alloc_ctor(tags::BVAR as u8, 1, 8);
+                ctor_set(leaf, 0, bx(7));
+                inc(leaf);
+                let branch = alloc_ctor(tags::APP as u8, 2, 8);
+                ctor_set(branch, 0, leaf); ctor_set(branch, 1, leaf);
+                let root = alloc_ctor(tags::APP as u8, 2, 8);
+                ctor_set(root, 0, branch); ctor_set(root, 1, bx(0));
+                // The second argument is an external engine term, with its own lifetime.
+                let arg = h.elab().m.st().bvar(3);
+                ctor_set(root, 1, expr(h, arg));
+                let expected_leaf = h.elab().m.st().bvar(7);
+                let expected_branch = h.elab().m.st().app(expected_leaf, expected_leaf);
+                let expected = h.elab().m.st().app(expected_branch, arg);
+                assert_eq!(to_expr(h, root).unwrap(), expected);
+                assert_eq!(h.hs.conv.len(), 1);
+                assert_eq!(h.hs.conv[&(leaf as usize)], expected_leaf);
+                assert_eq!((*root).rc, 1);
+                assert_eq!((*branch).rc, 1);
+                assert_eq!((*leaf).rc, 3);
+                inc(root);
+                assert_eq!(to_expr(h, root).unwrap(), expected);
+                assert_eq!(h.hs.conv.len(), 2);
+                assert_eq!(to_expr(h, root).unwrap(), expected);
+                dec(root); dec(root);
+                h.hs.release_conversions();
+                assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty());
+                h.hs.end_declaration();
+            }
+            layer.rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
     }
 
     #[test]
