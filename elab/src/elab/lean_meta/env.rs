@@ -2118,7 +2118,9 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
     if let Some((module, _)) = order.last() { rt.host.exts.advance_import_plan(module); }
     rt.host.grind_simprocs.clear();
-    rt.host.exts.realizations.forget_imported();
+    // File builds advance their imported environment after every module. A corpus replay revisits
+    // immutable snapshot imports, whose declaration-time contexts and realization results stay shared.
+    if super::file_build() { rt.host.exts.realizations.forget_imported(); }
     rt.host.exts.envs.clear();
     rt.host.exts.module_constant_map = None;
     rt.host.exts.ordered_entries.clear();
