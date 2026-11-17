@@ -93,6 +93,22 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
         let to_revert = self.collect_forward_deps(xs, preserve_order);
+        // With the given variables first, a later one a given variable's type mentions (`h : n = ↑i` reverted with
+        // `n` before the `i` depending on `n`) would be out of scope in the reverted goal, which Lean's binding then
+        // fails on.
+        if preserve_order {
+            for (k, &x) in to_revert.iter().enumerate() {
+                let (ty, val) = {
+                    let d = self.m.fdecl(x);
+                    (d.ty, d.val)
+                };
+                let later = to_revert[k + 1..].to_vec();
+                let mentions = |me: &mut Self, e: Expr| later.iter().any(|&y| me.depends_on(e, y));
+                if mentions(self, ty) || val.is_some_and(|v| mentions(self, v)) {
+                    return err("revert: a variable's type mentions a variable reverted after it");
+                }
+            }
+        }
         let ty = self.revert_type(&to_revert, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
         self.m.set_lctx(new_lctx);
