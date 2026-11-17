@@ -93,22 +93,6 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
         let to_revert = self.collect_forward_deps(xs, preserve_order);
-        // With the given variables first, a later one a given variable's type mentions (`h : n = ↑i` reverted with
-        // `n` before the `i` depending on `n`) would be out of scope in the reverted goal, which Lean's binding then
-        // fails on.
-        if preserve_order {
-            for (k, &x) in to_revert.iter().enumerate() {
-                let (ty, val) = {
-                    let d = self.m.fdecl(x);
-                    (d.ty, d.val)
-                };
-                let later = to_revert[k + 1..].to_vec();
-                let mentions = |me: &mut Self, e: Expr| later.iter().any(|&y| me.depends_on(e, y));
-                if mentions(self, ty) || val.is_some_and(|v| mentions(self, v)) {
-                    return err("revert: a variable's type mentions a variable reverted after it");
-                }
-            }
-        }
         let ty = self.revert_type(&to_revert, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
         self.m.set_lctx(new_lctx);
@@ -334,6 +318,12 @@ impl<C: Core> Elab<C> {
             return err("subst: the variable occurs in the other side");
         }
         let (vars, g) = self.revert(g, &[a_id, h], true)?;
+        // The equation mentions a variable reverted after it (`h : n = ↑i`, `i : Fin (n + 1)`): out of scope once the
+        // two are introduced, where Lean's elimination fails on it.
+        let hty0 = self.m.fdecl(h).ty;
+        if vars[2..].iter().any(|&y| self.depends_on(hty0, y)) {
+            return err("subst: the equation mentions a variable that depends on the substituted one");
+        }
         let (two, g) = self.intro_n(g, 2, &[], false, true)?;
         let (a2, h2) = (two[0], two[1]);
         let a = self.m.st().fvar(a2);
