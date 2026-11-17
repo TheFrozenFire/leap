@@ -365,8 +365,9 @@ pub trait Host: Sized {
         }
     }
     /// An `IO` task's action starts (it runs at once, to completion): what the host keeps outside Lean's values on
-    /// its behalf is the task's until `task_end`.
-    fn task_begin(_: &mut Rt<Self>) {}
+    /// its behalf is the task's until `task_end`. A scheduled task (`isolated`) has a fresh heartbeat counter;
+    /// a synchronous continuation uses the caller's.
+    fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
 }
@@ -1913,6 +1914,34 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    #[test]
+    fn task_heartbeats_are_isolated_and_restored_on_errors() {
+        use crate::prims::sys::with_task;
+        let original = crate::obj::heartbeats();
+        crate::obj::set_heartbeats(123);
+        let mut rt = Rt::new(TestHost);
+        let result: R<()> = with_task(&mut rt, true, |rt| {
+            assert_eq!(crate::obj::heartbeats(), 0);
+            crate::obj::add_heartbeats(10);
+            with_task(rt, true, |_| {
+                assert_eq!(crate::obj::heartbeats(), 0);
+                crate::obj::add_heartbeats(1000);
+                Ok(())
+            })?;
+            assert_eq!(crate::obj::heartbeats(), 10);
+            trap("task error")
+        });
+        assert!(result.is_err());
+        assert_eq!(crate::obj::heartbeats(), 123);
+        with_task(&mut rt, false, |_| {
+            assert_eq!(crate::obj::heartbeats(), 123);
+            crate::obj::add_heartbeats(7);
+            Ok(())
+        }).unwrap();
+        assert_eq!(crate::obj::heartbeats(), 130);
+        crate::obj::set_heartbeats(original);
     }
 
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
