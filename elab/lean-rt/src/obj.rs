@@ -5,9 +5,7 @@
 //! start with Lean's header; a reference count of 0 marks a persistent object (from an image, or a
 //! cached constant), which reference counting never touches.
 use num_bigint::BigInt;
-use std::alloc::{Layout, alloc};
-#[cfg(not(feature = "rc-check"))]
-use std::alloc::dealloc;
+use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
 
 #[repr(C)]
@@ -744,7 +742,7 @@ unsafe fn byte_size(o: O) -> usize {
 
 /// Free `o` (reference count 1) and release what it references.
 #[cold]
-unsafe fn free_rec(o: O) {
+unsafe fn free_rec(mut o: O) {
     thread_local! {
         static TODO: std::cell::UnsafeCell<Vec<O>> = const { std::cell::UnsafeCell::new(Vec::new()) };
     }
@@ -752,10 +750,11 @@ unsafe fn free_rec(o: O) {
     TODO.with(|t| unsafe {
         let todo = &mut *t.get();
         debug_assert!(todo.is_empty());
-        todo.push(o);
-        while let Some(o) = todo.pop() {
+        loop {
             release_children(o, todo);
             free_cell(o);
+            let Some(next) = todo.pop() else { break; };
+            o = next;
         }
     })
 }

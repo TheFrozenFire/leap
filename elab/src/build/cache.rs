@@ -68,6 +68,16 @@ impl Drop for Lease {
     }
 }
 
+/// A proc maps pathname follows five whitespace-delimited fields and may itself contain spaces.
+fn mapped_below(mut line: &[u8], prefix: &[u8]) -> bool {
+    for _ in 0..5 {
+        line = line.trim_ascii_start();
+        let end = line.iter().position(u8::is_ascii_whitespace).unwrap_or(line.len());
+        line = &line[end..];
+    }
+    line.trim_ascii_start().strip_prefix(prefix).is_some_and(|suffix| suffix.starts_with(b"/"))
+}
+
 /// Mappings and open files also protect consumers that do not acquire a lease.
 fn process_holds(path: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
@@ -86,8 +96,7 @@ fn process_holds(path: &Path) -> std::io::Result<bool> {
         }
         match std::fs::read(process.join("maps")) {
             Ok(maps) => {
-                if maps.split(|b| *b == b'\n').any(|line| line.windows(prefix.len()).enumerate().any(|(i, w)|
-                    w == prefix && line.get(i + prefix.len()).is_some_and(|b| *b == b'/' || *b == b'\n'))) { return Ok(true); }
+                if maps.split(|b| *b == b'\n').any(|line| mapped_below(line, prefix)) { return Ok(true); }
             }
             Err(e) if process_gone(&e) || e.kind() == std::io::ErrorKind::PermissionDenied => continue,
             // Leases protect compiler runs even when ptrace restrictions hide their proc entries.
@@ -220,6 +229,21 @@ pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_paths_preserve_spaces_deleted_files_and_directory_boundaries() {
+        let root = b"/cache/project one/set";
+        for line in [
+            b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set/nodes.bin".as_slice(),
+            b"1000-2000  r--p\t00000000 09:02   123    /cache/project one/set/nodes.bin (deleted)".as_slice(),
+        ] { assert!(mapped_below(line, root)); }
+        for line in [
+            b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set2/nodes.bin".as_slice(),
+            b"1000-2000 r--p 00000000 09:02 123 /other/cache/project one/set/nodes.bin".as_slice(),
+            b"1000-2000 rw-p 00000000 00:00 0 [anon:/cache/project one/set/nodes.bin]".as_slice(),
+            b"1000-2000 rw-p 00000000 00:00 0".as_slice(),
+        ] { assert!(!mapped_below(line, root)); }
+    }
 
     struct Project(PathBuf);
     impl Project {

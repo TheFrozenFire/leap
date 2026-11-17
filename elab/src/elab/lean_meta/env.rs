@@ -83,6 +83,13 @@ struct ScopedImports {
     lifetime: lifetimes::ScopedPlan,
 }
 
+#[derive(Clone)]
+struct CheckedEnvironment {
+    object: State,
+    scope: usize,
+    exporting: bool,
+}
+
 struct RegistryArray {
     source: u32,
     input: O,
@@ -203,6 +210,9 @@ pub struct Exts {
     pub kept: rustc_hash::FxHashSet<u32>,
     /// The epoch at which Lean code added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
+    /// The highest constants epoch the environments of finished Lean frames ended at (`Out.env`): what Lean code the
+    /// native elaborator ran added and kept.
+    pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -291,7 +301,7 @@ pub struct Exts {
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
     /// The last environment whose shape was checked, owned until the declaration ends.
-    checked_env: Option<State>,
+    checked_env: Option<CheckedEnvironment>,
 }
 
 impl Exts {
@@ -955,6 +965,11 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
         rt.host.exts.kept.remove(&n.0);
     }
     rt.host.exts.envs.clear();
+    set_state_epoch(rt, state_ref, epoch);
+}
+
+/// The environment in the Core state reference `state_ref` at constants epoch `epoch`.
+fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     unsafe {
         let st = *cell_val(state_ref);
         let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
@@ -966,6 +981,25 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
         dec(env);
         ctor_set(st2, 0, env2);
         *cell_val(state_ref) = st2;
+    }
+}
+
+/// A Lean frame the native elaborator ran ended with environment `env` (borrowed, its `Out.env`).
+pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
+    let seen = env_epoch(env);
+    if seen > rt.host.exts.frames_epoch {
+        rt.host.exts.frames_epoch = seen;
+    }
+}
+
+/// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
+/// elaborator ran for it added, as the one `Core.State` they share in Lean (a `term_elab` adding a matcher, for
+/// instance).
+pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
+    let epoch = rt.host.exts.frames_epoch;
+    let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    if epoch > seen {
+        set_state_epoch(rt, state_ref, epoch);
     }
 }
 
@@ -1250,6 +1284,16 @@ fn is_imported_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let (env, name) = (a[0] as O, a[1] as O);
+    if let Some(checked) = &rt.host.exts.checked_env
+        && checked.object.0 == env && !checked.exporting
+        && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
+        && (a[2] & 1 == 0 || rt.host.elab().async_realized.is_empty())
+        && !is_scalar(name) && unsafe { (*name).rc } == 0
+        && rt.host.exts.found.contains(&(name as usize))
+    {
+        return Ok(1);
+    }
     realize::with_environment(rt, a[0] as O, |rt| contains_active(rt, a))
 }
 
@@ -1275,9 +1319,10 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 }
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
-    if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.0 != env) {
+    if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.object.0 != env) {
         check_env(env)?;
-        rt.host.exts.checked_env = Some(State::retain(env));
+        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::retain(env),
+            scope: realize::scope(env), exporting: exporting(env) });
     }
     if exporting(env) {
         let n = native_name(&mut rt.host, name);
@@ -3313,6 +3358,17 @@ mod import_tests {
             let rt = &mut layer.rt;
             let full = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(full) }, 1);
+            let env = environment(rt, Name::ANON).unwrap();
+            let query = [env.0 as u64, lean_name(&mut rt.host, name) as u64, 0];
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            e.async_realized.insert(name);
+            assert_eq!(contains(rt, &[query[0], query[1], 1]).unwrap(), 0);
+            assert_eq!(contains(rt, &query).unwrap(), 1);
+            e.branch_realized.insert(name);
+            assert_eq!(contains(rt, &[query[0], query[1], 1]).unwrap(), 1);
+            e.async_realized.clear();
+            e.branch_realized.clear();
             e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original });
             let axiom = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(axiom) }, 0);

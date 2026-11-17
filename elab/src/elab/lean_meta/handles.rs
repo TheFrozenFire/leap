@@ -349,6 +349,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
     Ok(())
 }
 
+#[inline]
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab().m.st_ref().ex.is_lasting(e);
@@ -357,6 +358,11 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
         inc(o);
         return o;
     }
+    expr_uncached(h, e, lasting)
+}
+
+#[cold]
+fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> O {
     if !lasting { h.hs.allocation(); }
     let t = expr_tag(h.elab().m.st_ref().get(e));
     let d = h.hs.new_slot(lasting, e.0, t);
@@ -470,6 +476,7 @@ fn live(o: O) -> R<(usize, usize)> {
 
 /// Construct an application directly in the term store when both children are native views. The returned
 /// handle shares the store's immutable term and its cached fields, including unchanged application spines.
+#[inline]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: O, a: O) -> R<O> {
     if unsafe { tag(f) == EXTERNAL && tag(a) == EXTERNAL } {
         let (fk, fd) = live(f)?;

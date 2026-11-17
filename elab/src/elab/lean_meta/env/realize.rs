@@ -114,7 +114,7 @@ struct View {
     entries_layer: usize,
     applied: FxHashMap<usize, (O, usize)>,
     found: rustc_hash::FxHashSet<usize>,
-    checked_env: Option<State>,
+    checked_env: Option<CheckedEnvironment>,
 }
 
 impl Clone for View {
@@ -240,7 +240,7 @@ pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> usize 
 pub(super) fn with_epoch_data(env: O, epoch: usize) -> usize { scope(env) << SCOPE_BITS | epoch }
 
 pub(super) fn epoch(data: usize) -> usize { data & EPOCH_MASK }
-fn scope(env: O) -> usize {
+pub(super) fn scope(env: O) -> usize {
     unsafe {
         let kernel = if ctor_num_objs(env) == 6 { env } else { ctor_get(ctor_get(env, 0), 0) };
         constants_data(ctor_get(kernel, 0)) >> SCOPE_BITS
@@ -649,7 +649,7 @@ mod tests {
         exts.consts.insert(2, bx(12));
         exts.found.insert(13);
         let checked = State(mk_string("checked environment"));
-        exts.checked_env = Some(checked.clone());
+        exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
@@ -662,7 +662,7 @@ mod tests {
         assert_eq!(exts.envs[&1].0, bx(11));
         assert_eq!(exts.consts[&2], bx(12));
         assert!(exts.found.contains(&13));
-        assert_eq!(exts.checked_env.as_ref().map(|s| s.0), Some(checked.0));
+        assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
         assert_eq!(unsafe { (*checked.0).rc }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
         let project = exts.intern_module("Project");

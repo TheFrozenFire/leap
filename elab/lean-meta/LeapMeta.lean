@@ -64,52 +64,51 @@ initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 def setFile (fileName input : String) : IO Unit :=
   fileRef.set (fileName, FileMap.ofString input)
 
-/-- How many commands Lean code (`elabCommand`) has the native elaborator running, and the messages the runs on
-their behalf logged, which their Lean caller's message log takes (`#guard_msgs` reads it). -/
+/-- How many commands Lean code (`elabCommand`) has the native elaborator running: their messages go to their Lean
+caller's log, which `#guard_msgs` reads. -/
 initialize forwardDepth : IO.Ref Nat ← IO.mkRef 0
-initialize forwarded : IO.Ref (Array Message) ← IO.mkRef #[]
 
 /-- A run's options: terms in messages printed raw (`pp.raw`), as only the build reports them, unless the messages
-go to a Lean caller's log. -/
+go to a Lean caller's command log. -/
 def runOptions (opts : Options) : BaseIO Options := do
   return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
 
-/-- The errors runs logged outside a Lean caller's command, which fail the native command they ran in at its end
-(`takeLoggedErrors`), as a command whose log has errors fails. -/
-initialize loggedErrorsRef : IO.Ref (Array String) ← IO.mkRef #[]
+/-- Hand messages a run logged to the native elaborator, which logs them where Lean would: in the log of the Lean code
+that called it (its `Core.State` or, for `elabCommand`, its `Command.State`), else in the module's messages. -/
+@[extern "leap_pass_messages"] opaque passMessages : Array Message → BaseIO Unit
 
-/-- The messages a run logged in environment `env` with options `opts`, which stay logged, as Lean's elaborators
-expect: when a Lean caller's command waits for them (`#guard_msgs`), all of them go to its log, formatted now, in the
-environment they were logged in (Lean's environments are values, while the module environment Lean code sees changes
-with the native scope: `end` deactivates scoped delaborators); otherwise their errors are the native command's. -/
+/-- Log the messages `log` of a run in environment `env` with options `opts`, formatted now, in the environment they
+were logged in (Lean's environments are values, while the module environment Lean code sees changes with the native
+scope: `end` deactivates scoped delaborators). -/
 def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Unit := do
-  if (← forwardDepth.get) > 0 then
+  let msgs ← log.toList.mapM fun m => do
+    let text := MessageData.ofFormat (← (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m.data).format)
     -- A trace message keeps a root as `addTraceAsMessages` makes it, which makes it one (`MessageData.isTrace`).
-    let msgs ← log.toList.mapM fun m => do
-      let text := MessageData.ofFormat (← m.data.format)
-      let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
-      return { m with data }
-    forwarded.modify (· ++ msgs.toArray)
-  else
-    let errs ← log.toList.filterMapM fun m =>
-      if m.severity == .error then some <$> msgString env opts m.data else pure none
-    loggedErrorsRef.modify (· ++ errs.toArray)
+    let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
+    return { m with data }
+  passMessages msgs.toArray
 
-/-- The errors runs logged since the last call, for the native command that ran them. -/
-def takeLoggedErrors (_ : Unit) : BaseIO (Array String) :=
-  loggedErrorsRef.modifyGet fun errs => (errs, #[])
+/-- `s` with the messages `msgs` logged after its own. -/
+def addCoreMessages (s : Core.State) (msgs : Array Message) : Core.State :=
+  { s with messages := msgs.foldl (·.add ·) s.messages }
 
-/-- Start running a command for Lean code: the forwarded log's size, from which `endForward` takes. -/
-def beginForward (_ : Unit) : BaseIO Nat := do
+/-- A logged message's severity (0 information, 1 warning, 2 error), line, column and text. -/
+def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
+  let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
+  let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
+  let text := match r with
+    | .ok t => t
+    | .error e => toString e
+  return (sev, m.pos.line, m.pos.column, text)
+
+/-- Start running a command for Lean code. -/
+def beginForward (_ : Unit) : BaseIO Unit :=
   forwardDepth.modify (· + 1)
-  return (← forwarded.get).size
 
-/-- End running a command for Lean code: the messages forwarded since `start` logged in `s`. -/
-def endForward (s : Command.State) (start : Nat) : BaseIO Command.State := do
+/-- End running a command for Lean code: the messages its runs logged, `msgs`, logged in `s`. -/
+def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State := do
   forwardDepth.modify (· - 1)
-  let all ← forwarded.get
-  forwarded.set (all.extract 0 start)
-  return { s with messages := (all.extract start all.size).foldl (·.add ·) s.messages }
+  return { s with messages := msgs.foldl (·.add ·) s.messages }
 
 /-- Log `msg` as an error at `ref`, as `elabCommand`'s `withLogging` logs the error of a command it elaborates. -/
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=

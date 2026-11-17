@@ -376,6 +376,10 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Some(eqs));
         }
+        // The registered `GetEqnsFn`s: the equations an `@[eqns]` attribute gave `c` (Mathlib's `eqnsAttribute`).
+        if let Some(thms) = self.m.info().eqns.get(&c) {
+            return Ok(Some(thms.clone()));
+        }
         let lparams = self.m.find(c).unwrap().lparams.clone();
         let types = self.eqn_realization_value(|me| me.eqn_statements(c))?;
         let mut names = Vec::new();

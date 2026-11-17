@@ -152,6 +152,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
     let ran = |result| Ran { out: Owned(out), result };
     unsafe {
         crate::elab::hygiene::set_next_scope(unbx(ctor_get(out, 3)) as u64);
+        super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         state::sync(rt, ctor_get(out, 2))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));

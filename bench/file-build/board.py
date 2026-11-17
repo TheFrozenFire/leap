@@ -14,11 +14,15 @@ import collections, json, math, os, sys
 out, baselines = sys.argv[1], sys.argv[2:]
 projects = sorted(p for p in os.listdir(out) if os.path.exists(f'{out}/{p}/status.jsonl'))
 stock = {}
+stock_memory = {}
 for b in baselines:
     for p in os.listdir(b):
         f = f'{b}/{p}/baseline.jsonl'
         if os.path.exists(f):
             stock[p] = {r['module']: r for r in map(json.loads, open(f))}
+        f = f'{b}/{p}/memory.json'
+        if os.path.exists(f):
+            stock_memory[p] = json.load(open(f))
 
 rows = collections.defaultdict(collections.Counter)
 order = [('modules', k) for k in ('all', 'built on own imports', 'of those, compatible with stock', 'failed',
@@ -55,7 +59,8 @@ def reason(s):
 for p in projects:
     logs = []
     elaborate, core = 0, 0
-    for s in map(json.loads, open(f'{out}/{p}/status.jsonl')):
+    statuses = list(map(json.loads, open(f'{out}/{p}/status.jsonl')))
+    for s in statuses:
         count(('modules', 'all'), p)
         elaborate += s['instructions']['elaborate']
         ct = s.get('coreTactics') or {}
@@ -91,8 +96,21 @@ for p in projects:
     if core:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
+    memory_path = f'{out}/{p}/memory.json'
+    peak = json.load(open(memory_path))['peakResident'] if os.path.exists(memory_path) else None
+    for k, value in [('leap peak RSS', peak), ('stock lake build peak RSS', stock_memory.get(p, {}).get('peakResident'))]:
+        row = ('memory (GiB)', k)
+        if row not in rows:
+            order.append(row)
+        rows[row][p] = value
+    measured = [s['memory'] for s in statuses if 'growth' in s.get('memory', {})]
+    if measured:
+        count(('memory (GiB)', 'largest module growth'), p, max(m['growth'] for m in measured))
+        first, last = measured[0]['before'], measured[-1]['after']
+        growth = last['resident'] + last['workersResident'] - first['resident'] - first['workersResident']
+        count(('memory (GiB)', 'retained growth across modules'), p, growth)
 
-SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
+SECTIONS = ('modules', 'memory (GiB)', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:
@@ -107,5 +125,5 @@ for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
         keys = keys[:25]
     for k in keys:
         r = rows[(section, k)]
-        fmt = (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
+        fmt = (lambda v: '—' if v is None else f'{v / 2**30:.2f}') if section == 'memory (GiB)' else (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
         print(f'| {k} | ' + ' | '.join(fmt(r[p]) for p in projects) + ' |')

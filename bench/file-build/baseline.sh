@@ -34,3 +34,4 @@ rs = [json.loads(l) for l in open(sys.argv[1])]
 ok = [r for r in rs if r['ok']]
 print(f"{len(ok)} of {len(rs)} modules built; {sum(r['instructions'] for r in ok) / 1e9:.1f} G instructions")
 PY
+bash "$(dirname "$0")/stock-memory.sh" "$project" "$name" "$(dirname "$out")"
