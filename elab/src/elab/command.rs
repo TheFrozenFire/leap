@@ -317,15 +317,25 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
-        // Outside the header and body (`withDeclName`), on the command's name generator.
+        // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
+        // drops what its local attributes added to the scope.
         self.with_command_aux_names(|me| {
+            let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
-            me.with_save_info_context(|me| {
+            let r = me.with_save_info_context(|me| {
                 let r = me.elab_declaration(c, &vars);
-                me.scope = scope;
+                if me.scope.ns == scope.as_ref().unwrap().ns {
+                    me.scope = scope.take().unwrap();
+                }
                 me.file_declaration_add(c, name, private, r)
-            })?;
-            me.def_deriving(c, name)
+            });
+            let r = r.and_then(|()| me.def_deriving(c, name));
+            if let Some(scope) = scope {
+                me.scope = scope;
+                me.m.set_scope(&me.scope.active.clone(), &me.scope.local_instances.clone(), &me.scope.erased_instances.clone());
+            }
+            r
         })
     }
 
