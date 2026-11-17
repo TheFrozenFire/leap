@@ -2736,7 +2736,14 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
                 }
             }
         }
-        k => unsafe { alloc_closure(f as usize, k as u16, 0) },
+        _ => {
+            // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
+            let boxed = super::boxed_function(rt, f)?;
+            if boxed != f {
+                load_reachable(rt, env, rt.fns[boxed as usize].name)?;
+            }
+            super::closure(rt, boxed)?
+        }
     };
     Ok(mk(1, &[v], 0) as u64)
 }
