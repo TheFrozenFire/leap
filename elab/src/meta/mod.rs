@@ -88,6 +88,8 @@ pub struct FVarDecl {
     pub home: Ctx,
     /// Whether its type is a class (a local instance).
     pub inst: bool,
+    /// Lean's `LocalDeclKind.implDetail`: a let variable `whnf` unfolds whatever `zetaDelta` says.
+    pub impl_detail: bool,
 }
 
 /// The tracking and caches `exit_zeta_tracking` restores.
@@ -373,6 +375,9 @@ pub struct Meta {
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
+    /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
+    /// (Lean code calling the engine advances its generator by those of the call).
+    pub lean_fresh: u64,
     /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
     mvars_to_abstract: Vec<u32>,
     pub cfg: defeq::Cfg,
@@ -530,6 +535,7 @@ impl Meta {
                 nondep: false,
                 home: Ctx(0),
                 inst: false,
+                impl_detail: false,
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
@@ -554,6 +560,7 @@ impl Meta {
             whnf_let_mvar: false,
             at_matcher: false,
             can_unfold_custom: None,
+            lean_fresh: 0,
             mvars_to_abstract: Vec::new(),
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
@@ -773,7 +780,7 @@ impl Meta {
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let inst = self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail: false });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -783,14 +790,14 @@ impl Meta {
     pub fn undeclared_fvar(&mut self, name: Name) -> Expr {
         let id = self.fvars.len() as u32;
         let e = self.st.fvar(id);
-        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false });
+        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, impl_detail: false });
         e
     }
     /// Give the undeclared free variable `x` its declaration, added to the current context.
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
         let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst };
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, impl_detail: false };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -810,6 +817,10 @@ impl Meta {
             E::FVar(i) => i,
             _ => panic!("not an fvar"),
         }
+    }
+    /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
+    pub fn set_impl_detail(&mut self, x: u32) {
+        self.fvars[x as usize].impl_detail = true;
     }
     pub fn fdecl(&self, x: u32) -> &FVarDecl {
         &self.fvars[x as usize]

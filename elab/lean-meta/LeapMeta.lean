@@ -1519,6 +1519,20 @@ def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
   | 1 => first Command.commandElabAttribute
   | _ => first Tactic.tacticElabAttribute
 
+/-! Lean's exceptions and records for what the native implementations of Meta functions reject or record. -/
+
+def throwUnknownFVarId (id : FVarId) : CoreM Unit := id.throwUnknown
+def throwUnknownConst (n : Name) : CoreM Unit := throwUnknownConstant n
+def throwIncorrectLevels (n : Name) (us : List Level) : MetaM Unit := throwIncorrectNumberOfLevels n us
+def throwInterrupt : CoreM Unit := throwInterruptException
+def throwHeartbeats (moduleName : String) (max : Nat) : CoreM Unit :=
+  Core.throwMaxHeartbeat (.mkSimple moduleName) `maxHeartbeats max
+def recordUnfoldAxiomOf (n : Name) : MetaM Unit := recordUnfoldAxiom n
+
+/-- `s` with `n` names drawn from its name generator, as Lean's implementation of an engine call would have. -/
+def advanceNGen (s : Core.State) (n : Nat) : Core.State :=
+  { s with ngen := { s.ngen with idx := s.ngen.idx + n } }
+
 /-- `MetavarContext.mkBinding`'s `mkFreshBinderName`: `x` with the next macro scope of `s`. -/
 def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :=
   (addMacroScope ctx.quotContext `x s.nextMacroScope, { s with nextMacroScope := s.nextMacroScope + 1 })

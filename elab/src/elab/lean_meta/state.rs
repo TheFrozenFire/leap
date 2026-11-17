@@ -338,6 +338,13 @@ unsafe fn pa_elems(pa: O, out: &mut Vec<O>) {
 /// The engine context of a Lean `LocalContext` (borrowed): its variables in Lean's order, those Lean added
 /// becoming the engine's. A context that starts with a subsequence of an engine context shares that context's
 /// nodes.
+/// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
+/// the binder info or `nondep` scalar).
+fn impl_detail(d: O) -> bool {
+    let objs = if unsafe { tag(d) } == 0 { 4 } else { 5 };
+    unsafe { *ctor_scalar(d, objs, 1) == 1 }
+}
+
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     if let Some(&c) = rt.host.sync.ctx_of.get(&(l as usize)) {
         if !rt.host.hs.fvar_alts.is_empty() {
@@ -430,6 +437,9 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 && rt.host.elab().m.fdecl(x).home == crate::meta::UNDECLARED
             {
                 rt.host.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
+                if impl_detail(d) {
+                    rt.host.elab().m.set_impl_detail(x);
+                }
                 rt.host.hs.set_fvar_decl(x, d);
                 c = rt.host.elab().m.lctx();
                 continue;
@@ -437,6 +447,9 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
             let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
+            if impl_detail(d) {
+                rt.host.elab().m.set_impl_detail(x);
+            }
             mark_persistent(id);
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.

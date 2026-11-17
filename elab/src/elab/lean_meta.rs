@@ -116,7 +116,6 @@ pub struct HostFns {
     proposition_whnf: u32,
     constructor_prime: [u32; 4],
     unfold_queries: [u32; 2],
-    whnf_core_queries: [u32; 2],
     discr_tree: [u32; 4],
     discr_keys: [u32; 5],
     never_extract: [u32; 2],
@@ -213,6 +212,9 @@ pub struct MetaHost<C: Core> {
     /// The exception a custom unfolding predicate of Lean code's (`customCanUnfoldPredicate?`) threw in the running
     /// engine call.
     unfold_failure: Option<String>,
+    /// For each running engine call from Lean code: the engine's `lean_fresh` at its start and the caller's Core state
+    /// reference (borrowed), whose name generator the call advances.
+    fresh_marks: Vec<(u64, O)>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -573,6 +575,7 @@ impl<C: Core> Meta<C> {
             eval_envs: Vec::new(),
             term_states: Default::default(),
             unfold_failure: None,
+            fresh_marks: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -649,7 +652,6 @@ impl<C: Core> Meta<C> {
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
-            whnf_core_queries: ["Lean.Meta.getMatcherInfoCore?", "Lean.isAuxRecursor"].map(|n| fun(&mut rt, n)),
             discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
             never_extract: ["Lean.neverExtractAttr", "Lean.TagAttribute.hasTag"].map(|n| fun(&mut rt, n)),
             discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", "Lean.Expr.etaExpandedStrict?"].map(|n| fun(&mut rt, n)),

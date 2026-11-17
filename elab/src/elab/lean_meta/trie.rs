@@ -199,7 +199,7 @@ mod tests {
                 name: rt.fns[callback as usize].name,
                 params: vec![Param { x: 0, borrow: true, ty: Ty::Object }],
                 ret: Ty::Object, ext: None, body: bx(0),
-            });
+            }.into());
             rt.fns[callback as usize].kind = Kind::Prim(update, Own::Borrow);
             let callback = State(unsafe { alloc_closure(callback as usize, 1, 0) });
             let mut actual = State(ctor(0, &[bx(0)], 0));

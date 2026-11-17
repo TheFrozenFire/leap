@@ -563,7 +563,7 @@ impl Meta {
     /// A local declaration that is not registered as a local instance.
     pub fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         let id = self.fvars.len() as u32;
-        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst: false });
+        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst: false, impl_detail: false });
         let c = self.push_node_pub(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
