@@ -26,6 +26,7 @@ pub mod goal;
 pub mod grind_attr;
 pub mod hygiene;
 pub mod induction;
+mod ind_pred_below;
 pub mod initialize;
 pub mod info_tree;
 pub mod injective;

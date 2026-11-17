@@ -668,6 +668,7 @@ impl<C: Core> Elab<C> {
         }
         if !class {
             self.add_size_of_instances(name, exported)?;
+            self.add_ind_pred_below(name, exported)?;
             for &t in &types {
                 self.add_injective_theorems(t)?;
             }
