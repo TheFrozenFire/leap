@@ -884,7 +884,8 @@ def decodedExtensions : IO (Array Name) := do
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
-      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name]
+      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
+      defeqAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -990,7 +991,8 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 1 => noncomputableExt.name
     | 2 => auxRecExt.name
     | 3 => sparseCasesOnExtName
-    | _ => Meta.matcherLikeExt.name
+    | 4 => Meta.matcherLikeExt.name
+    | _ => defeqAttr.ext.name
   return #[recordEntry ext n]
 
 /-- `n`'s `noConfusion` shape: per constructor with `fields` when `perCtor`, else regular with `lhs` and `rhs`. -/
@@ -1102,7 +1104,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
-      noncomputableExt.name] ++
+      noncomputableExt.name, defeqAttr.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1218,6 +1220,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for (n, info) in (funIndInfoExt.getState env).toList do
       unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
         out := out.push (funIndInfoRecord info, #[recordEntry funIndInfoExt.name (n, info)])
+  if changed.contains defeqAttr.ext.name then
+    let old := defeqAttr.ext.getState env₀
+    for n in (defeqAttr.ext.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("defeq", nameToJson n)], #[recordEntry defeqAttr.ext.name n])
   for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
     if changed.contains ext then
       let old ← tagState ext env₀

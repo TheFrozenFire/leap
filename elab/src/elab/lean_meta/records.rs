@@ -206,8 +206,8 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, boo
     } else if has("reducibility") {
         let args = vec![name_at(v, "reducibility")?, A::O(str_of(field(v, "status")?)?), scope(v)?];
         call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
-    } else if let Some(kind) = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike"].iter().position(|&k| has(k)) {
-        let k = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike"][kind];
+    } else if let Some(kind) = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq"].iter().position(|&k| has(k)) {
+        let k = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq"][kind];
         call(rt, "Leap.tagEntries", None, vec![A::O(bx(kind)), name_at(v, k)?], true)?
     } else if has("noConfusion") {
         let per_ctor = has("fields");
