@@ -344,7 +344,8 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
     };
     for &d in objs(ds).iter() {
         let (id, n) = unsafe { (ctor_get(d, 0), ctor_get(d, 1)) };
-        let key = lean_rt::name::NameKey(unsafe { ctor_get(id, 0) });
+        // `FVarId`, a structure of one field, is its `Name`.
+        let key = lean_rt::name::NameKey(id);
         let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
             dec(ds);

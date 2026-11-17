@@ -1402,26 +1402,6 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
     let rt = &mut meta.rt;
     let r = (|| {
         let root = env::module_export(rt, is_module).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
-        if std::env::var_os("LEAP_DBG_EXPORT").is_some() {
-            for lv in 0..3 {
-                let arr = unsafe { ctor_get(root, lv) };
-                if lv == 2 {
-                    let w = lean_rt::region::write(std::path::Path::new("/tmp/dbg-export.bin"), arr, 1 << 40, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
-                    eprintln!("DBG export ir: {:?}", w.err());
-                    continue;
-                }
-                for j in 0..unsafe { array_size(arr) } {
-                    let pr = unsafe { array_get(arr, j) };
-                    let nm = lean_rt::name::name_string(unsafe { ctor_get(pr, 0) });
-                    let es = unsafe { ctor_get(pr, 1) };
-                    for q in 0..unsafe { array_size(es) } {
-                        let e1 = unsafe { array_get(es, q) };
-                        let w = lean_rt::region::write(std::path::Path::new("/tmp/dbg-export.bin"), e1, 1 << 40, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
-                        if let Err(x) = w { eprintln!("DBG export level {lv} ext {nm} entry {q}: {x}"); }
-                    }
-                }
-            }
-        }
         let hash = blake3::hash(module.as_bytes());
         // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
