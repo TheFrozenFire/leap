@@ -847,6 +847,10 @@ impl<C: Core> Elab<C> {
         let val = self.tac_elab_ensuring(stx, Some(target))?;
         let mut new = Vec::new();
         for m in self.mvars_no_delayed(val) {
+            // `withCollectingNewGoalsFrom`: let-rec auxiliary variables are synthesized later, not goals.
+            if self.is_let_rec_aux_mvar(m) {
+                continue;
+            }
             if self.m.mdecl(m).kind == MKind::Natural {
                 if m >= mark {
                     return err("refine: the term has unassigned metavariables");
@@ -862,6 +866,15 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, val);
         goals.splice(0..1, new);
         Ok(())
+    }
+
+    /// Lean's `isLetRecAuxMVar`: `m`'s delayed-assignment root (`getDelayedMVarRoot`) is a pending let-rec's variable.
+    fn is_let_rec_aux_mvar(&self, m: u32) -> bool {
+        let mut m = m;
+        while let Some(d) = self.m.delayed(m) {
+            m = d.pending;
+        }
+        self.let_recs_to_lift.iter().flatten().any(|l| l.mvar == m)
     }
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
