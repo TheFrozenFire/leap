@@ -3,8 +3,9 @@
 //! An `Expr` or `Level` the engine returns is a handle: an external object whose data is the index of its slot,
 //! which holds the store id, Lean's constructor index, the `data` once computed and the object fields once
 //! projected. The interpreter's `case`, `proj` and `sproj` read it through [`case_tag`], [`proj`] and [`sproj`],
-//! so that Lean code sees the inductive type; store terms do not change, so what a slot caches stays right. Terms Lean code builds are Lean's own objects (its constructors run from IR) and become
-//! store ids when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
+//! so that Lean code sees the inductive type; store terms do not change, so what a slot caches stays right. Lean
+//! constructors use ordinary objects or native views with the same fields; ordinary objects become store ids
+//! when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
 //! uses the same computed-field functions as the constructors, on the handle's fields.
 //!
 //! Handles of persistent store terms live with the environment. Declaration-local handles are reference counted;
@@ -467,6 +468,23 @@ fn live(o: O) -> R<(usize, usize)> {
     Ok((k, d))
 }
 
+/// Construct an application directly in the term store when both children are native views. The returned
+/// handle shares the store's immutable term and its cached fields, including unchanged application spines.
+pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: O, a: O) -> R<O> {
+    if unsafe { tag(f) == EXTERNAL && tag(a) == EXTERNAL } {
+        let (fk, fd) = live(f)?;
+        let (ak, ad) = live(a)?;
+        if fk == K_EXPR && ak == K_EXPR {
+            let (f_id, a_id) = (rt.host.hs.slot(fd).id, rt.host.hs.slot(ad).id);
+            let value = rt.host.elab().m.st().app(Expr(f_id), Expr(a_id));
+            let out = expr(&mut rt.host, value);
+            dec(f); dec(a);
+            return Ok(out);
+        }
+    }
+    rt.expr_app_object(f, a)
+}
+
 /// `case` on a handle.
 #[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
@@ -691,7 +709,12 @@ pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<O> {
     if k == K_EXPR && (t == tags::LAM || t == tags::FORALL || t == tags::LET) {
         args.push(sproj(rt, o, nobj, 8)?);
     }
-    Ok(rt.call_borrowing(f, &args)? as O)
+    // Compacted images contain ordinary Lean objects, even when the runtime overrides a constructor
+    // with a native view. Transfer the references expected by the original constructor's signature.
+    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("term constructor").params.iter().zip(&args) {
+        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+    }
+    Ok(rt.call_ir(f, &args)? as O)
 }
 
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.

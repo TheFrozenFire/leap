@@ -294,6 +294,9 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
         handles::expr_flags(rt, o)
     }
+    fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> lean_rt::interp::R<O> {
+        handles::app(rt, f, a)
+    }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
         let (head, _) = handles::app_spine(rt, o, mdata)?;
         Ok(handles::expr(&mut rt.host, head))

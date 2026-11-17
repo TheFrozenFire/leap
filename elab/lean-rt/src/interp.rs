@@ -343,6 +343,8 @@ pub trait Host: Sized {
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> R<u64> {
         Self::ext_sproj(rt, o, 0, 0).map(|data| data & (u64::MAX << 40))
     }
+    /// Construct an application on owned expression arguments that include external views.
+    fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> R<O> { rt.expr_app_object(f, a) }
     /// An owned application head, optionally looking through metadata on its spine.
     fn ext_expr_app_fn(rt: &mut Rt<Self>, mut e: O, mdata: bool) -> R<O> {
         loop {
@@ -1212,7 +1214,12 @@ impl<H: Host> Rt<H> {
     }
 
     /// `Expr.app._override` on owned arguments, including the computed field in `Lean/Expr.lean`.
-    fn expr_app(&mut self, f: O, a: O) -> R<O> {
+    pub fn expr_app(&mut self, f: O, a: O) -> R<O> {
+        if unsafe { tag(f) == EXTERNAL || tag(a) == EXTERNAL } { return H::ext_expr_app(self, f, a); }
+        self.expr_app_object(f, a)
+    }
+
+    pub fn expr_app_object(&mut self, f: O, a: O) -> R<O> {
         let data = expr_app_data(self.expr_data(f)?, self.expr_data(a)?);
         unsafe {
             let r = alloc_ctor(5, 2, 8);

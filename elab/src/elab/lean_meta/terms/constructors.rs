@@ -129,14 +129,7 @@ fn forall<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, FORA
 fn let_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { binding(rt, a, LET) }
 
 fn app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let data = lean_rt::prog::expr_app_data(expr_data(rt, a[0] as O)?, expr_data(rt, a[1] as O)?);
-    unsafe {
-        let out = alloc_ctor(APP as u8, 2, 8);
-        ctor_set(out, 0, a[0] as O);
-        ctor_set(out, 1, a[1] as O);
-        *(ctor_scalar(out, 2, 0) as *mut u64) = data;
-        Ok(out as u64)
-    }
+    rt.expr_app(a[0] as O, a[1] as O).map(|out| out as u64)
 }
 
 fn name_node(a: &[u64], kind: u8) -> O {
@@ -199,6 +192,45 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use super::super::super::handles::expr;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn native_application_construction_matches_lean_on_views_and_objects() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st().prop();
+            layer.rt.host.elab = &mut elab;
+            let rt = &mut layer.rt;
+            let f = rt.host.hs.expr_ctor[APP];
+            let handle = expr(&mut rt.host, prop);
+            let object = rt.call_ir(rt.host.hs.expr_ctor[SORT], &[bx(0) as u64]).unwrap() as O;
+            for function in [handle, object] {
+                for arg in [handle, object] {
+                    inc(function); inc(arg);
+                    let expected = rt.call_ir(f, &[function as u64, arg as u64]).unwrap() as O;
+                    inc(function); inc(arg);
+                    let actual = rt.expr_app(function, arg).unwrap();
+                    assert!(eq(rt, actual, expected, false).unwrap());
+                    assert_eq!(expr_data(rt, actual).unwrap(), expr_data(rt, expected).unwrap());
+                    let native = super::super::super::handles::to_expr(&mut rt.host, actual).unwrap();
+                    assert_eq!(native, rt.host.elab().m.st().app(prop, prop));
+                    if unsafe { tag(actual) } == EXTERNAL {
+                        let object = super::super::super::handles::native_term(rt, actual).unwrap();
+                        assert_eq!(unsafe { tag(object) } as usize, APP);
+                        assert!(eq(rt, object, expected, false).unwrap());
+                        dec(object);
+                    }
+                    dec(actual); dec(expected);
+                }
+            }
+            dec(handle); dec(object);
+            rt.host.hs.end_declaration();
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
