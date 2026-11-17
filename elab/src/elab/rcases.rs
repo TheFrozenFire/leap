@@ -299,6 +299,12 @@ impl<C: Core> Elab<C> {
     /// `h : e` generalized (`generalizeExceptFVar`, the variable named by its pattern), then the
     /// patterns matched.
     fn rcases_targets(&mut self, g: u32, tgts: &[(Option<Name>, Syntax)], pat: Pat) -> R<Goals> {
+        // Lean's `rcases` runs in one `withSynthesize`: the targets are elaborated, generalized and matched before
+        // their pending problems are synthesized (a postponed term in a target is not abstracted from the goal).
+        self.with_synthesize(|me| me.rcases_targets_core(g, tgts, pat))
+    }
+
+    fn rcases_targets_core(&mut self, g: u32, tgts: &[(Option<Name>, Syntax)], pat: Pat) -> R<Goals> {
         let us = self.m.n("_");
         let rfl = self.m.n("rfl");
         let pats: Vec<Pat> = match tgts.len() {
@@ -313,20 +319,16 @@ impl<C: Core> Elab<C> {
         let mut pairs = Vec::new();
         for ((h, t), p) in tgts.iter().zip(pats) {
             self.goal_type(g);
-            // The type and the target are synthesized together (Lean's `rcases` runs in one
-            // `withSynthesize`), so the type's tactic blocks run.
             // A typed pattern keeps the type elaborated here (`exprToSyntax`).
             let (p, ty_stx) = match p {
                 Pat::Typed(p2, ty_stx, _) => (*p2, Some(ty_stx)),
                 p => (p, None),
             };
-            let (e, ty) = self.with_synthesize(|el| {
-                let ty = match &ty_stx {
-                    Some(s) => Some(el.elab_type(s)?),
-                    None => None,
-                };
-                Ok((el.elab_ensuring(t, ty)?, ty))
-            })?;
+            let ty = match &ty_stx {
+                Some(s) => Some(self.elab_type(s)?),
+                None => None,
+            };
+            let e = self.elab_ensuring(t, ty)?;
             let p = match (ty_stx, ty) {
                 (Some(s), Some(ty)) => Pat::Typed(Box::new(p), s, Some(self.m.instantiate_mvars(ty))),
                 _ => p,
