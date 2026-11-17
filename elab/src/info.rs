@@ -82,19 +82,6 @@ impl Reducibility {
         self.sources[word] |= 1 << (source % 64);
         for slot in &self.memo { slot.set(None); }
     }
-    /// A declaration run pays for its view once and then reads a flat map in its reduction hot paths.
-    fn materialize(&mut self) {
-        if self.imported.is_empty() { return; }
-        let mut entries = std::mem::take(&mut self.entries);
-        for name in self.imported.keys() {
-            if !entries.contains_key(name) && let Some(value) = self.get(name) {
-                entries.insert(*name, Some(*value));
-            }
-        }
-        self.entries = entries;
-        self.imported.clear();
-        self.sources = Default::default();
-    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -808,7 +795,7 @@ impl Views {
         for i in self.added..info.added.len() {
             let (module, entry) = &info.added[i];
             self.sources.entry(*module).or_default().0.push(i);
-            if let Added::Red(name, value) = entry {
+            if self.disk.is_some() && let Added::Red(name, value) = entry {
                 let source = self.source_positions[module];
                 let entries = self.red.entry(*name).or_default();
                 match entries.binary_search_by_key(&source, |&(source, _)| source) {
@@ -948,8 +935,8 @@ impl Info {
             let mut instances = views.layers[layer].first.clone();
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = &views.sources[&m];
-                self.red.import_source(&views.red, views.source_positions[&m]);
-                self.apply_view_source(names, modules, visible, &mut instances, m, added, imported);
+                if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
+                self.apply_view_source(names, modules, visible, &mut instances, m, added, imported, views.disk.is_some());
             }
             layer = views.layers.len();
             views.layers.push(self.capture_view(instances));
@@ -967,7 +954,6 @@ impl Info {
         }
         let layer = self.extend_view(names, modules, visible, &mut views, layer, &sources[split..]);
         self.restore_view(&views.layers[layer]);
-        if views.disk.is_none() { self.red.materialize(); }
         self.views = views;
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
@@ -1023,8 +1009,8 @@ impl Info {
             }
             self.restore_view(&views.layers[layer]);
             let mut first = views.layers[layer].first.clone();
-            self.red.import_source(&views.red, views.source_positions[&m]);
-            self.apply_view_source(names, modules, visible, &mut first, m, added, instances);
+            if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
+            self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
             layer = views.layers.len();
             views.layers.push(self.capture_view(first));
             views.prefixes.insert(key, layer);
@@ -1033,11 +1019,14 @@ impl Info {
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, first: &mut SharedMap<Name, u32>, m: u32,
-        added: &[usize], instances: &[usize]) {
+        added: &[usize], instances: &[usize], shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
         for &i in added {
             let a = &self.added[i].1;
-            if matches!(a, Added::Red(..)) { continue; }
+            // File builds retain many import views and share their source index. Declaration replays retain
+            // flat persistent maps at each prefix, so an isolated realization extends one without flattening
+            // the imported index again.
+            if shared_red && matches!(a, Added::Red(..)) { continue; }
             if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
                 self.apply(a.clone());
             }
@@ -1129,11 +1118,6 @@ mod tests {
         updated.import_source(&index, 0);
         assert_eq!(updated.lookup(n), Red::InstanceReducible);
         assert_eq!(base.lookup(n), Red::Reducible);
-        updated.materialize();
-        assert!(updated.imported.is_empty());
-        assert_eq!(updated.lookup(n), Red::InstanceReducible);
-        branch.materialize();
-        assert_eq!(branch.lookup(n), Red::ImplicitReducible);
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);

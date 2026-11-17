@@ -81,12 +81,29 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         p
     }).collect();
     let section = lean_rt::prims::array::mk_array(&section);
+    // `Scope.varDecls` and `varUIds`: the scope's section variables, which Lean's `runTermElabM` elaborates.
+    let vars = rt.host.elab().scope.vars.clone();
+    let mut var_arrays: [Vec<O>; 4] = Default::default();
+    for v in &vars {
+        let bi = match v.bi {
+            crate::expr::BI::Default => 0,
+            crate::expr::BI::Implicit => 1,
+            crate::expr::BI::StrictImplicit => 2,
+            crate::expr::BI::Inst => 3,
+        };
+        var_arrays[0].push(syntax::lean_name(&mut rt.host, v.name));
+        var_arrays[1].push(syntax::to_lean(&mut rt.host, &v.ty));
+        var_arrays[2].push(bx(bi * 2 + v.anonymous as usize));
+        var_arrays[3].push(syntax::lean_name(&mut rt.host, v.uid));
+    }
+    let var_arrays = var_arrays.map(|a| lean_rt::prims::array::mk_array(&a) as u64);
     let e = rt.host.elab();
     let flags = [e.may_postpone, true, e.heed_elab_as_elim, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, section as u64];
+    args.extend(var_arrays);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
