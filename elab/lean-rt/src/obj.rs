@@ -119,10 +119,15 @@ pub unsafe fn is_persistent(o: O) -> bool {
 const SMALL: usize = 512;
 const CHUNK: usize = 1 << 16;
 
+/// Cold-path metadata at the start of each aligned chunk. Only its owning thread mutates it.
 struct Chunk {
-    base: usize,
+    owner: usize,
     used: usize,
+    free: usize,
 }
+
+const CHUNK_HEADER: usize = std::mem::size_of::<Chunk>();
+static NEXT_OWNER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 struct Free {
     /// The head of each size class's list; a free cell's first word is the next one.
@@ -135,14 +140,15 @@ struct Free {
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
     tails: usize,
-    chunks: Vec<Chunk>,
+    chunks: Vec<*mut Chunk>,
+    owner: usize,
     reclaim_at: usize,
 }
 
 impl Free {
     const fn new() -> Self {
         Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0,
-            chunks: Vec::new(), reclaim_at: 64 << 20 }
+            chunks: Vec::new(), owner: 0, reclaim_at: 64 << 20 }
     }
 }
 
@@ -157,7 +163,7 @@ pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { (*f.get()).rese
 pub fn small_object_memory() -> (usize, usize) {
     FREE.with(|f| unsafe {
         let f = &*f.get();
-        let mut unused = f.tails + (f.end as usize - f.next as usize);
+        let mut unused = f.tails + (f.end as usize - f.next as usize) + f.chunks.len() * CHUNK_HEADER;
         for (class, &head) in f.heads.iter().enumerate() {
             let mut cell = head;
             while !cell.is_null() {
@@ -183,52 +189,55 @@ pub fn release_unused_small_objects() -> usize {
 
 fn release_empty_chunks(f: &mut Free) -> usize {
     if f.chunks.is_empty() { return 0; }
-    let current = (f.end as usize).checked_sub(CHUNK);
-    let indices: rustc_hash::FxHashMap<_, _> = f.chunks.iter().enumerate().map(|(i, chunk)| (chunk.base, i)).collect();
-    let mut unused = vec![0usize; f.chunks.len()];
-    for (class, &head) in f.heads.iter().enumerate() {
-        let mut cell = head;
-        while !cell.is_null() {
-            let base = cell as usize & !(CHUNK - 1);
-            if let Some(&i) = indices.get(&base) { unused[i] += class * 8; }
-            cell = unsafe { *(cell as *const *mut u8) };
-        }
-    }
-    let mut empty = rustc_hash::FxHashSet::default();
-    for (chunk, unused) in f.chunks.iter().zip(unused) {
-        let used = if Some(chunk.base) == current { f.next as usize - chunk.base } else { chunk.used };
-        debug_assert!(unused <= used);
-        if unused == used { empty.insert(chunk.base); }
-    }
-    if empty.is_empty() { return 0; }
-    // Unlink every cell of an empty chunk before returning any chunk to the allocator.
-    for head in &mut f.heads {
-        let mut link = head as *mut *mut u8;
-        let mut cell = *head;
-        while !cell.is_null() {
-            let next = unsafe { *(cell as *const *mut u8) };
-            if empty.contains(&(cell as usize & !(CHUNK - 1))) {
-                unsafe { *link = next; }
-            } else {
-                link = cell as *mut *mut u8;
+    unsafe {
+        let current = (f.end as usize).checked_sub(CHUNK);
+        if let Some(base) = current { (*(base as *mut Chunk)).used = f.next as usize - base - CHUNK_HEADER; }
+        for &chunk in &f.chunks { (*chunk).free = 0; }
+        for (class, &head) in f.heads.iter().enumerate() {
+            let mut cell = head;
+            while !cell.is_null() {
+                let chunk = (cell as usize & !(CHUNK - 1)) as *mut Chunk;
+                // A cross-thread free can place another allocator's cells on this free list. Its immutable
+                // owner is readable, but only this thread's chunk counters may be read or modified.
+                if (*chunk).owner == f.owner { (*chunk).free += class * 8; }
+                cell = *(cell as *const *mut u8);
             }
-            cell = next;
         }
+        let empty = f.chunks.iter().filter(|&&chunk| {
+            debug_assert!((*chunk).free <= (*chunk).used);
+            (*chunk).free == (*chunk).used
+        }).count();
+        if empty == 0 { return 0; }
+        // Unlink every cell of an empty chunk before returning any chunk to the allocator.
+        for head in &mut f.heads {
+            let mut link = head as *mut *mut u8;
+            let mut cell = *head;
+            while !cell.is_null() {
+                let next = *(cell as *const *mut u8);
+                let chunk = (cell as usize & !(CHUNK - 1)) as *mut Chunk;
+                if (*chunk).owner == f.owner && (*chunk).free == (*chunk).used {
+                    *link = next;
+                } else {
+                    link = cell as *mut *mut u8;
+                }
+                cell = next;
+            }
+        }
+        f.chunks.retain(|&chunk| {
+            if (*chunk).free != (*chunk).used { return true; }
+            if Some(chunk as usize) == current {
+                f.next = ptr::null_mut();
+                f.end = ptr::null_mut();
+            } else {
+                f.tails -= CHUNK - CHUNK_HEADER - (*chunk).used;
+            }
+            dealloc(chunk as *mut u8, Layout::from_size_align_unchecked(CHUNK, CHUNK));
+            false
+        });
+        let released = empty * CHUNK;
+        f.reserved -= released;
+        released
     }
-    f.chunks.retain(|chunk| {
-        if !empty.contains(&chunk.base) { return true; }
-        if Some(chunk.base) == current {
-            f.next = ptr::null_mut();
-            f.end = ptr::null_mut();
-        } else {
-            f.tails -= CHUNK - chunk.used;
-        }
-        unsafe { dealloc(chunk.base as *mut u8, Layout::from_size_align_unchecked(CHUNK, CHUNK)); }
-        false
-    });
-    let released = empty.len() * CHUNK;
-    f.reserved -= released;
-    released
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
@@ -267,15 +276,19 @@ unsafe fn carve(f: &mut Free, sz: usize) -> O {
     unsafe {
         if (f.end as usize) - (f.next as usize) < sz {
             if !f.next.is_null() {
-                f.chunks.last_mut().expect("current small-object chunk").used =
-                    f.next as usize - (f.end as usize - CHUNK);
+                (**f.chunks.last().expect("current small-object chunk")).used =
+                    f.next as usize - (f.end as usize - CHUNK) - CHUNK_HEADER;
             }
             f.tails += (f.end as usize) - (f.next as usize);
             f.reserved += CHUNK;
             f.next = alloc(Layout::from_size_align_unchecked(CHUNK, CHUNK));
             if f.next.is_null() { panic!("out of memory"); }
             f.end = f.next.add(CHUNK);
-            f.chunks.push(Chunk { base: f.next as usize, used: 0 });
+            if f.owner == 0 { f.owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+            let chunk = f.next as *mut Chunk;
+            chunk.write(Chunk { owner: f.owner, used: 0, free: 0 });
+            f.chunks.push(chunk);
+            f.next = f.next.add(CHUNK_HEADER);
         }
         let p = f.next;
         f.next = p.add(sz);
