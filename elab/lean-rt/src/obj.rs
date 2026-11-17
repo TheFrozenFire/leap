@@ -893,4 +893,43 @@ mod tests {
             assert_eq!((f.reserved, f.tails), (0, 0));
         }
     }
+
+    #[test]
+    fn mixed_size_reuse_and_reclamation_preserve_live_cells() {
+        let mut f = Free::new();
+        let mut live = Vec::new();
+        let mut random = 37u64;
+        unsafe {
+            for step in 0..40_000u64 {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                if !live.is_empty() && random & 3 == 0 {
+                    let (cell, bytes, stamp) = live.swap_remove(random as usize % live.len());
+                    assert_eq!(*(cell as *const u64), stamp);
+                    recycle(&mut f, cell, bytes);
+                } else {
+                    let bytes = (random as usize % (SMALL / 8) + 1) * 8;
+                    let head = &mut f.heads[bytes / 8];
+                    let cell = if head.is_null() { carve(&mut f, bytes) }
+                        else {
+                            let cell = *head;
+                            *head = *(cell as *const *mut u8);
+                            cell as O
+                        };
+                    *(cell as *mut u64) = step;
+                    live.push((cell, bytes, step));
+                }
+                if step % 257 == 0 { release_empty_chunks(&mut f); }
+            }
+            for (cell, bytes, stamp) in live {
+                assert_eq!(*(cell as *const u64), stamp);
+                recycle(&mut f, cell, bytes);
+            }
+            let reserved = f.reserved;
+            assert_eq!(release_empty_chunks(&mut f), reserved);
+            assert_eq!((f.reserved, f.tails), (0, 0));
+            assert!(f.chunks.is_empty() && f.heads.iter().all(|h| h.is_null()));
+        }
+    }
 }
