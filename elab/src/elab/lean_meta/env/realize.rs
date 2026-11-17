@@ -60,6 +60,7 @@ struct Context {
     native: crate::meta::realize::Environment,
     records: super::super::Records,
     view: View,
+    epoch: usize,
     template: State,
 }
 
@@ -209,7 +210,7 @@ pub(super) fn active_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> Op
     let id = rt.host.exts.realizations.active;
     if id == 0 { return None; }
     let context = rt.host.exts.realizations.context(id);
-    (context.module == module).then(|| State(frozen_environment(rt, id, context.template.0)))
+    (context.module == module).then(|| State(frozen_environment(rt, id, context.template.0, context.epoch)))
 }
 
 pub(in crate::elab::lean_meta) fn cell_context<C: Core>(rt: &Rt<H<C>>) -> usize { rt.host.exts.realizations.invocation }
@@ -305,13 +306,36 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     }
     let immutable = ImmutableRoots::new(rt.host.exts.realizations.immutable.clone(), immutable);
     let id = rt.host.exts.realizations.contexts.len() + 1;
-    let context = Rc::new(Context { _immutable: immutable, module, module_file, native, records, view, template: State::retain(env) });
+    let epoch = env_epoch(env);
+    let context = Rc::new(Context { _immutable: immutable, module, module_file, native, records, view,
+        epoch, template: environment_template(env) });
     rt.host.exts.realizations.contexts.push(Rc::downgrade(&context));
-    Ok(frozen_environment(rt, id, env))
+    Ok(frozen_environment(rt, id, env, epoch))
 }
 
-fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O) -> O {
-    let epoch = env_epoch(env);
+/// The environment fields not supplied by the saved native view. The template stays internal until
+/// `frozen_environment` installs the context's constants, module index and extension version.
+fn environment_template(env: O) -> State {
+    unsafe {
+        let kernel = copy_ctor(ctor_get(ctor_get(env, 0), 0));
+        for field in [0, 2, 3] {
+            dec(ctor_get(kernel, field));
+            ctor_set(kernel, field, bx(0));
+        }
+        inc(kernel);
+        let base = mk(0, &[kernel, kernel], 0);
+        let copy = copy_ctor(env);
+        dec(ctor_get(copy, 0));
+        ctor_set(copy, 0, base);
+        for field in [1, 2] {
+            dec(ctor_get(copy, field));
+            ctor_set(copy, field, bx(0));
+        }
+        State(copy)
+    }
+}
+
+fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usize) -> O {
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
     let frozen = unsafe {
         let kenv = ctor_get(ctor_get(env, 0), 0);
@@ -565,6 +589,28 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realization_templates_release_replaced_native_fields() {
+        let state = State(mk_string("native environment state"));
+        let retained = || { inc(state.0); state.0 };
+        let kernel = mk(0, &[retained(), bx(2), retained(), retained(), bx(3), bx(4)], 1);
+        unsafe { *ctor_scalar(kernel, 6, 0) = 1; }
+        inc(kernel);
+        inc(kernel);
+        let base = mk(0, &[kernel, kernel], 0);
+        let task = unsafe { alloc_cell(TASK, kernel, bx(0)) };
+        let env = State(mk(0, &[base, retained(), task, bx(5), bx(6), bx(7), bx(8)], 0));
+        let template = environment_template(env.0);
+        drop(env);
+        assert_eq!(unsafe { (*state.0).rc }, 1, "the template must not retain overwritten native state");
+        unsafe {
+            let kernel = ctor_get(ctor_get(template.0, 0), 0);
+            assert_eq!([ctor_get(kernel, 1), ctor_get(kernel, 4), ctor_get(kernel, 5)], [bx(2), bx(3), bx(4)]);
+            assert_eq!(*ctor_scalar(kernel, 6, 0), 1);
+            for i in 3..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
+        }
+    }
 
     #[test]
     fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
