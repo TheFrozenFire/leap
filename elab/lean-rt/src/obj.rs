@@ -113,11 +113,16 @@ pub unsafe fn is_persistent(o: O) -> bool {
 // Allocation.
 //
 // Cells up to `SMALL` bytes come from per-thread free lists by size class (multiples of 8 bytes), carved from
-// chunks that are never returned, as Lean's small-object allocator does; larger ones from the global allocator.
+// chunks; larger ones come from the global allocator. Empty chunks can be returned at declaration boundaries.
 // A cell is freed with the size it was allocated with, which `byte_size` recomputes from the object.
 
 const SMALL: usize = 512;
 const CHUNK: usize = 1 << 16;
+
+struct Chunk {
+    base: usize,
+    used: usize,
+}
 
 struct Free {
     /// The head of each size class's list; a free cell's first word is the next one.
@@ -130,12 +135,19 @@ struct Free {
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
     tails: usize,
+    chunks: Vec<Chunk>,
+    reclaim_at: usize,
+}
+
+impl Free {
+    const fn new() -> Self {
+        Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0,
+            chunks: Vec::new(), reclaim_at: 64 << 20 }
+    }
 }
 
 thread_local! {
-    static FREE: std::cell::UnsafeCell<Free> = const {
-        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0 })
-    };
+    static FREE: std::cell::UnsafeCell<Free> = const { std::cell::UnsafeCell::new(Free::new()) };
 }
 
 /// Bytes reserved by this thread's small-object allocator.
@@ -155,6 +167,68 @@ pub fn small_object_memory() -> (usize, usize) {
         }
         (f.reserved, f.reserved - unused)
     })
+}
+
+/// Return completely empty small-object chunks at a declaration boundary. Geometric scan intervals bound
+/// the free-list traversal when live objects occupy most chunks. Allocation and release keep their fast paths.
+pub fn release_unused_small_objects() -> usize {
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        if f.reserved < f.reclaim_at { return 0; }
+        let released = release_empty_chunks(f);
+        f.reclaim_at = (f.reserved * 2).max(64 << 20);
+        released
+    })
+}
+
+fn release_empty_chunks(f: &mut Free) -> usize {
+    if f.chunks.is_empty() { return 0; }
+    let current = (f.end as usize).checked_sub(CHUNK);
+    let indices: rustc_hash::FxHashMap<_, _> = f.chunks.iter().enumerate().map(|(i, chunk)| (chunk.base, i)).collect();
+    let mut unused = vec![0usize; f.chunks.len()];
+    for (class, &head) in f.heads.iter().enumerate() {
+        let mut cell = head;
+        while !cell.is_null() {
+            let base = cell as usize & !(CHUNK - 1);
+            if let Some(&i) = indices.get(&base) { unused[i] += class * 8; }
+            cell = unsafe { *(cell as *const *mut u8) };
+        }
+    }
+    let mut empty = rustc_hash::FxHashSet::default();
+    for (chunk, unused) in f.chunks.iter().zip(unused) {
+        let used = if Some(chunk.base) == current { f.next as usize - chunk.base } else { chunk.used };
+        debug_assert!(unused <= used);
+        if unused == used { empty.insert(chunk.base); }
+    }
+    if empty.is_empty() { return 0; }
+    // Unlink every cell of an empty chunk before returning any chunk to the allocator.
+    for head in &mut f.heads {
+        let mut link = head as *mut *mut u8;
+        let mut cell = *head;
+        while !cell.is_null() {
+            let next = unsafe { *(cell as *const *mut u8) };
+            if empty.contains(&(cell as usize & !(CHUNK - 1))) {
+                unsafe { *link = next; }
+            } else {
+                link = cell as *mut *mut u8;
+            }
+            cell = next;
+        }
+    }
+    f.chunks.retain(|chunk| {
+        if !empty.contains(&chunk.base) { return true; }
+        if Some(chunk.base) == current {
+            f.next = ptr::null_mut();
+            f.end = ptr::null_mut();
+        } else {
+            f.tails -= CHUNK - chunk.used;
+        }
+        unsafe { dealloc(chunk.base as *mut u8, Layout::from_size_align_unchecked(CHUNK, CHUNK)); }
+        false
+    });
+    let released = empty.len() * CHUNK;
+    f.reserved -= released;
+    released
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
@@ -192,10 +266,16 @@ unsafe fn raw_alloc(sz: usize) -> O {
 unsafe fn carve(f: &mut Free, sz: usize) -> O {
     unsafe {
         if (f.end as usize) - (f.next as usize) < sz {
+            if !f.next.is_null() {
+                f.chunks.last_mut().expect("current small-object chunk").used =
+                    f.next as usize - (f.end as usize - CHUNK);
+            }
             f.tails += (f.end as usize) - (f.next as usize);
             f.reserved += CHUNK;
-            f.next = big_alloc(CHUNK) as *mut u8;
+            f.next = alloc(Layout::from_size_align_unchecked(CHUNK, CHUNK));
+            if f.next.is_null() { panic!("out of memory"); }
             f.end = f.next.add(CHUNK);
+            f.chunks.push(Chunk { base: f.next as usize, used: 0 });
         }
         let p = f.next;
         f.next = p.add(sz);
@@ -752,5 +832,65 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
             *array_data(r).add(i) = x;
         }
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn recycle(f: &mut Free, cell: O, bytes: usize) {
+        unsafe {
+            *(cell as *mut *mut u8) = f.heads[bytes / 8];
+            f.heads[bytes / 8] = cell as *mut u8;
+        }
+    }
+
+    #[test]
+    fn empty_chunks_release_without_moving_live_objects_or_leaving_free_list_links() {
+        let mut f = Free::new();
+        unsafe {
+            let live = carve(&mut f, 24);
+            *(live as *mut u64) = 0x12345678;
+            let base = live as usize & !(CHUNK - 1);
+            for _ in 0..(3 * CHUNK / 40 + 30) {
+                let cell = carve(&mut f, 40);
+                recycle(&mut f, cell, 40);
+            }
+            assert!(f.chunks.len() >= 3);
+            let reserved = f.reserved;
+            assert_eq!(release_empty_chunks(&mut f), reserved - CHUNK);
+            assert_eq!(f.reserved, CHUNK);
+            assert_eq!(*(live as *const u64), 0x12345678);
+            assert!(f.next.is_null() && f.end.is_null());
+            let mut cell = f.heads[5];
+            while !cell.is_null() {
+                assert_eq!(cell as usize & !(CHUNK - 1), base);
+                cell = *(cell as *const *mut u8);
+            }
+            let next = carve(&mut f, 64);
+            recycle(&mut f, next, 64);
+            recycle(&mut f, live, 24);
+            assert_eq!(release_empty_chunks(&mut f), 2 * CHUNK);
+            assert_eq!((f.reserved, f.tails), (0, 0));
+            assert!(f.chunks.is_empty() && f.heads.iter().all(|h| h.is_null()));
+        }
+    }
+
+    #[test]
+    fn a_live_current_chunk_preserves_its_unused_tail_and_free_cells() {
+        let mut f = Free::new();
+        unsafe {
+            let live = carve(&mut f, 24);
+            let cell = carve(&mut f, 16);
+            recycle(&mut f, cell, 16);
+            let next = f.next;
+            assert_eq!(release_empty_chunks(&mut f), 0);
+            assert_eq!(f.next, next);
+            assert_eq!(f.heads[2], cell as *mut u8);
+            recycle(&mut f, live, 24);
+            assert_eq!(release_empty_chunks(&mut f), CHUNK);
+            assert_eq!((f.reserved, f.tails), (0, 0));
+        }
     }
 }

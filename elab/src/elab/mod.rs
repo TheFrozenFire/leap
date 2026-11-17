@@ -516,6 +516,10 @@ impl<C: Core> Elab<C> {
         self.m.st().ex.release_unused_pages();
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
+            if lean_rt::obj::release_unused_small_objects() != 0 {
+                unsafe extern "C" { fn mi_collect(force: bool); }
+                unsafe { mi_collect(true); }
+            }
             for (k, v) in &self.scope.options {
                 self.m.opts_mut().set(k, v);
             }
