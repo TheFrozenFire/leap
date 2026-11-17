@@ -111,11 +111,13 @@ fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(crate::elab
 /// For the Lean code of a running command (not a native declaration's), the auxiliary declarations the native
 /// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
 /// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
-/// compiler finds a matcher it inlines through them).
+/// compiler finds a matcher it inlines through them). That environment also sees what the Lean code of the frames
+/// the native elaborator ran added.
 pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<crate::meta::R<()>> {
     if !rt.host.command || !rt.host.realizing.is_empty() {
         return Ok(Ok(()));
     }
+    super::env::adopt_frames_epoch(rt, core_ref);
     let mark = rt.host.command_aux;
     let e = rt.host.elab();
     let names: Vec<crate::name::Name> = e.aux_decls.get(mark..).unwrap_or_default().iter().map(|d| d.name).collect();
