@@ -412,6 +412,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
+    let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in 0.. {
@@ -507,7 +508,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 }
             }
             consts.extend(effects.consts);
-            entries.extend(effects.entries);
+            // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
+            // declaration: a realization repeated on another branch adds none.
+            for rec in effects.entries {
+                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
+                if !keyed || keyed_entries.insert(rec.to_string()) {
+                    entries.push(rec);
+                }
+            }
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, meta)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), meta));
