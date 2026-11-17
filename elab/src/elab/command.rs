@@ -587,6 +587,8 @@ impl<C: Core> Elab<C> {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
                 self.scope.active.push(ns);
+                // `namespace A` registers it (`addNamespace`).
+                self.register_namespace(ns)?;
             }
         }
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
