@@ -1471,8 +1471,8 @@ impl<C: Core> Elab<C> {
         self.tac_apply_rfl(goals)
     }
 
-    /// `eq_refl` (`MVarId.refl`): the target in whnf (`getType'`) an equation whose sides are definitionally equal,
-    /// closed by `Eq.refl`.
+    /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
+    /// (`getType'`) an equation whose sides are definitionally equal, closed by `Eq.refl`.
     fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
@@ -1484,7 +1484,11 @@ impl<C: Core> Elab<C> {
             return err("eq_refl: equality expected");
         }
         let (a, l, r) = (args[0], self.m.instantiate_mvars(args[1]), self.m.instantiate_mvars(args[2]));
-        if !self.m.is_def_eq(l, r)? {
+        let old = self.m.cfg_mut().assign_synthetic_opaque;
+        self.m.cfg_mut().assign_synthetic_opaque = true;
+        let ok = self.m.is_def_eq(l, r);
+        self.m.cfg_mut().assign_synthetic_opaque = old;
+        if !ok? {
             return err("eq_refl: the two sides are not definitionally equal");
         }
         let refl = self.m.n("Eq.refl");
@@ -2008,13 +2012,22 @@ impl<C: Core> Elab<C> {
             if self.m.is_assigned(m) {
                 continue;
             }
-            let ty = self.m.mdecl(m).ty;
-            if self.m.is_prop(ty) {
-                let ng = self.new_goal_of(m, ty);
-                self.m.assign(m, ng);
-                out.push(self.mvar_id(ng));
-            } else {
+            let d = self.m.mdecl(m);
+            let (ty, lctx, kind) = (d.ty, d.lctx, d.kind);
+            if kind == MKind::SyntheticOpaque {
                 out.push(m);
+                continue;
+            }
+            let saved = self.m.lctx();
+            self.m.set_lctx(lctx);
+            let ng = self.m.is_prop(ty).then(|| self.new_goal_of(m, ty));
+            self.m.set_lctx(saved);
+            match ng {
+                Some(ng) => {
+                    self.m.assign(m, ng);
+                    out.push(self.mvar_id(ng));
+                }
+                None => out.push(m),
             }
         }
         Ok(out)
