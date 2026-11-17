@@ -343,6 +343,9 @@ pub struct Meta {
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
+    /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
+    /// which Lean code changes per context, `setBinderInfosD`), by node.
+    ctx_bis: FxHashMap<u32, BI>,
     pub lctx: Ctx,
     pub mvars: Vec<MVarDecl>,
     pub massign: Vec<Option<Expr>>,
@@ -540,6 +543,7 @@ impl Meta {
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
             ctx_names: Default::default(),
+            ctx_bis: Default::default(),
             lctx: Ctx(0),
             mvars: Vec::new(),
             massign: Vec::new(),
@@ -634,6 +638,7 @@ impl Meta {
         if self.ctx_nodes.capacity() > 1 << 16 { self.ctx_nodes.shrink_to_fit(); }
         self.clear_ctx_membership();
         crate::shared::clear_map(&mut self.ctx_names);
+        crate::shared::clear_map(&mut self.ctx_bis);
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.mvars);
         crate::shared::clear_vec(&mut self.massign);
@@ -893,6 +898,30 @@ impl Meta {
         }
         v.reverse();
         v
+    }
+    /// `prev` extended by `fvar` under the user name `name` and binder info `bi` (another context's change).
+    pub fn push_named_bi(&mut self, prev: Ctx, fvar: u32, name: Name, bi: BI) -> Ctx {
+        let c = self.push_named(prev, fvar, name);
+        if bi != self.fvars[fvar as usize].bi {
+            self.ctx_bis.insert(c.0, bi);
+        }
+        c
+    }
+    /// The binder info of fvar `x` in context `c` (its declaration's when `c` does not change it).
+    pub fn local_bi(&self, c: Ctx, x: u32) -> BI {
+        let own = self.fvars[x as usize].bi;
+        if self.ctx_bis.is_empty() {
+            return own;
+        }
+        let mut n = c;
+        while n.0 != 0 {
+            let node = self.ctx_nodes[n.0 as usize];
+            if node.fvar == x {
+                return self.ctx_bis.get(&n.0).copied().unwrap_or(own);
+            }
+            n = node.prev;
+        }
+        own
     }
     /// The user name of fvar `x` in context `c` (its declaration's when `c` does not have it).
     pub fn local_name(&self, c: Ctx, x: u32) -> Name {
