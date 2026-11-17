@@ -936,7 +936,13 @@ impl<H: Host> Rt<H> {
                 let result = p(self, args);
                 self.meter_switch(metered);
                 if own == Own::Borrow {
-                    if let Some(h) = &self.fns[f as usize].head {
+                    if let Entry::Prim(_, mut owned) = self.entry[f as usize] {
+                        while owned != 0 {
+                            let i = owned.trailing_zeros() as usize;
+                            if let Some(&a) = args.get(i) { dec(a as O); }
+                            owned &= owned - 1;
+                        }
+                    } else if let Some(h) = &self.fns[f as usize].head {
                         for (p, &a) in h.params.iter().zip(args) {
                             if !p.borrow && p.ty.is_obj() {
                                 dec(a as O);
