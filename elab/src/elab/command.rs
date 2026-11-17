@@ -1226,6 +1226,27 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The namespaces this command registered for `name` alone, which its environment dropped: they go with it, unless
+    /// a constant the command keeps has them.
+    pub(super) fn unregister_name_prefixes(&mut self, name: Name) {
+        let user = self.private_to_user(name);
+        let mut p = self.m.st().names.prefix(user);
+        while p != Name::ANON {
+            if self.new_namespaces.contains(&p) {
+                let kept: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|a| a.name)).collect();
+                let needed = kept.into_iter().any(|c| {
+                    let u = self.private_to_user(c);
+                    self.m.st_ref().names.is_prefix_of(p, u) && u != p
+                });
+                if !needed {
+                    self.new_namespaces.retain(|&n| n != p);
+                    self.file_namespaces.remove(&p);
+                }
+            }
+            p = self.m.st().names.prefix(p);
+        }
+    }
+
     /// Lean's `elabExport`: `export ns (x …)` makes `curr.x` an alias of the constant `x` resolves to in `ns`.
     fn elab_export(&mut self, c: &Syntax) -> R<()> {
         let nss = self.resolve_namespace(c.arg(1).ident_name().unwrap_or(Name::ANON))?;

@@ -421,9 +421,7 @@ fn check_block(
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
-    // The formers' index levels are part of the checked generation; the
-    // installed metadata does not keep them.
-    let (generated, recursive, reflexive, nested, result, _index_levels) =
+    let (generated, recursive, reflexive, nested, result, index_levels) =
         generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
     match recursors {
         BlockRecords::Export(recs) => {
@@ -439,7 +437,7 @@ fn check_block(
             }
         }
     }
-    install_inductive_metadata(input, &inds, recursive, reflexive, nested, result);
+    install_inductive_metadata(input, &inds, recursive, reflexive, nested, result, &index_levels);
     validate_all(input, used)
         .map_err(|error| package_error(input, &inds, &ctors, &generated, error))
 }
@@ -792,7 +790,7 @@ fn generate_inner(
     (input.t, input.checks) = ck.into_parts();
     let (result, index_levels) = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
-    declare_checked_inductives(input, inds, ctors, &names, recursive, result)?;
+    declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
@@ -949,8 +947,9 @@ fn declare_checked_inductives(
     names: &[Name],
     recursive: bool,
     result: Level,
+    index_levels: &[Level],
 ) -> Result<()> {
-    for i in inds {
+    for (i, &index) in inds.iter().zip(index_levels) {
         if ctors_of(ctors, i.d.name) != i.ctors {
             return Err("constructor list or recursion metadata mismatch".into());
         }
@@ -968,6 +967,7 @@ fn declare_checked_inductives(
             nested: i.nested,
             all: names.to_vec(),
             result,
+            index,
         };
         input.env.insert(d)?;
     }
@@ -2140,10 +2140,10 @@ impl Nested {
         });
         Ok(aux)
     }
-    /// Each container's recorded result level, at the universes of its
-    /// occurrence, is the block's: its auxiliary is a member of the block.
-    fn check_container_levels(&self, input: &mut Input, result: Level) -> Result<()> {
-        for (_, occurrence) in &self.mapping {
+    /// Each container's recorded result and index levels, at the universes
+    /// of its occurrence, agree with those of its auxiliary.
+    fn check_container_levels(&self, input: &mut Input, result: Level, index_levels: &[Level]) -> Result<()> {
+        for (aux, occurrence) in &self.mapping {
             let mut head = *occurrence;
             while let Node::App(f, _) = &input.t.nodes[head as usize] {
                 head = *f;
@@ -2151,16 +2151,21 @@ impl Nested {
             let Node::Const(container, us) = input.t.nodes[head as usize].clone() else {
                 return Err("nested occurrence is not headed by its container".into());
             };
-            let (level, params) = {
+            let (level, index, params) = {
                 let d = input.env.get(container)?;
-                let Kind::Inductive { result, .. } = &d.kind else {
+                let Kind::Inductive { result, index, .. } = &d.kind else {
                     return Err("nested mutual group is not inductive".into());
                 };
-                (*result, d.params.clone())
+                (*result, *index, d.params.clone())
             };
             let level = input.t.subst_level(level, &params, us.as_slice());
             if !input.t.level_eq(level, result) {
                 return Err("nested container's universe level differs from its block's".into());
+            }
+            let position = self.inds.iter().position(|i| i.d.name == *aux).ok_or("missing nested auxiliary")?;
+            let index = input.t.subst_level(index, &params, us.as_slice());
+            if !input.t.level_eq(index, index_levels[position]) {
+                return Err("nested container's index level differs from its auxiliary's".into());
             }
         }
         Ok(())
@@ -2428,7 +2433,8 @@ fn generate_nested(
     let (generated, recursive, reflexive, result, index_levels) =
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)
             .map_err(|error| nested.source_error(input, inds, ctors, error))?;
-    nested.check_container_levels(input, result)?;
+    nested.check_container_levels(input, result, &index_levels)?;
+    let index_levels = index_levels[..inds.len()].to_vec();
     let restored = nested.restore_recursors(input, generated, &recmap)
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
@@ -2436,7 +2442,7 @@ fn generate_nested(
     // constructor types, whose nested parameters no earlier stage checks, are
     // checked before the recursors exist, so they cannot mention them.
     input.checks = Store::default();
-    declare_inductives(input, inds, recursive, result)
+    declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2459,8 +2465,9 @@ fn install_inductive_metadata(
     reflexive: bool,
     nested: usize,
     result: Level,
+    index_levels: &[Level],
 ) {
-    for i in inds {
+    for (i, &index) in inds.iter().zip(index_levels) {
         let mut d = i.d.clone();
         d.kind = Kind::Inductive {
             params: i.params,
@@ -2471,6 +2478,7 @@ fn install_inductive_metadata(
             reflexive,
             nested,
             result,
+            index,
         };
         d.identity = Some(std::sync::Arc::new(Identity::Inductive {
             params: i.params,
@@ -2486,9 +2494,15 @@ fn install_inductive_metadata(
     }
 }
 /// Install the original inductive signatures for restored nested recursors.
-fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool, result: Level) -> Result<()> {
+fn declare_inductives(
+    input: &mut Input,
+    inds: &[Ind],
+    recursive: bool,
+    result: Level,
+    index_levels: &[Level],
+) -> Result<()> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    for i in inds {
+    for (i, &index) in inds.iter().zip(index_levels) {
         let mut d = i.d.clone();
         d.identity = Some(std::sync::Arc::new(Identity::Inductive {
             params: i.params, indices: i.indices, ctors: i.ctors.clone(), all: i.all.clone(),
@@ -2503,6 +2517,7 @@ fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool, result: 
             nested: i.nested,
             all: names.clone(),
             result,
+            index,
         };
         input.env.insert(d)?;
     }
@@ -2836,6 +2851,76 @@ mod tests {
                     "{text}"
                 );
                 (input.t, input.checks) = ck.into_parts();
+            }
+        }
+    }
+
+    #[test]
+    fn nested_container_index_level_must_match_its_auxiliary() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+
+        // C.{u} (α : Sort u) : Sort u → Sort u has index level u + 1.
+        // T : Type has a field C.{1} T Prop, whose auxiliary has index level 2.
+        // A checked container cannot supply a differing level: corrupt its
+        // recorded metadata to exercise rejection of that invariant violation.
+        for corrupt in [false, true] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let u = input.env.name("u");
+            let ul = input.t.level(Univ::Param(u));
+            let sort_u = input.t.node(Node::Sort(ul));
+            let tail = input.t.node(Node::Pi(sort_u, sort_u));
+            let ty = input.t.node(Node::Pi(sort_u, tail));
+            let c = input.env.name("C");
+            input.declare(Declaration::Inductive(InductiveBlock {
+                params: 1,
+                types: vec![Inductive {
+                    signature: Signature { name: c, params: vec![u], ty },
+                    indices: 1,
+                    constructors: vec![],
+                    unsafe_: false,
+                }],
+            })).unwrap();
+            let mut container = input.env.get(c).unwrap().clone();
+            let Kind::Inductive { index, .. } = &mut container.kind else {
+                panic!("inductive expected");
+            };
+            let expected = input.t.succ(ul);
+            assert!(input.t.level_eq(*index, expected));
+            if corrupt {
+                *index = ul;
+                replace(&mut input, container);
+            }
+            let one = input.t.succ(0);
+            let ty = input.t.node(Node::Sort(one));
+            let t = input.env.name("T");
+            let tc = input.t.constant(t, &[]);
+            let cc = input.t.constant(c, &[one]);
+            let prop = input.t.node(Node::Sort(0));
+            let field = input.t.apps(cc, &[tc, prop]);
+            let ctor_ty = input.t.node(Node::Pi(field, tc));
+            let ctor = input.env.name("T.mk");
+            let checked = input.declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: t, params: vec![], ty },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: ctor, params: vec![], ty: ctor_ty },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }));
+            if corrupt {
+                let error = checked.unwrap_err().to_string();
+                assert!(error.contains("nested container's index level differs from its auxiliary's"), "{error}");
+            } else {
+                checked.unwrap();
+                let Kind::Inductive { index, .. } = input.env.get(t).unwrap().kind else {
+                    panic!("inductive expected");
+                };
+                assert!(input.t.level_eq(index, 0));
             }
         }
     }

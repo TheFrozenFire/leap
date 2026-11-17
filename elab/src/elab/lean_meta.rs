@@ -1061,6 +1061,11 @@ impl<C: Core> Meta<C> {
                 e.m.forget_const(n)?;
                 e.effects.consts.retain(|c| c.name != n);
                 e.aux_decls.retain(|a| a.name != n);
+                e.unregister_name_prefixes(n);
+                // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
+                // that had them.
+                let j = crate::run::name_json(&e.m.st_ref().names, n);
+                e.effects.entries.retain(|r| !r.as_object().is_some_and(|o| o.values().any(|v| *v == j)));
             }
             Ok(())
         };

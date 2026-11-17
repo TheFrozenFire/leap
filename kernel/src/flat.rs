@@ -23,7 +23,7 @@ pub const FREE_NAMES: usize = 14;
 const SECTIONS: usize = 14;
 const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4, 8];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 

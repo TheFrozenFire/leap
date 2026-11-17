@@ -154,6 +154,7 @@ impl<'a> Fixture<'a> {
                                 result: crate::native::reference_result(
                                     &b.reference.input.t, d.ty, params + indices,
                                 ),
+                                index: 0,
                             }
                         }
                         22 => Kind::Constructor {
@@ -224,6 +225,7 @@ fn assert_decl_eq(actual: &Decl, expected: &Decl) {
                 nested: an,
                 all: aa,
                 result: _,
+                index: _,
             },
             Kind::Inductive {
                 params: bp,
@@ -234,6 +236,7 @@ fn assert_decl_eq(actual: &Decl, expected: &Decl) {
                 nested: bn,
                 all: ba,
                 result: _,
+                index: _,
             },
         ) => {
             assert_eq!((ap, ai, ac, ar, af, an, aa), (bp, bi, bc, br, bf, bn, ba));
