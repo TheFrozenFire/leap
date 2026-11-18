@@ -2054,7 +2054,10 @@ impl<C: Core> Elab<C> {
         let id = (file_build() && unsafe { array_size(entries.0) } > 0)
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &v));
         self.m.add_held_entry(&v);
-        self.effects.entries.push(v);
+        // An `example` discards its environment, the entries its Lean code's realizations made with it.
+        if !self.in_example {
+            self.effects.entries.push(v);
+        }
         id
     }
 

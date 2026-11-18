@@ -917,8 +917,10 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `getFVarsToGeneralize` (`ignoreLetDecls`): the variables of the context, other than the discriminants
-    /// and `let`s, whose declarations depend on a discriminant variable or on one of these.
+    /// Lean's `getFVarsToGeneralize` (`ignoreLetDecls`): the variables of the context whose declarations depend on a
+    /// discriminant variable or on one of these, other than those the discriminants depend on
+    /// (`mkGeneralizationForbiddenSet`), instance-implicit ones and dependent `let`s (`LocalDecl.isLet`; a `have`'s is
+    /// generalized).
     fn fvars_to_generalize(&mut self, discrs: &[Discr]) -> Vec<u32> {
         let ds: Vec<u32> = discrs.iter().filter_map(|d| match self.m.st_ref().get(d.expr) {
             E::FVar(x) => Some(x),
@@ -927,18 +929,46 @@ impl<C: Core> Elab<C> {
         if ds.is_empty() {
             return Vec::new();
         }
+        // `mkGeneralizationForbiddenSet`: the discriminant variables and what their declarations mention, transitively;
+        // the variables of another discriminant's type.
+        let mut forbidden: rustc_hash::FxHashSet<u32> = rustc_hash::FxHashSet::default();
+        let mut todo: Vec<u32> = Vec::new();
+        for d in discrs {
+            match self.m.st_ref().get(d.expr) {
+                E::FVar(x) => todo.push(x),
+                _ => {
+                    if let Ok(t) = self.m.infer(d.expr) {
+                        forbidden.extend(self.fvars_of(t));
+                    }
+                }
+            }
+        }
+        while let Some(x) = todo.pop() {
+            if !forbidden.insert(x) {
+                continue;
+            }
+            let d = self.m.fdecl(x).clone();
+            let mut fv = self.fvars_of(d.ty);
+            if let Some(v) = d.val {
+                fv.extend(self.fvars_of(v));
+            }
+            todo.extend(fv.into_iter().filter(|y| !forbidden.contains(y)));
+        }
         let all = self.m.ctx_fvars(self.m.lctx());
         let mut deps: Vec<u32> = ds.clone();
         let mut out = Vec::new();
         for &y in &all {
-            if ds.contains(&y) {
+            if forbidden.contains(&y) {
                 continue;
             }
             let d = self.m.fdecl(y).clone();
-            if d.val.is_some() || self.is_aux_decl(y) {
+            if self.is_aux_decl(y) || d.bi == BI::Inst || (d.val.is_some() && !d.nondep) {
                 continue;
             }
-            let fv = self.fvars_of(d.ty);
+            let mut fv = self.fvars_of(d.ty);
+            if let Some(v) = d.val {
+                fv.extend(self.fvars_of(v));
+            }
             if fv.iter().any(|x| deps.contains(x)) {
                 deps.push(y);
                 out.push(y);
