@@ -392,29 +392,26 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `getNondepPropHyps` of goal `g`.
+    /// Lean's `getNondepPropHyps` of goal `g`: the propositions without a visible value that no later
+    /// declaration's type or visible value and not the target mention. Implementation details take no
+    /// part, and a `have`'s value is not visible (`LocalDecl.value?` without `allowNondep`).
     pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
         let t = self.goal_type(g);
         let xs = self.m.ctx_fvars(self.m.lctx());
-        let mut out = Vec::new();
+        let mut candidates: Vec<u32> = Vec::new();
         for &x in &xs {
             if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
                 continue;
             }
-            let ty = self.m.fdecl(x).ty;
-            if !self.m.is_prop(ty) || self.depends_on(t, x) {
-                continue;
+            let d = self.m.fdecl(x);
+            let (ty, val) = (d.ty, if d.nondep { None } else { d.val });
+            candidates.retain(|&c| !self.depends_on(ty, c) && !val.is_some_and(|v| self.depends_on(v, c)));
+            if val.is_none() && self.m.is_prop(ty) {
+                candidates.push(x);
             }
-            if xs.iter().any(|&y| y != x && {
-                let d = self.m.fdecl(y);
-                let (yt, yv) = (d.ty, d.val);
-                self.depends_on(yt, x) || yv.is_some_and(|v| self.depends_on(v, x))
-            }) {
-                continue;
-            }
-            out.push(x);
         }
-        out
+        candidates.retain(|&c| !self.depends_on(t, c));
+        candidates
     }
 
     /// Lean's `applySimpResultToTarget`.

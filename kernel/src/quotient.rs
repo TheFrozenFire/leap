@@ -38,11 +38,19 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     };
     let quot = input.env.name("Quot");
     let mk = input.env.name("Quot.mk");
-    if matches!(kind, "lift" | "ind") {
+    // The later primitives build on the earlier ones: `Quot.mk` needs the
+    // quotient type, and the eliminators need the type and its constructor,
+    // each declared as that primitive and not as any other constant.
+    if kind != "type" {
         let quotient = input.env.get(quot)?;
+        if !matches!(&quotient.kind, Kind::Quot(k) if k == "type") || quotient.unsafe_ || quotient.partial {
+            return Err("quotient package requires the primitive Quot type".into());
+        }
+    }
+    if matches!(kind, "lift" | "ind") {
         let constructor = input.env.get(mk)?;
-        if quotient.unsafe_ || quotient.partial || constructor.unsafe_ || constructor.partial {
-            return Err("quotient eliminators require safe Quot and Quot.mk declarations".into());
+        if !matches!(&constructor.kind, Kind::Quot(k) if k == "ctor") || constructor.unsafe_ || constructor.partial {
+            return Err("quotient eliminators require the primitive Quot.mk constructor".into());
         }
     }
     let eq = input.env.name("Eq");
