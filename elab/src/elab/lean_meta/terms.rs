@@ -478,7 +478,7 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
         }
     }
 }
-fn nat_lt(x: O, y: O) -> bool {
+pub(super) fn nat_lt(x: O, y: O) -> bool {
     if is_scalar(x) && is_scalar(y) { x < y } else { lean_rt::prims::num::big(x) < lean_rt::prims::num::big(y) }
 }
 /// `name::cmp`: component-wise from the root, a numeral before a string, a prefix first.
