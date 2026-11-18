@@ -357,6 +357,21 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+/-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
+def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
+  let fns : PPFns := {
+    ppExprWithInfos := fun ctx e => ctx.runMetaM (PrettyPrinter.ppExprWithInfos e)
+    ppConstNameWithInfos := fun ctx n => ctx.runMetaM (PrettyPrinter.ppConstNameWithInfos n)
+    ppTerm := fun ctx stx => ctx.runCoreM (PrettyPrinter.ppTerm stx)
+    ppLevel := fun ctx l => ctx.runMetaM (PrettyPrinter.ppLevel l)
+    ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
+  }
+  runFrame { s with env := ppExt.setState s.env fns } do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts)) do
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
+      msg.toString
+
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
@@ -707,6 +722,28 @@ unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
   else
     let oe := ext.exportEntriesFn env (ext.getState env)
     (oe.exported, oe.private)
+
+/-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
+sorted by `Name.quickLt`. -/
+structure ExportedAxiomsState where
+  importedModuleEntries : Array (Array (Name × Array Name)) := #[]
+
+/-- The axioms an imported declaration `c` depends on, from the entries its module exported to `exportedAxiomsExt`
+(`ext`), as `ExportedAxiomsState.find?` reads them. -/
+unsafe def importedAxiomsUnsafe (env : Environment)
+    (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) (c : Name) : Option (Array Name) :=
+  let s : ExportedAxiomsState := unsafeCast (ext.getState env)
+  match env.getModuleIdxFor? c with
+  | some modIdx =>
+    if h : modIdx.toNat < s.importedModuleEntries.size then
+      (s.importedModuleEntries[modIdx].binSearch (c, #[]) (fun a b => Name.quickLt a.1 b.1)).map (·.2)
+    else none
+  | none => none
+
+/-- A module's `exportedAxiomsExt` entries from its declarations' axioms, ordered as its `exportEntriesFnEx` orders
+them: each declaration's axioms by `Name.lt`, the declarations by `Name.quickLt`. -/
+def exportedAxiomsEntries (es : Array (Name × Array Name)) : Array (Name × Array Name) :=
+  (es.map fun (n, axs) => (n, axs.qsort Name.lt)).qsort fun a b => Name.quickLt a.1 b.1
 
 unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
 
@@ -1351,21 +1388,26 @@ def compileCommand (inlines : Array (Name × Nat)) (impls : Array (Name × Name)
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
-a parser is made of its declaration (`mkParserOfConstant`). -/
+a parser is made of its declaration (`mkParserOfConstant`), its tokens and node kinds taken up before it as
+`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). -/
 def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
-  for (scope, ns, e) in entries do
-    let entry : Parser.ParserExtension.Entry ← match e with
-      | .token tk => pure (.token tk)
-      | .kind k => pure (.kind k)
-      | .category c d b => pure (.category c d b)
-      | .parser cat d prio => do
-        let categories := (Parser.parserExtension.getState (← getEnv)).categories
-        let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
-        pure (.parser cat d leading p prio)
+  let add (scope : Nat) (ns : Name) (entry : Parser.ParserExtension.Entry) : Command.CommandElabM Unit :=
     modifyEnv fun env => match scope with
       | 0 => Parser.parserExtension.addEntry env entry
       | 1 => Parser.parserExtension.addScopedEntry env ns entry
       | _ => Parser.parserExtension.addLocalEntry env entry
+  for (scope, ns, e) in entries do
+    match e with
+    | .token tk => add scope ns (.token tk)
+    | .kind k => add scope ns (.kind k)
+    | .category c d b => add scope ns (.category c d b)
+    | .parser cat d prio =>
+      let categories := (Parser.parserExtension.getState (← getEnv)).categories
+      let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
+      for tk in p.info.collectTokens [] do
+        add scope ns (.token tk)
+      (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
+      add scope ns (.parser cat d leading p prio)
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}

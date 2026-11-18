@@ -1210,14 +1210,14 @@ impl<C: Core> Meta<C> {
     /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
     /// it throws `unsupportedSyntax`.
     /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
-    fn unsolved_goals_message(&mut self, goals: &[u32]) -> Result<String, String> {
+    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
         let c = rt.host.elab().m.mdecl(goals[0]).lctx;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0) }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
-        let f = rt.find_str("Leap.unsolvedGoalsMessage").expect("Leap.unsolvedGoalsMessage");
+        let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
         let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
         match ran.result {
@@ -1499,7 +1499,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
 /// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects whose root is the pair of
 /// the exported and the private level's `ModuleData.entries`; the engine's terms in them become Lean's own `Expr`s.
 /// The region, mapped back, gives the module's importers the entries (`addImportedFn`'s input).
-pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) -> Result<(), String> {
+pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, consts: &[crate::name::Name]) -> Result<(), String> {
     if Meta::<C>::get().is_none() || !file_build() {
         return Ok(());
     }
@@ -1514,7 +1514,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
     let r = (|| {
-        let root = env::module_export(rt, is_module).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+        let root = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
         let hash = blake3::hash(module.as_bytes());
         // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
@@ -2064,8 +2064,16 @@ impl<C: Core> Elab<C> {
         id
     }
 
-    /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
-    /// `attrInstance`) through `LeapMeta.runAttribute`.
+    /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
+    pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let r = meta.goals_message(goals, "Leap.diagnosticGoalsMessage");
+        meta.rt.host.elab = saved;
+        r
+    }
+
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
     /// meta layer renders; the first goal's type without it.
     pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
@@ -2076,13 +2084,15 @@ impl<C: Core> Elab<C> {
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.unsolved_goals_message(goals);
+        let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
         meta.rt.host.elab = saved;
         match r {
             Ok(s) | Err(s) => crate::meta::Ex::Error(s),
         }
     }
 
+    /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
+    /// `attrInstance`) through `LeapMeta.runAttribute`.
     pub(super) fn lean_meta_handler(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
