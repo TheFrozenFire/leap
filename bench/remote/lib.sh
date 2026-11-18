@@ -126,6 +126,16 @@ EOF
 }
 
 vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+
+# vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
+# loudly instead of holding its lane.
+vm_ssh_for() {
+  local t=$1 id=$2 status=0
+  shift 2
+  timeout "$t" ssh -F "$R/ssh/$id" "$id" "$@" || status=$?
+  [ "$status" != 124 ] || say "$id: step timed out after $t s: ${1:0:80}"
+  return "$status"
+}
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
 vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
 
