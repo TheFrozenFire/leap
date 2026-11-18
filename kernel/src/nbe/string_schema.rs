@@ -1,17 +1,23 @@
 use super::Known;
 use crate::{
-    check::Result,
     env::{Decl, Environment},
     term::*,
 };
 use std::sync::{Arc, Mutex};
 
-/// A certificate for the exact immutable declarations used by string expansion.
-#[derive(Default)]
-pub(crate) struct Cache(Mutex<Option<Vec<Arc<Decl>>>>);
+const BINDINGS: usize = 10;
 
-pub(super) fn validate(t: &Terms, env: &Environment, known: Known) -> Result<()> {
-    let names = [
+/// A verdict for the immutable declarations resolved by string expansion.
+#[derive(Default)]
+pub(crate) struct Cache(Mutex<Option<Verdict>>);
+
+struct Verdict {
+    bindings: [Option<Arc<Decl>>; BINDINGS],
+    supported: bool,
+}
+
+pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
+    let bindings = [
         known.string,
         known.string_of_list,
         known.char_,
@@ -22,34 +28,49 @@ pub(super) fn validate(t: &Terms, env: &Environment, known: Known) -> Result<()>
         known.nat,
         known.nat_zero,
         known.nat_succ,
-    ];
+    ]
+    .map(|name| name.and_then(|n| env.decls.get(&n)));
     let mut cache = env
         .string_support
         .0
         .lock()
         .expect("string support cache poisoned");
-    if let Some(bindings) = &*cache
-        && names.iter().zip(bindings).all(|(name, d)| {
-            name.and_then(|n| env.decls.get(&n))
-                .is_some_and(|current| Arc::ptr_eq(current, d))
-        })
+    if let Some(verdict) = &*cache
+        && bindings
+            .iter()
+            .zip(&verdict.bindings)
+            .all(|(current, cached)| match (current, cached) {
+                (Some(current), Some(cached)) => Arc::ptr_eq(current, cached),
+                (None, None) => true,
+                _ => false,
+            })
     {
-        return Ok(());
+        return verdict.supported;
     }
-    *cache = None;
-    let bindings: Vec<_> = names
-        .iter()
-        .zip(STRING_LITERAL_NAMES)
-        .map(|(n, name)| {
-            let n = n.ok_or_else(|| format!("missing literal support: {name}"))?;
-            env.decls
-                .get(&n)
-                .cloned()
-                .ok_or_else(|| format!("missing literal support: {name}").into())
-        })
-        .collect::<Result<_>>()?;
-    let [string, of_list, char_, of_nat, list, nil, cons, nat, _, _] = bindings.as_slice() else {
-        unreachable!()
+
+    let supported = matches_schema(t, bindings.map(|d| d.map(Arc::as_ref)));
+    *cache = Some(Verdict {
+        bindings: bindings.map(|d| d.cloned()),
+        supported,
+    });
+    supported
+}
+
+fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
+    let [
+        Some(string),
+        Some(of_list),
+        Some(char_),
+        Some(of_nat),
+        Some(list),
+        Some(nil),
+        Some(cons),
+        Some(nat),
+        Some(_),
+        Some(_),
+    ] = bindings
+    else {
+        return false;
     };
     let syntax = Syntax(t);
     let mono = |d: &Decl| d.params.is_empty();
@@ -74,7 +95,7 @@ pub(super) fn validate(t: &Terms, env: &Environment, known: Known) -> Result<()>
             )
         })
     };
-    let checks = [
+    [
         type_one(string),
         mono(of_list)
             && syntax.pi(
@@ -110,14 +131,9 @@ pub(super) fn validate(t: &Terms, env: &Environment, known: Known) -> Result<()>
                 },
             )
         }),
-    ];
-    for (ok, name) in checks.into_iter().zip(STRING_LITERAL_NAMES) {
-        if !ok {
-            return Err(format!("string literal support signature mismatch: {name}").into());
-        }
-    }
-    *cache = Some(bindings);
-    Ok(())
+    ]
+    .into_iter()
+    .all(|ok| ok)
 }
 
 struct Syntax<'a>(&'a Terms);
@@ -148,10 +164,7 @@ impl Syntax<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        declaration::{Declaration, Signature},
-        parse::Input,
-    };
+    use crate::parse::Input;
     use std::num::NonZeroUsize;
 
     fn input() -> Input {
@@ -164,7 +177,7 @@ mod tests {
         i
     }
 
-    fn rejects_signature(name: &str) {
+    fn declines_signature(name: &str) {
         let mut i = input();
         let n = i.env.name(name);
         let original = i.env.get(n).unwrap().ty;
@@ -175,56 +188,55 @@ mod tests {
         let mut d = i.env.get(n).unwrap().clone();
         d.ty = wrapped;
         crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-        let error = super::validate(&i.t, &i.env, Known::new(&i.env)).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("string literal support signature mismatch: {name}")
-        );
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
     }
 
     #[test]
     fn string_requires_its_stored_type() {
-        rejects_signature("String");
+        declines_signature("String");
     }
     #[test]
     fn char_requires_its_stored_type() {
-        rejects_signature("Char");
+        declines_signature("Char");
     }
     #[test]
     fn list_requires_its_stored_type() {
-        rejects_signature("List");
+        declines_signature("List");
     }
     #[test]
     fn nil_requires_its_stored_type() {
-        rejects_signature("List.nil");
+        declines_signature("List.nil");
     }
     #[test]
     fn cons_requires_its_stored_type() {
-        rejects_signature("List.cons");
+        declines_signature("List.cons");
     }
     #[test]
     fn of_nat_requires_its_stored_type() {
-        rejects_signature("Char.ofNat");
+        declines_signature("Char.ofNat");
     }
     #[test]
     fn of_list_requires_its_stored_type() {
-        rejects_signature("String.ofList");
+        declines_signature("String.ofList");
     }
 
     #[test]
     fn universe_arities_are_exact() {
-        for name in &STRING_LITERAL_NAMES[..7] {
+        for name in [
+            "String",
+            "Char",
+            "List",
+            "List.nil",
+            "List.cons",
+            "Char.ofNat",
+            "String.ofList",
+        ] {
             let mut i = input();
             let n = i.env.name(name);
             let mut d = i.env.get(n).unwrap().clone();
             d.params.push(i.env.name("extra"));
             crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-            assert!(
-                super::validate(&i.t, &i.env, Known::new(&i.env))
-                    .unwrap_err()
-                    .to_string()
-                    .contains(name)
-            );
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
         }
     }
 
@@ -281,106 +293,115 @@ mod tests {
             d.ty = i.t.node(Node::Pi(domain, body));
             crate::env::copy_on_write(&mut i.env.decls).insert(cons, Arc::new(d));
             assert!(
-                super::validate(&i.t, &i.env, Known::new(&i.env))
-                    .unwrap_err()
-                    .to_string()
-                    .contains("List.cons")
+                !supported(&i.t, &i.env, Known::new(&i.env)),
+                "variant {variant}"
             );
         }
     }
 
     #[test]
-    fn direct_engine_literal_evaluation_requires_the_schema() {
+    fn verdict_follows_bindings_across_snapshots() {
         let mut i = input();
-        let string = i.env.name("String");
-        let mut d = i.env.get(string).unwrap().clone();
-        d.ty = i.t.node(Node::Sort(0));
-        crate::env::copy_on_write(&mut i.env.decls).insert(string, Arc::new(d));
-        let literal = i.t.node(Node::Str(Arc::new("direct literal".into())));
-        let mut en = super::super::Engine::new(
-            std::mem::take(&mut i.t),
-            None,
-            None,
-            &i.env,
-            super::super::Store::default(),
-            vec![],
-            false,
-            false,
-        );
-        assert!(
-            en.eval_term(literal)
-                .unwrap_err()
-                .to_string()
-                .contains("string literal support signature mismatch: String")
-        );
-    }
-
-    #[test]
-    fn missing_list_and_changed_name_bindings_invalidate_the_certificate() {
-        let mut i = input();
+        let snapshot = i.env.snapshot_for_checking();
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
         let list = i.env.name("List");
         let saved = Arc::clone(i.env.decls.get(&list).unwrap());
         assert!(crate::env::copy_on_write(&mut i.env.decls).remove(&list));
-        assert!(
-            super::validate(&i.t, &i.env, Known::new(&i.env))
-                .unwrap_err()
-                .to_string()
-                .contains("missing literal support: List")
-        );
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+
         crate::env::copy_on_write(&mut i.env.decls).insert(list, saved);
+        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
         let char_ = i.env.name("Char");
         crate::env::copy_on_write(&mut i.env.name_map).insert(Arc::from("String"), char_);
-        assert!(super::validate(&i.t, &i.env, Known::new(&i.env)).is_err());
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
     }
 
     #[test]
-    fn fresh_appends_and_snapshots_retain_the_certificate() {
-        let mut i = input();
-        let n = i.env.name("unrelated");
-        let prop = i.t.node(Node::Sort(0));
-        i.declare(Declaration::Axiom {
-            signature: Signature {
-                name: n,
-                params: vec![],
-                ty: prop,
-            },
-            unsafe_: false,
-        })
-        .unwrap();
-        i.flush().unwrap();
-        let cache = Arc::clone(&i.env.string_support);
-        let snapshot = i.env.snapshot_for_checking();
-        assert!(Arc::ptr_eq(&cache, &snapshot.string_support));
-        super::validate(&i.t, &snapshot, Known::new(&snapshot)).unwrap();
-    }
+    fn declined_string_projection_keeps_its_type_and_syntax() {
+        use crate::{
+            declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
+            env::{Hints, Kind, copy_on_write},
+        };
 
-    #[test]
-    fn typed_declarations_validate_literals_in_safe_and_uninterpreted_bodies() {
-        for unsafe_ in [false, true] {
+        for schema_supported in [true, false] {
             let mut i = input();
-            let string = i.env.name("String");
-            let prop = i.t.node(Node::Sort(0));
-            let mut d = i.env.get(string).unwrap().clone();
-            d.ty = prop;
-            crate::env::copy_on_write(&mut i.env.decls).insert(string, Arc::new(d));
-            let name = i.env.name("badLiteral");
-            let value = i.t.node(Node::Str(Arc::new("typed literal".into())));
-            let error = i
-                .declare(Declaration::Opaque {
+            let sort = i.t.succ(0);
+            let type_ = i.t.node(Node::Sort(sort));
+            let box_name = i.env.name("Box");
+            let mk_name = i.env.name("Box.mk");
+            let box_ty = i.t.constant(box_name, &[]);
+            let nat = i.t.constant(i.env.name("Nat"), &[]);
+            let mk_ty = i.t.node(Node::Pi(nat, box_ty));
+            i.declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
                     signature: Signature {
-                        name,
+                        name: box_name,
                         params: vec![],
-                        ty: prop,
+                        ty: type_,
                     },
-                    value,
-                    unsafe_,
-                })
-                .unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains("string literal support signature mismatch: String")
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature {
+                            name: mk_name,
+                            params: vec![],
+                            ty: mk_ty,
+                        },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .unwrap();
+            i.flush().unwrap();
+
+            let string = i.env.name("String");
+            let mut d = i.env.get(string).unwrap().clone();
+            d.kind = Kind::Definition {
+                value: box_ty,
+                hints: Hints::Abbrev,
+            };
+            copy_on_write(&mut i.env.decls).insert(string, Arc::new(d));
+            let of_list = i.env.name("String.ofList");
+            let mut d = i.env.get(of_list).unwrap().clone();
+            let Node::Pi(list_ty, _) = i.t.nodes[d.ty as usize] else {
+                unreachable!()
+            };
+            let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
+            let mk = i.t.constant(mk_name, &[]);
+            let body = i.t.app(mk, zero);
+            let value = i.t.node(Node::Lam(list_ty, body));
+            d.kind = Kind::Definition {
+                value,
+                hints: Hints::Abbrev,
+            };
+            copy_on_write(&mut i.env.decls).insert(of_list, Arc::new(d));
+            if !schema_supported {
+                let of_nat = i.env.name("Char.ofNat");
+                let mut d = i.env.get(of_nat).unwrap().clone();
+                d.params.push(i.env.name("extra"));
+                copy_on_write(&mut i.env.decls).insert(of_nat, Arc::new(d));
+            }
+
+            let literal = i.t.node(Node::Str(Arc::new(String::new())));
+            let projection = i.t.node(Node::Proj(box_name, 0, literal));
+            let mut checker = crate::check::Checker::new(
+                std::mem::take(&mut i.t),
+                &i.env,
+                super::super::Store::default(),
+                vec![],
             );
+            assert!(checker.check_type(projection, nat).unwrap());
+            let value = checker.en.eval_term(projection).unwrap();
+            let value_type = checker.en.checked_type(value).ok().unwrap();
+            let expected_type = checker.en.eval_term(nat).unwrap();
+            assert!(checker.en.types_agree(value_type, expected_type).unwrap());
+            let reduced = checker.reduce(projection).unwrap();
+            let expected = if schema_supported { zero } else { projection };
+            assert!(checker.en.t.same_structure(reduced, expected));
+            assert_eq!(checker.defeq(projection, zero).unwrap(), schema_supported);
         }
     }
 }

@@ -57,8 +57,8 @@ pub use crate::expr_ast::Node;
 /// Global names used by natural literal expansion and dependency validation.
 pub(crate) const NAT_LITERAL_NAMES: [&str; 3] = ["Nat", "Nat.zero", "Nat.succ"];
 /// Global names used by string literal expansion and dependency validation.
-pub(crate) const STRING_LITERAL_NAMES: [&str; 10] = [
-    "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil", "List.cons",
+pub(crate) const STRING_LITERAL_NAMES: [&str; 9] = [
+    "String", "String.ofList", "Char", "Char.ofNat", "List.nil", "List.cons",
     "Nat", "Nat.zero", "Nat.succ",
 ];
 

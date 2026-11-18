@@ -168,6 +168,8 @@ enum Head {
     Var(u32, V),
     /// A local of the term-level interface; an index into `Store::locals`.
     Local(u32),
+    /// A string literal at the head of a stuck projection.
+    Str(Expr),
     Const(Name, List, Class),
 }
 
@@ -623,10 +625,6 @@ impl Store {
 
 pub(crate) mod string_schema;
 
-pub(crate) fn validate_string_support(t: &Terms, env: &Environment) -> crate::check::Result<()> {
-    string_schema::validate(t, env, Known::new(env))
-}
-
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
 struct Known {
@@ -730,7 +728,7 @@ pub struct Engine<'a> {
     pub(crate) local_binders: Vec<(u32, Expr)>,
     scope: u32,
     known: Known,
-    string_support_checked: bool,
+    string_expansion_supported: Option<bool>,
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
@@ -810,6 +808,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn spine(self, v: V) -> (Head, u32) {
         match self.val(v) {
             Val::Neutral(h, sp) => (h, sp),
+            Val::Str(e) => (Head::Str(e), 0),
             _ => unreachable!("spine of a non-neutral value"),
         }
     }
@@ -1163,7 +1162,7 @@ impl<'a> Engine<'a> {
             local_binders: Vec::new(),
             scope,
             known: Known::new(env),
-            string_support_checked: false,
+            string_expansion_supported: None,
             eager: false,
             d: 0,
             depth: 0,
@@ -1324,11 +1323,12 @@ impl<'a> Engine<'a> {
         v
     }
 
-    /// The neutral with the same head and an empty spine.
+    /// The value at the head of a spine.
     fn head_value(&mut self, h: Head) -> V {
         match h {
             Head::Var(level, ty) => self.fresh(level, ty),
             Head::Local(id) => self.s.locals[id as usize].head,
+            Head::Str(e) => self.literal(e),
             Head::Const(n, l, _) => self.constant(n, l),
         }
     }
@@ -1877,11 +1877,7 @@ impl<'a> Engine<'a> {
                 }
                 Ok(v)
             }
-            Node::Nat(_) => Ok(self.literal(e)),
-            Node::Str(_) => {
-                self.check_string_support()?;
-                Ok(self.literal(e))
-            }
+            Node::Nat(_) | Node::Str(_) => Ok(self.literal(e)),
             _ => unreachable!("eval_leaf of a compound term"),
         }
     }
@@ -2093,7 +2089,9 @@ impl<'a> Engine<'a> {
     fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
-                let c = self.string_constructor(s)?;
+                let Some(c) = self.string_constructor(s)? else {
+                    return Ok(self.neutral_app(s, Elim::Proj(n, i)));
+                };
                 self.whnf(c)?
             }
             _ => s,
@@ -2190,16 +2188,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ literals
 
-    fn check_string_support(&mut self) -> Result<()> {
-        if !self.string_support_checked {
-            string_schema::validate(&self.t, self.env, self.known)?;
-            self.string_support_checked = true;
-        }
-        Ok(())
-    }
-
     fn string_parts(&mut self) -> Result<(Name, Name, Name, Name, Name)> {
-        self.check_string_support()?;
         Ok((
             self.view().known(self.known.char_, "Char")?,
             self.view().known(self.known.list_nil, "List.nil")?,
@@ -2240,18 +2229,24 @@ impl<'a> Engine<'a> {
         Ok(list)
     }
 
-    /// A string literal's constructor form `String.ofList [c₁, …]`.
-    fn string_constructor(&mut self, s: V) -> Result<V> {
+    /// A string literal's constructor form `String.ofList [c₁, …]`, when
+    /// the resolved constants have the signatures required for expansion.
+    fn string_constructor(&mut self, s: V) -> Result<Option<V>> {
+        let supported = *self.string_expansion_supported.get_or_insert_with(|| {
+            string_schema::supported(&self.t, self.env, self.known)
+        });
+        if !supported {
+            return Ok(None);
+        }
         let list = self.string_list(s, false)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
-        self.apply(of_list, list)
+        self.apply(of_list, list).map(Some)
     }
 
     /// The type of a string literal: `String`, after checking (in checking
     /// mode) that its constructor form has type `String`.
     fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        self.check_string_support()?;
         let string = self.view().known(self.known.string, "String")?;
         let string = self.named(string, &[]);
         if !check {
@@ -2601,7 +2596,9 @@ impl<'a> Engine<'a> {
                     return Ok(None);
                 }
                 string_major = true;
-                let c = self.string_constructor(major)?;
+                let Some(c) = self.string_constructor(major)? else {
+                    return Ok(None);
+                };
                 self.whnf(c)?
             }
             _ => major,
@@ -2636,10 +2633,11 @@ impl<'a> Engine<'a> {
             let expected = self.major_premise(n, levels, &args[..major_index])?;
             let sort = self.value_type(expected)?;
             let level = self.value_sort_level(sort, expected)?;
-            if string_major && !self.s.u.positive(level) {
+            let positive = self.s.u.positive(level);
+            if string_major && !positive {
                 return Ok(None);
             }
-            let inhabits = if self.s.u.positive(level) {
+            let inhabits = if positive {
                 // Outside propositions it suffices that the constructor's
                 // universe levels and parameters are the major premise's.
                 self.constructor_of_family(ctor_induct, clevels, csp, ctor_params, expected)?
@@ -2932,6 +2930,10 @@ impl<'a> Engine<'a> {
         match h {
             Head::Var(_, ty) => Ok(ty),
             Head::Local(id) => Ok(self.s.locals[id as usize].ty),
+            Head::Str(e) => {
+                let s = self.literal(e);
+                self.string_type(s, false)
+            }
             Head::Const(n, levels, _) => self.const_type(n, levels),
         }
     }
@@ -3037,8 +3039,13 @@ impl<'a> Engine<'a> {
     }
 
     fn checked_head_type(&mut self, h: Head) -> Result<V> {
-        if let Head::Const(n, levels, _) = h {
-            self.check_constant(n, levels)?;
+        match h {
+            Head::Const(n, levels, _) => self.check_constant(n, levels)?,
+            Head::Str(e) => {
+                let s = self.literal(e);
+                return self.string_type(s, true);
+            }
+            _ => {}
         }
         self.head_type(h)
     }
@@ -3705,6 +3712,7 @@ impl<'a> Engine<'a> {
         };
         match (hx, hy) {
             (Head::Const(a, la, _), Head::Const(b, lb, _)) => a == b && self.levels_eq(la, lb),
+            (Head::Str(a), Head::Str(b)) => self.view().node(a) == self.view().node(b),
             _ => hx == hy,
         }
     }
@@ -3997,14 +4005,16 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Next(x, c));
             }
             (Val::Str(_), Val::Neutral(..)) => {
-                let c = self.string_constructor(x)?;
-                let c = self.whnf(c)?;
-                return Ok(Step::Next(c, y));
+                if let Some(c) = self.string_constructor(x)? {
+                    let c = self.whnf(c)?;
+                    return Ok(Step::Next(c, y));
+                }
             }
             (Val::Neutral(..), Val::Str(_)) => {
-                let c = self.string_constructor(y)?;
-                let c = self.whnf(c)?;
-                return Ok(Step::Next(x, c));
+                if let Some(c) = self.string_constructor(y)? {
+                    let c = self.whnf(c)?;
+                    return Ok(Step::Next(x, c));
+                }
             }
             _ => {}
         }
@@ -4318,6 +4328,7 @@ impl<'a> Engine<'a> {
                         let index = en.s.locals[id as usize].index;
                         en.t.node(Node::Free(index))
                     }
+                    Head::Str(e) => e,
                     Head::Const(n, l, _) => {
                         let mut levels = en.view().levels(l).to_vec();
                         for i in 0..levels.len() {
@@ -4413,7 +4424,7 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool) -> bool {
+    fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
         use crate::parse::Input;
         use std::num::NonZeroUsize;
         let mut input = Input::new(NonZeroUsize::new(1).unwrap());
@@ -4463,7 +4474,13 @@ mod tests {
         let value = t.node(Node::Lam(list, body));
         d.kind = Kind::Definition { value, hints: Hints::Abbrev };
         copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
-        let literal = t.node(Node::Str(Arc::new("x".into())));
+        if !supported {
+            let of_nat = env.name("Char.ofNat");
+            let mut d = env.get(of_nat).unwrap().clone();
+            d.params.push(env.name("extra"));
+            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+        }
+        let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
         let mut en = Engine::new(t, None, None, env, Store::default(), vec![], false, false);
@@ -4474,22 +4491,27 @@ mod tests {
 
     #[test]
     fn string_iota_requires_a_parameterless_constructor() {
-        assert!(string_iota_is_stuck(1, true, false));
+        assert!(string_iota_is_stuck(1, true, false, true));
     }
 
     #[test]
     fn string_iota_requires_a_positive_major_level() {
-        assert!(string_iota_is_stuck(0, false, false));
+        assert!(string_iota_is_stuck(0, false, false, true));
     }
 
     #[test]
     fn string_iota_does_not_use_k_reduction() {
-        assert!(string_iota_is_stuck(0, false, true));
+        assert!(string_iota_is_stuck(0, false, true, true));
     }
 
     #[test]
     fn string_iota_fires_at_a_positive_parameterless_constructor() {
-        assert!(!string_iota_is_stuck(0, true, false));
+        assert!(!string_iota_is_stuck(0, true, false, true));
+    }
+
+    #[test]
+    fn string_iota_declines_an_unsupported_expansion() {
+        assert!(string_iota_is_stuck(0, true, false, false));
     }
 
     #[test]

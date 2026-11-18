@@ -200,9 +200,8 @@ fn empty_string_expansion_cannot_hide_negative_recursion() {
 }
 
 #[test]
-fn constructor_fields_reject_strings_without_the_support_schema() {
-    let error = literal_block(false).unwrap_err();
-    assert!(error.to_string().contains("missing literal support: List"), "{error}");
+fn unrelated_string_alias_is_accepted_in_a_constructor_field() {
+    literal_block(false).unwrap();
 }
 
 #[test]

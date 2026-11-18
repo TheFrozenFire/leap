@@ -27,7 +27,7 @@ and_rec_opaque_noand.ndjson	reject	a stream must declare every constant it uses;
 natop_booltrue_alias.ndjson	reject	a stream must declare every constant it uses; there is no built-in prelude
 natop_typepin_foreign.ndjson	reject	a stream must declare every constant it uses; there is no built-in prelude
 str_lit_declined.ndjson	reject	a string literal's type String is not declared
-str_proj_declined.ndjson	accept	the empty string literal's constructor form does not mention Char.ofNat, whose added universe parameter con-leche's literal guard declines
+str_proj_declined.ndjson	reject	con-leche declines literal inference because Char.ofNat has an extra universe parameter; we type the empty literal and reject utf8SizeEmpty because the projection stays stuck
 nat_ops_nonstandard.ndjson	reject	Nat.add with another definition: its theorem is false under the stored definition, which is what we evaluate
 nat_add_levelpoly.ndjson	reject	Nat.add is reserved for literal arithmetic and must have the standard shape, as in the official kernel
 budget_block.ndjson	reject	malformed: the metadata record carries no format version

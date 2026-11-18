@@ -851,7 +851,7 @@ impl Input {
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => crate::nbe::validate_string_support(&self.t, &self.env)?,
+                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
                 Node::Bound(_) | Node::Free(_) => {}
             }
         }
@@ -965,7 +965,7 @@ impl Input {
                     self.env.get(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => crate::nbe::validate_string_support(&self.t, &self.env)?,
+                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
                 _ => {}
             }
         }
@@ -1524,14 +1524,14 @@ mod tests {
         }
     }
     #[test]
-    fn literal_support_schema_accepts_real_shaped_custom_string_definitions() {
+    fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         for threads in [1, 2, 16] {
             input_with(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
-    fn string_literals_reject_a_proposition_valued_string_signature() {
+    fn proposition_valued_string_literals_typecheck_but_do_not_expand() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         let mut generated = String::new();
         let mut doc = crate::json::Document::default();
@@ -1555,8 +1555,18 @@ mod tests {
             generated.push('\n');
         }
         for threads in [1, 2, 4] {
-            let error = input_with(threads).read(generated.as_bytes(), None).unwrap_err();
-            assert!(error.to_string().contains("string literal support signature mismatch: String"), "{error}");
+            let mut input = input_with(threads);
+            input.read(generated.as_bytes(), None).unwrap();
+            let char_ = input.t.constant(input.env.name("Char"), &[]);
+            let nil = input.t.constant(input.env.name("List.nil"), &[0]);
+            let list = input.t.app(nil, char_);
+            let of_list = input.t.constant(input.env.name("String.ofList"), &[]);
+            let expansion = input.t.app(of_list, list);
+            let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+            let mut checker = crate::check::Checker::new(
+                std::mem::take(&mut input.t), &input.env, Store::default(), vec![],
+            );
+            assert!(!checker.defeq(literal, expansion).unwrap());
         }
     }
 
