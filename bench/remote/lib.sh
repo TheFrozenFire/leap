@@ -348,3 +348,24 @@ requalify() {
     )
   done < <(cat "$R/quarantine.tsv" 2>/dev/null)
 }
+
+# The shared data's generation: a number shared-write increments after each regeneration of the shared data, which it
+# runs under the exclusive lock $R/shared.lock. Readers take the lock shared: a job for its sync, a validation for its
+# whole run, so that nothing reads a regeneration's half-written state and one validation reads one generation.
+shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
+
+# shared_read_lock: take the shared data's lock shared (descriptor SHARED_FD), waiting while a regeneration runs or
+# waits to run (so readers cannot starve it). A no-op inside a regeneration (REMOTE_SHARED_WRITER) or under a reader
+# that holds the lock for its children (REMOTE_SHARED_HELD).
+shared_read_lock() {
+  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
+  local pid waited=
+  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
+    [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
+    sleep 10
+  done
+  exec {SHARED_FD}>> "$R/shared.lock"
+  flock -s "$SHARED_FD"
+}
+
+shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }

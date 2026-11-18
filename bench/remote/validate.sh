@@ -22,6 +22,9 @@ lanes=(
 )
 tree=/home/agent/validate/tree
 start=$(date +%s)
+# One validation reads one generation of the shared data: the lock is held (shared) until every lane has synced it.
+shared_read_lock
+echo "shared data generation $(shared_generation)" >> "$out/timing.txt"
 products=$(mktemp -d)
 trap 'rm -rf "$products"' EXIT
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
@@ -46,11 +49,14 @@ lane() {
       { [ -e "$products/building" ] && [ $(( $(date +%s) - $(stat -c %Y "$products/building") )) -ge 300 ]; }; do sleep 5; done
     [ ! -e "$products/failed" ] || return 0
   fi
+  # The shared data's lock is the main process's to release.
+  shared_read_unlock
   lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
   up "$id"
+  touch "$products/synced-$i"
   vtype=$(bo info "$id" | jq -r .sandbox.type)
   echo "$id ($vtype) up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
@@ -97,6 +103,11 @@ pids=()
 for i in "${!lanes[@]}"; do
   (lane "$i") & pids+=($!)
 done
+# The shared data may change once every lane has synced it, or ended.
+for i in "${!lanes[@]}"; do
+  until [ -e "$products/synced-$i" ] || ! kill -0 "${pids[$i]}" 2>/dev/null; do sleep 5; done
+done
+shared_read_unlock
 # A builder lane that dies before handing over the build lets the others go.
 wait "${pids[0]}" || true
 [ -e "$products/built" ] || touch "$products/failed"
