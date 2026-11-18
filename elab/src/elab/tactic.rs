@@ -486,6 +486,12 @@ impl<C: Core> Elab<C> {
             goals[0] = self.subst_vars(g)?;
             return Ok(());
         }
+        if k == kk.tactic_delta {
+            return self.tac_delta(stx, goals);
+        }
+        if k == kk.tactic_rotate_left || k == kk.tactic_rotate_right {
+            return self.tac_rotate(stx, goals, k == kk.tactic_rotate_left);
+        }
         if k == kk.tactic_guard_target {
             return self.tac_guard_target(stx, goals);
         }

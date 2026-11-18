@@ -413,6 +413,96 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `rotate_left n` / `rotate_right n` (`List.rotateLeft`, `List.rotateRight`; `n` 1 when omitted).
+    pub(super) fn tac_rotate(&mut self, stx: &Syntax, goals: &mut Goals, left: bool) -> R<()> {
+        let n = match stx.arg(1).args().first() {
+            Some(lit) => lit.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0),
+            None => 1,
+        };
+        if goals.len() > 1 {
+            let k = n % goals.len();
+            if left { goals.rotate_left(k) } else { goals.rotate_right(k) }
+        }
+        Ok(())
+    }
+
+    /// Lean's `delta c₁ … cₙ (at loc)?` (`evalDelta`): `deltaExpand` of the constants at each location, a location
+    /// it leaves unchanged an error (`withLocation`, at `*` an error only when no location changed).
+    pub(super) fn tac_delta(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut cs = Vec::new();
+        for id in stx.arg(1).args() {
+            let Some(n) = id.ident_name() else { continue };
+            cs.push(self.resolve_global_const(n)?);
+        }
+        let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
+        let names = format!("#[{}]", names.join(", "));
+        match self.expand_location(&stx.arg(2)) {
+            Some((hyps, target)) => {
+                for h in &hyps {
+                    let g = self.main_goal(goals)?;
+                    self.goal_type(g);
+                    let Some(n) = h.ident_name() else { return err("delta at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis `{}`", self.m.st_ref().names.display(n))) };
+                    let x = self.m.fvar_id(x);
+                    self.delta_local(&cs, &names, x, goals)?;
+                }
+                if target {
+                    self.delta_target(&cs, &names, goals)?;
+                }
+            }
+            None => {
+                let mut worked = self.backtracking(goals, |me, gs| me.delta_target(&cs, &names, gs)).is_ok();
+                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
+                self.goal_type(g);
+                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
+                    if self.m.fdecl(x).impl_detail {
+                        continue;
+                    }
+                    worked |= self.backtracking(goals, |me, gs| {
+                        let g = me.main_goal(gs)?;
+                        me.goal_type(g);
+                        me.delta_local(&cs, &names, x, gs)
+                    }).is_ok();
+                }
+                if !worked {
+                    return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
+    fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.goal_type(g);
+        let new = self.delta_expand(target, cs, &mut Default::default());
+        if new == target {
+            return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+        }
+        let ng = self.new_goal_of(g, new);
+        let u = self.m.get_level(target)?;
+        let value = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, value);
+        goals[0] = self.mvar_id(ng);
+        Ok(())
+    }
+
+    /// Lean's `deltaLocalDecl`: hypothesis `x`'s type delta-expanded (`replaceLocalDeclDefEq`), or an error if
+    /// unchanged.
+    fn delta_local(&mut self, cs: &[Name], names: &str, x: u32, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let ty = self.m.fdecl(x).ty;
+        let new = self.delta_expand(ty, cs, &mut Default::default());
+        if new == ty {
+            let user = self.m.st_ref().names.display(self.m.fdecl(x).name).to_string();
+            return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
+        }
+        let (_, g2) = self.replace_local_defeq(g, x, new)?;
+        goals[0] = g2;
+        Ok(())
+    }
+
     pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
         let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
         let tp = self.m.st().names.parts(tag);
