@@ -136,7 +136,7 @@ def watchedDo (o : Observer) (_decl : Name) (f : Do.DoElab) : Do.DoElab := fun s
     let expected ← Do.mkMonadApp (← readThe Do.Context).doBlockResultType
     let mctx ← getMCtx
     let lctx ← getLCtx
-    let raw := fun e => rawTerm mctx lctx e 12
+    let raw := fun e => rawTerm mctx lctx e 32
     let row := Json.mkObj [
       ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
       ("line", (o.input.fileMap.toPosition range.start).line), ("depth", 0),

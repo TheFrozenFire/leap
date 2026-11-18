@@ -191,7 +191,7 @@ def prepare_environment(out, project, module, source, envdir, env):
     for token in target_imports.split():
         match = re.fullmatch(r'(\d+)([pam]*)', token)
         imports.append(str(indices[original[int(match[1])]]) + match[2])
-    imports.append(str(indices[prefix]) + 'a')
+    imports.append(str(indices[prefix]) + 'pa')
     for path in [modules / 'modules.txt', metadata / 'modules.txt']:
         with path.open('a') as f:
             f.write(module + '\n')
@@ -202,7 +202,7 @@ def prepare_environment(out, project, module, source, envdir, env):
     # Parser registration lives in the prefix; the target is parsed under that registration and its scopes.
     target_parse = next(row for row in read_rows(SCRATCH / f'parse/stock/{envdir.name[:-4]}/export.jsonl')
                         if row.get('module') == module.split('.'))
-    target_parse['imports'].append({'module': prefix.split('.'), 'exported': False, 'all': True, 'meta': False})
+    target_parse['imports'].append({'module': prefix.split('.'), 'exported': True, 'all': True, 'meta': False})
     with (out / 'environment/parse.jsonl').open('a') as f:
         f.write(json.dumps(target_parse) + '\n')
     raw = source.read_bytes()

@@ -69,7 +69,7 @@ pub fn do_term<C: Core>(e: &Elab<C>, stx: &Syntax, expected: crate::expr::Expr, 
         let mut r = r.borrow_mut();
         let Some(r) = r.as_mut() else { return };
         if pos < r.start || end > r.end || pos >= end { return }
-        let raw = |x| crate::pp::pp(&e.m, x, 12);
+        let raw = |x| crate::pp::pp(&e.m, x, 32);
         let row = serde_json::json!({"start":pos,"end":end,"line":r.source[..pos as usize].matches('\n').count()+1,
             "kind":e.m.st_ref().names.display(stx.kind()),"depth":0,"source":&r.source[pos as usize..end as usize],
             "binder":false,"expected":raw(expected),"value":raw(value),"binderType":null});
