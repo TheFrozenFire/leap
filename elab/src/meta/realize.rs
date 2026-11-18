@@ -217,6 +217,10 @@ mod tests {
         let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         m.env.push(c.clone());
         crate::core::Core::info_mut(&mut m).red.insert(n, Red::Reducible);
+        crate::core::Core::register_structural_eqn(&mut m, n, crate::env::StructuralEqnInfo {
+            lparams: vec![], ty: prop, value: prop, decl_names: vec![n], rec_arg_pos: 0,
+            num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0,
+        });
         let value = m.new_mvar(prop, super::super::MKind::Natural);
         let local = m.push_local(n, prop, None, BI::Default, false);
         let id = m.fvar_id(local);
@@ -227,12 +231,14 @@ mod tests {
         assert!(m.exporting);
         m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
         crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
+        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
         let fvar = m.st.fvar(id);
         let mv = match m.st.get(value) { crate::expr::E::MVar(mv) => mv, _ => unreachable!() };
         m.assign(mv, fvar);
         assert!(m.restore_environment(&saved));
         assert!(m.find(late).is_none());
         assert_eq!(m.info.red(n), Red::Reducible);
+        assert_eq!(m.env.structural[&n].num_fixed, 0);
         assert_eq!(m.assignment(mv), Some(fvar));
         m.add_const(Const { name: late, ..c }, crate::modules::Exported::AsIs);
         assert!(m.find(late).is_some());
@@ -289,6 +295,8 @@ mod tests {
         m.info.red.insert(n, Red::Reducible);
         m.env.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], non_rec: n, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
+        m.env.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
+            decl_names: vec![n], rec_arg_pos: 0, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
         m.import_rank = vec![3, 1, 2].into();
         m.opts.max_heartbeats = 123;
         let local = m.push_local(n, prop, None, BI::Default, false);
@@ -304,6 +312,7 @@ mod tests {
         m.env.push(Const { name: late, ..c.clone() });
         m.info.red.insert(n, Red::Irreducible);
         m.env.wf.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
         m.import_rank = vec![2, 1, 3].into();
         m.opts.max_heartbeats = 456;
         let lctx = m.lctx;
@@ -314,6 +323,7 @@ mod tests {
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.opts.max_heartbeats, 123);
         assert_eq!(inner.env.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.hidden_instances.contains(&n));
         assert_eq!(inner.import_all_modules, vec![n]);
@@ -323,6 +333,7 @@ mod tests {
         assert_ne!(var, fresh);
         inner.info.red.insert(n, Red::Semireducible);
         inner.env.wf.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.structural.get_mut(&n).unwrap().num_fixed = 9;
         inner.env.forget(n);
         m.restore_realization(inner);
         assert!(m.find(n).is_none());
@@ -330,6 +341,7 @@ mod tests {
         assert_eq!(m.info.red(n), Red::Irreducible);
         assert_eq!(m.opts.max_heartbeats, 456);
         assert_eq!(m.env.wf[&n].num_fixed, 7);
+        assert_eq!(m.env.structural[&n].num_fixed, 7);
         assert_eq!(&*m.import_rank, &[2, 1, 3]);
         assert_eq!(m.lctx, lctx);
         assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
@@ -338,6 +350,7 @@ mod tests {
         assert!(inner.find(n).is_some());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.env.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.realization_stores.is_empty());
         let nested = inner.fork_realization(&saved);
