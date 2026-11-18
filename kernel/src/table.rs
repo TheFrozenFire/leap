@@ -3,13 +3,21 @@
 //! Lookups hash with one multiplication and probe linearly through slots that
 //! hold key and value side by side, so a hit usually touches one cache line.
 //! `u64::MAX` marks an empty slot and is not a valid key. The table stays at
-//! most three quarters full; clearing keeps the allocation.
+//! most 77% full; clearing keeps the allocation.
 
-const EMPTY: u64 = u64::MAX;
+const EMPTY: [u32; 2] = [u32::MAX; 2];
 const MIN_SLOTS: usize = 1 << 10;
 
+/// Two words keep a key beside a 32-bit value without rounding the slot up
+/// to the alignment of a `u64`.
+#[derive(Clone, Copy)]
+struct Slot<T> {
+    key: [u32; 2],
+    value: T,
+}
+
 pub struct Table<T: Copy> {
-    slots: Vec<(u64, T)>,
+    slots: Vec<Slot<T>>,
     len: usize,
     /// The length at which the table grows.
     limit: usize,
@@ -26,6 +34,11 @@ pub enum Probe<T> {
 #[inline]
 pub fn pack(a: u32, b: u32) -> u64 {
     (u64::from(a) << 32) | u64::from(b)
+}
+
+#[inline]
+fn words(key: u64) -> [u32; 2] {
+    [(key >> 32) as u32, key as u32]
 }
 
 impl<T: Copy + Default> Default for Table<T> {
@@ -50,18 +63,19 @@ impl<T: Copy + Default> Table<T> {
     /// until the next insertion.
     #[inline(always)]
     pub fn probe(&mut self, key: u64) -> Probe<T> {
-        debug_assert!(key != EMPTY);
+        debug_assert!(key != u64::MAX);
         if self.len >= self.limit {
             self.grow();
         }
         let mask = self.slots.len() - 1;
         let mut i = self.home(key);
+        let key = words(key);
         loop {
-            let (k, v) = self.slots[i];
-            if k == key {
-                return Probe::Found(v);
+            let slot = self.slots[i];
+            if slot.key == key {
+                return Probe::Found(slot.value);
             }
-            if k == EMPTY {
+            if slot.key == EMPTY {
                 return Probe::Vacant(i);
             }
             i = (i + 1) & mask;
@@ -70,8 +84,12 @@ impl<T: Copy + Default> Table<T> {
 
     #[inline(always)]
     pub fn insert_at(&mut self, slot: usize, key: u64, value: T) {
-        debug_assert!(self.slots[slot].0 == EMPTY);
-        self.slots[slot] = (key, value);
+        debug_assert!(self.slots[slot].key == EMPTY);
+        debug_assert!(key != u64::MAX);
+        self.slots[slot] = Slot {
+            key: words(key),
+            value,
+        };
         self.len += 1;
     }
 
@@ -82,12 +100,13 @@ impl<T: Copy + Default> Table<T> {
         }
         let mask = self.slots.len() - 1;
         let mut i = self.home(key);
+        let key = words(key);
         loop {
-            let (k, v) = self.slots[i];
-            if k == key {
-                return Some(v);
+            let slot = self.slots[i];
+            if slot.key == key {
+                return Some(slot.value);
             }
-            if k == EMPTY {
+            if slot.key == EMPTY {
                 return None;
             }
             i = (i + 1) & mask;
@@ -99,10 +118,11 @@ impl<T: Copy + Default> Table<T> {
             Probe::Found(_) => {
                 let mask = self.slots.len() - 1;
                 let mut i = self.home(key);
-                while self.slots[i].0 != key {
+                let key = words(key);
+                while self.slots[i].key != key {
                     i = (i + 1) & mask;
                 }
-                self.slots[i].1 = value;
+                self.slots[i].value = value;
             }
             Probe::Vacant(slot) => self.insert_at(slot, key, value),
         }
@@ -112,10 +132,17 @@ impl<T: Copy + Default> Table<T> {
         self.len
     }
 
+    pub fn size(&self) -> usize {
+        self.len * std::mem::size_of::<Slot<T>>()
+    }
+
     pub fn clear(&mut self) {
         if self.len > 0 {
             let filler = self.filler;
-            self.slots.fill((EMPTY, filler));
+            self.slots.fill(Slot {
+                key: EMPTY,
+                value: filler,
+            });
             self.len = 0;
         }
     }
@@ -124,17 +151,21 @@ impl<T: Copy + Default> Table<T> {
     #[inline(never)]
     fn grow(&mut self) {
         let size = (2 * self.slots.len()).max(MIN_SLOTS);
-        let old = std::mem::replace(&mut self.slots, vec![(EMPTY, self.filler); size]);
+        let empty = Slot {
+            key: EMPTY,
+            value: self.filler,
+        };
+        let old = std::mem::replace(&mut self.slots, vec![empty; size]);
         self.shift = 64 - size.trailing_zeros();
-        self.limit = size / 4 * 3;
+        self.limit = size / 64 * 49;
         let mask = size - 1;
-        for (k, v) in old {
-            if k != EMPTY {
-                let mut i = self.home(k);
-                while self.slots[i].0 != EMPTY {
+        for slot in old {
+            if slot.key != EMPTY {
+                let mut i = self.home(pack(slot.key[0], slot.key[1]));
+                while self.slots[i].key != EMPTY {
                     i = (i + 1) & mask;
                 }
-                self.slots[i] = (k, v);
+                self.slots[i] = slot;
             }
         }
     }
@@ -153,7 +184,7 @@ mod tests {
             x = x
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            let key = x % 5000;
+            let key = pack((x % 31) as u32, (x % 997) as u32);
             match t.probe(key) {
                 Probe::Found(v) => assert_eq!(Some(&v), m.get(&key)),
                 Probe::Vacant(slot) => {

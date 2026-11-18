@@ -31,6 +31,7 @@ const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 /// heap copy of the file. Its start is 8-byte aligned.
 pub type Backing = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
+#[derive(Clone)]
 pub enum Data {
     U32(Arc<Vec<u32>>),
     U64(Arc<Vec<u64>>),
@@ -39,7 +40,7 @@ pub enum Data {
     Loaded(Backing, std::ops::Range<usize>),
 }
 impl Data {
-    fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             Self::U32(v) => bytemuck::cast_slice(v.as_slice()),
             Self::U64(v) => bytemuck::cast_slice(v.as_slice()),
@@ -88,6 +89,9 @@ impl Image {
     }
     pub fn u64s(&self, id: usize) -> &[u64] {
         bytemuck::cast_slice(self.sections[id - 1].bytes())
+    }
+    pub(crate) fn section(&self, id: usize) -> Data {
+        self.sections[id - 1].clone()
     }
     /// A hash table section as the owned vector the storage maps index.
     pub fn table(&self, id: usize) -> Arc<Vec<u64>> {
