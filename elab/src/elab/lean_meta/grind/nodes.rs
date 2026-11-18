@@ -7,7 +7,7 @@ fn key_hash(expr: O) -> u64 {
     (expr as usize >> 3) as u64
 }
 
-fn entry(map: O, expr: O) -> Option<O> {
+pub(super) fn entry(map: O, expr: O) -> Option<O> {
     unsafe {
         phm::phm_find(map, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key == expr))
             .unwrap().map(|(_, value)| value)
@@ -38,7 +38,12 @@ fn contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (map, key, value) = (a[0] as O, a[1] as O, a[2] as O);
-    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value).map(|map| map as u64) }
+    insert_entry(map, key, value).map(|map| map as u64)
+}
+
+/// Insert an owned key and value into an owned E-graph map.
+pub(super) fn insert_entry(map: O, key: O, value: O) -> R<O> {
+    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value) }
 }
 
 fn hash_root<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
