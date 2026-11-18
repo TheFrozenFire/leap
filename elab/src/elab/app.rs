@@ -38,6 +38,8 @@ enum LRes {
 /// The elaboration state saved for overloaded alternatives.
 pub struct ElabSaved<C: Core> {
     meta: C::Saved,
+    environment: crate::meta::realize::Checkpoint,
+    lean_environment: super::lean_meta::EnvironmentCheckpoint,
     pending: super::Pending,
     synth: super::Synth,
     level_names: usize,
@@ -50,6 +52,10 @@ pub struct ElabSaved<C: Core> {
     aux_lemmas: usize,
     aux_restore: usize,
     let_recs: usize,
+    matchers: usize,
+    entries: usize,
+    effects: (usize, usize, usize, usize),
+    realized: usize,
 }
 
 struct AppState {
@@ -73,6 +79,8 @@ impl<C: Core> Elab<C> {
     pub fn save_elab(&self) -> ElabSaved<C> {
         ElabSaved {
             meta: self.m.save(),
+            environment: self.m.environment_checkpoint(),
+            lean_environment: super::lean_meta::environment_checkpoint::<C>(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
             level_names: self.level_names.len(),
@@ -83,6 +91,10 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas.len(),
             aux_restore: self.aux_restore.len(),
             let_recs: self.let_recs_to_lift.len(),
+            matchers: self.module_matchers.len(),
+            entries: self.new_entries.len(),
+            effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
+            realized: self.realized_undo.len(),
         }
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
@@ -93,6 +105,9 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
         self.unknown_dotted = s.unknown_dotted.clone();
+        for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
+            self.branch_aux.remove(&d.name);
+        }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
         self.let_recs_to_lift.truncate(s.let_recs);
@@ -100,6 +115,23 @@ impl<C: Core> Elab<C> {
             let r = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);
         }
+        self.module_matchers.truncate(s.matchers);
+        self.new_entries.truncate(s.entries);
+        self.effects.consts.truncate(s.effects.0);
+        self.effects.entries.truncate(s.effects.1);
+        self.effects.parser.truncate(s.effects.2);
+        self.effects.commands.truncate(s.effects.3);
+        while self.realized_undo.len() > s.realized {
+            let (n, branch, asynchronous) = self.realized_undo.pop().expect("a realization mark past the checkpoint");
+            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
+            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+        }
+        if self.m.restore_environment(&s.environment) {
+            self.simp_const_thms.clear();
+            self.simp_param_deps.clear();
+            self.simp_unify_failed.clear();
+        }
+        super::lean_meta::restore_environment::<C>(&s.lean_environment);
     }
 
     // Entry points.

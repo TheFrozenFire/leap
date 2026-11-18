@@ -345,6 +345,8 @@ pub struct Meta {
     /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
     membership_pool: Vec<ctx::Membership>,
     pub env: Env,
+    /// Changes to the environment's metadata and module views, including restored branches.
+    pub(crate) environment_generation: u64,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
@@ -486,7 +488,7 @@ pub struct Meta {
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
     pub(crate) environment_limit: usize,
-    realization_parent: Option<(usize, crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>)>,
+    realization_parent: Option<realize::Parent>,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
@@ -611,6 +613,7 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            environment_generation: 0,
             modules: None,
             kernel: None,
             kernel_pending: Vec::new(),
@@ -678,6 +681,9 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
+        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
+            self.environment_generation += 1;
+        }
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();

@@ -4,7 +4,14 @@
 use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::Info, modules::ModuleSet, name::Name};
 
+pub(super) struct Parent {
+    revision: usize,
+    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
+}
+
 pub struct Environment {
+    exporting: bool,
     revision: usize,
     constants: usize,
     xcache: super::xcache::XCache,
@@ -13,6 +20,7 @@ pub struct Environment {
     info: Info,
     modules: Option<crate::modules::Modules>,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
     rank: std::rc::Rc<[u32]>,
     trie: super::discr::Trie,
     visible: Option<ModuleSet>,
@@ -26,7 +34,71 @@ pub struct Environment {
     erased: Vec<Name>,
 }
 
+/// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
+/// metavariable assignments and local contexts have their own checkpoints.
+pub struct Checkpoint {
+    exporting: bool,
+    revision: usize,
+    generation: u64,
+    info: Info,
+    modules: Option<crate::modules::Modules>,
+    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
+    trie: super::discr::Trie,
+    local: super::localinst::LocalInsts,
+    xcache: super::xcache::XCache,
+    xcands: super::xcands::XCands,
+    active: Vec<Name>,
+    instances: Vec<(Name, u32)>,
+    erased: Vec<Name>,
+    pending: usize,
+    aux: usize,
+    limit: usize,
+}
+
 impl Meta {
+    pub fn environment_checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            exporting: self.exporting,
+            revision: self.env.revision(), generation: self.environment_generation,
+            info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(), structural: self.env.structural.clone(),
+            trie: self.inst_trie.clone(), local: self.local.environment(),
+            xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+            active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
+            pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
+        }
+    }
+
+    pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
+        self.aux.truncate(saved.aux);
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
+            return false;
+        }
+        self.env.select(saved.revision);
+        self.exporting = saved.exporting;
+        self.env.wf = saved.wf.clone();
+        self.env.structural = saved.structural.clone();
+        self.info.restore(saved.info.clone_for_realization());
+        self.modules = saved.modules.clone();
+        if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
+        self.inst_trie = saved.trie.clone();
+        self.local = saved.local.environment();
+        self.xcache = saved.xcache.environment();
+        self.xcands = saved.xcands.environment(self.info.instances.len());
+        self.active_ns = saved.active.clone();
+        self.local_insts = saved.instances.clone();
+        self.erased_insts = saved.erased.clone();
+        self.kernel_pending.truncate(saved.pending);
+        self.environment_limit = saved.limit;
+        self.caches.clear();
+        self.dq.transient.clear();
+        self.dq.fun_info.clear();
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+        self.environment_generation += 1;
+        true
+    }
+
     pub fn realization_environment(&mut self, imported: bool) -> Environment {
         let mut visible = self.visible.clone();
         if imported && let Some(modules) = &self.modules && let Some(current) = modules.current {
@@ -54,9 +126,10 @@ impl Meta {
         if imported { local.entries.clear(); }
         let xcands = self.xcands.environment(info.instances.len());
         Environment {
+            exporting: self.exporting,
             revision: self.env.revision(), constants: self.env.len(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
-            wf: self.env.wf.clone(), rank: self.import_rank.clone(), trie, visible,
+            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
             import_all_modules: self.import_all_modules.clone(),
@@ -76,6 +149,7 @@ impl Meta {
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
         }
+        inner.exporting = env.exporting;
         inner.visible = env.visible.clone();
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();
@@ -94,7 +168,8 @@ impl Meta {
         let revision = inner.env.revision();
         inner.env.select(env.revision);
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
-        inner.realization_parent = Some((revision, wf));
+        let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
+        inner.realization_parent = Some(Parent { revision, wf, structural });
         inner.hb.counted = inner.st.ex.local_len();
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
@@ -106,9 +181,10 @@ impl Meta {
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
         inner.restore(super::Saved { trail: 0, postponed: Vec::new() });
-        let (revision, wf) = inner.realization_parent.take().expect("an isolated realization");
+        let Parent { revision, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
         inner.env.select(revision);
         inner.env.wf = wf;
+        inner.env.structural = structural;
         let mut membership = std::mem::take(&mut inner.ctx_membership);
         membership.clear();
         inner.membership_pool.push(membership);
@@ -131,6 +207,44 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
+
+    #[test]
+    fn environment_checkpoint_discards_constants_and_metadata_but_keeps_assignments() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let n = m.st.names.of("original");
+        let late = m.st.names.of("branch");
+        let prop = m.st.prop();
+        let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        m.env.push(c.clone());
+        crate::core::Core::info_mut(&mut m).red.insert(n, Red::Reducible);
+        crate::core::Core::register_structural_eqn(&mut m, n, crate::env::StructuralEqnInfo {
+            lparams: vec![], ty: prop, value: prop, decl_names: vec![n], rec_arg_pos: 0,
+            num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0,
+        });
+        let value = m.new_mvar(prop, super::super::MKind::Natural);
+        let local = m.push_local(n, prop, None, BI::Default, false);
+        let id = m.fvar_id(local);
+        let saved = m.environment_checkpoint();
+        assert!(!m.restore_environment(&saved));
+        m.exporting = false;
+        assert!(m.restore_environment(&saved));
+        assert!(m.exporting);
+        m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
+        crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
+        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
+        let fvar = m.st.fvar(id);
+        let mv = match m.st.get(value) { crate::expr::E::MVar(mv) => mv, _ => unreachable!() };
+        m.assign(mv, fvar);
+        assert!(m.restore_environment(&saved));
+        assert!(m.find(late).is_none());
+        assert_eq!(m.info.red(n), Red::Reducible);
+        assert_eq!(m.env.structural[&n].num_fixed, 0);
+        assert_eq!(m.assignment(mv), Some(fvar));
+        m.add_const(Const { name: late, ..c }, crate::modules::Exported::AsIs);
+        assert!(m.find(late).is_some());
+        assert!(m.restore_environment(&saved));
+        assert!(m.find(late).is_none());
+    }
 
     #[test]
     fn imported_realization_drops_local_instance_entries_and_candidates() {
@@ -181,28 +295,35 @@ mod tests {
         m.info.red.insert(n, Red::Reducible);
         m.env.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], non_rec: n, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
+        m.env.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
+            decl_names: vec![n], rec_arg_pos: 0, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
         m.import_rank = vec![3, 1, 2].into();
         m.opts.max_heartbeats = 123;
         let local = m.push_local(n, prop, None, BI::Default, false);
         let var = m.new_mvar(prop, super::super::MKind::Natural);
         m.hidden_instances.insert(n);
         m.import_all_modules.push(n);
+        m.exporting = false;
         let saved = m.realization_environment(false);
+        m.exporting = true;
         m.hidden_instances.clear();
         m.import_all_modules.clear();
         m.env.forget(n);
         m.env.push(Const { name: late, ..c.clone() });
         m.info.red.insert(n, Red::Irreducible);
         m.env.wf.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
         m.import_rank = vec![2, 1, 3].into();
         m.opts.max_heartbeats = 456;
         let lctx = m.lctx;
         let mut inner = m.fork_realization(&saved);
+        assert!(!inner.exporting);
         assert!(inner.find(n).is_some());
         assert!(inner.find(late).is_none());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.opts.max_heartbeats, 123);
         assert_eq!(inner.env.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.hidden_instances.contains(&n));
         assert_eq!(inner.import_all_modules, vec![n]);
@@ -212,6 +333,7 @@ mod tests {
         assert_ne!(var, fresh);
         inner.info.red.insert(n, Red::Semireducible);
         inner.env.wf.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.structural.get_mut(&n).unwrap().num_fixed = 9;
         inner.env.forget(n);
         m.restore_realization(inner);
         assert!(m.find(n).is_none());
@@ -219,6 +341,7 @@ mod tests {
         assert_eq!(m.info.red(n), Red::Irreducible);
         assert_eq!(m.opts.max_heartbeats, 456);
         assert_eq!(m.env.wf[&n].num_fixed, 7);
+        assert_eq!(m.env.structural[&n].num_fixed, 7);
         assert_eq!(&*m.import_rank, &[2, 1, 3]);
         assert_eq!(m.lctx, lctx);
         assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
@@ -227,6 +350,7 @@ mod tests {
         assert!(inner.find(n).is_some());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.env.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.realization_stores.is_empty());
         let nested = inner.fork_realization(&saved);

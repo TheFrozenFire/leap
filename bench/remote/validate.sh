@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # remote/validate.sh SHA OUT: bench/validate.sh's suites on commit SHA, with the parts spread over the pool's
-# validation VMs (role `validate` in pool.tsv, one lane of parts per VM, each lane leasing its own). All lanes start
-# at once; the first builds SHA (elab/build.sh and the meta layer's image) and hands the binary and the image to the
-# others; each runs its lane's parts with this checkout's validate-part.sh; OUT here gets the parts' results and logs,
-# and validate-board.sh's boards and passes.txt, as bench/validate.sh writes them. Run it as a systemd user unit.
+# validation VMs (role `validate` in pool.tsv, one lane of parts per VM, each lane leasing its own). Lane 0 builds SHA
+# (elab/build.sh and the meta layer's image) and hands the binary and the image to the others, which lease their VMs
+# five minutes into the build; each runs its lane's parts with this checkout's validate-part.sh; OUT here gets the
+# parts' results and logs, and validate-board.sh's boards and passes.txt, as bench/validate.sh writes them. Run it as
+# a systemd user unit.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 repo=$(cd "$REMOTE_DIR/../.." && pwd)
@@ -12,12 +13,12 @@ sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
-# The parts by lane; the first lane's VM builds first. The file builds take longest.
+# The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
+# parts take minutes, the file builds 7 to 19 minutes (two at once fit a VM's memory); the build gives up after 40
+# minutes, a part after 45, and say so.
 lanes=(
-  "term verification-comppoly verification-compstark verification-aeneas"
-  "files-aeneas"
-  "files-compstark"
-  "files-comppoly"
+  "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
+  "files-aeneas+files-compstark"
 )
 tree=/home/agent/validate/tree
 start=$(date +%s)
@@ -38,7 +39,13 @@ up() {
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
 # builds first. The VM is released when the lane ends, however it ends.
 lane() {
-  local i=$1 id part t
+  local i=$1 id group part t
+  # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
+  if [ "$i" != 0 ]; then
+    until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
+      { [ -e "$products/building" ] && [ $(( $(date +%s) - $(stat -c %Y "$products/building") )) -ge 300 ]; }; do sleep 5; done
+    [ ! -e "$products/failed" ] || return 0
+  fi
   lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
@@ -46,7 +53,8 @@ lane() {
   up "$id"
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
-    if vm_ssh "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
+    touch "$products/building"
+    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       touch "$products/built"
@@ -62,10 +70,17 @@ lane() {
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
-  for part in ${lanes[$i]}; do
-    t=$(date +%s)
-    vm_ssh "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || true
-    echo "$part on $id: $(elapsed $t)" >> "$out/timing.txt"
+  for group in ${lanes[$i]}; do
+    for part in ${group//+/ }; do
+      (
+        t=$(date +%s)
+        status=0
+        vm_ssh_for 2700 "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || status=$?
+        echo "$part on $id: $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        [ "$status" != 124 ] || say "validation part $part timed out on $id"
+      ) &
+    done
+    wait
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \

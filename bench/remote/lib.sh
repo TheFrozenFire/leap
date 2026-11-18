@@ -13,7 +13,7 @@ LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
 # loses its VM for want of compute.
-BUDGET_FLOOR=5
+BUDGET_FLOOR=15
 
 say() { echo "remote: $*" >&2; }
 
@@ -64,8 +64,8 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 360); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 30 minutes"; return 1; }
+  vm_ssh "$id" 'for _ in $(seq 144); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
+    || { say "$id: no ssh, or its disk did not come up in 12 minutes (a healthy one takes 5 to 10)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
 }
 
@@ -126,6 +126,16 @@ EOF
 }
 
 vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+
+# vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
+# loudly instead of holding its lane.
+vm_ssh_for() {
+  local t=$1 id=$2 status=0
+  shift 2
+  timeout "$t" ssh -F "$R/ssh/$id" "$id" "$@" || status=$?
+  [ "$status" != 124 ] || say "$id: step timed out after $t s: ${1:0:80}"
+  return "$status"
+}
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
 vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
 
