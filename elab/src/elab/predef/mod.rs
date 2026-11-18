@@ -202,6 +202,13 @@ impl<C: Core> Elab<C> {
             let mut p = p.clone();
             p.value = self.abstract_nested_proofs_pre_def(&p, true)?;
             // `registerEqnsInfo` (`Structural.eqnInfoExt`).
+            self.m.register_structural_eqn(p.name, crate::env::StructuralEqnInfo {
+                lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(),
+                rec_arg_pos: pos as u32, num_fixed: nr.perms.num_fixed as u32,
+                perms: nr.perms.perms.iter().map(|p| p.iter().map(|x| x.map(|k| k as u32)).collect()).collect(),
+                rev_deps: nr.perms.rev_deps.iter().map(|ds| ds.iter().map(|d| d.iter().map(|&k| k as u32).collect()).collect()).collect(),
+                module: u32::MAX,
+            });
             let n = crate::run::name_json(&self.m.st_ref().names, p.name);
             self.new_entries.push(serde_json::json!({ "structuralRec": n, "recArgPos": pos }));
             let su = self.smart_unfolding_pre_def(&p, pos)?;

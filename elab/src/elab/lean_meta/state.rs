@@ -22,6 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// `MetavarContext`'s fields.
 mod mctx {
     pub const DEPTH: usize = 0;
+    pub const MVAR_COUNTER: usize = 3;
     pub const LDECLS: usize = 4;
     pub const DECLS: usize = 5;
     pub const LASSIGNMENT: usize = 7;
@@ -97,6 +98,10 @@ pub struct Sync<C: Core> {
     /// The engine's metavariable context depth relative to the first version's (the engine's `restore` keeps
     /// the depth, so the synchronization sets it).
     pub depth: usize,
+    /// The highest `MetavarContext.mvarCounter` of the contexts Lean code has had. Every context the engine gives
+    /// Lean code counts on from it, so that metavariables (`MetavarDecl.index`) and Mathlib's `congr(…)` holes are
+    /// numbered in the order they are made, across runs as in Lean's one context.
+    mvar_counter: usize,
     /// Lean local contexts of engine contexts, and back (Lean objects held).
     lctx_of: FxHashMap<u32, O>,
     ctx_of: FxHashMap<usize, Ctx>,
@@ -141,6 +146,7 @@ impl<C: Core> Sync<C> {
             empty_ids: im::HashSet::new(),
             scanned_revision: None,
             depth: 0,
+            mvar_counter: 0,
             lctx_of: FxHashMap::default(),
             ctx_of: FxHashMap::default(),
             converted: Vec::new(),
@@ -531,6 +537,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let f = rt.host.sync.f;
     let m = call(rt, f.mctx_empty, &[])?;
+    let m = with_mvar_counter(m, rt.host.sync.mvar_counter);
     let n = rt.host.elab().m.num_mvars();
     let saved = rt.host.elab().m.save();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
@@ -809,6 +816,7 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
 }
 
 fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
+    note_mvar_counter(rt, m);
     let top = rt.host.sync.versions.len() - 1;
     if rt.host.sync.versions[top].obj == m {
         return Ok(());
@@ -1060,7 +1068,13 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     let c = unsafe { copy_ctor(r) };
     dec(r);
-    let top = &rt.host.sync.versions[n0 - 1];
+    record_now(rt, c);
+    Ok(c)
+}
+
+/// Record `c` (borrowed), a context with what the top version declares, as a version with the engine's save point now.
+fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
+    let top = rt.host.sync.versions.last().expect("synchronized context");
     let (open, lmvars, lopen, llog, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars);
     let n = rt.host.elab().m.num_mvars();
     skipped.insert_range(known as u32, n as u32);
@@ -1070,17 +1084,44 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let pending = pending_of(rt);
     rt.host.sync.record(Version { obj: c, saved: Some(saved), mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed, pending });
     rt.host.sync.scanned_revision = None;
-    Ok(c)
+}
+
+/// Raise the counter contexts count on from to `m`'s (borrowed).
+fn note_mvar_counter<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) {
+    let c = unsafe { ctor_get(m, mctx::MVAR_COUNTER) };
+    debug_assert!(is_scalar(c), "a metavariable counter beyond scalars");
+    let sync = &mut rt.host.sync;
+    sync.mvar_counter = sync.mvar_counter.max(unbx(c));
+}
+
+/// `m` (consumed) with metavariable counter `n`.
+fn with_mvar_counter(m: O, n: usize) -> O {
+    unsafe {
+        let o = if is_exclusive(m) { m } else { let o = copy_ctor(m); dec(m); o };
+        dec(ctor_get(o, mctx::MVAR_COUNTER));
+        ctor_set(o, mctx::MVAR_COUNTER, bx(n));
+        o
+    }
 }
 
 /// After an engine call: `m` (the synchronized context, consumed) with what the engine added that Lean code
 /// reaches from `roots` (the terms and goals it receives) or from what it has, as a new version.
+/// Its counter is at least the highest Lean code has reached (`Sync::mvar_counter`), runs in between included.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
-    if rt.profile.is_none() { return write_back_go(rt, m, roots); }
-    let t = crate::instr::count();
-    let r = write_back_go(rt, m, roots);
-    rt.host.sync_instr += crate::instr::count() - t;
-    r
+    let t = rt.profile.is_some().then(crate::instr::count);
+    let r = write_back_go(rt, m, roots)?;
+    note_mvar_counter(rt, r);
+    let n = rt.host.sync.mvar_counter;
+    let r = if unbx(unsafe { ctor_get(r, mctx::MVAR_COUNTER) }) < n {
+        let c = with_mvar_counter(unsafe { copy_ctor(r) }, n);
+        dec(r);
+        record_now(rt, c);
+        c
+    } else {
+        r
+    };
+    if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
+    Ok(r)
 }
 
 fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {

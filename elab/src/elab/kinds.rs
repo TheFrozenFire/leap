@@ -331,6 +331,8 @@ kinds! {
     tactic_subst_eqs = "Lean.Parser.Tactic.substEqs",
     tactic_match = "Lean.Parser.Tactic.match",
     tactic_repeat_prime = "Lean.Parser.Tactic.repeat'",
+    tactic_guard_target = "Lean.Parser.Tactic.guardTarget",
+    tactic_guard_hyp = "Lean.Parser.Tactic.guardHyp",
     tactic_revert = "Lean.Parser.Tactic.revert",
     tactic_clear = "Lean.Parser.Tactic.clear",
     tactic_exfalso = "Lean.Parser.Tactic.tacticExfalso",
