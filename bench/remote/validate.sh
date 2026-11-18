@@ -39,7 +39,7 @@ up() {
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
 # builds first. The VM is released when the lane ends, however it ends.
 lane() {
-  local i=$1 id group part t
+  local i=$1 id group part t vtype
   # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
   if [ "$i" != 0 ]; then
     until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
@@ -51,11 +51,12 @@ lane() {
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
   up "$id"
-  echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
+  vtype=$(bo info "$id" | jq -r .sandbox.type)
+  echo "$id ($vtype) up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
-    # -Ctarget-cpu=native: the build's processor shapes the binary's instructions.
-    echo "build $(vm_ssh "$id" "sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1")" >> "$out/cpus.txt"
+    # The build's target shapes the binary's instructions; its processor does not.
+    echo "target $(grep -o 'target-cpu=[a-z0-9]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
@@ -79,8 +80,8 @@ lane() {
         status=0
         vm_ssh_for 2700 "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || status=$?
         cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
-        echo "$part on $id ($cpu): $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
-        echo "$part $cpu" >> "$out/cpus.txt"
+        echo "$part on $id ($cpu, $vtype): $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        echo "$part $cpu, $vtype" >> "$out/cpus.txt"
         [ "$status" != 124 ] || say "validation part $part timed out on $id"
       ) &
     done
