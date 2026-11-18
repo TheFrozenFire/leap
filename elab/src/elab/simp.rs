@@ -3209,7 +3209,9 @@ impl<C: Core> Elab<C> {
                 if val.kind() != self.k.struct_inst {
                     return err("simp: `config :=` must be a structure instance");
                 }
-                for f in val.arg(2).args() {
+                // `structInstFields`: each `structInstField` is `lval (binders type structInstFieldDef)`, the
+                // definition `:= private? value`.
+                for f in val.arg(2).arg(0).args() {
                     if f.kind() != self.k.struct_inst_field {
                         continue;
                     }
@@ -3217,7 +3219,11 @@ impl<C: Core> Elab<C> {
                         let n = self.m.st().names.erase_macro_scopes(n);
                         self.m.st_ref().names.display(n)
                     }).unwrap_or_default();
-                    let fv = f.arg(1).arg(1);
+                    let def = f.arg(1).arg(2);
+                    if def.kind() != self.k.struct_inst_field_def {
+                        return err("simp: unsupported configuration field syntax");
+                    }
+                    let fv = def.arg(2);
                     self.set_simp_field(&mut cfg, &fname, &fv)?;
                 }
             } else {
