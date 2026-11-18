@@ -737,7 +737,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &[]);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");

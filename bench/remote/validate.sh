@@ -25,10 +25,9 @@ products=$(mktemp -d)
 trap 'rm -rf "$products"' EXIT
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 
-# up ID: resume and prepare the leased VM: SHA checked out at $tree, the shared data synced, OUT cleared.
+# up ID: prepare the leased VM: SHA checked out at $tree, the shared data synced, OUT cleared.
 up() {
   local id=$1
-  vm_up "$id" > "$out/vm-$id.log" 2>&1
   vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target
   vm_ssh "$id" "rm -rf $out && mkdir -p $out"
   sync_shared "$id" >> "$out/vm-$id.log" 2>&1
@@ -40,7 +39,7 @@ up() {
 # builds first. The VM is released when the lane ends, however it ends.
 lane() {
   local i=$1 id part t
-  lease validate "validate-lane-$i"
+  lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
