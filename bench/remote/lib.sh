@@ -151,12 +151,30 @@ homes() {
   for id in $(pool "$1"); do echo "$(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"; done | sort -n -s -k1,1 | cut -d' ' -f2
 }
 
+# priority_waiting ROLE: whether a live priority lease waits for a VM of ROLE (markers of exited ones are removed).
+priority_waiting() {
+  local f pid found=1
+  for f in "$R/priority/$1".*; do
+    [ -e "$f" ] || continue
+    pid=${f##*.}
+    if kill -0 "$pid" 2>/dev/null; then found=0; else rm -f "$f"; fi
+  done
+  return $found
+}
+
 # lease ROLE KEY: take a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased. KEY's home
 # VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the fewest keys.
 # While the home is leased, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's id) and keeps
 # its lock on descriptor LEASE_FD until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited=
+  local role=$1 key=$2 home id ids waited= mark=
+  # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
+  # waiting; ordinary leases of the role hold back while a live one waits.
+  if [ -n "${REMOTE_PRIORITY:-}" ]; then
+    mkdir -p "$R/priority"
+    mark=$R/priority/$role.$$
+    touch "$mark"
+  fi
   home=$(cat "$R/affinity/$key" 2>/dev/null || true)
   if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
     home=$(homes "$role" | head -1)
@@ -165,10 +183,16 @@ lease() {
   fi
   ids="$home $(homes "$role" | grep -vx "$home" || true)"
   while :; do
+    if [ -z "$mark" ] && priority_waiting "$role"; then
+      [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
+      sleep 10
+      continue
+    fi
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
         LEASED=$id
+        [ -z "$mark" ] || rm -f "$mark"
         return 0
       fi
       exec {LEASE_FD}>&-
