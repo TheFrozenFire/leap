@@ -445,18 +445,21 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), false)]);
-        while let Some((stx, text, meta)) = todo.pop_front() {
+        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
+        while let Some((stx, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // A deriving handler's command in a `meta` scope; any other command keeps the scope it leaves (`meta section`).
-            let r = if meta && !e.scope.meta {
-                e.scope.meta = true;
+            // A deriving handler's command in its handler's scope (`meta`, visibility); any other command keeps the scope
+            // it leaves (`meta section`).
+            let r = if let Some(h) = hscope {
+                let saved = (e.scope.meta, e.scope.public);
+                e.scope.meta |= h.meta;
+                e.scope.public = h.public;
                 let r = e.elab_command(&stx);
-                e.scope.meta = false;
+                (e.scope.meta, e.scope.public) = saved;
                 r
             } else {
                 e.elab_command(&stx)
@@ -517,8 +520,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 }
             }
             let handler: std::rc::Rc<str> = "".into();
-            for (at, (c, meta)) in effects.commands.into_iter().enumerate() {
-                todo.insert(at, (c, handler.clone(), meta));
+            for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
+                todo.insert(at, (c, handler.clone(), Some(scope)));
             }
         }
         e.leave_top_level_command(e.m.project_opts);

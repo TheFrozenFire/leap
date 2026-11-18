@@ -79,11 +79,15 @@ impl<C: Core> Elab<C> {
 
     /// A `derivingClass` (`@[expose]`? and the class) applied to `types` (`applyDerivingHandlers`).
     fn derive_class(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
-        // `applyDerivingHandlers`: in a `meta` scope when every type is `meta`.
+        // `applyDerivingHandlers`: in a `meta` scope when every type is `meta`,
         let meta = self.scope.meta;
         self.scope.meta = meta || types.iter().all(|t| self.marked_meta.contains(t));
+        // And public unless a type is private: the instances of a private type are private.
+        let public = self.scope.public;
+        self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
         let r = self.derive_class_in_scope(cls, types);
         self.scope.meta = meta;
+        self.scope.public = public;
         r
     }
     fn derive_class_in_scope(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
