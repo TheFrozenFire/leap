@@ -20,6 +20,10 @@ pub(super) struct Scopes {
     objects: super::super::handles::Objects,
     immutable: Rc<std::cell::RefCell<FxHashMap<usize, usize>>>,
     native_options: Option<NativeOptions>,
+    /// Constant lookups answered in frozen contexts (`lookup_constant`), by context, environment epoch, exporting
+    /// view and name: the constant (retained) or none. A context does not change once frozen; its answers go when its
+    /// slot expires.
+    lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
 }
 
 struct NativeOptions {
@@ -203,6 +207,13 @@ impl Scopes {
         loop {
             let expired = std::mem::take(&mut *self.expired.borrow_mut());
             let any_expired = !expired.is_empty();
+            for &id in &expired {
+                self.lookups.retain(|k, v| {
+                    if k.0 != id { return true; }
+                    if let Some(o) = *v { dec(o); }
+                    false
+                });
+            }
             for id in expired {
                 debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
                 // Weak references keep the entire Context allocation reserved after its fields die.
@@ -216,6 +227,15 @@ impl Scopes {
             drop(retired);
         }
         collected
+    }
+    /// The answer of a lookup `lookup_constant` made in a frozen context, if it made it (the constant borrowed).
+    pub(super) fn lookup(&self, key: (usize, usize, bool, u32)) -> Option<Option<O>> {
+        self.lookups.get(&key).copied()
+    }
+    /// Keep a frozen context's lookup answer (`value` retained).
+    pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
+        if let Some(o) = value { inc(o); }
+        if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
     }
     pub(super) fn root(&self, id: usize) -> Root {
         Root { id, context: Some(self.context(id)), retired: self.retired.clone() }
