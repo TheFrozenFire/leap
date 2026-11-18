@@ -155,7 +155,12 @@ impl<C: Core> Elab<C> {
     /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it
     /// anew (`withDeclName`, `withDeclNameForAuxNaming` under a changed prefix) gives it; restored after.
     pub(super) fn with_fresh_aux_names<T>(&mut self, parents: Vec<usize>, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
+        self.with_aux_names_at(parents, 1, f)
+    }
+
+    /// `f` with the declaration name generator at index `idx` with the branch indices `parents`; restored after.
+    pub(super) fn with_aux_names_at<T>(&mut self, parents: Vec<usize>, idx: usize, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved_idx = std::mem::replace(&mut self.aux_name_idx, idx);
         let saved_parents = std::mem::replace(&mut self.aux_name_parents, parents);
         let r = f(self);
         self.aux_name_idx = saved_idx;
@@ -933,8 +938,11 @@ impl<C: Core> Elab<C> {
                 })
             })();
             (me.async_branch, me.async_proof) = saved;
-            r
+            (r, me.aux_name_idx)
         }));
+        // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
+        let (body, branch_idx) = body;
+        let branch = fork.then_some(branch_idx);
         if fork {
             self.module_aux_lemmas.truncate(aux_lemmas);
             self.module_matchers.truncate(matchers);
@@ -960,7 +968,7 @@ impl<C: Core> Elab<C> {
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
             let main = super::let_rec::MainDef { name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
-            return self.add_on_branch(fork, |me| me.let_rec_closure(vec![main]));
+            return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
             Some(u) => u,
@@ -1027,19 +1035,20 @@ impl<C: Core> Elab<C> {
             value: fval,
             termination,
         };
-        self.add_on_branch(fork, |me| me.add_pre_definitions(vec![pd]))
+        self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
     }
 
     /// The pre-definitions added: on the command's name generator (`addPreDefinitions` runs outside `withDeclName`),
-    /// or for a theorem elaborated on a branch (`fork`), on the branch, whose generator is named after the declaration.
-    fn add_on_branch<T>(&mut self, fork: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if fork {
+    /// or for a theorem elaborated on a branch (`branch`: the index its body's name generator reached), on the branch,
+    /// continuing the body's generator, named after the declaration.
+    fn add_on_branch<T>(&mut self, branch: Option<usize>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if let Some(idx) = branch {
             let decl_name = self.decl_name;
             // On the proof's branch: what it adds to environment extensions with `asyncMode := .local` (namespaces among
             // them) stays there.
             let saved = self.async_proof;
             self.async_proof = true;
-            let r = self.with_aux_name_base(decl_name, f);
+            let r = self.with_aux_name_base(decl_name, |me| me.with_aux_names_at(vec![1], idx, f));
             self.async_proof = saved;
             r
         } else {

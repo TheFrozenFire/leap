@@ -494,15 +494,16 @@ impl<C: Core> Elab<C> {
                     errors.push(format!("the type does not have a `.brecOn` recursor"));
                     continue;
                 }
-                let s = self.m.save();
+                // `commitIfNoEx`: a failed candidate leaves nothing, the matchers it made among it.
+                let s = self.save_elab();
                 let lctx = self.m.lctx();
-                let aux = self.aux_decls.len();
+                let matchers = self.module_matchers.len();
                 match self.try_rec_args(&preds, &perms, &xs, comb) {
                     Ok(r) => return Ok(r),
                     Err(e) => {
-                        self.m.restore(s);
+                        self.restore_elab(&s);
+                        self.module_matchers.truncate(matchers);
                         self.m.set_lctx(lctx);
-                        self.aux_decls.truncate(aux);
                         errors.push(format!("{e:?}"));
                     }
                 }
@@ -554,13 +555,13 @@ impl<C: Core> Elab<C> {
         let num_type_formers = all.len() + nnested as usize;
         let positions: Positions = (0..num_type_formers).map(|y| (0..infos.len()).filter(|&i| infos[i].ind_idx == y).collect()).collect();
         if self.is_inductive_predicate(ind_ty) {
-            return err("structural recursion over inductive predicates is not supported");
+            return self.elim_mutual_recursion_ind_pred(preds, perms, xs, infos, &values, &positions, nindices);
         }
         let mut motives = Vec::new();
         for (i, info) in infos.iter().enumerate() {
             motives.push(self.mk_brecon_motive(info, values[i], fn_types[i])?);
         }
-        let brecon_const = self.mk_brecon_const(infos, &positions, &motives)?;
+        let brecon_const = self.mk_brecon_const(infos, &positions, &motives, false)?;
         let f_types = self.infer_brecon_f_types(infos, &positions, &brecon_const)?;
         let mut f_args = Vec::new();
         for (i, info) in infos.iter().enumerate() {
@@ -639,15 +640,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkBRecOnConst`.
-    fn mk_brecon_const(&mut self, infos: &[RecArgInfo], positions: &Positions, motives: &[Expr]) -> R<BreconConst> {
+    fn mk_brecon_const(&mut self, infos: &[RecArgInfo], positions: &Positions, motives: &[Expr], ind_pred: bool) -> R<BreconConst> {
         let g = infos[0].group.clone();
-        let saved = self.m.lctx();
-        let univ = (|| {
-            let (_, t) = self.lambda_telescope(motives[0]);
-            self.m.get_level(t)
-        })();
-        self.m.set_lctx(saved);
-        let mut levels = vec![univ?];
+        // A predicate's `brecOn` eliminates into `Prop` only: no universe of its own.
+        let mut levels = Vec::new();
+        if !ind_pred {
+            let saved = self.m.lctx();
+            let univ = (|| {
+                let (_, t) = self.lambda_telescope(motives[0]);
+                self.m.get_level(t)
+            })();
+            self.m.set_lctx(saved);
+            levels.push(univ?);
+        }
         levels.extend_from_slice(&g.levels);
         let names: Vec<Name> = (0..g.num_motives()).map(|i| self.brecon_name(&g, i)).collect();
         let mut bc = BreconConst { names, levels, params: g.params.clone(), packed: Vec::new() };
@@ -700,6 +705,247 @@ impl<C: Core> Elab<C> {
             bs.push(below);
             bs.extend(other);
             self.m.mk_lambda(&bs, body)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// `elimMutualRecursion` over an inductive predicate (Lean's `IndPred` path): the functions' types let-bound
+    /// (`withFunTypes`), the `brecOn` of the predicate's `below`, and the functionals' recursive calls replaced through
+    /// matchers rewritten to expose the `below` proofs (`mkIndPredBRecOnF`); no `_f` helpers.
+    #[allow(clippy::too_many_arguments)]
+    fn elim_mutual_recursion_ind_pred(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: &[RecArgInfo], values: &[Expr], positions: &Positions, nindices: u32) -> R<NonRec> {
+        // `withFunTypes`: `funType_i := fun ys => type of the body`.
+        let mut fun_types = Vec::new();
+        for (i, &v) in values.iter().enumerate() {
+            let saved = self.m.lctx();
+            let ft = (|| {
+                let (ys, body) = self.lambda_telescope(v);
+                let t = self.m.infer(body)?;
+                let t = self.m.st().head_beta(t);
+                self.m.mk_lambda(&ys, t)
+            })();
+            self.m.set_lctx(saved);
+            let ft = ft?;
+            let fty = self.m.infer(ft)?;
+            let base = self.m.n("funType");
+            let name = self.append_index_after(base, i + 1);
+            fun_types.push(self.m.push_local(name, fty, Some(ft), BI::Default, false));
+        }
+        // `mkIndPredBRecOnMotive`.
+        let mut motives = Vec::new();
+        for (i, info) in infos.iter().enumerate() {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let (ys, _) = self.lambda_telescope(values[i]);
+                let ty = self.m.st().apps(fun_types[i], &ys);
+                let dummy = self.dummy();
+                let (major, other) = pick_indices_major(info, &ys, dummy);
+                let m = self.m.mk_forall(&other, ty)?;
+                self.m.mk_lambda(&major, m)
+            })();
+            self.m.set_lctx(saved);
+            motives.push(r?);
+        }
+        let brecon_const = self.mk_brecon_const(infos, positions, &motives, true)?;
+        let f_types = self.infer_brecon_f_types(infos, positions, &brecon_const)?;
+        let brecon0 = brecon_const.apply(self, 0);
+        let below_params = self.m.st_ref().app_args(brecon0).1.to_vec();
+        let mut f_args = Vec::new();
+        for (i, info) in infos.iter().enumerate() {
+            self.fork_on_add_axioms(preds.len());
+            f_args.push(self.mk_ind_pred_brecon_f(infos, positions, info, values[i], f_types[i], &below_params)?);
+        }
+        let dummy = self.dummy();
+        let mut brecon = brecon0;
+        for _ in 0..nindices as usize + 1 {
+            brecon = self.m.st().app(brecon, dummy);
+        }
+        let packed_f_types = self.infer_argument_types_n(positions.len(), brecon)?;
+        let mut packed_f_args = Vec::new();
+        for (y, poss) in packed_f_types.iter().zip(positions) {
+            let es: Vec<Expr> = poss.iter().map(|&k| f_args[k]).collect();
+            packed_f_args.push(self.pprod_mk_lambdas(*y, &es)?);
+        }
+        let mut out = Vec::new();
+        for (i, info) in infos.iter().enumerate() {
+            let v_new = self.mk_brecon_app_lets(positions, i, &brecon_const, &packed_f_args, info, values[i], &fun_types)?;
+            let saved = self.m.lctx();
+            let r = (|| {
+                let (ys, _) = self.lambda_telescope(values[i]);
+                let body = self.m.st().beta(v_new, &ys);
+                let args = build_args(&perms.perms[i], xs, &ys);
+                self.m.mk_lambda(&args, body)
+            })();
+            self.m.set_lctx(saved);
+            let value = self.m.instantiate_mvars(r?);
+            out.push(PreDef { value, ..preds[i].clone() });
+        }
+        Ok(NonRec { preds: out, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect(), perms: perms.clone() })
+    }
+
+    /// Lean's `mkIndPredBRecOnF`: the functional of `info`'s function, its recursive calls replaced by the motive
+    /// proofs the `below` of its major premise holds.
+    fn mk_ind_pred_brecon_f(&mut self, infos: &[RecArgInfo], positions: &Positions, info: &RecArgInfo, value: Expr, f_type: Expr, below_params: &[Expr]) -> R<Expr> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.lambda_telescope(value);
+            let dummy = self.dummy();
+            let (major, other) = pick_indices_major(info, &xs, dummy);
+            let f_type = self.instantiate_forall(f_type, &major)?;
+            let (below, _) = self.forall_bounded(f_type, 1);
+            let below = below[0];
+            let bty = self.m.infer(below)?;
+            let below_name = {
+                let st = self.m.st_ref();
+                let mut t = bty;
+                while let E::Pi(_, _, _, b) = st.get(t) {
+                    t = b;
+                }
+                let (f, _) = st.app_args(t);
+                st.const_name(f)
+            };
+            let Some(below_name) = below_name else { return err("mkIndPredBRecOnF: unexpected below type") };
+            let Some(&last) = major.last() else { return err("mkIndPredBRecOnF: no major premise") };
+            let mut ctx = super::super::ind_pred_below::RecursionContext::default();
+            ctx.belows.insert(self.m.fvar_id(last), (below_name, below));
+            let body = self.with_aux_name_base(info.fn_name, |me| me.replace_ind_pred_rec_apps(infos, positions, below_params, &ctx, body))?;
+            let mut bs = major;
+            bs.push(below);
+            bs.extend(other);
+            self.m.mk_lambda(&bs, body)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `replaceIndPredRecApps`.
+    fn replace_ind_pred_rec_apps(&mut self, infos: &[RecArgInfo], positions: &Positions, params: &[Expr], ctx: &super::super::ind_pred_below::RecursionContext, e: Expr) -> R<Expr> {
+        let names: Vec<Name> = infos.iter().map(|i| i.fn_name).collect();
+        if !self.mentions_any(e, &names) {
+            return Ok(e);
+        }
+        match self.m.st_ref().get(e) {
+            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                let lam = matches!(self.m.st_ref().get(e), E::Lam(..));
+                let d = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, d)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, d, None, bi, false);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, b)?;
+                    if lam { self.m.mk_lambda(&[y], b) } else { self.m.mk_forall(&[y], b) }
+                })();
+                self.m.set_lctx(saved);
+                r
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, t)?;
+                let v = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, v)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, b)?;
+                    self.let_close(y, b, false)
+                })();
+                self.m.set_lctx(saved);
+                r
+            }
+            E::MData(kv, b) => {
+                let b = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, b)?;
+                Ok(self.m.st().mdata(kv, b))
+            }
+            E::Proj(s, i, b) => {
+                let b = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, b)?;
+                Ok(self.m.st().mk(E::Proj(s, i, b)))
+            }
+            E::App(..) => {
+                if let Some(ma) = self.match_matcher_app(e, false) {
+                    if infos.iter().all(|i| !self.rec_arg_has_loose_bvars_at(i.fn_name, i.rec_arg_pos, e)) {
+                        return self.replace_ind_pred_rec_apps_app(infos, positions, params, ctx, e);
+                    }
+                    let nreal = infos[0].group.params.len();
+                    let new_app = self.mk_below_matcher(&ma, params, nreal, ctx, &mut |me, ctx, t| {
+                        me.replace_ind_pred_rec_apps(infos, positions, params, ctx, t)
+                    })?;
+                    // Recursive applications may still hide in the discriminants.
+                    return self.replace_ind_pred_rec_apps_app(infos, positions, params, ctx, new_app.unwrap_or(e));
+                }
+                self.replace_ind_pred_rec_apps_app(infos, positions, params, ctx, e)
+            }
+            _ => err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+        }
+    }
+
+    /// `processApp` of `replaceIndPredRecApps`.
+    fn replace_ind_pred_rec_apps_app(&mut self, infos: &[RecArgInfo], positions: &Positions, params: &[Expr], ctx: &super::super::ind_pred_below::RecursionContext, e: Expr) -> R<Expr> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let args = args.to_vec();
+        let mut new_args = Vec::new();
+        for a in args {
+            new_args.push(self.replace_ind_pred_rec_apps(infos, positions, params, ctx, a)?);
+        }
+        let fn_idx = self.m.st_ref().const_name(f).and_then(|n| infos.iter().position(|i| i.fn_name == n));
+        if let Some(fn_idx) = fn_idx {
+            return self.replace_ind_pred_rec_app(&infos[fn_idx], ctx, fn_idx, positions, e, &new_args);
+        }
+        let f = self.replace_ind_pred_rec_apps(infos, positions, params, ctx, f)?;
+        Ok(self.m.st().apps(f, &new_args))
+    }
+
+    /// Lean's `replaceIndPredRecApp`: the recursive call on a proof the matchers exposed a motive proof for.
+    fn replace_ind_pred_rec_app(&mut self, info: &RecArgInfo, ctx: &super::super::ind_pred_below::RecursionContext, fn_idx: usize, positions: &Positions, e: Expr, args: &[Expr]) -> R<Expr> {
+        let Some(&rec_arg) = args.get(info.rec_arg_pos) else {
+            return err(format!("insufficient number of parameters at recursive application {}", self.show(e)));
+        };
+        let rec_arg = self.m.whnf_core(rec_arg);
+        let fail = |me: &mut Self| err(format!("failed to eliminate recursive application{}", me.show(e)));
+        let (h, rargs) = self.m.st_ref().app_args(rec_arg);
+        let rargs = rargs.to_vec();
+        let E::FVar(v) = self.m.st_ref().get(h) else { return fail(self) };
+        let Some(&(motive_idx, pe)) = ctx.motives.get(&v) else { return fail(self) };
+        let Some(pos) = positions[motive_idx].iter().position(|&k| k == fn_idx) else { return fail(self) };
+        let rec_app = self.m.st().apps(pe, &rargs);
+        let ys: Vec<Expr> = args.iter().enumerate()
+            .filter(|&(i, _)| !info.indices_pos.contains(&i) && i != info.rec_arg_pos && !is_fixed(&info.perm, i))
+            .map(|(_, &a)| a).collect();
+        let rec_app = self.and_proj(pos, positions[motive_idx].len(), rec_app);
+        Ok(self.m.st().apps(rec_app, &ys))
+    }
+
+    /// The `i`th of `n` conjuncts of `e` (Lean's `andProj`).
+    fn and_proj(&mut self, i: usize, n: usize, e: Expr) -> Expr {
+        let and = self.m.n("And");
+        match (i, n) {
+            (0, 1) => e,
+            (0, _) => self.m.st().mk(E::Proj(and, 0, e)),
+            (i, n) if n > 0 => {
+                let r = self.m.st().mk(E::Proj(and, 1, e));
+                self.and_proj(i - 1, n - 1, r)
+            }
+            _ => e,
+        }
+    }
+
+    /// Lean's `mkBRecOnApp` with the functions' types let-bound around the result (`mkLetFVars funTypes`).
+    #[allow(clippy::too_many_arguments)]
+    fn mk_brecon_app_lets(&mut self, positions: &Positions, fn_idx: usize, brecon_const: &BreconConst, packed_f_args: &[Expr], info: &RecArgInfo, value: Expr, fun_types: &[Expr]) -> R<Expr> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (ys, _) = self.lambda_telescope(value);
+            let dummy = self.dummy();
+            let (major, other) = pick_indices_major(info, &ys, dummy);
+            let mut brecon = brecon_const.apply(self, info.ind_idx);
+            brecon = self.m.st().apps(brecon, &major);
+            brecon = self.m.st().apps(brecon, packed_f_args);
+            let (size, idx) = positions.iter().find_map(|p| p.iter().position(|&k| k == fn_idx).map(|i| (p.len(), i))).expect("function among the positions");
+            let brecon = self.pprod_proj_m(size, idx, brecon)?;
+            let mut body = self.m.st().apps(brecon, &other);
+            for &ft in fun_types.iter().rev() {
+                body = self.let_close(ft, body, false)?;
+            }
+            self.m.mk_lambda(&ys, body)
         })();
         self.m.set_lctx(saved);
         r
