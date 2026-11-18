@@ -13,7 +13,7 @@ LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
 # loses its VM for want of compute.
-BUDGET_FLOOR=5
+BUDGET_FLOOR=15
 
 say() { echo "remote: $*" >&2; }
 
