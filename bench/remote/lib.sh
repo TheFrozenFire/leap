@@ -12,8 +12,9 @@ IDLE_TTL=600
 LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute.
+# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
 BUDGET_FLOOR=15
+BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
@@ -42,11 +43,16 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# vm_up ID: resume VM ID if it is not running, push its auto-stop out for the lease, wait for its disk, write its
-# ssh_config, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM Boat reports
-# broken (state `error`, health `degraded`) and for one that does not come up within the bounds below.
+# role_type ROLE: the VM size ROLE runs on. Workers' focused jobs fit 16 GB (`large`); `worker-xl` (REMOTE_TYPE=xlarge)
+# is for the ones that do not, and validation and the kernel session keep `xlarge`.
+role_type() { case $1 in worker) echo large ;; *) echo xlarge ;; esac; }
+
+# vm_up ID TYPE: resume VM ID if it is not running (as size TYPE), push its auto-stop out for the lease, wait for its disk, write its
+# ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
+# Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
+# whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
 vm_up() {
-  local id=$1 info state health
+  local id=$1 type=$2 info state health cur r
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
     state=$(jq -r .sandbox.state <<< "$info")
@@ -54,7 +60,20 @@ vm_up() {
     case $state/$health in
       error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
       ready/*|idle/*|running/*) break ;;
-      stopped/*|archived/*) budget_check || return 1; boat resume "$id" --json > /dev/null 2>&1 || true ;;
+      stopped/*|archived/*)
+        budget_check || return 1
+        cur=$(jq -r .sandbox.type <<< "$info")
+        r=
+        if [ "$cur" != "$type" ]; then
+          # A VM changes size on resume, when its data fits the new size's disk.
+          r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) ||
+            { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
+              r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true; }
+        else
+          r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
+        fi
+        # Boat out of machines is no fault of the VM: the caller waits and tries again.
+        if grep -qi 'capacity' <<< "$r"; then say "Boat has no machine to resume $id on: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)"; return 2; fi ;;
       *) sleep 3 ;;
     esac
   done
@@ -64,8 +83,17 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 144); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 12 minutes (a healthy one takes 5 to 10)"; return 1; }
+  vm_ssh "$id" 'for _ in $(seq 240); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
+    || { say "$id: no ssh, or its disk did not come up in 20 minutes (a healthy one takes 5 to 15)"; return 1; }
+  # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
+  # job; the shared data's sync record on the host would not notice.
+  local missing
+  missing=$(vm_ssh "$id" 'for f in /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 \
+    /home/agent/.cargo/bin/cargo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl \
+    /home/agent/code/leap-scratch/verif-elab/corpus.jsonl /home/agent/code/leap-scratch/snap/mathlib \
+    /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean; do [ -e $f ] || echo $f; done') ||
+    { say "$id: no ssh for the seed check"; return 1; }
+  [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
 }
 
@@ -81,13 +109,20 @@ quarantine() {
 }
 
 # lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
-# quarantined and the next one leased. Sets LEASED and LEASE_FD as lease does.
+# quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
   while :; do
     lease "$1" "$2" || return 1
-    vm_up "$LEASED" && return 0
-    quarantine "$LEASED" "did not come up for a lease"
+    local status=0
+    vm_up "$LEASED" "$(role_type "$1")" || status=$?
+    [ "$status" != 0 ] || return 0
     exec {LEASE_FD}>&-
+    if [ "$status" = 2 ]; then
+      say "waiting two minutes for Boat capacity"
+      sleep 120
+    else
+      quarantine "$LEASED" "did not come up for a lease"
+    fi
   done
 }
 
@@ -175,25 +210,29 @@ lease() {
     mark=$R/priority/$role.$$
     touch "$mark"
   fi
-  home=$(cat "$R/affinity/$key" 2>/dev/null || true)
-  if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
-    home=$(homes "$role" | head -1)
-    [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
-    echo "$home" > "$R/affinity/$key"
-  fi
-  ids="$home $(homes "$role" | grep -vx "$home" || true)"
   while :; do
     if [ -z "$mark" ] && priority_waiting "$role"; then
       [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
       sleep 10
       continue
     fi
+    # The pool is read again every round: VMs come (refills) and go (quarantine) while a lease waits.
+    home=$(cat "$R/affinity/$key" 2>/dev/null || true)
+    if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
+      home=$(homes "$role" | head -1)
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+      echo "$home" > "$R/affinity/$key"
+    fi
+    ids="$home $(homes "$role" | grep -vx "$home" || true)"
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
-        LEASED=$id
-        [ -z "$mark" ] || rm -f "$mark"
-        return 0
+        # A VM quarantined between reading the pool and taking its lock is not leased.
+        if pool "$role" | grep -qx "$id"; then
+          LEASED=$id
+          [ -z "$mark" ] || rm -f "$mark"
+          return 0
+        fi
       fi
       exec {LEASE_FD}>&-
     done
@@ -258,11 +297,12 @@ ln -sfn "$target" "$tree/elab/target"
 SH
 }
 
-# reap: every running VM of the pool that no lease holds gets the idle stop, whatever ended its last lease without
-# releasing it.
+# reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
+# whatever ended its last lease without releasing it.
 reap() {
   local id
-  for id in $(awk '{print $1}' "$R/pool.tsv"); do
+  # A VM quarantined within the hour may still be downloading its disk for requalify to find.
+  for id in $(awk '{print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
@@ -286,4 +326,60 @@ sync_kernel_data() {
     vm_rsync "$id" -aH --delete "$d/" "$id:$d/"
   done
   echo "$sig" > "$R/shared/$id-kernel-data"
+}
+
+# requalify: a VM quarantined because it did not come up in time (Boat's downloads of a disk can take far longer than
+# usual) returns to the pool once it is running with its disk up and seeded.
+requalify() {
+  local id role ts reason
+  while read -r id role ts reason; do
+    [ "$reason" = "did not come up for a lease" ] || continue
+    case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
+    (
+      exec 9>> "$R/lock/$id"
+      flock -n 9 || exit 0
+      vm_ssh_for 60 "$id" '[ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && [ -e /home/agent/code/leap/.git ] &&
+        [ -e /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ]' > /dev/null 2>&1 || exit 0
+      (
+        flock 8
+        awk -v id="$id" '$1 != id' "$R/quarantine.tsv" > "$R/quarantine.tsv.tmp" && mv "$R/quarantine.tsv.tmp" "$R/quarantine.tsv"
+        echo "$id $role" >> "$R/pool.tsv"
+      ) 8>> "$R/pool.lock"
+      say "requalified $id ($role): its disk came up"
+    )
+  done < <(cat "$R/quarantine.tsv" 2>/dev/null)
+}
+
+# The shared data's generation: a number shared-write increments after each regeneration of the shared data, which it
+# runs under the exclusive lock $R/shared.lock. Readers take the lock shared: a job for its sync, a validation for its
+# whole run, so that nothing reads a regeneration's half-written state and one validation reads one generation.
+shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
+
+# shared_read_lock: take the shared data's lock shared (descriptor SHARED_FD), waiting while a regeneration runs or
+# waits to run (so readers cannot starve it). A no-op inside a regeneration (REMOTE_SHARED_WRITER) or under a reader
+# that holds the lock for its children (REMOTE_SHARED_HELD).
+shared_read_lock() {
+  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
+  local pid waited=
+  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
+    [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
+    sleep 10
+  done
+  exec {SHARED_FD}>> "$R/shared.lock"
+  flock -s "$SHARED_FD"
+}
+
+shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
+
+# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# once; removed when the compute left is above BUDGET_WARN again).
+budget_warn() {
+  local left
+  left=$(budget_left) || return 0
+  if [ "$left" -lt "$BUDGET_WARN" ]; then
+    [ -e "$R/budget-warning" ] && return 0
+    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+  else
+    rm -f "$R/budget-warning"
+  fi
 }

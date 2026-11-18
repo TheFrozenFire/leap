@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# shared-write CMD...: run CMD, a regeneration of the shared data under ~/code/leap-scratch (its remote-run calls and
+# host-side steps alike), with the shared data to itself: it waits for the jobs and validations reading the shared
+# data to let go, keeps new readers waiting until it ends, runs CMD with REMOTE_PRIORITY=1, and then increments the
+# shared data's generation (lib.sh's shared_generation), which every job and validation records.
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+[ $# -gt 0 ] || { echo "usage: shared-write CMD..." >&2; exit 2; }
+echo $$ > "$R/shared.pending"
+exec {fd}>> "$R/shared.lock"
+flock -n "$fd" || { say "waiting for the jobs reading the shared data"; flock "$fd"; }
+say "regenerating shared data (generation $(shared_generation) until it ends)"
+status=0
+REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$@" || status=$?
+gen=$(( $(shared_generation) + 1 ))
+echo "$gen" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
+rm -f "$R/shared.pending"
+say "shared data generation $gen (the command exited $status)"
+exit $status
