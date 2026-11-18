@@ -3,18 +3,9 @@ use crate::{
     env::{Decl, Environment},
     term::*,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const BINDINGS: usize = 10;
-
-/// A verdict for the immutable declarations resolved by string expansion.
-#[derive(Default)]
-pub(crate) struct Cache(Mutex<Option<Verdict>>);
-
-struct Verdict {
-    bindings: [Option<Arc<Decl>>; BINDINGS],
-    supported: bool,
-}
 
 pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
     let bindings = [
@@ -30,46 +21,39 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
         known.nat_succ,
     ]
     .map(|name| name.and_then(|n| env.decls.get(&n)));
-    let mut cache = env
-        .string_support
-        .0
-        .lock()
-        .expect("string support cache poisoned");
-    if let Some(verdict) = &*cache
-        && bindings
-            .iter()
-            .zip(&verdict.bindings)
-            .all(|(current, cached)| match (current, cached) {
-                (Some(current), Some(cached)) => Arc::ptr_eq(current, cached),
-                (None, None) => true,
-                _ => false,
-            })
-    {
-        return verdict.supported;
-    }
-
-    let supported = matches_schema(t, bindings.map(|d| d.map(Arc::as_ref)));
-    *cache = Some(Verdict {
-        bindings: bindings.map(|d| d.cloned()),
-        supported,
-    });
-    supported
+    matches_schema(t, bindings.map(|d| d.map(Arc::as_ref)))
 }
 
 fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
-    let [
-        Some(string),
-        Some(of_list),
-        Some(char_),
-        Some(of_nat),
-        Some(list),
-        Some(nil),
-        Some(cons),
-        Some(nat),
-        Some(_),
-        Some(_),
-    ] = bindings
-    else {
+    let [string, of_list, char_, of_nat, list, nil, cons, nat, zero, succ] = bindings;
+    let Some(string) = string else {
+        return false;
+    };
+    let Some(of_list) = of_list else {
+        return false;
+    };
+    let Some(char_) = char_ else {
+        return false;
+    };
+    let Some(of_nat) = of_nat else {
+        return false;
+    };
+    let Some(list) = list else {
+        return false;
+    };
+    let Some(nil) = nil else {
+        return false;
+    };
+    let Some(cons) = cons else {
+        return false;
+    };
+    let Some(nat) = nat else {
+        return false;
+    };
+    let Some(_) = zero else {
+        return false;
+    };
+    let Some(_) = succ else {
         return false;
     };
     let syntax = Syntax(t);

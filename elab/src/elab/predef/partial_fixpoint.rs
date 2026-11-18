@@ -442,11 +442,74 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// The fixpoint information of `c`: the clique's, or, for a function another module defined (its
+    /// `PartialFixpoint.eqnInfoExt` entry is the `partialFixpoint` record), read off its definition: one function
+    /// whose fixed parameters come first, `fun xs => fix α inst F h` (`lfp_monotone` for a lattice), its value `F`
+    /// applied to the function at `xs`.
+    pub(in crate::elab) fn pf_eqn_info(&mut self, c: Name) -> Option<std::rc::Rc<EqnInfo>> {
+        if let Some(info) = self.pf_eqn_infos.get(&c) {
+            return Some(info.clone());
+        }
+        if !self.m.info().partial_fixpoint.contains(&c) {
+            return None;
+        }
+        let k = self.m.find(c)?.clone();
+        let v = self.m.st().strip_mdata(k.value()?);
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.lambda_telescope(v);
+            let (f, args) = self.m.st().app_args(body);
+            let args = args.to_vec();
+            let head = self.m.st_ref().const_name(f)?;
+            let head = self.m.st_ref().names.display(head).to_string();
+            let ty = match head.as_str() {
+                "Lean.Order.fix" => FixpointType::Partial,
+                "Lean.Order.lfp_monotone" => {
+                    let reverse = self.m.n("Lean.Order.ReverseImplicationOrder.instCompleteLattice");
+                    if self.mentions_any(args.get(1).copied()?, &[reverse]) { FixpointType::Coinductive } else { FixpointType::Inductive }
+                }
+                _ => return None,
+            };
+            if args.len() != 4 {
+                return None;
+            }
+            let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let fc = self.m.st().cnst(c, &us);
+            let fc = self.m.st().apps(fc, &xs);
+            let fbody = self.m.st().app(args[2], fc);
+            let fbody = self.m.st().head_beta(fbody);
+            let value = self.m.mk_lambda(&xs, fbody).ok()?;
+            let arity = {
+                let mut n = 0;
+                let mut t = value;
+                while let E::Lam(_, _, _, b) = self.m.st_ref().get(t) {
+                    n += 1;
+                    t = b;
+                }
+                n
+            };
+            let perm: Vec<Option<usize>> = (0..arity).map(|i| (i < xs.len()).then_some(i)).collect();
+            let value = self.m.st().persist(value).expect("the persistent segment is full");
+            Some(EqnInfo {
+                decl_names: vec![c],
+                non_rec: c,
+                perms: FixedParamPerms { num_fixed: xs.len(), perms: vec![perm], rev_deps: vec![vec![Vec::new(); arity]] },
+                types: vec![ty],
+                values: vec![value],
+                lparams: k.lparams.clone(),
+            })
+        })();
+        self.m.set_lctx(saved);
+        let info = std::rc::Rc::new(r?);
+        self.pf_eqn_infos.insert(c, info.clone());
+        Some(info)
+    }
+
     /// Lean's `PartialFixpoint.mkUnfoldEq`: `c.eq_def : ∀ xs, c xs = body`, proved by unfolding `c` and the packed
     /// definition to the fixpoint, one `fix_eq` (`lfp_monotone_fix`) step under the projections and applications
     /// (`rwFixUnder`), and `rfl`.
     pub(super) fn pf_unfold_eq(&mut self, c: Name, name: Name) -> R<bool> {
-        let Some(info) = self.pf_eqn_infos.get(&c).cloned() else { return Ok(false) };
+        let Some(info) = self.pf_eqn_info(c) else { return Ok(false) };
         let idx = info.decl_names.iter().position(|&d| d == c).expect("a clique function");
         let value = self.m.st().strip_mdata(info.values[idx]);
         let lparams = info.lparams.clone();

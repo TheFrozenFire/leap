@@ -611,7 +611,7 @@ impl Store {
     }
 }
 
-pub(crate) mod string_schema;
+mod string_schema;
 
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
@@ -716,6 +716,7 @@ pub struct Engine<'a> {
     pub(crate) local_binders: Vec<(u32, Expr)>,
     scope: u32,
     known: Known,
+    /// The schema verdict for this engine's environment and terms.
     string_expansion_supported: Option<bool>,
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
@@ -2220,9 +2221,14 @@ impl<'a> Engine<'a> {
     /// A string literal's constructor form `String.ofList [c₁, …]`, when
     /// the resolved constants have the signatures required for expansion.
     fn string_constructor(&mut self, s: V) -> Result<Option<V>> {
-        let supported = *self.string_expansion_supported.get_or_insert_with(|| {
-            string_schema::supported(&self.t, self.env, self.known)
-        });
+        let supported = match self.string_expansion_supported {
+            Some(supported) => supported,
+            None => {
+                let supported = string_schema::supported(&self.t, self.env, self.known);
+                self.string_expansion_supported = Some(supported);
+                supported
+            }
+        };
         if !supported {
             return Ok(None);
         }

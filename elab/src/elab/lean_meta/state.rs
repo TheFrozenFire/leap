@@ -95,8 +95,7 @@ pub struct Sync<C: Core> {
     empty_ids: im::HashSet<u32>,
     /// No declared, unassigned metavariable gained an assignment at this native revision.
     scanned_revision: Option<u64>,
-    /// The engine's metavariable context depth relative to the first version's (the engine's `restore` keeps
-    /// the depth, so the synchronization sets it).
+    /// The synchronized metavariable context depth (the engine's `restore` keeps the depth).
     pub depth: usize,
     /// The highest `MetavarContext.mvarCounter` of the contexts Lean code has had. Every context the engine gives
     /// Lean code counts on from it, so that metavariables (`MetavarDecl.index`) and Mathlib's `congr(…)` holes are
@@ -125,6 +124,7 @@ pub struct Fns {
     pub assign: u32,
     pub mk_local_decl: u32,
     pub mk_let_decl: u32,
+    pub mk_aux_decl: u32,
     pub lctx_empty: u32,
     pub mctx_empty: u32,
     pub phm_insert: u32,
@@ -273,9 +273,15 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::StrictImplicit => 2,
             crate::expr::BI::Inst => 3,
         };
-        l = match d.val {
-            None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
-            Some(v) => {
+        // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
+        let aux = rt.host.elab().aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, n)| n);
+        l = match (d.val, aux) {
+            (None, Some(full)) => {
+                let full = lean_name(&mut rt.host, full);
+                call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+            }
+            (None, None) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
+            (Some(v), _) => {
                 let v = expr(&mut rt.host, v);
                 call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
             }
@@ -538,6 +544,16 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let f = rt.host.sync.f;
     let m = call(rt, f.mctx_empty, &[])?;
     let m = with_mvar_counter(m, rt.host.sync.mvar_counter);
+    // A native caller may already be inside `withNewMCtxDepth`, including a simp discharger. Its declarations
+    // carry absolute depths; Lean's context must begin at the same depth to synthesize and assign fresh variables.
+    let depth = rt.host.elab().m.mctx_depth() as usize;
+    let m = unsafe {
+        let c = copy_ctor(m);
+        dec(m);
+        ctor_set(c, mctx::DEPTH, bx(depth));
+        c
+    };
+    rt.host.sync.depth = depth;
     let n = rt.host.elab().m.num_mvars();
     let saved = rt.host.elab().m.save();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
@@ -545,7 +561,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     skipped.insert_range(0, n as u32);
     inc(m);
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len(), pending });
+    rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth, skipped, renamed: rt.host.hs.renamed.len(), pending });
     rt.host.sync.scanned_revision = None;
     write_back(rt, m, roots)
 }
@@ -755,7 +771,7 @@ fn depth_of(m: O) -> usize {
     unbx(unsafe { ctor_get(m, mctx::DEPTH) })
 }
 
-/// Put the engine at depth `d` (relative to the first version's).
+/// Put the engine at the synchronized depth `d`.
 fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
     while rt.host.sync.depth < d {
         rt.host.elab().m.enter_depth();

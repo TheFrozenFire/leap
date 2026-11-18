@@ -2,6 +2,9 @@
 pub mod ac;
 pub mod app;
 pub mod axiom_example;
+#[cfg(test)]
+mod synth_tests;
+
 mod auto_param;
 pub mod binders;
 mod coinductive;
@@ -639,11 +642,7 @@ impl<C: Core> Elab<C> {
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
         let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let lctx = self.m.mdecl(id).lctx;
-        let saved = self.m.lctx();
-        self.m.set_lctx(lctx);
         let r = self.m.synth_instance(ty);
-        self.m.set_lctx(saved);
         match r {
             Ok(Some(v)) => {
                 let mv = self.m.st().mvar(id);
@@ -746,7 +745,14 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         match k {
-            SynthKind::TypeClass => self.synth_inst_core(id),
+            SynthKind::TypeClass => {
+                // `synthesizePendingInstMVar`: both synthesis and assignment use the instance's context.
+                let saved = self.m.lctx();
+                self.m.set_lctx(self.m.mdecl(id).lctx);
+                let result = self.synth_inst_core(id);
+                self.m.set_lctx(saved);
+                result
+            },
             SynthKind::Coe { e, expected } => {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();

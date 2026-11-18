@@ -740,6 +740,7 @@ impl<C: Core> Meta<C> {
             assign: fun(&mut rt, "Lean.assignExp"),
             mk_local_decl: fun(&mut rt, "Lean.LocalContext.mkLocalDecl"),
             mk_let_decl: fun(&mut rt, "Lean.LocalContext.mkLetDecl"),
+            mk_aux_decl: fun(&mut rt, "Lean.LocalContext.mkAuxDecl"),
             lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
             mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),

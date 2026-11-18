@@ -176,7 +176,8 @@ impl<C: Core> Elab<C> {
         let mut fun_locals = Vec::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
-            let f = self.m.push_local(v.short, t, None, BI::Default, false);
+            // An auxiliary declaration, no local instance (`withAuxDecl`).
+            let f = self.m.push_local_raw(v.short, t, None, BI::Default);
             let id = self.m.fvar_id(f);
             self.aux_rec_decls.push((id, v.name));
             fun_locals.push(id);

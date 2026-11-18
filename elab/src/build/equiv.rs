@@ -415,14 +415,17 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
     r
 }
 
-/// The auxiliary theorems of `cs` that a definition's or opaque constant's body mentions, and those their statements
-/// mention, transitively.
+/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or an equation theorem's statement
+/// mentions, and those their statements mention, transitively.
 fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
     let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, c)).collect();
     let is_proof = |n: Name| by_name.get(&n).is_some_and(|c| matches!(c.kind, Kind::Thm { .. }) && auxiliary(&st.names, n));
     let mut out = FxHashSet::default();
+    // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
+    let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
     let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
         Kind::Def { value, .. } | Kind::Opaque { value } => Some(*value),
+        Kind::Thm { .. } if equation(c.name) => Some(c.ty),
         _ => None,
     }).collect();
     let mut seen = FxHashSet::default();
@@ -750,15 +753,18 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
         Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
         // A hygienic-name bijection conflict: both values, to compare their names.
         None => match (value(a), value(b)) {
-            (Some(v), Some(w)) => format!("{head}stock value {}\nours value  {}\nno difference up to hygienic names", show_expr(&st, v, depth), show_expr(&st, w, depth)),
+            (Some(v), Some(w)) if !types_only => format!("{head}stock value {}\nours value  {}\nno difference up to hygienic names", show_expr(&st, v, depth), show_expr(&st, w, depth)),
             _ => format!("{head}no difference up to hygienic names"),
         },
     }
 }
 
-/// The first pair of differing subterms of `a` and `b`, macro-scoped names compared as equal and private names as
-/// their user names.
+/// The first pair of differing subterms of `a` and `b`, with a bijection for macro-scoped binder names and private names compared as their user names.
 fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
+    first_difference_go(st, a, b, &mut FxHashMap::default(), &mut FxHashMap::default())
+}
+
+fn first_difference_go(st: &Store, a: Expr, b: Expr, binders: &mut FxHashMap<Name, Name>, inverse: &mut FxHashMap<Name, Name>) -> Option<(Expr, Expr)> {
     let ex = &st.ex;
     // A private name as its user name (`_private.M.0.x` as `x`).
     let user = |n: Name| {
@@ -769,13 +775,21 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
         }
     };
     let name = |n: Name, m: Name| n == m || st.names.has_macro_scopes(n) && st.names.has_macro_scopes(m) || user(n) == user(m);
+    let mut binder = |n: Name, m: Name| {
+        if !(st.names.has_macro_scopes(n) && st.names.has_macro_scopes(m)) { return n == m; }
+        if let Some(&mapped) = binders.get(&n) { return mapped == m; }
+        if inverse.contains_key(&m) { return false; }
+        binders.insert(n, m);
+        inverse.insert(m, n);
+        true
+    };
     let kids: Option<Vec<(Expr, Expr)>> = match (ex.get(a), ex.get(b)) {
         (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) if i == j => Some(vec![]),
         (E::Sort(u), E::Sort(v)) if u == v => Some(vec![]),
         (E::Const(n, us), E::Const(m, vs)) if name(n, m) && st.lv.list_get(us) == st.lv.list_get(vs) => Some(vec![]),
         (E::App(f, x), E::App(g, y)) => Some(vec![(f, g), (x, y)]),
-        (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) if i == j && name(n, m) => Some(vec![(t, s), (e, f)]),
-        (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) if name(n, m) => Some(vec![(t, s), (v, w), (e, f)]),
+        (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) if i == j && binder(n, m) => Some(vec![(t, s), (e, f)]),
+        (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) if binder(n, m) => Some(vec![(t, s), (v, w), (e, f)]),
         (E::Nat(x), E::Nat(y)) if x == y => Some(vec![]),
         (E::BigNat(i), E::BigNat(j)) if ex.bignats[i as usize] == ex.bignats[j as usize] => Some(vec![]),
         (E::Str(i), E::Str(j)) if ex.strs[i as usize] == ex.strs[j as usize] => Some(vec![]),
@@ -786,7 +800,7 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
     };
     match kids {
         None => Some((a, b)),
-        Some(ks) => ks.into_iter().find_map(|(x, y)| first_difference(st, x, y)),
+        Some(ks) => ks.into_iter().find_map(|(x, y)| first_difference_go(st, x, y, binders, inverse)),
     }
 }
 
@@ -850,5 +864,25 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
         LNode::IMax(a, b) => format!("imax ({}) ({})", show_level(st, a), show_level(st, b)),
         LNode::Param(p) => st.names.display(p),
         LNode::MVar(m) => format!("?u{m}"),
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn first_difference_reports_collapsed_hygienic_binder_names() {
+        let mut st = Store::empty();
+        let base = st.names.of("x._@.Probe._hyg");
+        let [a, b, c, d] = [1, 2, 3, 4].map(|i| st.names.num(base, i));
+        let prop = st.prop();
+        let body = st.bvar(0);
+        let [a, b, c, d] = [a, b, c, d].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let stock = st.app(a, b);
+        let collapsed = st.app(c, c);
+        let renamed = st.app(c, d);
+        assert_eq!(first_difference(&st, stock, collapsed), Some((b, c)));
+        assert_eq!(first_difference(&st, stock, renamed), None);
     }
 }
