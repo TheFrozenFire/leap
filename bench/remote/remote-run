@@ -14,9 +14,20 @@ esac
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
 
+# Any failure before CMD runs (lease, resume, sync, build) exits nonzero, never with CMD's status.
+ran=
+tmps=()
+finish() {
+  local status=$?
+  [ -n "$ran" ] || [ "$status" != 0 ] || status=1
+  [ -n "$ran" ] || say "failed before running the command"
+  [ -z "${id:-}" ] || vm_release "$id"
+  rm -f "${tmps[@]}"
+  exit "$status"
+}
+trap finish EXIT
 lease "$role" "$key"
 id=$LEASED
-trap 'vm_release "$id"' EXIT
 vm_up "$id"
 say "$id ($role) for $top at ${sha:0:12}"
 
@@ -37,7 +48,7 @@ git -C "$top" checkout -q --detach -f "$ref"
 git -C "$top" clean -fdq
 EOF
 changed=$(mktemp); deleted=$(mktemp)
-trap 'vm_release "$id"; rm -f "$changed" "$deleted"' EXIT
+tmps+=("$changed" "$deleted")
 (cd "$top" && { git diff --name-only --no-renames -z HEAD; git ls-files -o --exclude-standard -z; } | while IFS= read -r -d '' f; do
   if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f" >> "$changed"; else printf '%s\0' "$f" >> "$deleted"; fi
 done)
@@ -73,6 +84,7 @@ done
 { echo '. /home/agent/.remote-env'; echo "$exports"; printf 'cd %q\n' "$cwd"; printf 'exec'; printf ' %q' "$@"; echo; } |
   vm_ssh "$id" 'cat > /home/agent/.remote-job.sh'
 status=0
+ran=1
 vm_ssh "$id" bash -s <<'EOF' || status=$?
 marker=$(mktemp /tmp/remote-run.XXXXXX)
 setsid bash -c 'echo $$ > /home/agent/.remote-job; exec bash /home/agent/.remote-job.sh' < /dev/null &
@@ -82,13 +94,14 @@ wait $job; status=$?
 : > /home/agent/.remote-job
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/code/leap-scratch/env-cache \
-  -o -path /home/agent/code/leap-scratch/validate-target -o -name target -o -name .lake -o -name .git \) -prune \
+  -o -path /home/agent/code/leap-scratch/validate-target -o -path /home/agent/code/leap-scratch/build-cache \
+  -o -path /home/agent/validate -o -name target -o -name .lake -o -name .git \) -prune \
   -o -type f -newer "$marker" ! -name '*.kernelbase*' ! -name '*.gatesnap' ! -name '.remote-job*' -print0 > /tmp/remote-run.outputs
 rm -f "$marker"
 exit $status
 EOF
 outs=$(mktemp)
-trap 'vm_release "$id"; rm -f "$changed" "$deleted" "$outs"' EXIT
+tmps+=("$outs")
 vm_ssh "$id" cat /tmp/remote-run.outputs > "$outs"
 [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /
 exit $status

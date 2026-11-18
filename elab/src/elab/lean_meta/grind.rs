@@ -6,6 +6,7 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 type H<C> = MetaHost<C>;
 
 mod maps;
+mod nodes;
 
 /// The completed grind simproc table, keyed by its immutable environment inputs. Its keys and closed procedures
 /// contain no declaration-local expressions, so the table can be shared by declarations of the module.
@@ -350,6 +351,7 @@ fn annotation<C: Core, const KIND: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: 
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     maps::register(rt);
+    nodes::register(rt);
     rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly", annotation::<C, 0, false>, Own::Borrow);
     rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed", annotation::<C, 0, true>, Own::Borrow);
     rt.over("Lean.Meta.Grind.isPreMatchCond", annotation::<C, 1, false>, Own::Borrow);

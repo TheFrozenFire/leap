@@ -59,15 +59,12 @@ impl<C: Core> Elab<C> {
                             match self.m.st_ref().get(b) {
                                 E::Lam(x, bi, d, body) => {
                                     let d = self.m.st().instantiate_rev(d, &xs);
-                                    let d = self.anp_visit(d, base, cache, memo)?;
                                     xs.push(self.m.push_local(x, d, None, bi, false));
                                     b = body;
                                 }
                                 E::Let(x, t, v, body, nd) => {
                                     let t = self.m.st().instantiate_rev(t, &xs);
                                     let v = self.m.st().instantiate_rev(v, &xs);
-                                    let t = self.anp_visit(t, base, cache, memo)?;
-                                    let v = self.anp_visit(v, base, cache, memo)?;
                                     xs.push(self.m.push_local(x, t, Some(v), crate::expr::BI::Default, nd));
                                     b = body;
                                 }
@@ -75,8 +72,10 @@ impl<C: Core> Elab<C> {
                             }
                         }
                         let b = self.m.st().instantiate_rev(b, &xs);
-                        let b = self.anp_visit(b, base, cache, memo)?;
-                        self.mk_lambda_keeping_haves(&xs, b)
+                        self.anp_visit_binders(&xs, base, cache, memo, |this, memo| {
+                            let b = this.anp_visit(b, base, cache, memo)?;
+                            this.mk_lambda_keeping_haves(&xs, b)
+                        })
                     })();
                     self.m.set_lctx(saved);
                     r?
@@ -88,13 +87,14 @@ impl<C: Core> Elab<C> {
                         let mut b = e;
                         while let E::Pi(x, bi, d, body) = self.m.st_ref().get(b) {
                             let d = self.m.st().instantiate_rev(d, &xs);
-                            let d = self.anp_visit(d, base, cache, memo)?;
                             xs.push(self.m.push_local(x, d, None, bi, false));
                             b = body;
                         }
                         let b = self.m.st().instantiate_rev(b, &xs);
-                        let b = self.anp_visit(b, base, cache, memo)?;
-                        self.m.mk_forall(&xs, b)
+                        self.anp_visit_binders(&xs, base, cache, memo, |this, memo| {
+                            let b = this.anp_visit(b, base, cache, memo)?;
+                            this.m.mk_forall(&xs, b)
+                        })
                     })();
                     self.m.set_lctx(saved);
                     r?
@@ -121,6 +121,36 @@ impl<C: Core> Elab<C> {
         };
         memo.insert(e, r);
         Ok(r)
+    }
+
+    /// Lean's `visitBinders`: every binder's type and value is visited in the telescope's own context, where
+    /// all of `xs` still have their original declarations (a proof abstracted from a later binder's type closes
+    /// over the earlier binders as they were), and `k` runs with the visited declarations.
+    fn anp_visit_binders(
+        &mut self,
+        xs: &[Expr],
+        base: Name,
+        cache: bool,
+        memo: &mut rustc_hash::FxHashMap<Expr, Expr>,
+        k: impl FnOnce(&mut Self, &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr>,
+    ) -> R<Expr> {
+        let mut visited = Vec::with_capacity(xs.len());
+        for &x in xs {
+            let id = self.m.fvar_id(x);
+            let (ty, val) = (self.m.fdecl(id).ty, self.m.fdecl(id).val);
+            let ty = self.anp_visit(ty, base, cache, memo)?;
+            let val = match val {
+                Some(v) => Some(self.anp_visit(v, base, cache, memo)?),
+                None => None,
+            };
+            visited.push((id, ty, val));
+        }
+        let orig: Vec<_> = visited.into_iter().map(|(id, ty, val)| (id, self.m.set_local_type_value(id, ty, val))).collect();
+        let r = k(self, memo);
+        for (id, (ty, val)) in orig {
+            self.m.set_local_type_value(id, ty, val);
+        }
+        r
     }
 
     /// `mkLambdaFVars xs b (generalizeNondepLet := false)`: `let`s, `have`s included, stay `let`s.
