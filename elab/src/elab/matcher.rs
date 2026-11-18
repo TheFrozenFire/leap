@@ -2149,9 +2149,10 @@ impl<C: Core> Elab<C> {
 
     fn closure_expr(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
-        // Lean's `preprocess`: type checked, which finds the dependent `let` variables.
+        // Lean's `preprocess`: type checked (`check`, at transparency `all`), which finds the dependent `let`
+        // variables.
         if !cl.zeta_delta {
-            self.m.check(e)?;
+            self.m.with_transparency(crate::meta::Transparency::All, |m| m.check(e))?;
         }
         self.closure_visit(cl, e)
     }
