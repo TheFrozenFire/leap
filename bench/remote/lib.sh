@@ -140,7 +140,14 @@ sync_shared() {
   sig=$(shared_signature)
   [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$sig" ] && return 0
   say "syncing shared data to $id"
-  vm_rsync "$id" -aH --delete --filter="merge $REMOTE_DIR/shared.filter" "$HOME/code/leap-scratch/" "$id:/home/agent/code/leap-scratch/"
+  # One rsync per top-level directory, each on a connection of its own: one ssh connection carries ~40 MB/s.
+  local root pids=() ok=0
+  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
+    (cd "$HOME/code/leap-scratch" && rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner --no-group \
+      --filter="merge $REMOTE_DIR/shared.filter" "./$root" "$id:/home/agent/code/leap-scratch/") & pids+=($!)
+  done
+  for root in "${pids[@]}"; do wait "$root" || ok=1; done
+  [ $ok = 0 ] || return 1
   echo "$sig" > "$R/shared/$id"
 }
 
