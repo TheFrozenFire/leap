@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation yet and fewer than two
+# are running, validates it with lane.sh (from a temporary worktree at the head, as systemd user unit
+# validate-lane-SHORT) into ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Runs as the user service validate-watch.
+main() {
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out
+  while :; do
+    git -C "$repo" fetch -q origin || true
+    head=$(git -C "$repo" rev-parse origin/main)
+    short=${head:0:9}
+    running=$(systemctl --user list-units --state=active --plain --no-legend 'validate-lane-*' | wc -l)
+    if ! grep -qxF "$head" "$v"/*/revision 2>/dev/null && [ "$running" -lt 2 ]; then
+      out=$v/$(date +%m%d-%H%M)-$short
+      systemd-run --user --unit="validate-lane-$short" --collect -E PATH="$PATH" -E HOME="$HOME" bash -c '
+        wt=$(mktemp -d /tmp/lane.XXXXXX)
+        git -C "$1" worktree add -q --detach "$wt" "$2"
+        "$wt/bench/remote/lane.sh" "$2" "$3"
+        status=$?
+        git -C "$1" worktree remove --force "$wt"
+        exit $status' lane "$repo" "$head" "$out"
+      echo "validating $short in $out"
+      # The unit's validate.sh writes OUT/revision, which marks the head as taken.
+      until [ -e "$out/revision" ] || ! systemctl --user is-active -q "validate-lane-$short"; do sleep 5; done
+    fi
+    sleep 60
+  done
+}
+main "$@"
+exit
