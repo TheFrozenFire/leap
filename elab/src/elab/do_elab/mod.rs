@@ -310,7 +310,6 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let x = self.m.push_local(name, ty, Some(val), BI::Default, true);
             let b = k(self)?;
-            let b = self.m.instantiate_mvars(b);
             let id = self.m.fvar_id(x);
             // `replaceFVarsM`: `abstractM`, which eliminates the metavariables' dependencies on `x` first.
             let b = self.m.elim_mvar_deps(&[id], b)?;
@@ -501,7 +500,6 @@ impl<C: Core> Elab<C> {
             if info.num_regular_exits > 1 {
                 self.m.mk_let_fvars(&[jid], body, true)
             } else {
-                let body = self.m.instantiate_mvars(body);
                 let body = self.m.elim_mvar_deps(&[jid], body)?;
                 let b = self.m.st().abstract_fvars(body, &[jid]);
                 Ok(self.m.instantiate_beta_rev(b, &[rhs]))

@@ -260,7 +260,6 @@ impl<C: Core> Elab<C> {
                         body_ty = Some(b2);
                     }
                 }
-                let t = self.m.instantiate_mvars(t);
                 let x = self.m.push_local(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push(x);
