@@ -1162,7 +1162,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
             let h = &mut layer.rt.host;
-            let name = mk_name_str(bx(0), "imported_goal");
+            let name = lean_rt::name::mk_name_str(bx(0), "imported_goal");
             h.hs.retain_variable_name(name);
             h.hs.mvar_name.insert(42, name);
             let goals = super::super::lean_goals(h, &[42]);
