@@ -12,8 +12,9 @@ IDLE_TTL=600
 LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute.
+# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
 BUDGET_FLOOR=15
+BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
@@ -369,3 +370,16 @@ shared_read_lock() {
 }
 
 shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
+
+# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# once; removed when the compute left is above BUDGET_WARN again).
+budget_warn() {
+  local left
+  left=$(budget_left) || return 0
+  if [ "$left" -lt "$BUDGET_WARN" ]; then
+    [ -e "$R/budget-warning" ] && return 0
+    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+  else
+    rm -f "$R/budget-warning"
+  fi
+}
