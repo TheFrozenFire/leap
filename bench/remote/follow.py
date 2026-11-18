@@ -13,7 +13,7 @@ config, vm, jobdir = sys.argv[1:]
 sep = b'\0remote-run-follow\0'
 offsets = [0, 0]
 script = ('cd {d} && tail -c +{o} out; printf "\\0remote-run-follow\\0"; tail -c +{e} err; '
-          'printf "\\0remote-run-follow\\0"; cat status 2>/dev/null')
+          'printf "\\0remote-run-follow\\0"; if [ -e status ]; then cat status; fi')
 delay, down_since = 2, None
 while True:
     cmd = script.format(d=jobdir, o=offsets[0] + 1, e=offsets[1] + 1)
