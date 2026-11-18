@@ -589,6 +589,9 @@ fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Res
         .map(|i| &i.d)
         .chain(ctors.iter().map(|c| &c.d))
     {
+        if input.env.has_root(d.name, "_nested") {
+            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names[d.name as usize]).into());
+        }
         reject_nested_names(input, d.name, d.ty)?;
     }
     Ok(())
@@ -2584,6 +2587,14 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn block_members_cannot_use_the_reserved_nested_root() {
+        rejected(
+            include_str!("../tests/nested/nested-reserved-member-name.ndjson"),
+            "it uses the reserved prefix '_nested'",
+        );
     }
 
     #[test]

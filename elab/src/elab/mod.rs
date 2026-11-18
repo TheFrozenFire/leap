@@ -510,6 +510,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn reset(&mut self) {
+        let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
@@ -544,7 +545,10 @@ impl<C: Core> Elab<C> {
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
-        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
+        let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;
+        if large_scratch || released_objects {
+            // Large native declarations also free reduction caches and expression indexes. Return their
+            // allocator pages while the kernel checks the exported terms in its own process.
             unsafe extern "C" { fn mi_collect(force: bool); }
             unsafe { mi_collect(true); }
         }
