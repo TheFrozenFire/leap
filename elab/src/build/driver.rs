@@ -22,6 +22,7 @@ use std::path::Path;
 
 /// How far a module got.
 enum Status {
+    Probed,
     Built { compatible: bool, first_difference: Option<String> },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
@@ -69,7 +70,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut phase = crate::instr::raw();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out);
-    let layout = Layout::new(export, project);
+    let mut layout = Layout::new(export, project);
+    if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
     let deps = out.join("deps");
     let (dexport, dmeta) = layout.deps_dirs(export, meta, &deps);
@@ -160,6 +162,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     e.m.project_opts.set("Elab.async", "true");
+    crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
@@ -176,7 +179,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
-    cx.unloaded = start_kernel(&mut cx.e.m, kernel);
+    if !crate::tactic_dump::enabled() { cx.unloaded = start_kernel(&mut cx.e.m, kernel); }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
@@ -214,7 +217,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
-        if let Status::Failed { .. } = s {
+        if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
             let i0 = crate::instr::count_with_workers();
             if let Some(kernel) = &mut cx.e.m.kernel {
                 kernel.rollback_module().expect("rollback the kernel module transaction");
@@ -239,6 +242,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
         let line = match s {
+            Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference } => {
                 json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference})
             }
@@ -402,6 +406,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
+        if crate::tactic_dump::enabled() { fe.imports.push(format!("{m}._divergencePrefix")); }
         fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
@@ -443,6 +448,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             pre.matches('\n').count() + 1 + lead
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
+        crate::tactic_dump::enter_command(e, &stx.to_syntax());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
@@ -525,6 +531,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             }
         }
         e.leave_top_level_command(e.m.project_opts);
+        if crate::tactic_dump::enabled() {
+            if crate::tactic_dump::done(fe.file.pos) { return Status::Probed; }
+            continue;
+        }
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
@@ -552,7 +562,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         }
     }
     let i0 = crate::instr::raw();
-    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
+    let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
+    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")), &names);
     stages.write += crate::instr::raw() - i0;
     if !refs.is_empty() {
         let i0 = crate::instr::count_with_workers();

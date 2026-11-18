@@ -1,0 +1,140 @@
+/- Source tactic states from the stock frontend's InfoTrees, retaining the file's command prefix. -/
+import Lean
+open Lean Elab Frontend Parser
+
+namespace Divergence
+
+def nameJson (n : Name) : Json :=
+  Json.arr (go n []).toArray
+where
+  go : Name → List Json → List Json
+    | .anonymous, acc => acc
+    | .str p s, acc => go p (Json.str s :: acc)
+    | .num p k, acc => go p ((k : Json) :: acc)
+
+partial def hasAtom (s : Syntax) (value : String) : Bool :=
+  s.isAtom && s.getAtomVal == value || s.getArgs.any (hasAtom · value)
+
+partial def hasKind (s : Syntax) (kind : Name) : Bool :=
+  s.getKind == kind || s.getArgs.any (hasKind · kind)
+
+def localSyntax (s : Syntax) : Bool :=
+  [`Lean.Parser.Command.macro_rules, `Lean.Parser.Command.macro, `Lean.Parser.Command.notation,
+   `Lean.Parser.Command.mixfix, `Lean.Parser.Command.syntax, `Lean.Parser.Command.elab_rules,
+   `Lean.Parser.Command.elab].contains s.getKind
+  && hasAtom s "local"
+
+def goals (ctx : ContextInfo) (mctx : MetavarContext) (gs : List MVarId) : IO String := do
+  if gs.isEmpty then return "no goals"
+  ctx.runMetaM {} do
+    setMCtx mctx
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext (goalsToMessageData gs))
+    return (← msg.toString).trimAscii.toString
+
+partial def declarations (tree : InfoTree) : Array String := Id.run do
+  match tree with
+  | .context (.parentDeclCtx n) t => return #[n.toString] ++ declarations t
+  | .context _ t => return declarations t
+  | .node _ cs => return cs.toArray.flatMap declarations
+  | .hole _ => return #[]
+
+def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) : IO Unit := do
+  let depth ← IO.mkRef (0 : Nat)
+  tree.visitM' (preNode := fun _ _ _ => do depth.modify (· + 1); return true)
+    (postNode := fun ctx info _ => do
+    let nodeDepth ← depth.get
+    depth.modify (· - 1)
+    let .ofTacticInfo t := info | return
+    let .node .. := t.stx | return
+    let .original .. := t.stx.getHeadInfo | return
+    let some range := t.stx.getRange? | return
+    if range.start == range.stop then return
+    let before ← goals ctx t.mctxBefore t.goalsBefore
+    let after ← goals ctx t.mctxAfter t.goalsAfter
+    h.putStrLn <| Json.compress <| Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
+      ("line", (input.fileMap.toPosition range.start).line),
+      ("kind", t.stx.getKind.toString), ("depth", nodeDepth),
+      ("tactic", range.start.extract input.input range.stop),
+      ("before", before), ("after", after),
+      ("goalsBefore", t.goalsBefore.length), ("goalsAfter", t.goalsAfter.length)])
+
+partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
+    (out : System.FilePath) (mod : Name) (scopes : Array Json) : FrontendM Unit := do
+  updateCmdPos
+  let state ← getCommandState
+  let scope := state.scopes.head!
+  let pmctx := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
+  let (cmd, ps, messages) := Parser.parseCommand input pmctx (← getParserState) state.messages
+  setParserState ps
+  setMessages messages
+  if Parser.isTerminalCommand cmd then
+    throw <| IO.userError s!"declaration or line not found: {selector}"
+  let prefixEnv := state.env
+  let commandIndex := state.auxDeclNGen.idx
+  elabCommandAtFrontend cmd
+  let state ← getCommandState
+  let info := state.infoState.substituteLazy.get
+  let names := (info.trees.toArray.flatMap declarations).toList.eraseDups.toArray
+  let some range := cmd.getRange? | throw <| IO.userError "command has no source range"
+  let first := (input.fileMap.toPosition range.start).line
+  let last := (input.fileMap.toPosition range.stop).line
+  let selected := match selector.toNat? with
+    | some line => first ≤ line && line ≤ last
+    | none => names.any (fun n => n == selector || n.endsWith ("." ++ selector))
+  if selected then
+    let prefixName := mod ++ `_divergencePrefix
+    let prefixPath := out / "prefix" / (prefixName.toString.replace "." "/" ++ ".olean")
+    IO.FS.createDirAll prefixPath.parent.get!
+    writeModule (prefixEnv.setMainModule prefixName) prefixPath
+    IO.FS.writeFile (out / "command.json") <| Json.compress <| Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx), ("line", first),
+      ("declarations", toJson names), ("scopes", Json.arr scopes), ("prefixModule", prefixName.toString),
+      ("commandIndex", commandIndex),
+      ("matchers", Json.arr <| (prefixEnv.constants.map₂.toArray.filterMap fun (n, _) =>
+        if Meta.isMatcherCore prefixEnv n || (Meta.getSparseCasesOnInfoCore prefixEnv n).isSome then some n else none)
+        |>.qsort Name.lt |>.map nameJson),
+      ("auxLemmas", Json.arr <| (Meta.auxLemmasExt.getState prefixEnv).lemmas.toArray.map fun (key, (name, _)) =>
+        Json.mkObj [("name", nameJson name), ("private", key.isPrivate), ("defeq", key.defeq)])]
+    for tree in info.trees.toArray do dump input h tree
+    h.flush
+    let messages := state.snapshotTasks.foldl (init := state.messages) fun messages task =>
+      task.task.get.getAll.foldl (init := messages) fun messages snap => messages ++ snap.diagnostics.msgLog
+    let texts ← messages.toList.mapM (·.toString)
+    IO.FS.writeFile (out / "stock.messages") (String.intercalate "\n" texts)
+  else
+    if state.messages.hasErrors then
+      let texts ← state.messages.toList.mapM (·.toString)
+      throw <| IO.userError (String.intercalate "\n" texts)
+    modify fun s => { s with commandState.infoState.trees := {}, commandState.snapshotTasks := #[] }
+    let scopeKinds := [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
+      `Lean.Parser.Command.noncomputableSection, `Lean.Parser.Command.end,
+      `Lean.Parser.Command.open, `Lean.Parser.Command.variable, `Lean.Parser.Command.universe,
+      `Lean.Parser.Command.set_option, `Lean.Parser.Command.include, `Lean.Parser.Command.omit,
+      `Lean.Parser.Command.public, `Lean.Parser.Command.meta]
+    let scopes := if scopeKinds.contains cmd.getKind || localSyntax cmd ||
+      (cmd.getKind == `Lean.Parser.Command.attribute && (hasAtom cmd "local" || hasKind cmd `Lean.Parser.Command.eraseAttr)) then
+      scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx]) else scopes
+    loop input selector h out mod scopes
+
+unsafe def main (args : List String) : IO Unit := do
+  let mod :: file :: selector :: out :: traces := args |
+    throw <| IO.userError "usage: TacticDump.lean MODULE FILE DECLARATION_OR_LINE OUT"
+  initSearchPath (← findSysroot)
+  enableInitializersExecution
+  let input ← IO.FS.readFile file
+  let input := Parser.mkInputContext input file
+  let opts := traces.foldl (fun opts trace => opts.setBool ("trace." ++ trace).toName true)
+    (({} : Options).setBool `Elab.async true |>.setBool `linter.all false)
+  let (header, parserState, messages) ← Parser.parseHeader input
+  let (env, messages) ← processHeader header opts messages input (mainModule := mod.toName)
+  if messages.hasErrors then throw <| IO.userError "stock header import failed"
+  let commandState := { Command.mkState env messages opts with infoState.enabled := true }
+  let h ← IO.FS.Handle.mk (out ++ "/stock.jsonl") .write
+  discard <| (loop input selector h out mod.toName #[Json.arr #[0, parserState.pos.byteIdx]]).run { inputCtx := input }
+    |>.run { commandState, parserState, cmdPos := parserState.pos }
+
+end Divergence
+
+unsafe def main := Divergence.main
