@@ -1293,8 +1293,11 @@ fn quotient_eliminators_require_both_prerequisites_to_be_installed_and_safe() {
                                 ("missing", crate::error::KernelException::UnknownConstant { name: n }) =>
                                     assert_eq!(*n, name),
                                 (_, crate::error::KernelException::Other(message)) =>
-                                    assert_eq!(message,
-                                        "quotient eliminators require safe Quot and Quot.mk declarations"),
+                                    assert_eq!(message, if prerequisite == "Quot" {
+                                        "quotient package requires the primitive Quot type"
+                                    } else {
+                                        "quotient eliminators require the primitive Quot.mk constructor"
+                                    }),
                                 _ => panic!("unexpected quotient prerequisite error: {error}"),
                             }
                             break;
@@ -1308,4 +1311,17 @@ fn quotient_eliminators_require_both_prerequisites_to_be_installed_and_safe() {
             }
         }
     }
+}
+#[test]
+fn quotient_primitives_require_the_primitive_quot_type() {
+    // An ordinary constant named `Quot` with the canonical type must not let
+    // `Quot.mk` and the eliminators in: with `Quot` an inductive that has
+    // other inhabitants, `Quot.ind` over an empty `α` would prove anything.
+    let source = include_str!("../../tests/api/quotient.ndjson").replace(
+        r#"{"quot":{"kind":"type","levelParams":[11],"name":15,"type":43}}"#,
+        r#"{"axiom":{"isUnsafe":false,"levelParams":[11],"name":15,"type":43}}"#,
+    );
+    let mut input = input();
+    let error = input.read(source.as_bytes(), None).unwrap_err();
+    assert!(format!("{error:?}").contains("primitive Quot type"), "{error:?}");
 }
