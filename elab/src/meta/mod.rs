@@ -197,6 +197,8 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
 }
@@ -216,6 +218,7 @@ impl Default for Opts {
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            defeq_use_backward: false,
             max_rec_depth: 512,
         }
     }
@@ -236,6 +239,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
@@ -338,6 +342,8 @@ pub struct Meta {
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
+    /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
+    membership_pool: Vec<ctx::Membership>,
     pub env: Env,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
@@ -529,6 +535,7 @@ impl Meta {
         let mut m = Meta {
             st,
             realization_stores: Vec::new(),
+            membership_pool: Vec::new(),
             env,
             info,
             fvars: vec![FVarDecl {
@@ -823,6 +830,12 @@ impl Meta {
             E::FVar(i) => i,
             _ => panic!("not an fvar"),
         }
+    }
+    /// Replace the type and value of free variable `x`'s declaration (Lean's `LocalContext.modifyLocalDecl`);
+    /// returns the previous ones.
+    pub fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>) {
+        let d = &mut self.fvars[x as usize];
+        (std::mem::replace(&mut d.ty, ty), std::mem::replace(&mut d.val, val))
     }
     /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
     pub fn set_impl_detail(&mut self, x: u32) {

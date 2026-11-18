@@ -24,9 +24,25 @@ impl<C: Core> Elab<C> {
         if rfl { self.defeq_attr(decl) } else { Ok(()) }
     }
 
-    /// The `defeq` attribute on `decl` (hook in `apply_attr`): `validateDefEqAttr` (the conclusion an equation
-    /// whose sides are definitionally equal at default transparency, or else at all), then the tag.
+    /// The `defeq` attribute on `decl` (hook in `apply_attr`): `validateDefEqAttr`, then the tag.
     pub(super) fn defeq_attr(&mut self, decl: Name) -> R<()> {
+        self.validate_defeq_attr(decl)?;
+        // `defeq ⊆ backward_defeq`: the attribute's validator also tags `backward_defeq`.
+        self.tag_defeq(decl);
+        self.tag_backward_defeq(decl);
+        Ok(())
+    }
+
+    /// The `backward_defeq` attribute on `decl`: `validateDefEqAttr`, then the tag.
+    pub(super) fn backward_defeq_attr(&mut self, decl: Name) -> R<()> {
+        self.validate_defeq_attr(decl)?;
+        self.tag_backward_defeq(decl);
+        Ok(())
+    }
+
+    /// `validateDefEqAttr`: the conclusion of `decl`'s statement an equation whose sides are definitionally equal
+    /// at default transparency, or else at all.
+    fn validate_defeq_attr(&mut self, decl: Name) -> R<()> {
         self.m.set_hidden(&[]);
         let ty = self.const_type(decl)?;
         let ok = self.with_eq_sides(ty, |me, l, r| {
@@ -43,7 +59,6 @@ impl<C: Core> Elab<C> {
         if !ok {
             return err(format!("Not a definitional equality: {}", self.m.st_ref().names.display(decl)));
         }
-        self.tag_defeq(decl);
         Ok(())
     }
 
@@ -67,6 +82,12 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
         self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
+    }
+
+    /// `backwardDefeqAttr.setTag`.
+    pub(in crate::elab) fn tag_backward_defeq(&mut self, decl: Name) {
+        self.m.info_mut().backward_defeq.insert(decl);
+        self.new_entries.push(serde_json::json!({ "backwardDefeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {
@@ -220,8 +241,7 @@ impl<C: Core> Elab<C> {
         let preprocess = inv || !self.concludes_with_eq(c.ty);
         let proofs = if preprocess {
             let mut out = Vec::new();
-            for p in self.preprocess(val, inv)? {
-                let t = self.m.infer(p)?;
+            for (p, t) in self.preprocess(val, inv)? {
                 let t = self.m.instantiate_mvars(t);
                 let defeq = inv && self.m.info().defeq.contains(&decl);
                 out.push(self.mk_simp_aux_lemma(decl, c.lparams.clone(), t, p, defeq)?);
@@ -283,24 +303,32 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
-        if defeq || self.infers_defeq(ty, value) {
+        if defeq {
             self.tag_defeq(name);
         }
+        self.infer_defeq_attr(name, ty, value);
         Ok(name)
     }
 
-    /// Lean's `inferDefEqAttr`: whether `value` is a `rfl` proof of the equation `ty`, definitionally true at
-    /// implicit transparency.
-    pub(in crate::elab) fn infers_defeq(&mut self, ty: Expr, value: Expr) -> bool {
-        self.is_rfl_proof(ty, value) && self.strict_defeq(ty).unwrap_or(false)
+    /// Lean's `inferDefEqAttr` for theorem `decl` of statement `ty` and proof `value`: when the proof is a `rfl`
+    /// proof (`defeq` and `backward_defeq` theorems count), the tag `backward_defeq`, and `defeq` too when the
+    /// equation is definitionally true at implicit transparency.
+    pub(in crate::elab) fn infer_defeq_attr(&mut self, decl: Name, ty: Expr, value: Expr) {
+        if !self.is_rfl_proof(ty, value, true) {
+            return;
+        }
+        if self.strict_defeq(ty).unwrap_or(false) {
+            self.tag_defeq(decl);
+        }
+        self.tag_backward_defeq(decl);
     }
 
     /// `isRflProofCore`: a proof of an equation by `Eq.refl` or `rfl`, `Eq.symm` of one, or an application of a
-    /// `defeq` theorem, under the type's binders.
-    fn is_rfl_proof(&mut self, ty: Expr, proof: Expr) -> bool {
+    /// `defeq` theorem (or `backward_defeq` one, with `include_backward`), under the type's binders.
+    pub(in crate::elab) fn is_rfl_proof(&mut self, ty: Expr, proof: Expr, include_backward: bool) -> bool {
         let (st, eq) = (self.m.st_ref(), self.m.k().eq);
         match (st.get(ty), st.get(proof)) {
-            (E::Pi(_, _, _, t), E::Lam(_, _, _, p)) => self.is_rfl_proof(t, p),
+            (E::Pi(_, _, _, t), E::Lam(_, _, _, p)) => self.is_rfl_proof(t, p, include_backward),
             (E::Pi(..), _) => false,
             _ if st.is_app_of(ty, eq, 3) => {
                 let f = st.app_fn(proof);
@@ -309,11 +337,11 @@ impl<C: Core> Elab<C> {
                     Some(c) if (c == "Eq.refl" || c == "rfl") && n == 2 => true,
                     Some(c) if c == "Eq.symm" && n == 4 => {
                         let a = st.app_arg(proof, 3);
-                        self.is_rfl_proof(ty, a)
+                        self.is_rfl_proof(ty, a, include_backward)
                     }
                     Some(_) => {
                         let c = st.const_name(f).expect("a constant");
-                        self.m.info().defeq.contains(&c)
+                        self.m.info().defeq.contains(&c) || (include_backward && self.m.info().backward_defeq.contains(&c))
                     }
                     None => false,
                 }

@@ -373,13 +373,18 @@ impl<C: Core> Elab<C> {
         }
         for x in hyps {
             let g = self.main_goal(&mut inner)?;
-            let t = self.enter_goal(g);
+            self.enter_goal(g);
             let xt = self.m.fdecl(x).ty;
             let xt = self.m.instantiate_mvars(xt);
             let r = self.norm_cast_derive(xt)?;
+            // `applySimpResultToLocalDecl` (not `replaceLocalDecl`): the other hypotheses keep their variables.
             if r.expr != xt {
                 let p = self.get_proof(r)?;
-                self.replace_hyp_eq(g, t, x, r.expr, p, Vec::new(), &mut inner)?;
+                let u = self.m.get_level(xt)?;
+                let xe = self.m.st().fvar(x);
+                let hv = self.mk_const_app("Eq.mp", &[u], &[xt, r.expr, p, xe]);
+                let ng = self.replace_hyp_simp_result(g, x, r.expr, hv)?;
+                inner[0] = ng;
             }
         }
         let mut out = Vec::new();

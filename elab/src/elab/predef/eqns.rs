@@ -255,6 +255,7 @@ impl<C: Core> Elab<C> {
             if strict {
                 self.m.info_mut().defeq.insert(name);
             }
+            self.m.info_mut().backward_defeq.insert(name);
         }
         self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
     }
@@ -272,25 +273,10 @@ impl<C: Core> Elab<C> {
             let eq_refl = self.m.n("Eq.refl");
             let eq_refl = self.m.st().cnst_l(eq_refl, us);
             let proof = self.m.st().apps(eq_refl, &[alpha, lhs]);
-            // `removeUnusedEqnHypotheses`: the binders the statement or the proof use, with their types' uses.
-            let mut used: Vec<u32> = self.fvars_of(body);
-            used.extend(self.fvars_of(proof));
-            let mut kept = Vec::new();
-            for &x in xs.iter().rev() {
-                let id = self.m.fvar_id(x);
-                if used.contains(&id) {
-                    let t = self.m.fdecl(id).ty;
-                    used.extend(self.fvars_of(t));
-                    kept.push(x);
-                }
-            }
-            kept.reverse();
-            let ty = self.m.mk_forall(&kept, body)?;
-            let value = self.m.mk_lambda(&kept, proof)?;
-            Ok((ty, value))
+            self.m.mk_lambda(&xs, proof)
         })();
         self.m.set_lctx(saved);
-        let (ty, value) = r?;
+        let (ty, value) = self.finish_eqn_proof(ty, r?)?;
         self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope(ty);
@@ -302,7 +288,44 @@ impl<C: Core> Elab<C> {
         if strict {
             self.tag_defeq(name);
         }
+        self.tag_backward_defeq(name);
         Ok(())
+    }
+
+    /// `mkEqnProof` introduces accessible binder names. `removeUnusedEqnHypotheses` keeps the original
+    /// statement when all binders are used; otherwise it rebuilds it from the proof's local context.
+    fn finish_eqn_proof(&mut self, ty: Expr, value: Expr) -> R<(Expr, Expr)> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut names = Vec::new();
+            let mut xs = Vec::new();
+            let mut body = ty;
+            let mut proof = value;
+            while let E::Lam(n, bi, d, b) = self.m.st_ref().get(proof) {
+                let E::Pi(_, _, _, tb) = self.m.st_ref().get(body) else { return err("equation proof has too many binders") };
+                let n = self.unused_name(n, &names);
+                names.push(n);
+                let x = self.m.push_local(n, d, None, bi, false);
+                xs.push(x);
+                body = self.m.st().instantiate1(tb, x);
+                proof = self.m.st().instantiate1(b, x);
+            }
+            let mut used = self.fvars_of(body);
+            used.extend(self.fvars_of(proof));
+            let mut kept = Vec::new();
+            for &x in xs.iter().rev() {
+                let id = self.m.fvar_id(x);
+                if used.contains(&id) {
+                    used.extend(self.fvars_of(self.m.fdecl(id).ty));
+                    kept.push(x);
+                }
+            }
+            kept.reverse();
+            let ty = if kept.len() == xs.len() { ty } else { self.m.mk_forall(&kept, body)? };
+            Ok((ty, self.m.mk_lambda(&kept, proof)?))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// Lean's `mkEqns` up to the statements: the unfolding equation split into one equation per case.
@@ -400,28 +423,25 @@ impl<C: Core> Elab<C> {
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
             {
+                let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
+                let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else if self.in_file
                 && !self.is_recursive_definition(c)
                 && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
             {
+                let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }
@@ -613,7 +633,7 @@ impl<C: Core> Elab<C> {
             let target = self.mk_eq(unfolded, rhs)?;
             let target = self.m.mk_forall(&xs, target)?;
             let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
-            let h2 = self.m.st().apps(h2, &xs);
+            let h2 = self.m.st().beta(h2, &xs);
             let u = self.m.get_level(alpha)?;
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
             Ok(Some(self.m.mk_lambda(&xs, proof)?))
@@ -622,4 +642,50 @@ impl<C: Core> Elab<C> {
         r
     }
 
+}
+
+#[cfg(test)]
+mod equation_finalizer_tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::expr::BI;
+    use crate::meta::Meta;
+
+    fn statement(unused: bool) -> (Elab<Meta>, Expr, Expr) {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let base = e.m.n("x");
+        let pn = e.inaccessible(base);
+        let hn = e.inaccessible(base);
+        let prop = e.m.st.prop();
+        let p = e.m.push_local(pn, prop, None, BI::Default, false);
+        let h = e.m.push_local(hn, p, None, BI::Default, false);
+        let mut xs = vec![p, h];
+        if unused {
+            let name = e.m.n("unused");
+            xs.push(e.m.push_local(name, p, None, BI::Default, false));
+        }
+        let ty = e.m.mk_forall(&xs, p).unwrap();
+        let value = e.m.mk_lambda(&xs, h).unwrap();
+        (e, ty, value)
+    }
+
+    #[test]
+    fn equation_finalizer_preserves_statement_names_without_unused_hypotheses() {
+        let (mut e, ty, value) = statement(false);
+        let (result, value) = e.finish_eqn_proof(ty, value).unwrap();
+        assert_eq!(result, ty);
+        assert!(e.m.is_type_correct(value));
+    }
+
+    #[test]
+    fn equation_finalizer_rebuilds_pruned_statement_with_accessible_names() {
+        let (mut e, ty, value) = statement(true);
+        let (result, value) = e.finish_eqn_proof(ty, value).unwrap();
+        let E::Pi(pn, _, _, body) = e.m.st.get(result) else { panic!("proposition binder") };
+        let E::Pi(hn, _, _, body) = e.m.st.get(body) else { panic!("proof binder") };
+        assert_eq!(e.m.st.names.display(pn), "x");
+        assert_eq!(e.m.st.names.display(hn), "x_1");
+        assert!(matches!(e.m.st.get(body), E::BVar(1)));
+        assert!(e.m.is_type_correct(value));
+    }
 }

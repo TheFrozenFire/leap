@@ -56,6 +56,13 @@ impl<C: Core> Elab<C> {
         Syntax::ident(self.macro_scoped(base))
     }
 
+    /// An identifier a handler's quotation writes: `base` with the command's macro scope, the same for every
+    /// occurrence in the command.
+    pub(super) fn ds_quoted(&mut self, base: &str) -> Syntax {
+        let b = self.m.n(base);
+        Syntax::ident(self.add_scope(b, self.command_scope))
+    }
+
     /// The identifier `x.f`: the field `f` of the variable `x`, with `x`'s macro scopes.
     pub(super) fn ds_field(&mut self, x: &Syntax, f: Name) -> Syntax {
         let n = x.ident_name().expect("an identifier");

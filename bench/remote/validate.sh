@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # remote/validate.sh SHA OUT: bench/validate.sh's suites on commit SHA, with the parts spread over the pool's
-# validation VMs (role `validate` in pool.tsv, one lane of parts per VM, in pool order). All VMs start at once; the
-# first builds SHA (elab/build.sh and the meta layer's image) and hands the binary and the image to the others; each
-# runs its lane's parts with this checkout's validate-part.sh; OUT here gets the parts' results and logs, and validate-board.sh's
-# boards and passes.txt, as bench/validate.sh writes them. Run it as a systemd user unit.
+# validation VMs (role `validate` in pool.tsv, one lane of parts per VM, each lane leasing its own). All lanes start
+# at once; the first builds SHA (elab/build.sh and the meta layer's image) and hands the binary and the image to the
+# others; each runs its lane's parts with this checkout's validate-part.sh; OUT here gets the parts' results and logs,
+# and validate-board.sh's boards and passes.txt, as bench/validate.sh writes them. Run it as a systemd user unit.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 repo=$(cd "$REMOTE_DIR/../.." && pwd)
@@ -19,44 +19,34 @@ lanes=(
   "files-compstark"
   "files-comppoly"
 )
-mapfile -t vms < <(pool validate)
-[ ${#vms[@]} -ge ${#lanes[@]} ] || { say "need ${#lanes[@]} validate VMs, pool.tsv has ${#vms[@]}"; exit 1; }
 tree=/home/agent/validate/tree
 start=$(date +%s)
 products=$(mktemp -d)
-# However the run ends, no validation VM is left running.
-trap 'rm -rf "$products"; for id in "${vms[@]}"; do bo stop "$id" > /dev/null; done' EXIT
+trap 'rm -rf "$products"' EXIT
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 
-# up ID: lease, resume and prepare one VM: SHA checked out at $tree, the shared data synced, OUT cleared.
+# up ID: resume and prepare the leased VM: SHA checked out at $tree, the shared data synced, OUT cleared.
 up() {
   local id=$1
-  exec {fd}>> "$R/lock/$id"
-  flock "$fd"
   vm_up "$id" > "$out/vm-$id.log" 2>&1
-  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:refs/remote-run/validate"
-  vm_ssh "$id" bash -s -- "$tree" "$out" <<'EOF'
-set -euo pipefail
-tree=$1 out=$2
-[ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" refs/remote-run/validate
-git -C "$tree" checkout -q --detach -f refs/remote-run/validate
-git -C "$tree" clean -fdq
-# The release builds' artifacts persist across runs, as on the host.
-mkdir -p /home/agent/code/leap-scratch/validate-target
-ln -sfn /home/agent/code/leap-scratch/validate-target "$tree/elab/target"
-rm -rf "$out"; mkdir -p "$out"
-EOF
+  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target
+  vm_ssh "$id" "rm -rf $out && mkdir -p $out"
   sync_shared "$id" >> "$out/vm-$id.log" 2>&1
   # The parts script is the lane's, so any commit can be validated.
   vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
 }
 
-builder=${vms[0]}
+# lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
+# builds first. The VM is released when the lane ends, however it ends.
 lane() {
-  local i=$1 id=${vms[$1]} part t
+  local i=$1 id part t
+  lease validate "validate-lane-$i"
+  id=$LEASED
+  # The trap runs after lane returns, when its locals are gone: it gets the id now.
+  trap "vm_release $id" EXIT
   up "$id"
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
-  if [ "$id" = "$builder" ]; then
+  if [ "$i" = 0 ]; then
     if vm_ssh "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
@@ -82,12 +72,11 @@ lane() {
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
     --include='/files/*/status.jsonl' --include='/files/*/memory.json' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
-  bo stop "$id" > /dev/null
 }
 
 pids=()
 for i in "${!lanes[@]}"; do
-  lane "$i" & pids+=($!)
+  (lane "$i") & pids+=($!)
 done
 # A builder lane that dies before handing over the build lets the others go.
 wait "${pids[0]}" || true

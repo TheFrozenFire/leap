@@ -5,7 +5,10 @@ use lean_rt::{interp::{Own, R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
+mod congruence;
 mod maps;
+mod nodes;
+mod timestamps;
 
 /// The completed grind simproc table, keyed by its immutable environment inputs. Its keys and closed procedures
 /// contain no declaration-local expressions, so the table can be shared by declarations of the module.
@@ -332,24 +335,17 @@ fn annotation<C: Core, const KIND: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: 
     if matches {
         matches = terms::tag_of(rt, head)? == 4;
         if matches {
-            let mut n = terms::field(rt, head, 0)?;
-            unsafe {
-                for component in [name, b"Grind", b"Lean"] {
-                    if is_scalar(n) || tag(n) != 1 || str_bytes(ctor_get(n, 1)) != component {
-                        matches = false;
-                        break;
-                    }
-                    n = ctor_get(n, 0);
-                }
-            }
-            matches &= n == bx(0);
+            matches = congruence::named(terms::field(rt, head, 0)?, &[name, b"Grind", b"Lean"]);
         }
     }
     Ok(if BOXED { bx(usize::from(matches)) as u64 } else { u64::from(matches) })
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    congruence::register(rt);
     maps::register(rt);
+    nodes::register(rt);
+    timestamps::register(rt);
     rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly", annotation::<C, 0, false>, Own::Borrow);
     rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed", annotation::<C, 0, true>, Own::Borrow);
     rt.over("Lean.Meta.Grind.isPreMatchCond", annotation::<C, 1, false>, Own::Borrow);

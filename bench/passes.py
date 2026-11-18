@@ -1,0 +1,46 @@
+"""The pass set of validation output OUT (validate.sh's layout, or a part of it).
+
+passes(out) returns the passing items, one string each: `term NAME` (a term-elab line the gate accepts),
+`verification PROJECT NAME` (a verification line that elaborates and that the gate accepts), `built PROJECT MODULE` (a
+module built on own imports) and `compatible PROJECT MODULE` (one of those, compatible with stock's), and the headline
+numbers of the parts present. `passes.py OUT` prints the items."""
+import json, os, sys
+from pathlib import Path
+
+
+def lines(p):
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def passes(out):
+    out = Path(out)
+    items, heads = set(), []
+    if (out / 'term/gate.jsonl').exists():
+        corpus = [json.loads(l)['name'] for l in open(os.path.expanduser('~/code/leap-scratch/term-elab/run2/corpus.jsonl'))]
+        gate = {g['index']: g['pass'] for g in lines(out / 'term/gate.jsonl')}
+        term = {'.'.join(map(str, corpus[i])) for i, ok in gate.items() if ok}
+        items |= {f'term {n}' for n in term}
+        heads.append(f'term-elab: {len(term)}/{len(corpus)}')
+    v, n = 0, 0
+    for part in ('term', 'tac'):
+        for d in sorted((out / 'verification' / part).glob('*')):
+            c = lines(d / 'corpus.jsonl')
+            g = {r['index']: r['pass'] for r in lines(d / 'gate.jsonl')}
+            e = {r['index']: r['ok'] for r in lines(d / 'elab.jsonl')}
+            ok = {'.'.join(map(str, c[i]['name'])) for i in g if g[i] and e.get(i)}
+            items |= {f'verification {d.name} {x}' for x in ok}
+            v, n = v + len(ok), n + len(c)
+    if n:
+        heads.append(f'verification: {v}/{n}')
+    for d in sorted(p for p in (out / 'files').glob('*') if p.is_dir()):
+        rows = [r for r in lines(d / 'status.jsonl') if r['status'] == 'built' and not r['onStandIns']]
+        for r in rows:
+            items.add(f'built {d.name} {r["module"]}')
+            if r['compatible']:
+                items.add(f'compatible {d.name} {r["module"]}')
+        heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
+    return items, heads
+
+
+if __name__ == '__main__':
+    print(''.join(f'{p}\n' for p in sorted(passes(sys.argv[1])[0])), end='')

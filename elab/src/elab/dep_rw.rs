@@ -110,7 +110,7 @@ impl<C: Core> Elab<C> {
     /// `depRwLocalDecl`.
     fn dep_rw_hyp(&mut self, rule: Rule, symm: bool, cast_mode: CastMode, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let target = self.enter_goal(g);
+        self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
         let xty = self.m.instantiate_mvars(xty);
         let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(xty, rule, symm, cast_mode))?;
@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
             let eq = self.mk_eq(xty, e_clean)?;
             self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, prf])
         };
-        self.replace_hyp_eq(g, target, x, e_clean, prf, new, goals)
+        self.replace_hyp_eq(g, x, e_clean, prf, new, goals)
     }
 
     /// `MVarId.depRewrite` on `e`: the new term, the proof of `e = eNew` and the new goals.
