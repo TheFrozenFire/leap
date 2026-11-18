@@ -8,7 +8,8 @@ main() {
     git -C "$repo" fetch -q origin || true
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
-    running=$(systemctl --user list-units --state=active --plain --no-legend 'validate-lane-*' | wc -l)
+    # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).
+    running=$(systemctl --user list-units --state=active --plain --no-legend 'validate-*' | grep -cE '^validate-(lane-)?[0-9a-f]+\.service' || true)
     if ! grep -qxF "$head" "$v"/*/revision 2>/dev/null && [ "$running" -lt 2 ]; then
       out=$v/$(date +%m%d-%H%M)-$short
       systemd-run --user --unit="validate-lane-$short" --collect -E PATH="$PATH" -E HOME="$HOME" bash -c '
