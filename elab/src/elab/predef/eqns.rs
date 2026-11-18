@@ -637,7 +637,7 @@ impl<C: Core> Elab<C> {
             let target = self.mk_eq(unfolded, rhs)?;
             let target = self.m.mk_forall(&xs, target)?;
             let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
-            let h2 = self.m.st().apps(h2, &xs);
+            let h2 = self.m.st().beta(h2, &xs);
             let u = self.m.get_level(alpha)?;
             let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
             Ok(Some(self.m.mk_lambda(&xs, proof)?))
@@ -646,4 +646,50 @@ impl<C: Core> Elab<C> {
         r
     }
 
+}
+
+#[cfg(test)]
+mod equation_finalizer_tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::expr::BI;
+    use crate::meta::Meta;
+
+    fn statement(unused: bool) -> (Elab<Meta>, Expr, Expr) {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let base = e.m.n("x");
+        let pn = e.inaccessible(base);
+        let hn = e.inaccessible(base);
+        let prop = e.m.st.prop();
+        let p = e.m.push_local(pn, prop, None, BI::Default, false);
+        let h = e.m.push_local(hn, p, None, BI::Default, false);
+        let mut xs = vec![p, h];
+        if unused {
+            let name = e.m.n("unused");
+            xs.push(e.m.push_local(name, p, None, BI::Default, false));
+        }
+        let ty = e.m.mk_forall(&xs, p).unwrap();
+        let value = e.m.mk_lambda(&xs, h).unwrap();
+        (e, ty, value)
+    }
+
+    #[test]
+    fn equation_finalizer_preserves_statement_names_without_unused_hypotheses() {
+        let (mut e, ty, value) = statement(false);
+        let (result, value) = e.finish_eqn_proof(ty, value).unwrap();
+        assert_eq!(result, ty);
+        assert!(e.m.is_type_correct(value));
+    }
+
+    #[test]
+    fn equation_finalizer_rebuilds_pruned_statement_with_accessible_names() {
+        let (mut e, ty, value) = statement(true);
+        let (result, value) = e.finish_eqn_proof(ty, value).unwrap();
+        let E::Pi(pn, _, _, body) = e.m.st.get(result) else { panic!("proposition binder") };
+        let E::Pi(hn, _, _, body) = e.m.st.get(body) else { panic!("proof binder") };
+        assert_eq!(e.m.st.names.display(pn), "x");
+        assert_eq!(e.m.st.names.display(hn), "x_1");
+        assert!(matches!(e.m.st.get(body), E::BVar(1)));
+        assert!(e.m.is_type_correct(value));
+    }
 }

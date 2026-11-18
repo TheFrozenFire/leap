@@ -303,16 +303,20 @@ impl<C: Core> Elab<C> {
         let motive = xs[0];
         let motive_ty = self.m.fdecl(self.m.fvar_id(motive)).ty;
         self.m.set_lctx(saved);
-        // `generalizeTargetsEq` and `introN` take a local per discriminant, named after the motive's binders, before
-        // the alternatives' fields are introduced: the fields' names avoid theirs too.
+        // `generalizeTargetsEq` and `introN` leave a local per discriminant in each alternative's context. Their
+        // propositions can be relevant to `saveEqn`, even when the target does not mention these locals.
+        let mut split_goal = g.clone();
         let mut taken: Vec<Name> = g.ctx.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let mut t = motive_ty;
         for _ in 0..nd {
-            let E::Pi(x, _, _, b) = self.m.st_ref().get(t) else { break };
+            let E::Pi(x, bi, dom, b) = self.m.st_ref().get(t) else { return err("splitting a match: motive type") };
             let x = self.unused_name(x, &taken);
             taken.push(x);
-            t = b;
+            let v = self.m.push_local(x, dom, None, bi, false);
+            split_goal.ctx.push(v);
+            t = self.m.st().instantiate1(b, v);
         }
+        let g = &split_goal;
         let mut out = Vec::new();
         for (i, &alt_ty) in alt_tys.iter().enumerate() {
             let info = eqns.splitter_info.alt_infos[i].clone();

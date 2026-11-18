@@ -220,8 +220,7 @@ impl<C: Core> Elab<C> {
         let preprocess = inv || !self.concludes_with_eq(c.ty);
         let proofs = if preprocess {
             let mut out = Vec::new();
-            for p in self.preprocess(val, inv)? {
-                let t = self.m.infer(p)?;
+            for (p, t) in self.preprocess(val, inv)? {
                 let t = self.m.instantiate_mvars(t);
                 let defeq = inv && self.m.info().defeq.contains(&decl);
                 out.push(self.mk_simp_aux_lemma(decl, c.lparams.clone(), t, p, defeq)?);
