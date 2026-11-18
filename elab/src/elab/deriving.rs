@@ -1030,7 +1030,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[n], body)?;
         self.m.set_lctx(lctx);
         let of_nat = self.m.st().names.str(ind.name, "ofNat");
-        let ty = self.m.st().pi(Name::ANON, BI::Default, nat_ty, enum_ty);
+        let ty = self.mk_arrow(nat_ty, enum_ty)?;
         self.add_handler_const(crate::env::Const { name: of_nat, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
         // `mkEnumOfNatThm`: `∀ x, T.ofNat (T.ctorIdx x) = x := fun x => T.casesOn x rfl …`.
         let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
@@ -1061,7 +1061,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let thm = self.m.st().names.str(ind.name, "ofNat_ctorIdx");
         self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
-        let (x, y, h, aux, h2) = (self.ds_fresh("x"), self.ds_fresh("y"), self.ds_fresh("h"), self.ds_fresh("aux"), self.ds_fresh("h"));
+        // The quotation's identifiers, under the command's macro scope (both `h`s are one name).
+        let (x, y, h, aux, h2) = (self.ds_quoted("x"), self.ds_quoted("y"), self.ds_quoted("h"), self.ds_quoted("aux"), self.ds_quoted("h"));
         let (t, of_nat_s, thm_s) = (self.ds_root(ind.name)?, self.ds_root(of_nat)?, self.ds_root(thm)?);
         let congr_arg = {
             let n = self.m.n("congrArg");
