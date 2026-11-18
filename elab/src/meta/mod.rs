@@ -339,6 +339,8 @@ pub struct Meta {
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
     pub env: Env,
+    /// Changes to the environment's metadata and module views, including restored branches.
+    pub(crate) environment_generation: u64,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
@@ -604,6 +606,7 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            environment_generation: 0,
             modules: None,
             kernel: None,
             kernel_pending: Vec::new(),
@@ -671,6 +674,9 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
+        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
+            self.environment_generation += 1;
+        }
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();

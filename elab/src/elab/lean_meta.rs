@@ -335,6 +335,47 @@ pub(crate) struct Logged {
 struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
+/// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
+/// counters remain live when its environment is restored.
+pub(in crate::elab) struct EnvironmentCheckpoint {
+    records: Records,
+    runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
+}
+
+pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoint {
+    let ptr = META.get();
+    let runtime = if ptr.is_null() { None } else {
+        let m = unsafe { &mut *(ptr as *mut Meta<C>) };
+        let core_env = m.rt.host.core_state.map(|cell| {
+            let env = unsafe { ctor_get(*cell_val(cell), 0) };
+            (cell, env::State::retain(env))
+        });
+        Some((env::checkpoint(&mut m.rt.host.exts), core_env))
+    };
+    EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
+}
+
+pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint) {
+    RECORDS.with(|r| r.replace(saved.records.clone()));
+    let ptr = META.get();
+    if ptr.is_null() { return; }
+    let m = unsafe { &mut *(ptr as *mut Meta<C>) };
+    env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some((_, Some((cell, env)))) = &saved.runtime
+        && m.rt.host.core_state == Some(*cell)
+    {
+        unsafe {
+            let old = *cell_val(*cell);
+            let state = if is_exclusive(old) { old } else { copy_ctor(old) };
+            if state != old { dec(old); }
+            dec(ctor_get(state, 0));
+            inc(env.0);
+            ctor_set(state, 0, env.0);
+            *cell_val(*cell) = state;
+        }
+    }
+}
+
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

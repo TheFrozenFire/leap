@@ -25,6 +25,10 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// A persistent environment checkpoint, independent of metavariable assignments.
+    fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Restore the environment; whether its constants, metadata or module views changed.
+    fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -336,6 +340,8 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -350,6 +356,7 @@ impl Core for Meta {
         &self.info
     }
     fn info_mut(&mut self) -> &mut Info {
+        self.environment_generation += 1;
         &mut self.info
     }
     fn k(&self) -> &Known {

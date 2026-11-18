@@ -26,7 +26,62 @@ pub struct Environment {
     erased: Vec<Name>,
 }
 
+/// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
+/// metavariable assignments and local contexts have their own checkpoints.
+pub struct Checkpoint {
+    revision: usize,
+    generation: u64,
+    info: Info,
+    modules: Option<crate::modules::Modules>,
+    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    trie: super::discr::Trie,
+    local: super::localinst::LocalInsts,
+    xcache: super::xcache::XCache,
+    xcands: super::xcands::XCands,
+    active: Vec<Name>,
+    instances: Vec<(Name, u32)>,
+    erased: Vec<Name>,
+    pending: usize,
+    aux: usize,
+    limit: usize,
+}
+
 impl Meta {
+    pub fn environment_checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            revision: self.env.revision(), generation: self.environment_generation,
+            info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(),
+            trie: self.inst_trie.clone(), local: self.local.environment(),
+            xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+            active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
+            pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
+        }
+    }
+
+    pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
+        self.aux.truncate(saved.aux);
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation {
+            return false;
+        }
+        self.env.select(saved.revision);
+        self.env.wf = saved.wf.clone();
+        self.info.restore(saved.info.clone_for_realization());
+        self.modules = saved.modules.clone();
+        if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
+        self.inst_trie = saved.trie.clone();
+        self.local = saved.local.environment();
+        self.xcache = saved.xcache.environment();
+        self.xcands = saved.xcands.environment(self.info.instances.len());
+        self.active_ns = saved.active.clone();
+        self.local_insts = saved.instances.clone();
+        self.erased_insts = saved.erased.clone();
+        self.kernel_pending.truncate(saved.pending);
+        self.environment_limit = saved.limit;
+        self.synth.clear_scope_caches();
+        self.environment_generation += 1;
+        true
+    }
+
     pub fn realization_environment(&mut self, imported: bool) -> Environment {
         let mut visible = self.visible.clone();
         if imported && let Some(modules) = &self.modules && let Some(current) = modules.current {
@@ -124,6 +179,35 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
+
+    #[test]
+    fn environment_checkpoint_discards_constants_and_metadata_but_keeps_assignments() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let n = m.st.names.of("original");
+        let late = m.st.names.of("branch");
+        let prop = m.st.prop();
+        let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        m.env.push(c.clone());
+        crate::core::Core::info_mut(&mut m).red.insert(n, Red::Reducible);
+        let value = m.new_mvar(prop, super::super::MKind::Natural);
+        let local = m.push_local(n, prop, None, BI::Default, false);
+        let id = m.fvar_id(local);
+        let saved = m.environment_checkpoint();
+        assert!(!m.restore_environment(&saved));
+        m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
+        crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
+        let fvar = m.st.fvar(id);
+        let mv = match m.st.get(value) { crate::expr::E::MVar(mv) => mv, _ => unreachable!() };
+        m.assign(mv, fvar);
+        assert!(m.restore_environment(&saved));
+        assert!(m.find(late).is_none());
+        assert_eq!(m.info.red(n), Red::Reducible);
+        assert_eq!(m.assignment(mv), Some(fvar));
+        m.add_const(Const { name: late, ..c }, crate::modules::Exported::AsIs);
+        assert!(m.find(late).is_some());
+        assert!(m.restore_environment(&saved));
+        assert!(m.find(late).is_none());
+    }
 
     #[test]
     fn imported_realization_drops_local_instance_entries_and_candidates() {

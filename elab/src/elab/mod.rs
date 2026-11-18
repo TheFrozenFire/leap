@@ -365,6 +365,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// Realization marks changed since the declaration began, for restoring failed branches.
+    pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -503,6 +505,7 @@ impl<C: Core> Elab<C> {
             branch_aux: Default::default(),
             async_realized: Default::default(),
             branch_realized: Default::default(),
+            realized_undo: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
@@ -551,6 +554,7 @@ impl<C: Core> Elab<C> {
         lean_meta::forget_terms::<C>();
         self.branch_aux.clear();
         self.branch_realized.clear();
+        self.realized_undo.clear();
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();
