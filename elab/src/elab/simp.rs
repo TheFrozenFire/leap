@@ -3756,13 +3756,8 @@ impl<C: Core> Elab<C> {
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
-            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
-            // its left side's head are wildcards.
-            use crate::meta::discr::Key;
-            let keys = match keys[0] {
-                Key::Const(_, n) | Key::FVar(_, n) => std::iter::once(keys[0]).chain((0..n).map(|_| Key::Star)).collect(),
-                _ => keys,
-            };
+            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
+            let keys = no_index_at_args(&keys);
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
             ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
@@ -4493,4 +4488,39 @@ fn subst_level_mvars(lv: &mut crate::level::LevelStore, l: Level, map: &FxHashMa
         }
         _ => l,
     }
+}
+
+/// Lean's `DiscrTree.mkPath` with `noIndexAtArgs` (how `simp` indexes a proof term), from the full path `keys`: an
+/// application's arguments are wildcards; a projection's structure, which `pushArgs` pushes besides its arguments,
+/// keeps its own key under the same rule.
+fn no_index_at_args(keys: &[crate::meta::discr::Key]) -> Vec<crate::meta::discr::Key> {
+    use crate::meta::discr::Key;
+    // The index after the subtree starting at `i`.
+    fn skip(keys: &[Key], i: usize) -> usize {
+        let mut j = i + 1;
+        for _ in 0..keys[i].arity() {
+            j = skip(keys, j);
+        }
+        j
+    }
+    fn go(keys: &[Key], i: usize, out: &mut Vec<Key>) -> usize {
+        let k = keys[i];
+        out.push(k);
+        match k {
+            Key::Const(_, n) | Key::FVar(_, n) => {
+                out.extend((0..n).map(|_| Key::Star));
+                (0..n).fold(i + 1, |j, _| skip(keys, j))
+            }
+            Key::Proj(_, _, n) => {
+                out.extend((0..n).map(|_| Key::Star));
+                let j = (0..n).fold(i + 1, |j, _| skip(keys, j));
+                go(keys, j, out)
+            }
+            Key::Arrow => go(keys, i + 1, out),
+            _ => i + 1,
+        }
+    }
+    let mut out = Vec::with_capacity(keys.len());
+    go(keys, 0, &mut out);
+    out
 }
