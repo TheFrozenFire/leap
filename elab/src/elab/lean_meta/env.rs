@@ -125,7 +125,7 @@ impl State {
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
 }
 
-fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
+pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
     let p = &rt.fns[f as usize].head.as_ref().expect("interpreted function signature").params[index];
     assert!(p.ty.is_obj(), "an object argument");
     if !p.borrow { inc(o); }

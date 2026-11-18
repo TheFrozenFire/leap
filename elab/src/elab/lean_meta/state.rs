@@ -278,12 +278,17 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
         l = match (d.val, aux) {
             (None, Some(full)) => {
                 let full = lean_name(&mut rt.host, full);
-                call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+                let id = super::env::borrowed_argument(rt, f.mk_aux_decl, 1, id);
+                call(rt, f.mk_aux_decl, &[l as u64, id, un as u64, ty as u64, full as u64])?
             }
-            (None, None) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
+            (None, None) => {
+                let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id);
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, 0])?
+            },
             (Some(v), _) => {
                 let v = expr(&mut rt.host, v);
-                call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
+                let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id);
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
             }
         };
         inc(l);
@@ -483,7 +488,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             if impl_detail(d) {
                 rt.host.elab().m.set_impl_detail(x);
             }
-            mark_persistent(id);
+            rt.host.hs.retain_variable_name(id);
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
             if let Some(old) = rt.host.hs.map_fvar(NameKey(id), x) {
@@ -648,7 +653,8 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
             llog += 1;
             if lmvars.insert(i).is_none() {
                 let name = rt.host.hs.lmvar_name[&i];
-                m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
+                let name = super::env::borrowed_argument(rt, f.add_lmvar_decl, 1, name);
+                m = call(rt, f.add_lmvar_decl, &[m as u64, name])?;
                 lopen.insert(i);
                 check.push(i);
             }
@@ -671,7 +677,8 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
                     }
                 }
                 let v = super::handles::level(&mut rt.host, l);
-                m = call(rt, f.assign_level, &[m as u64, name as u64, v as u64])?;
+                let name = super::env::borrowed_argument(rt, f.assign_level, 1, name);
+                m = call(rt, f.assign_level, &[m as u64, name, v as u64])?;
                 lopen.remove(&i);
             }
         }
@@ -695,6 +702,7 @@ fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     let da = unsafe {
         let o = alloc_ctor(0, 2, 0);
         ctor_set(o, 0, lean_rt::prims::array::mk_array(&xs));
+        inc(pending);
         ctor_set(o, 1, pending);
         o
     };
@@ -707,7 +715,8 @@ fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
             c
         };
         let map = ctor_get(m, mctx::DASSIGNMENT);
-        let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name as u64, da as u64])?;
+        let name = super::env::borrowed_argument(rt, f.phm_insert, 5, name);
+        let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name, da as u64])?;
         ctor_set(m, mctx::DASSIGNMENT, map2);
         Ok(m)
     }
@@ -724,7 +733,8 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     let ty = expr(&mut rt.host, d.ty);
     inc(lctx);
     inc(insts);
-    call(rt, f.add_mvar_decl, &[m as u64, name as u64, un as u64, lctx as u64, insts as u64, ty as u64, kind_byte(d.kind), bx(d.num_scope_args as usize) as u64])
+    let name = super::env::borrowed_argument(rt, f.add_mvar_decl, 1, name);
+    call(rt, f.add_mvar_decl, &[m as u64, name, un as u64, lctx as u64, insts as u64, ty as u64, kind_byte(d.kind), bx(d.num_scope_args as usize) as u64])
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
@@ -904,7 +914,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 crate::level::LNode::MVar(j) => j,
                 _ => unreachable!(),
             };
-            mark_persistent(k);
+            rt.host.hs.retain_variable_name(k);
             rt.host.hs.lmvar_name.insert(j, k);
             if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
                 rt.host.hs.renamed.push((k, Some(prev), true));
@@ -986,7 +996,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                     m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
                 }
                 // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
-                mark_persistent(k);
+                rt.host.hs.retain_variable_name(k);
                 rt.host.hs.mvar_of.insert(NameKey(k), j);
                 rt.host.hs.renamed.push((k, None, false));
                 // Lean declares it again, so native assignments must be written back.
@@ -1010,7 +1020,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 crate::expr::E::MVar(j) => j,
                 _ => unreachable!(),
             };
-            mark_persistent(k);
+            rt.host.hs.retain_variable_name(k);
             rt.host.hs.mvar_name.insert(idx, k);
             rt.host.hs.mvar_index.insert(idx, lean_index);
             let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
@@ -1216,7 +1226,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let v = rt.host.elab().m.assignment(i).unwrap();
         let name = mvar_name(&mut rt.host, i);
         let v = expr(&mut rt.host, v);
-        m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
+        let name = super::env::borrowed_argument(rt, f.assign, 1, name);
+        m = call(rt, f.assign, &[m as u64, name, v as u64])?;
     }
     let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
     let depth = rt.host.sync.versions[top].depth;
