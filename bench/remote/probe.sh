@@ -14,10 +14,9 @@ out=$(cd "$2" && pwd)
 shift 2
 tree=/home/agent/validate/probe
 vout=/home/agent/validate/probe-out
-lease validate probe
+lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"' EXIT
-vm_up "$id" > "$out/vm.log" 2>&1
 vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
 sync_shared "$id" >> "$out/vm.log" 2>&1
 vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"

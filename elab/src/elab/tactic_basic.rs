@@ -223,6 +223,53 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `findTag?`: the goal whose tag is `tag`, else one it is a suffix of, else one it is a prefix of.
+    /// Lean's `evalMatch`: the term `match` of `mkAuxiliaryMatchTerm` (one alternative per pattern group; a `_`
+    /// right side a hole tagged `parent.match_i` when there are several alternatives, the parent tag otherwise; a
+    /// tactic block a fresh `?rhs`) through `refine no_implicit_lambda% …`, then `case rhs => tac` for each tactic
+    /// block in order.
+    pub(super) fn tac_match(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let parent = self.m.mdecl(g).user_name;
+        let alts: Vec<Syntax> = stx.arg(5).arg(0).args().to_vec();
+        let (hole_k, synth_k, alt_k) = (self.k.hole, self.k.synthetic_hole, self.k.match_alt);
+        let mut new_alts = Vec::new();
+        let mut cases = Vec::new();
+        let mut next = 1;
+        for alt in &alts {
+            let rhs = alt.arg(3);
+            for group in alt.arg(1).args().iter().step_by(2) {
+                let new_rhs = if rhs.kind() == synth_k {
+                    rhs.clone()
+                } else if rhs.kind() == hole_k {
+                    let tag = if alts.len() > 1 { self.m.st().names.str(parent, &format!("match_{next}")) } else { parent };
+                    next += 1;
+                    Syntax::node(synth_k, vec![Syntax::atom("?"), Syntax::ident(tag)])
+                } else {
+                    let name = self.macro_scoped("rhs");
+                    cases.push((name, rhs.clone()));
+                    Syntax::node(synth_k, vec![Syntax::atom("?"), Syntax::ident(name)])
+                };
+                let mut args = alt.args().to_vec();
+                args[1] = Syntax::node(Name::ANON, vec![group.clone()]);
+                args[3] = new_rhs;
+                new_alts.push(Syntax::node(alt_k, args));
+            }
+        }
+        let mut args = stx.args().to_vec();
+        args[5] = Syntax::node(self.k.match_alts, vec![Syntax::node(Name::ANON, new_alts)]);
+        let term = Syntax::node(self.k.match_, args);
+        let term = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term]);
+        let refine = Syntax::node(self.k.tactic_refine, vec![Syntax::atom("refine"), term]);
+        self.eval_tactic(&refine, goals)?;
+        let (case_arg, binder_ident) = (self.m.st().names.of("Lean.Parser.Tactic.caseArg"), self.m.st().names.of("Lean.binderIdent"));
+        for (name, tac) in cases {
+            let arg = Syntax::node(case_arg, vec![Syntax::node(binder_ident, vec![Syntax::ident(name)]), Syntax::node(Name::ANON, vec![])]);
+            let case = Syntax::node(self.k.tactic_case, vec![Syntax::atom("case"), Syntax::node(Name::ANON, vec![arg]), Syntax::atom("=>"), tac]);
+            self.tac_case(&case, goals, true)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
         let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
         let tp = self.m.st().names.parts(tag);
