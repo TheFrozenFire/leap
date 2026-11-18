@@ -38,6 +38,9 @@ Wall time is not recorded. A module that fails is reported with the first comman
 
 `bench/validate.sh SHA OUT` runs the term-elab corpus, the verification board and this board on one commit and prints the changes against the previous run; the orchestrator runs it.
 
+`bench/file-build/diverge.sh PROJECT MODULE DECLARATION_OR_LINE` compares tactic goals against stock Lean 4.35 on the pinned project's stock import environment. It exports the exact command prefix, restores naming caches and scope directives, and records stock InfoTrees and native InfoTree tactic steps. `remote-run` builds and runs the probe on a Boat VM and returns its reports to the host. `--out DIR` selects an empty output directory; `--trace CLASS` enables traces on both sides; `--bin PATH` selects an instrumented binary with its matching checkout image already on the VM. The command prints the first recorded difference with both goal lists before and after. `report.txt` and `report.json` retain every step and available messages, including native `M.messages`. Source ranges and repeated visits align steps. Comparison ignores whitespace, goal tags, metavariable IDs and the export format's `have`/`let` flag; other printed differences remain diagnostic. Missing records are explicit gaps. No checked module output is produced. Exit codes: 0 for agreement, 1 for a difference or incomplete comparison, 2 for a probe error.
+
+
 ## The board
 
 | | aeneas | comppoly | compstark |

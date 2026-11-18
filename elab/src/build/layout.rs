@@ -52,6 +52,25 @@ impl Layout {
         }
     }
 
+    /// A diagnostic elaboration of one module on the same stock import closure as Lean's frontend.
+    pub fn stock_imports(&mut self, module: &str) {
+        let target = self.names.iter().position(|n| n == module).expect("probe module");
+        let mut keep = vec![false; self.names.len()];
+        let mut todo = vec![target];
+        while let Some(k) = todo.pop() {
+            if keep[k] { continue; }
+            keep[k] = true;
+            todo.extend(self.imports[k].iter().map(|(j, _)| *j));
+        }
+        let order: Vec<_> = (0..self.names.len()).filter(|&k| keep[k] && k != target).chain([target]).collect();
+        let mut index = vec![0; self.names.len()];
+        for (i, &k) in order.iter().enumerate() { index[k] = i; }
+        self.names = order.iter().map(|&k| self.names[k].clone()).collect();
+        self.imports = order.iter().map(|&k| self.imports[k].iter().map(|(j, f)| (index[*j], f.clone())).collect()).collect();
+        self.stock = order.iter().map(|&k| self.stock[k]).collect();
+        self.deps = order.len() - 1;
+    }
+
     /// `imports.txt` for the first `n` modules in build order.
     fn imports_txt(&self, n: usize) -> String {
         (self.imports[..n].iter())

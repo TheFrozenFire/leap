@@ -36,12 +36,6 @@ def descendants(pid):
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    budget = Path('/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/leap.slice/memory.current')
-    deadline = time.monotonic() + 7200
-    while int(budget.read_text()) + 8 * 2**30 >= 27 * 2**30:
-        if time.monotonic() >= deadline:
-            sys.exit('no room for stock memory baseline within two hours')
-        time.sleep(30)
     command = sys.argv[2:]
     result = {'peakResident': 0, 'sampleIntervalMillis': 250, 'leanThreads': 1, 'command': command, 'exitCode': None}
 

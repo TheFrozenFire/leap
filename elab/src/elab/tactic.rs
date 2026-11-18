@@ -158,12 +158,18 @@ impl<C: Core> Elab<C> {
             return self.eval_tactic_core(stx, goals);
         }
         let before = self.unsolved_goals(goals);
+        let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
         let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
         self.push_info_frame();
         let r = self.eval_tactic_core(stx, goals);
         let after = self.unsolved_goals(goals);
         let children = self.pop_info_frame();
+        let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
+        if let Some((before, after)) = dump {
+            let error = r.as_ref().err().map(|e| format!("{e:?}"));
+            crate::tactic_dump::record(self, &info, before, after, error);
+        }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
     }
@@ -2129,16 +2135,17 @@ impl<C: Core> Elab<C> {
     /// `Eq.mp prf x`.
     pub(super) fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let target = self.enter_goal(g);
+        self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
         let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
         let new = self.finish_rewrite_goals(new)?;
-        self.replace_hyp_eq(g, target, x, t_new, prf, new, goals)
+        self.replace_hyp_eq(g, x, t_new, prf, new, goals)
     }
 
     /// Lean's `replaceLocalDecl` on the main goal `g`: hypothesis `x` replaced by `Eq.mp prf x` with
     /// `prf : type of x = t_new`, then the goals `new`.
-    pub(super) fn replace_hyp_eq(&mut self, g: u32, target: Expr, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+    pub(super) fn replace_hyp_eq(&mut self, g: u32, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+        let t_new = self.m.instantiate_mvars(t_new);
         let (xname, xty) = {
             let d = self.m.fdecl(x);
             (d.name, d.ty)
@@ -2149,65 +2156,30 @@ impl<C: Core> Elab<C> {
         let xe = self.m.st().fvar(x);
         let hv = self.m.st().apps(mp, &[xty, t_new, prf, xe]);
         let lctx = self.m.lctx();
-        let depends = self.m.ctx_fvars(lctx).into_iter().any(|y| {
-            y != x && {
-                let d = self.m.fdecl(y);
-                let (t, v) = (d.ty, d.val);
-                let xe = self.m.st().fvar(x);
-                let mut found = false;
-                for e in std::iter::once(t).chain(v) {
-                    if self.m.st_ref().has_fvar(e) && self.occurs_fvar(xe, e) {
-                        found = true;
-                    }
-                }
-                found
-            }
-        });
-        let tgt_dep = self.occurs_fvar(xe, target);
-        // `clear` fails, and `x` stays, when the target, another local or the new hypothesis's type mentions it.
-        let clear = !(depends || tgt_dep || self.occurs_fvar(xe, t_new));
-        // `assertAfter` the later of `x` and the last local `t_new` mentions (`findMaxFVar`), then `tryClear` `x`:
-        // the new hypothesis takes that place, the locals after it keep theirs.
+        // `assertAfter'`: insert after the last local the type or its metavariables' contexts mention.
         let all = self.m.ctx_fvars(lctx);
         let mut at = all.iter().position(|&y| y == x).expect("the hypothesis is in the goal's context");
+        let mvars = self.m.collect_mvars(t_new);
+        let mut deps = self.fvars_of(t_new);
+        for mv in mvars {
+            deps.extend(self.m.ctx_fvars(self.m.mdecl(mv).lctx));
+        }
         for (i, &y) in all.iter().enumerate().skip(at + 1) {
-            let ye = self.m.st().fvar(y);
-            if self.occurs_fvar(ye, t_new) {
+            if deps.contains(&y) {
                 at = i;
             }
         }
-        let mut c = self.m.ctx_erase(lctx, &all);
-        for &y in &all[..=at] {
-            if !(clear && y == x) {
-                let n = self.m.local_name(lctx, y);
-                c = self.m.ctx_push(c, y, n);
-            }
-        }
-        self.m.set_lctx(c);
-        let h = self.m.push_local(xname, t_new, None, BI::Default, false);
-        let mut c = self.m.lctx();
-        for &y in &all[at + 1..] {
-            let n = self.m.local_name(lctx, y);
-            c = self.m.ctx_push(c, y, n);
-        }
-        self.m.set_lctx(c);
-        let ng = self.new_goal_of(g, target);
-        let lam = self.m.mk_lambda(&[h], ng)?;
-        self.m.set_lctx(lctx);
-        // `assert`'s `?new hv` with `?new := fun h => ?ng` (`intro1P`): instantiated, the application beta-reduced.
-        let v = self.m.st().beta(lam, &[hv]);
-        self.m.assign(g, v);
-        let mut gs = vec![self.mvar_id(ng)];
+        // `assertAfter` reverts the suffix, retaining ordinary lets even when unused, then introduces it again.
+        let (reverted, ng) = self.revert(g, &all[at + 1..], true)?;
+        let ng = self.assert_hyp(ng, xname, t_new, hv)?;
+        let (_, ng) = self.intro_n(ng, 1, &[], false, true)?;
+        let (_, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
+        self.enter_goal(ng);
+        let ng = self.try_clear(ng, x);
+        let mut gs = vec![ng];
         gs.extend(new);
         goals.splice(0..1, gs);
         Ok(())
-    }
-
-    fn occurs_fvar(&mut self, x: Expr, e: Expr) -> bool {
-        let e = self.m.instantiate_mvars(e);
-        let xi = self.m.fvar_id(x);
-        let ab = self.m.st().abstract_fvars(e, &[xi]);
-        ab != e
     }
 
     pub(in crate::elab) fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {

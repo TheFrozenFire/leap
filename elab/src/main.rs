@@ -19,6 +19,7 @@ mod pp;
 mod pretty;
 mod qlog;
 mod probe;
+mod tactic_dump;
 mod gate;
 mod run;
 mod stack;
@@ -36,6 +37,13 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
+        Some("tactic-dump") => {
+            // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END
+            lean_rt::obj::prepare_file_build_allocator();
+            let p = |i: usize| std::path::Path::new(&args[i]);
+            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), &args[10..]);
+            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8]);
+        }
         Some("build") => {
             lean_rt::obj::prepare_file_build_allocator();
             // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
