@@ -10,6 +10,7 @@ mod env;
 mod frame;
 mod externs;
 mod fun_ind;
+mod reserved;
 mod fresh;
 mod config;
 mod grind;
@@ -647,6 +648,7 @@ impl<C: Core> Meta<C> {
             env::register(rt);
             lean_rt::prims::json::register(rt);
             fun_ind::register(rt);
+            reserved::register(rt);
             fresh::register(rt);
             config::register(rt);
             info::register(rt);
