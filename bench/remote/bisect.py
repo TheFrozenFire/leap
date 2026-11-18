@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
 

@@ -20,6 +20,7 @@ python3 - "$out" "$repo" <<'EOF'
 import subprocess, sys
 from pathlib import Path
 out, repo = Path(sys.argv[1]), sys.argv[2]
+sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
 items, heads = passes(out)

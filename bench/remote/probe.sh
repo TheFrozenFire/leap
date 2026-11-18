@@ -27,11 +27,12 @@ for spec in "$@"; do
   part=${spec%%:*}
   modules=
   [ "$part" = "$spec" ] || modules=${spec#*:}
-  vm_ssh "$id" bash -s -- "$tree" "$vout" "$part" "${modules//,/ }" <<'EOF' > "$out/part-$part.log" 2>&1 || true
+  # ssh joins the remote command's words with spaces, so the modules travel comma-separated.
+  vm_ssh "$id" bash -s -- "$tree" "$vout" "$part" "${modules:-,}" <<'EOF' > "$out/part-$part.log" 2>&1 || true
 set -uo pipefail
 . /home/agent/.remote-env
 tree=$1 out=$2 part=$3 modules=$4
-/home/agent/validate/validate-part.sh "$tree" "$out" "$part" $modules
+/home/agent/validate/validate-part.sh "$tree" "$out" "$part" ${modules//,/ }
 if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; then
   snap=/home/agent/validate/probe-snap/$(md5sum < "$tree/elab/target/release/leap-elab" | cut -c1-16)
   if [ ! -d "$snap" ]; then
