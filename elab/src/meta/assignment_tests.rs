@@ -75,3 +75,25 @@ fn applied_instantiation_tracks_assignments_and_restores_shared_prefixes() {
     m.set_assignment(id, identity);
     assert_eq!(m.instantiate_mvars(arg), p);
 }
+
+#[test]
+fn eliminating_dependencies_preserves_beta_redex_exposed_by_assigned_application() {
+    let (mut m, _, _, [a, b, _]) = setup();
+    let prop = m.st.prop();
+    let body = m.st.bvar(1);
+    let inner = m.st.lam(Name::ANON, BI::Default, prop, body);
+    let choose_first = m.st.lam(Name::ANON, BI::Default, prop, inner);
+    let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let binary = m.st.pi(Name::ANON, BI::Default, prop, arrow);
+    let f = m.new_mvar(binary, MKind::Natural);
+    let E::MVar(fid) = m.st.get(f) else { unreachable!() };
+    m.assign(fid, choose_first);
+    let g = m.new_mvar(arrow, MKind::Natural);
+    let E::MVar(gid) = m.st.get(g) else { unreachable!() };
+    let partial = m.st.app(f, a);
+    m.assign(gid, partial);
+    let call = m.st.app(g, b);
+    let lambda = m.st.lam(Name::ANON, BI::Default, prop, a);
+    let expected = m.st.app(lambda, b);
+    assert_eq!(m.elim_mvar_deps(&[], call).unwrap(), expected);
+}

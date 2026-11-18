@@ -402,10 +402,9 @@ impl Meta {
                     let b = self.st.beta(v, &args2);
                     return self.elim(xs, b, cache);
                 }
-                let (vf, vargs) = self.st.app_args(v);
-                let mut all: Vec<Expr> = vargs.to_vec();
-                all.extend_from_slice(args);
-                return self.elim_app(xs, vf, &all, cache);
+                // `elimApp` visits an assigned application as its own term. Its reduction may expose a
+                // lambda, but the caller's arguments stay outside that application boundary.
+                return self.elim_app(xs, v, args, cache);
             }
             // A metavariable `mk_binding_vars` binds stays, to be abstracted.
             if self.mvars_to_abstract.contains(&m) {
