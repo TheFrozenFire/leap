@@ -296,11 +296,12 @@ ln -sfn "$target" "$tree/elab/target"
 SH
 }
 
-# reap: every running VM of the pool or the quarantine that no lease holds gets the idle stop, whatever ended its last
-# lease without releasing it.
+# reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
+# whatever ended its last lease without releasing it.
 reap() {
   local id
-  for id in $(awk '{print $1}' "$R/pool.tsv" "$R/quarantine.tsv" 2>/dev/null); do
+  # A VM quarantined within the hour may still be downloading its disk for requalify to find.
+  for id in $(awk '{print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
@@ -324,4 +325,26 @@ sync_kernel_data() {
     vm_rsync "$id" -aH --delete "$d/" "$id:$d/"
   done
   echo "$sig" > "$R/shared/$id-kernel-data"
+}
+
+# requalify: a VM quarantined because it did not come up in time (Boat's downloads of a disk can take far longer than
+# usual) returns to the pool once it is running with its disk up and seeded.
+requalify() {
+  local id role ts reason
+  while read -r id role ts reason; do
+    [ "$reason" = "did not come up for a lease" ] || continue
+    case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
+    (
+      exec 9>> "$R/lock/$id"
+      flock -n 9 || exit 0
+      vm_ssh_for 60 "$id" '[ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && [ -e /home/agent/code/leap/.git ] &&
+        [ -e /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ]' > /dev/null 2>&1 || exit 0
+      (
+        flock 8
+        awk -v id="$id" '$1 != id' "$R/quarantine.tsv" > "$R/quarantine.tsv.tmp" && mv "$R/quarantine.tsv.tmp" "$R/quarantine.tsv"
+        echo "$id $role" >> "$R/pool.tsv"
+      ) 8>> "$R/pool.lock"
+      say "requalified $id ($role): its disk came up"
+    )
+  done < <(cat "$R/quarantine.tsv" 2>/dev/null)
 }
