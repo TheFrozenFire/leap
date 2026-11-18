@@ -520,7 +520,7 @@ impl<C: Core> Elab<C> {
             match u {
                 UnfoldPre::Delta(c) => {
                     let mut cache = FxHashMap::default();
-                    return Ok(Step::Done(SRes::same(self.delta_expand(e, c, &mut cache))));
+                    return Ok(Step::Done(SRes::same(self.delta_expand(e, &[c], &mut cache))));
                 }
                 UnfoldPre::Local(x) => {
                     let d = self.m.fdecl(x);
@@ -845,48 +845,48 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `deltaExpand`: unfold every occurrence of `c` (`delta?`, `betaRev (useZeta := true)` with the
-    /// arguments), revisiting the result.
-    fn delta_expand(&mut self, e: Expr, c: Name, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    /// Lean's `deltaExpand`: unfold every occurrence of the constants `cs` (`delta?`, `betaRev (useZeta := true)`
+    /// with the arguments), revisiting the result.
+    pub(super) fn delta_expand(&mut self, e: Expr, cs: &[Name], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if let Some(&r) = cache.get(&e) {
             return r;
         }
         let (f, args) = self.m.st_ref().app_args(e);
         let r = if let E::Const(d, us) = self.m.st_ref().get(f)
-            && d == c
+            && cs.contains(&d)
             && let Some(v) = self.m.instantiate_value(d, us)
         {
             let b = self.m.st().beta_zeta(v, &args);
-            self.delta_expand(b, c, cache)
+            self.delta_expand(b, cs, cache)
         } else {
             match self.m.st_ref().get(e) {
                 E::App(g, a) => {
-                    let g2 = self.delta_expand(g, c, cache);
-                    let a2 = self.delta_expand(a, c, cache);
+                    let g2 = self.delta_expand(g, cs, cache);
+                    let a2 = self.delta_expand(a, cs, cache);
                     self.m.st().app(g2, a2)
                 }
                 E::Lam(n, bi, t, b) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().lam(n, bi, t2, b2)
                 }
                 E::Pi(n, bi, t, b) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().pi(n, bi, t2, b2)
                 }
                 E::Let(n, t, v, b, nd) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let v2 = self.delta_expand(v, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let v2 = self.delta_expand(v, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().mk(E::Let(n, t2, v2, b2, nd))
                 }
                 E::Proj(sn, i, x) => {
-                    let x2 = self.delta_expand(x, c, cache);
+                    let x2 = self.delta_expand(x, cs, cache);
                     self.m.st().mk(E::Proj(sn, i, x2))
                 }
                 E::MData(kv, x) => {
-                    let x2 = self.delta_expand(x, c, cache);
+                    let x2 = self.delta_expand(x, cs, cache);
                     self.m.st().mdata(kv, x2)
                 }
                 _ => e,

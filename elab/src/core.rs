@@ -66,6 +66,8 @@ pub trait Core: 'static {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Register the structural pre-definition from which unfolding equations are stated.
+    fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
     /// Drop constant `n` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
     /// lookup finds it and a constant of its name may be added again. An error when the kernel has declared it.
     fn forget_const(&mut self, n: Name) -> Result<(), String>;
@@ -407,6 +409,15 @@ impl Core for Meta {
     }
     fn truncate_aux(&mut self, len: usize) {
         self.aux.truncate(len);
+    }
+    fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
+        info.ty = self.instantiate_mvars(info.ty);
+        info.value = self.instantiate_mvars(info.value);
+        info.ty = self.st.persist(info.ty).expect("persistent structural type");
+        info.value = self.st.persist(info.value).expect("persistent structural value");
+        info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
+        self.env.structural.insert(name, info);
+        self.environment_generation += 1;
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)

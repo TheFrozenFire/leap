@@ -664,7 +664,7 @@ impl Conv {
         unsafe {
             for k in 0..ctor_num_objs(m) {
                 let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
-                let b = if k == MVAR_COUNTER { bx(FROZEN_COUNTER + unbx(b)) } else { inc(b); b };
+                let b = if k == LMVAR_COUNTER { bx(FROZEN_COUNTER + unbx(b)) } else { inc(b); b };
                 ctor_set(self.mctx, k, b);
                 dec(a);
             }
@@ -951,14 +951,14 @@ fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
     with_conv(rt, |c, rt| Ok(c.lean_var_id(rt, a[0] as O, MVAR) as u64))
 }
 
-/// The metavariable counter (`MetavarContext.mvarCounter`) a frozen tree's context starts from: freezing again keeps
-/// such a context, whose counter Lean code adding declarations to it only raises.
+/// The universe metavariable counter (`MetavarContext.lmvarCounter`) a frozen tree's context starts from: freezing
+/// again keeps such a context, whose counter Lean code adding declarations to it only raises.
 const FROZEN_COUNTER: usize = 1 << 40;
-const MVAR_COUNTER: usize = 2;
+const LMVAR_COUNTER: usize = 2;
 
 fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
-    let frozen = unsafe { let c = ctor_get(m, MVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
+    let frozen = unsafe { let c = ctor_get(m, LMVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
     let o = match &rt.host.info_conv {
         Some(c) if !frozen => c.mctx,
         _ => m,

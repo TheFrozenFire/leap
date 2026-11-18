@@ -167,6 +167,20 @@ pub struct WfEqnInfo {
     pub module: u32,
 }
 
+/// The pre-definition registered by `Structural.eqnInfoExt`, before smart unfolding removes unused lets.
+#[derive(Clone, Debug)]
+pub struct StructuralEqnInfo {
+    pub lparams: Vec<Name>,
+    pub ty: Expr,
+    pub value: Expr,
+    pub decl_names: Vec<Name>,
+    pub rec_arg_pos: u32,
+    pub num_fixed: u32,
+    pub perms: Vec<Vec<Option<u32>>>,
+    pub rev_deps: Vec<Vec<Vec<u32>>>,
+    pub module: u32,
+}
+
 pub struct Env {
     consts: Vec<Const>,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
@@ -174,6 +188,7 @@ pub struct Env {
     index: crate::name::MapVec<u32>,
     /// The functions defined by well-founded recursion, outside the constant index.
     pub wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, WfEqnInfo>>,
+    pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
     revisions: Vec<(usize, usize, Name, u32, u32)>,
     revision: usize,
 }
@@ -188,7 +203,7 @@ impl Env {
         for (i, c) in consts.iter().enumerate() {
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { consts, index, wf: Default::default(), revisions: Vec::new(), revision: 0 }
+        Env { consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0 }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -316,6 +331,56 @@ impl R<'_> {
     fn done(&self) -> bool {
         self.1 >= self.0.len()
     }
+}
+
+/// The snapshot's structural pre-definitions and fixed-parameter correspondence.
+fn write_structural(dir: &Path, infos: &rustc_hash::FxHashMap<Name, StructuralEqnInfo>) -> std::io::Result<()> {
+    let mut w = W(Vec::new());
+    let mut entries: Vec<_> = infos.iter().collect();
+    entries.sort_by_key(|(n, _)| n.0);
+    w.u32(entries.len() as u32);
+    for (n, x) in entries {
+        w.u32(n.0);
+        w.u32(x.module);
+        w.names(&x.lparams);
+        w.u32(x.ty.0);
+        w.u32(x.value.0);
+        w.names(&x.decl_names);
+        w.u32(x.rec_arg_pos);
+        w.u32(x.num_fixed);
+        w.u32(x.perms.len() as u32);
+        for perm in &x.perms {
+            w.u32(perm.len() as u32);
+            for k in perm { w.u32(k.map_or(0, |k| k + 1)); }
+        }
+        w.u32(x.rev_deps.len() as u32);
+        for deps in &x.rev_deps {
+            w.u32(deps.len() as u32);
+            for dep in deps {
+                w.u32(dep.len() as u32);
+                for &k in dep { w.u32(k); }
+            }
+        }
+    }
+    replace(&dir.join("structural.bin"), &w.0)
+}
+
+pub fn read_structural(dir: &Path) -> Option<rustc_hash::FxHashMap<Name, StructuralEqnInfo>> {
+    let data = std::fs::read(dir.join("structural.bin")).ok()?;
+    let mut r = R(&data, 0);
+    let mut infos = rustc_hash::FxHashMap::default();
+    for _ in 0..r.u32() {
+        let n = Name(r.u32());
+        let module = r.u32();
+        let lparams = r.names();
+        let (ty, value) = (Expr(r.u32()), Expr(r.u32()));
+        let decl_names = r.names();
+        let (rec_arg_pos, num_fixed) = (r.u32(), r.u32());
+        let perms = (0..r.u32()).map(|_| (0..r.u32()).map(|_| r.u32().checked_sub(1)).collect()).collect();
+        let rev_deps = (0..r.u32()).map(|_| (0..r.u32()).map(|_| (0..r.u32()).map(|_| r.u32()).collect()).collect()).collect();
+        infos.insert(n, StructuralEqnInfo { lparams, ty, value, decl_names, rec_arg_pos, num_fixed, perms, rev_deps, module });
+    }
+    Some(infos)
 }
 
 /// `wf.bin`: the snapshot's [`WfEqnInfo`]s, each its function's name and module, then its fields.
@@ -547,6 +612,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("dups.bin"), bytemuck::cast_slice(dups))?;
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     write_wf(dir, &env.wf)?;
+    write_structural(dir, &env.structural)?;
     Ok(stamp)
 }
 
@@ -657,7 +723,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     while !r.done() {
         consts.push(read_const(&mut r));
     }
-    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), revisions: Vec::new(), revision: 0 };
+    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0 };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -793,4 +859,34 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
             _ => None,
         }
     })
+}
+
+#[cfg(test)]
+mod structural_source_tests {
+    use super::*;
+
+    #[test]
+    fn structural_equation_source_survives_snapshot_transport() {
+        let mut st = Store::empty();
+        let n = st.names.of("source");
+        let ty = st.prop();
+        let info = StructuralEqnInfo { lparams: vec![n], ty, value: ty, decl_names: vec![n],
+            rec_arg_pos: 2, num_fixed: 1, perms: vec![vec![Some(0), None]],
+            rev_deps: vec![vec![vec![1], vec![]]], module: 17 };
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("leap-structural-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        write_structural(&dir, &rustc_hash::FxHashMap::from_iter([(n, info.clone())])).unwrap();
+        let actual = read_structural(&dir).unwrap().remove(&n).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(actual.lparams, info.lparams);
+        assert_eq!(actual.ty, info.ty);
+        assert_eq!(actual.value, info.value);
+        assert_eq!(actual.decl_names, info.decl_names);
+        assert_eq!(actual.rec_arg_pos, info.rec_arg_pos);
+        assert_eq!(actual.num_fixed, info.num_fixed);
+        assert_eq!(actual.perms, info.perms);
+        assert_eq!(actual.rev_deps, info.rev_deps);
+        assert_eq!(actual.module, info.module);
+    }
 }
