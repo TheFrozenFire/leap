@@ -357,6 +357,21 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+/-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
+def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
+  let fns : PPFns := {
+    ppExprWithInfos := fun ctx e => ctx.runMetaM (PrettyPrinter.ppExprWithInfos e)
+    ppConstNameWithInfos := fun ctx n => ctx.runMetaM (PrettyPrinter.ppConstNameWithInfos n)
+    ppTerm := fun ctx stx => ctx.runCoreM (PrettyPrinter.ppTerm stx)
+    ppLevel := fun ctx l => ctx.runMetaM (PrettyPrinter.ppLevel l)
+    ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
+  }
+  runFrame { s with env := ppExt.setState s.env fns } do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts)) do
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
+      msg.toString
+
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :

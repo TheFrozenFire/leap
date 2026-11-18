@@ -67,6 +67,20 @@ class ComparisonTests(unittest.TestCase):
         b['before'] = '\n⊢   "a  b ?m.2"   = "x"'
         self.assertEqual(normalized(a), normalized(b))
 
+    def test_exported_have_let_flag_does_not_mask_expression_changes(self):
+        a = node(before='⊢ (have x := f; P x)')
+        b = node(before='⊢ (let x := f; P x)')
+        self.assertEqual(normalized(a), normalized(b))
+        b['before'] = '⊢ (let x := g; P x)'
+        self.assertNotEqual(normalized(a), normalized(b))
+
+    def test_goal_tags_do_not_hide_context_or_target_differences(self):
+        a = node(before='case body.0\nx : Nat\n⊢ x = x')
+        b = node(before='x : Nat\n⊢ x = x')
+        self.assertEqual(normalized(a), normalized(b))
+        b['before'] = 'x : Nat\n⊢ x = 0'
+        self.assertNotEqual(normalized(a), normalized(b))
+
     def test_native_metavariable_ids_are_alpha_renamed(self):
         a = node(before='⊢ ?m.4 = ?m.4', after='⊢ ?m.4 = ?m.8')
         b = node(before='⊢ ?_leap_mvar.125 = ?_leap_mvar.125', after='⊢ ?_leap_mvar.125 = ?_leap_mvar.311')

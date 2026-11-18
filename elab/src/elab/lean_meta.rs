@@ -1208,14 +1208,14 @@ impl<C: Core> Meta<C> {
     /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
     /// it throws `unsupportedSyntax`.
     /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
-    fn unsolved_goals_message(&mut self, goals: &[u32]) -> Result<String, String> {
+    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
         let c = rt.host.elab().m.mdecl(goals[0]).lctx;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0) }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
-        let f = rt.find_str("Leap.unsolvedGoalsMessage").expect("Leap.unsolvedGoalsMessage");
+        let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
         let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
         match ran.result {
@@ -2069,7 +2069,7 @@ impl<C: Core> Elab<C> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.unsolved_goals_message(goals);
+        let r = meta.goals_message(goals, "Leap.diagnosticGoalsMessage");
         meta.rt.host.elab = saved;
         r
     }
@@ -2084,7 +2084,7 @@ impl<C: Core> Elab<C> {
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.unsolved_goals_message(goals);
+        let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
         meta.rt.host.elab = saved;
         match r {
             Ok(s) | Err(s) => crate::meta::Ex::Error(s),

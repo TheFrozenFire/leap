@@ -44,10 +44,11 @@ def normalized(row):
     names = {}
     def rename(match):
         return names.setdefault(match[0], f'?goal{len(names)}')
-    text = row['before'] + '\0' + row['after']
-    pattern = r'"(?:\\.|[^"\\])*"|(?P<space>\s+)|(?P<mvar>\?(?:m[._]?\d+|_uniq\.\d+|_leap_(?:info_)?mvar(?:\.\d+)+))|.'
+    # Goal tags identify presentation branches; compare the ordered contexts and targets.
+    text = '\0'.join(re.sub(r'(?m)^case [^\n]*(?:\n|$)', '', row[side]) for side in ['before', 'after'])
+    pattern = r'"(?:\\.|[^"\\])*"|(?P<space>\s+)|(?P<mvar>\?(?:m[._]?\d+|_uniq\.\d+|_leap_(?:info_)?mvar(?:\.\d+)+))|(?P<binding>(?<![\w.«])(?:have|let)(?![\w.»]))|.'
     return ''.join(' ' if token.lastgroup == 'space' else rename(token) if token.lastgroup == 'mvar'
-                   else token[0] for token in re.finditer(pattern, text, re.DOTALL)).strip()
+                   else 'let' if token.lastgroup == 'binding' else token[0] for token in re.finditer(pattern, text, re.DOTALL)).strip()
 
 
 def compare(stock, native):
