@@ -4,6 +4,7 @@ pub mod app;
 pub mod axiom_example;
 mod auto_param;
 pub mod binders;
+mod coinductive;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;

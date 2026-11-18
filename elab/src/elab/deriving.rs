@@ -27,7 +27,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn derive_block(&mut self, cmds: &[Syntax], names: &[Name]) -> R<()> {
         let classes_of: Vec<Vec<Syntax>> = cmds.iter().map(|c| {
             let d = c.arg(1);
-            let slot = if d.kind() == self.k.inductive { d.arg(6) } else { d.arg(5) };
+            let slot = if d.kind() == self.k.inductive || d.kind() == self.k.coinductive { d.arg(6) } else { d.arg(5) };
             if slot.arg(0).nargs() == 0 { Vec::new() } else { slot.arg(0).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect() }
         }).collect();
         let key = |me: &Self, cls: &Syntax| me.m.st_ref().names.display(cls.arg(1).ident_name().unwrap_or(Name::ANON)).to_string();
