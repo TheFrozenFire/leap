@@ -78,6 +78,23 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `isFunInductName` through the well-founded recursion information of imported definitions
+    /// (`WF.eqnInfoExt`), which the native reserved names, made from the build's own recursion metadata, leave out.
+    fn wf_fun_ind_name(&self, n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        let Some(s) = names.last_str(n) else { return false };
+        let p = names.prefix(n);
+        if !self.m.find(p).is_some_and(|c| !c.unsafe_ && matches!(c.kind, Kind::Def { .. })) {
+            return false;
+        }
+        let Some(decls) = self.m.wf_decl_names(p) else { return false };
+        match s {
+            "induct" | "induct_unfolding" => true,
+            "mutual_induct" | "mutual_induct_unfolding" => decls.len() > 1 && decls[0] == p,
+            _ => false,
+        }
+    }
+
     /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
@@ -89,6 +106,7 @@ impl<C: Core> Elab<C> {
             s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         );
         let reserved = self.reserved_name(c.name).is_some()
+            || self.wf_fun_ind_name(c.name)
             || (congr
                 && self.m.st_ref().names.prefix(c.name) == for_const
                 && self.m.contains_public(for_const));

@@ -105,7 +105,8 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         self.decl_name = name;
         self.set_exporting(false);
-        let (entries, consts) = (self.new_entries.len(), self.effects.consts.len());
+        let (entries, consts, env0) = (self.new_entries.len(), self.effects.consts.len(), self.m.env().len());
+        let adoptions = self.m.adoptions();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -117,6 +118,20 @@ impl<C: Core> Elab<C> {
         self.new_entries.truncate(entries);
         self.effects.consts.truncate(consts);
         self.aux_decls.clear();
+        // What it added to the environment goes with it, realizations of other constants and the realizations of
+        // other modules it adopted included: a later declaration realizes them again.
+        if let Some(a) = adoptions {
+            self.m.restore_adoptions(a);
+        }
+        let added: Vec<Name> = self.m.env().since(env0).iter().map(|c| c.name).collect();
+        for n in added {
+            if self.m.env().get_indexed(n).is_some_and(|(i, _)| i >= env0) {
+                self.m.forget_const(n).map_err(crate::meta::Ex::Error)?;
+                self.unregister_name_prefixes(n);
+                self.branch_realized.remove(&n);
+                self.async_realized.remove(&n);
+            }
+        }
         r.map(|_| ())
     }
 }

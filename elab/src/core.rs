@@ -67,6 +67,13 @@ pub trait Core: 'static {
     fn forget_const(&mut self, n: Name) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
+    /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
+    /// `WF.eqnInfoExt`).
+    fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
+    /// The modules' adoptions of other modules' realizations, `None` without modules.
+    fn adoptions(&self) -> Option<crate::modules::Adoptions>;
+    /// Back to the adoptions [`Core::adoptions`] gave.
+    fn restore_adoptions(&mut self, a: crate::modules::Adoptions);
     /// `Meta::adopt_stand_in_realization`.
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
@@ -417,6 +424,17 @@ impl Core for Meta {
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
+    }
+    fn wf_decl_names(&self, n: Name) -> Option<&[Name]> {
+        self.wf_eqn_info(n).map(|i| i.decl_names.as_slice())
+    }
+    fn adoptions(&self) -> Option<crate::modules::Adoptions> {
+        self.modules.as_ref().map(|m| m.adoptions())
+    }
+    fn restore_adoptions(&mut self, a: crate::modules::Adoptions) {
+        if let Some(m) = self.modules.as_mut() {
+            m.restore_adoptions(a);
+        }
     }
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)

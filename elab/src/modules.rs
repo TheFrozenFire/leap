@@ -675,6 +675,9 @@ impl Axioms {
     }
 }
 
+/// The realizations of other modules each module adopted, by constant index: the adopting modules and their forms.
+pub type Adoptions = crate::shared::Shared<FxHashMap<u32, Vec<(u32, Exported)>>>;
+
 #[derive(Clone)]
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
@@ -874,6 +877,14 @@ impl Modules {
     }
     /// Set module `m`'s export view of the environment's `i`-th constant, `c`. Realization replay updates that
     /// owner's view; independently realizing modules retain their own views, which import merges.
+    /// The other modules' realizations each module has adopted, for [`Modules::restore_adoptions`].
+    pub fn adoptions(&self) -> Adoptions {
+        self.adopted.clone()
+    }
+    /// The adoptions as [`Modules::adoptions`] gave them: what a discarded environment adopted since goes with it.
+    pub fn restore_adoptions(&mut self, a: Adoptions) {
+        self.adopted = a;
+    }
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
         if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
