@@ -1461,6 +1461,7 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> O {
     let mut l = bx(0);
     for &g in goals.iter().rev() {
         let n = handles::mvar_name(h, g);
+        inc(n);
         unsafe {
             let c = alloc_ctor(1, 2, 0);
             ctor_set(c, 0, n);
