@@ -115,6 +115,7 @@ kinds! {
     initialize = "Lean.Parser.Command.initialize",
     abbrev = "Lean.Parser.Command.abbrev",
     inductive = "Lean.Parser.Command.inductive",
+    coinductive = "Lean.Parser.Command.coinductive",
     opaque = "Lean.Parser.Command.opaque",
     term_do = "Lean.Parser.Term.do",
     do_seq_indent = "Lean.Parser.Term.doSeqIndent",
