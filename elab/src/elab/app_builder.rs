@@ -1,0 +1,125 @@
+//! Lean's `mkAppM` and `mkAppM'` (`Lean.Meta.AppBuilder`): a constant applied to its explicit arguments, the arguments before them
+//! that it binds implicitly made metavariables for unification to assign and its instance arguments synthesized. The
+//! fresh names Lean's implementation draws for its metavariables (`mkFreshLevelMVar`, `mkFreshExprMVar`) are counted
+//! in `Elab::app_builder_fresh`, which the meta layer's entry advances Lean's name generator by.
+use super::Elab;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::level::Level;
+use crate::meta::{MKind, R, Transparency, err};
+use crate::name::Name;
+
+/// What `mkAppM` builds, `instantiateMVars (mkAppN head args)`: the head and the arguments, metavariables
+/// instantiated, and for each argument the index of the explicit argument of the call it is.
+pub(in crate::elab) struct Built {
+    pub head: Expr,
+    pub args: Vec<Expr>,
+    pub from: Vec<Option<usize>>,
+}
+
+impl<C: Core> Elab<C> {
+    /// `mk_app_m_of` of the constant named `c`.
+    pub(in crate::elab) fn mk_app_m(&mut self, c: &str, xs: &[Expr]) -> R<Expr> {
+        let n = self.m.n(c);
+        self.mk_app_m_of(n, xs)
+    }
+
+    /// Lean's `mkAppM c xs`.
+    pub(in crate::elab) fn mk_app_m_of(&mut self, c: Name, xs: &[Expr]) -> R<Expr> {
+        let b = self.mk_app_m_built(c, xs)?;
+        Ok(self.m.st().apps(b.head, &b.args))
+    }
+
+    /// Lean's `mkAppM c xs` in parts, under a new metavariable context depth (`withNewMCtxDepth`): the
+    /// metavariables of `xs` stay as they are.
+    pub(in crate::elab) fn mk_app_m_built(&mut self, c: Name, xs: &[Expr]) -> R<Built> {
+        let Some((lparams, ty)) = self.m.find(c).map(|k| (k.lparams.clone(), k.ty)) else {
+            return err(format!("unknown constant '{}'", self.m.st_ref().names.display(c)));
+        };
+        self.m.enter_depth();
+        // `mkFun`: the constant at new universe metavariables.
+        let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
+        self.app_builder_fresh += us.len() as u64;
+        let f = self.m.st().cnst(c, &us);
+        let t = self.m.st().instantiate_lparams(ty, &lparams, &us);
+        let r = self.mk_app_m_args(f, t, xs);
+        self.m.exit_depth();
+        r
+    }
+
+    /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.
+    pub(in crate::elab) fn mk_app_m_term_built(&mut self, f: Expr, xs: &[Expr]) -> R<Built> {
+        let t = self.m.infer(f)?;
+        self.m.enter_depth();
+        let r = self.mk_app_m_args(f, t, xs);
+        self.m.exit_depth();
+        r
+    }
+
+    /// `mkAppMArgs`: the binders of `f`'s type `t` taken in order until every explicit argument is placed.
+    fn mk_app_m_args(&mut self, f: Expr, t: Expr, xs: &[Expr]) -> R<Built> {
+        let mut t = t;
+        let mut args = Vec::new();
+        let mut from = Vec::new();
+        let mut insts = Vec::new();
+        let mut i = 0;
+        while i < xs.len() {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                let w = self.whnf_d(t);
+                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                    return err(format!("AppBuilder for `mkAppM`, too many explicit arguments provided to\n  {}\narguments\n  {}",
+                        self.show(f), xs.iter().map(|&x| self.show(x)).collect::<Vec<_>>().join("\n  ")));
+                }
+                t = w;
+            }
+            let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { unreachable!("a binder") };
+            if bi != BI::Default {
+                self.app_builder_fresh += 1;
+            }
+            let a = match bi {
+                BI::Implicit | BI::StrictImplicit => self.m.new_mvar_named(d, MKind::Natural, n),
+                BI::Inst => {
+                    let m = self.m.new_mvar_named(d, MKind::Synthetic, n);
+                    insts.push(m);
+                    m
+                }
+                BI::Default => {
+                    let x = xs[i];
+                    let xt = self.m.infer(x)?;
+                    let at_least = self.m.transparency().max(Transparency::Default);
+                    if !self.m.with_transparency(at_least, |m| m.is_def_eq(d, xt))? {
+                        let fa = self.m.st().apps(f, &args);
+                        return err(format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
+                            self.show(x), self.show(xt), self.show(d), self.show(fa)));
+                    }
+                    i += 1;
+                    x
+                }
+            };
+            from.push((bi == BI::Default).then(|| i - 1));
+            args.push(a);
+            t = self.m.st().instantiate1(b, a);
+        }
+        // `mkAppMFinal`.
+        for m in insts {
+            let id = self.mvar_id(m);
+            let ty = self.m.mdecl(id).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            match self.m.synth_instance(ty)? {
+                Some(v) => self.m.assign(id, v),
+                None => return err(format!("failed to synthesize\n  {}", self.show(ty))),
+            }
+        }
+        let head = self.m.instantiate_mvars(f);
+        let args: Vec<Expr> = args.into_iter().map(|a| self.m.instantiate_mvars(a)).collect();
+        let r = self.m.st().apps(head, &args);
+        let mut lmvars = Vec::new();
+        self.collect_level_mvars(r, &mut lmvars, &mut Default::default());
+        let assignable = self.m.collect_mvars(r).iter().any(|&m| self.m.is_assignable(m))
+            || lmvars.iter().any(|&l| self.m.is_lassignable(l));
+        if assignable {
+            return err(format!("AppBuilder for `mkAppM`, result contains metavariables\n  {}", self.show(r)));
+        }
+        Ok(Built { head, args, from })
+    }
+}

@@ -99,8 +99,13 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 240); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 20 minutes (a healthy one takes 5 to 15)"; return 1; }
+  # Boat's downloads of a disk take 5 minutes on a good day and over half an hour on a bad one; say so while waiting.
+  local m
+  for m in $(seq 0 5 40); do
+    vm_ssh "$id" 'for _ in $(seq 60); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' && break
+    [ "$m" != 40 ] || { say "$id: no ssh, or its disk did not come up in 45 minutes"; return 1; }
+    say "$id: its disk is still downloading ($((m + 5)) minutes)"
+  done
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
@@ -311,7 +316,7 @@ SH
 }
 
 # reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
-# whatever ended its last lease without releasing it.
+# whatever ended its last lease without releasing it, unless it is still downloading its disk.
 reap() {
   local id
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
@@ -319,7 +324,10 @@ reap() {
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      case $(vm_state "$id") in ready|idle|running) vm_release "$id" ;; esac
+      case $(vm_state "$id") in ready|idle|running) ;; *) exit 0 ;; esac
+      # A stop throws away a disk download in progress, which the next resume starts again.
+      [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" != fuseblk ] || exit 0
+      vm_release "$id"
     )
   done
 }
