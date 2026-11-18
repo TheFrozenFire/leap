@@ -1156,6 +1156,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn goal_lists_retain_imported_variable_names() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let h = &mut layer.rt.host;
+            let name = mk_name_str(bx(0), "imported_goal");
+            h.hs.retain_variable_name(name);
+            h.hs.mvar_name.insert(42, name);
+            let goals = super::super::lean_goals(h, &[42]);
+            assert_eq!(unsafe { (*name).rc }, 3);
+            h.hs.end_declaration();
+            assert_eq!(unsafe { (*name).rc }, 2);
+            dec(name);
+            assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(goals, 0) }), "imported_goal");
+            dec(goals);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn lasting_collection_preserves_saved_fields_and_reuses_expired_slots() {
         let mut h = Handles::default();
         let parent = lasting(&mut h, K_EXPR, 1);
