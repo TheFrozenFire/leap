@@ -27,36 +27,39 @@ impl<V> TermCache<V> {
 
 #[derive(Default)]
 pub struct MatcherCache {
-    choices: FxHashMap<(Expr, Transparency), Choice>,
+    choices: TermCache<Choice>,
     args: Vec<Expr>,
 }
 
 struct Choice {
-    alternative: usize,
     start: usize,
-    end: usize,
+    len: u32,
+    alternative: u32,
 }
 
 impl MatcherCache {
     pub fn get(&self, key: &(Expr, Transparency)) -> Option<Option<(usize, &[Expr])>> {
         let choice = self.choices.get(key)?;
-        Some((choice.alternative != usize::MAX).then(|| (choice.alternative, &self.args[choice.start..choice.end])))
+        Some((choice.alternative != u32::MAX).then(|| (choice.alternative as usize, &self.args[choice.start..choice.start + choice.len as usize])))
     }
 
     pub fn insert(&mut self, key: (Expr, Transparency), choice: Option<(usize, &[Expr])>) {
         let start = self.args.len();
-        let alternative = match choice {
+        let (alternative, len) = match choice {
             Some((alternative, args)) => {
+                // A matcher's alternatives and their arguments are bounded by its application arity.
+                let alternative = u32::try_from(alternative).expect("matcher alternative index");
+                let len = u32::try_from(args.len()).expect("matcher argument count");
                 self.args.extend_from_slice(args);
-                alternative
+                (alternative, len)
             }
-            None => usize::MAX,
+            None => (u32::MAX, 0),
         };
-        self.choices.insert(key, Choice { alternative, start, end: self.args.len() });
+        self.choices.insert(key, Choice { alternative, start, len });
     }
 
     pub fn clear(&mut self) {
-        crate::shared::clear_map(&mut self.choices);
+        self.choices.clear();
         crate::shared::clear_vec(&mut self.args);
     }
 }
