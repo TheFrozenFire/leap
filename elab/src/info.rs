@@ -764,7 +764,7 @@ struct Views {
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
-    layers: Vec<Option<View>>,
+    layers: Vec<Option<Box<View>>>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
@@ -949,7 +949,7 @@ impl Info {
             views.advance_project(modules, &self.source_order);
         }
         if views.layers.is_empty() {
-            views.layers.push(Some(View::default()));
+            views.layers.push(Some(Box::default()));
         }
         let sources = self.source_order.clone();
         let split = views.base_sources.min(sources.len());
@@ -976,7 +976,7 @@ impl Info {
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.imported = views.red.clone();
             layer = views.layers.len();
-            views.layers.push(Some(view));
+            views.layers.push(Some(Box::new(view)));
             views.bases.insert(key, layer);
             prefix = count;
         }
@@ -992,7 +992,7 @@ impl Info {
                 self.apply_view_source(names, modules, visible, &mut instances, m, added, imported, views.disk.is_some());
             }
             layer = views.layers.len();
-            views.layers.push(Some(self.capture_view(instances)));
+            views.layers.push(Some(Box::new(self.capture_view(instances))));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
@@ -1074,7 +1074,7 @@ impl Info {
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
             self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
             layer = views.layers.len();
-            views.layers.push(Some(self.capture_view(first)));
+            views.layers.push(Some(Box::new(self.capture_view(first))));
             views.prefixes.insert(key, layer);
             if !views.planned.is_empty() { views.project_prefixes.insert(layer, prefix); }
         }

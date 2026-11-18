@@ -696,7 +696,7 @@ mod lifetime_tests {
         let mut live = View::default();
         live.aliases.insert(Name(1), vec![Name(3)]);
         let mut views = Views {
-            layers: vec![Some(View::default()), Some(expired), Some(live)],
+            layers: vec![Some(Box::default()), Some(Box::new(expired)), Some(Box::new(live))],
             bases: FxHashMap::from_iter([(37, 1), (41, 2)]),
             readers: FxHashMap::from_iter([(10, 1), (11, 2)]),
             last_reader: FxHashMap::from_iter([(37, 1), (41, 2)]),
