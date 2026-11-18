@@ -14,7 +14,8 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
 # The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
-# parts take minutes, the file builds 7 to 19 minutes (two at once fit a VM's memory).
+# parts take minutes, the file builds 7 to 19 minutes (two at once fit a VM's memory); the build gives up after 40
+# minutes, a part after 45, and say so.
 lanes=(
   "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
   "files-aeneas+files-compstark"
@@ -53,7 +54,7 @@ lane() {
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
-    if vm_ssh "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
+    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       touch "$products/built"
@@ -73,8 +74,10 @@ lane() {
     for part in ${group//+/ }; do
       (
         t=$(date +%s)
-        vm_ssh "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || true
-        echo "$part on $id: $(elapsed $t)" >> "$out/timing.txt"
+        status=0
+        vm_ssh_for 2700 "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || status=$?
+        echo "$part on $id: $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        [ "$status" != 124 ] || say "validation part $part timed out on $id"
       ) &
     done
     wait

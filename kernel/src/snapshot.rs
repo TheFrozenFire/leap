@@ -127,7 +127,7 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
 
 /// [`load`] from the caller's mapping of the base file at [`path`]: the term,
 /// level, name and declaration records stay in the mapping and are decoded
-/// when touched; only the hash tables are copied.
+/// when touched. The display-name index shares the same backing.
 pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
     from_image(Image::load(backing, flat::identity(export)?)?, threads)
 }
@@ -168,9 +168,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         decode_display,
     ));
     let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
-    let name_map = Map::from_flat(
+    let name_map = Map::from_mapped_hash(
         base(image.clone(), image.records(NAMES), decode_display_entry),
-        image.table(DISPLAY_TABLE),
+        crate::storage::packed::HashSlots::new(&image, DISPLAY_TABLE),
     );
     let name_intern = Map::from_flat(
         base(image.clone(), image.records(NAMES), decode_name_entry),
