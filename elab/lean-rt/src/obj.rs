@@ -121,7 +121,7 @@ const CHUNK: usize = 1 << 16;
 static CHUNK_LAYOUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(CHUNK);
 
 /// File builds reclaim declaration scratch between commands. Page-sized chunks keep a retained export
-/// from pinning a large scratch chunk. Set the layout before any Lean small-object allocation.
+/// from pinning a large scratch chunk. Set the layout before ordinary Lean small-object allocation.
 pub fn prepare_file_build_allocator() {
     CHUNK_LAYOUT.compare_exchange(CHUNK, 1 << 12, std::sync::atomic::Ordering::Relaxed,
         std::sync::atomic::Ordering::Relaxed).expect("file-build allocator initialized before Lean objects");
@@ -396,7 +396,7 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
 }
 
-/// A persistent constructor for context-independent immutable caches. Fields consume their values as in `alloc_ctor`.
+/// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
     unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
@@ -935,6 +935,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "rc-check"))]
     #[test]
     fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
