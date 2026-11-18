@@ -104,7 +104,7 @@ vm_up() {
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
-  missing=$(vm_ssh "$id" "for f in $(seed_paths "$role"); do [ -e \$f ] || echo \$f; done") ||
+  missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
