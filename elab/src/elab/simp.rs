@@ -3350,7 +3350,11 @@ impl<C: Core> Elab<C> {
                         (d.ty, d.val)
                     };
                     if self.m.is_prop(ty) {
-                        self.add_hyp_thm(&mut ctx, x, inv, !post)?;
+                        // Lean's origin `.stx (← mkFreshId) arg`, not `.fvar`: simplifying the hypothesis itself
+                        // does not erase it (`simpGoal` erases `.fvar` origins, those of `[*]`).
+                        let stx_origin = self.m.n("_simp_arg");
+                        let origin = self.m.st().names.num(stx_origin, ctx.local.len() as u64);
+                        self.add_hyp_thm_as(&mut ctx, x, inv, !post, Some(origin), DEFAULT_PRIO)?;
                     } else if val.is_some() && !inv {
                         ctx.unfold_fvars.insert(id);
                     } else {
