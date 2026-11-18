@@ -484,7 +484,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             if impl_detail(d) {
                 rt.host.elab().m.set_impl_detail(x);
             }
-            mark_persistent(id);
+            rt.host.hs.retain_variable_name(id);
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
             if let Some(old) = rt.host.hs.map_fvar(NameKey(id), x) {
@@ -895,7 +895,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 crate::level::LNode::MVar(j) => j,
                 _ => unreachable!(),
             };
-            mark_persistent(k);
+            rt.host.hs.retain_variable_name(k);
             rt.host.hs.lmvar_name.insert(j, k);
             if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
                 rt.host.hs.renamed.push((k, Some(prev), true));
@@ -977,7 +977,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                     m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
                 }
                 // A redeclaration can carry a fresh, equal name; the mapping outlives its context.
-                mark_persistent(k);
+                rt.host.hs.retain_variable_name(k);
                 rt.host.hs.mvar_of.insert(NameKey(k), j);
                 rt.host.hs.renamed.push((k, None, false));
                 // Lean declares it again, so native assignments must be written back.
@@ -1001,7 +1001,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 crate::expr::E::MVar(j) => j,
                 _ => unreachable!(),
             };
-            mark_persistent(k);
+            rt.host.hs.retain_variable_name(k);
             rt.host.hs.mvar_name.insert(idx, k);
             rt.host.hs.mvar_index.insert(idx, lean_index);
             let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
