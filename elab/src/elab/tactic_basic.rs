@@ -270,6 +270,41 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `repeat' tac` (`Meta.repeat'Core` with `evalTacticAtRaw`): `tac` on each goal under `observing?`,
+    /// a success's goals visited before the rest, a failure's goal kept; at most 100000 runs; the goals left
+    /// that are not assigned.
+    pub(super) fn tac_repeat_prime(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let tac = stx.arg(1);
+        let mut n: u32 = 100_000;
+        let mut acc: Vec<u32> = Vec::new();
+        let mut stk: Vec<std::collections::VecDeque<u32>> = vec![goals.iter().copied().collect()];
+        while let Some(top) = stk.last_mut() {
+            let Some(g) = top.pop_front() else {
+                stk.pop();
+                continue;
+            };
+            if self.m.is_assigned(g) {
+                continue;
+            }
+            if n == 0 {
+                acc.push(g);
+                for list in stk.drain(..).rev() {
+                    acc.extend(list);
+                }
+                break;
+            }
+            n -= 1;
+            let mut gs = vec![g];
+            match self.backtracking(&mut gs, |me, gs| me.eval_tactic(&tac, gs)) {
+                Ok(()) => stk.push(gs.into_iter().collect()),
+                Err(_) => acc.push(g),
+            }
+        }
+        acc.retain(|&g| !self.m.is_assigned(g));
+        *goals = acc;
+        Ok(())
+    }
+
     pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
         let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
         let tp = self.m.st().names.parts(tag);
