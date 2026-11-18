@@ -486,6 +486,12 @@ impl<C: Core> Elab<C> {
             goals[0] = self.subst_vars(g)?;
             return Ok(());
         }
+        if k == kk.tactic_guard_target {
+            return self.tac_guard_target(stx, goals);
+        }
+        if k == kk.tactic_guard_hyp {
+            return self.tac_guard_hyp(stx, goals);
+        }
         if k == kk.tactic_repeat_prime {
             return self.tac_repeat_prime(stx, goals);
         }
