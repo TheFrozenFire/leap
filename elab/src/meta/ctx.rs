@@ -3,15 +3,16 @@ use std::cell::Cell;
 
 const BITS: u32 = 14;
 
-/// Membership in immutable context nodes, discarded when their declaration ends.
+/// Membership in immutable context nodes, discarded when their declaration ends. The table is made on the first
+/// answer it keeps.
 pub(super) struct Membership {
-    entries: Box<[Cell<(u64, u32)>; 1 << BITS]>,
+    entries: std::cell::OnceCell<Box<[Cell<(u64, u32)>; 1 << BITS]>>,
     epoch: u32,
 }
 
 impl Default for Membership {
     fn default() -> Self {
-        Self { entries: vec![Cell::new((0, 0)); 1 << BITS].into_boxed_slice().try_into().unwrap(), epoch: 2 }
+        Self { entries: std::cell::OnceCell::new(), epoch: 2 }
     }
 }
 
@@ -26,19 +27,22 @@ impl Membership {
 
     pub(super) fn get(&self, c: Ctx, x: u32) -> Option<bool> {
         let key = Self::key(c, x);
-        let (k, tag) = self.entries[Self::slot(key)].get();
+        let (k, tag) = self.entries.get()?[Self::slot(key)].get();
         (k == key && tag & !1 == self.epoch).then_some(tag & 1 != 0)
     }
 
     pub(super) fn put(&self, c: Ctx, x: u32, value: bool) {
         let key = Self::key(c, x);
-        self.entries[Self::slot(key)].set((key, self.epoch | value as u32));
+        let entries = self.entries.get_or_init(|| vec![Cell::new((0, 0)); 1 << BITS].into_boxed_slice().try_into().unwrap());
+        entries[Self::slot(key)].set((key, self.epoch | value as u32));
     }
 
     pub(super) fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(2);
         if self.epoch == 0 {
-            self.entries.fill(Cell::new((0, 0)));
+            if let Some(entries) = self.entries.get_mut() {
+                entries.fill(Cell::new((0, 0)));
+            }
             self.epoch = 2;
         }
     }

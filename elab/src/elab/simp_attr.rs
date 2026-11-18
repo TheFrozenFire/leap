@@ -80,16 +80,14 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn tag_defeq(&mut self, decl: Name) {
-        if self.m.info_mut().defeq.insert(decl) {
-            self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
-        }
+        self.m.info_mut().defeq.insert(decl);
+        self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
 
     /// `backwardDefeqAttr.setTag`.
     pub(in crate::elab) fn tag_backward_defeq(&mut self, decl: Name) {
-        if self.m.info_mut().backward_defeq.insert(decl) {
-            self.new_entries.push(serde_json::json!({ "backwardDefeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
-        }
+        self.m.info_mut().backward_defeq.insert(decl);
+        self.new_entries.push(serde_json::json!({ "backwardDefeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {

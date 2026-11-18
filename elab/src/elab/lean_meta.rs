@@ -226,6 +226,8 @@ pub struct MetaHost<C: Core> {
     forward_depth: usize,
     /// The module's messages so far, as `line:column: severity: text`.
     module_messages: Vec<String>,
+    /// The options of the project and a source scope's options (`options::memoized`), owned.
+    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -673,6 +675,7 @@ impl<C: Core> Meta<C> {
             messages: Vec::new(),
             forward_depth: 0,
             module_messages: Vec::new(),
+            options_memo: FxHashMap::default(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
