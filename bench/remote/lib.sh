@@ -161,10 +161,11 @@ sync_shared() {
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
-# the host, when their manifest or top-level entries changed since the last sync. Files equal to another checkout's
+# the host, when their manifest or top-level entries changed since the last sync; nothing for a checkout without them. Files equal to another checkout's
 # copy on the VM are hard-linked from it instead of sent.
 sync_packages() {
   local id=$1 project=$2 sig key other
+  [ -d "$project/.lake/packages" ] || return 0
   sig=$( { cat "$project/lake-manifest.json"; find "$project/.lake/packages" -maxdepth 3 -printf '%p %T@\n' | sort; } | sha256sum | cut -c1-16)
   key=$(echo "$project" | sha256sum | cut -c1-16)
   [ "$(cat "$R/shared/$id-$key" 2>/dev/null)" = "$sig" ] && return 0
@@ -190,4 +191,34 @@ git -C "$tree" clean -fdq
 mkdir -p "$target"
 ln -sfn "$target" "$tree/elab/target"
 SH
+}
+
+# reap: every running VM of the pool that no lease holds gets the idle stop, whatever ended its last lease without
+# releasing it.
+reap() {
+  local id
+  for id in $(awk '{print $1}' "$R/pool.tsv"); do
+    (
+      exec 9>> "$R/lock/$id"
+      flock -n 9 || exit 0
+      case $(vm_state "$id") in ready|idle|running) vm_release "$id" ;; esac
+    )
+  done
+}
+
+# The host directories the kernel session's jobs read outside its worktrees and kernel-vm.sh's setup: the regress
+# suite's catalog witnesses (CATALOG_WITNESSES) and official findings (OFFICIAL_FINDINGS).
+KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings)
+
+# sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync.
+sync_kernel_data() {
+  local id=$1 sig d
+  sig=$(find "${KERNEL_DATA[@]}" -printf '%p %s %T@\n' | sort | sha256sum | cut -c1-16)
+  [ "$(cat "$R/shared/$id-kernel-data" 2>/dev/null)" = "$sig" ] && return 0
+  say "syncing the kernel data to $id"
+  for d in "${KERNEL_DATA[@]}"; do
+    vm_ssh "$id" "mkdir -p '$d'"
+    vm_rsync "$id" -aH --delete "$d/" "$id:$d/"
+  done
+  echo "$sig" > "$R/shared/$id-kernel-data"
 }

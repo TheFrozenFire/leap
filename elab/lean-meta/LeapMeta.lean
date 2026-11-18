@@ -357,6 +357,21 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+/-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
+def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
+  let fns : PPFns := {
+    ppExprWithInfos := fun ctx e => ctx.runMetaM (PrettyPrinter.ppExprWithInfos e)
+    ppConstNameWithInfos := fun ctx n => ctx.runMetaM (PrettyPrinter.ppConstNameWithInfos n)
+    ppTerm := fun ctx stx => ctx.runCoreM (PrettyPrinter.ppTerm stx)
+    ppLevel := fun ctx l => ctx.runMetaM (PrettyPrinter.ppLevel l)
+    ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
+  }
+  runFrame { s with env := ppExt.setState s.env fns } do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts)) do
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
+      msg.toString
+
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
@@ -708,6 +723,28 @@ unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
     let oe := ext.exportEntriesFn env (ext.getState env)
     (oe.exported, oe.private)
 
+/-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
+sorted by `Name.quickLt`. -/
+structure ExportedAxiomsState where
+  importedModuleEntries : Array (Array (Name × Array Name)) := #[]
+
+/-- The axioms an imported declaration `c` depends on, from the entries its module exported to `exportedAxiomsExt`
+(`ext`), as `ExportedAxiomsState.find?` reads them. -/
+unsafe def importedAxiomsUnsafe (env : Environment)
+    (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) (c : Name) : Option (Array Name) :=
+  let s : ExportedAxiomsState := unsafeCast (ext.getState env)
+  match env.getModuleIdxFor? c with
+  | some modIdx =>
+    if h : modIdx.toNat < s.importedModuleEntries.size then
+      (s.importedModuleEntries[modIdx].binSearch (c, #[]) (fun a b => Name.quickLt a.1 b.1)).map (·.2)
+    else none
+  | none => none
+
+/-- A module's `exportedAxiomsExt` entries from its declarations' axioms, ordered as its `exportEntriesFnEx` orders
+them: each declaration's axioms by `Name.lt`, the declarations by `Name.quickLt`. -/
+def exportedAxiomsEntries (es : Array (Name × Array Name)) : Array (Name × Array Name) :=
+  (es.map fun (n, axs) => (n, axs.qsort Name.lt)).qsort fun a b => Name.quickLt a.1 b.1
+
 unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
 
 /-- An entry of Mathlib's `eqnsAttribute` (a declaration and its equation theorems). -/
@@ -887,7 +924,7 @@ def decodedExtensions : IO (Array Name) := do
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
-      defeqAttr.ext.name, coeExt.ext.name]
+      defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -986,7 +1023,7 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
 
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
-eliminator (3, `sparseCasesOnExt`) or matcher-like (4). -/
+eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
   let ext := match kind with
     | 0 => metaExtName
@@ -994,7 +1031,8 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 2 => auxRecExt.name
     | 3 => sparseCasesOnExtName
     | 4 => Meta.matcherLikeExt.name
-    | _ => defeqAttr.ext.name
+    | 5 => defeqAttr.ext.name
+    | _ => backwardDefeqAttr.ext.name
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1124,7 +1162,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
-      noncomputableExt.name, defeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
+      noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       coeExt.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -1251,6 +1289,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (defeqAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("defeq", nameToJson n)], #[recordEntry defeqAttr.ext.name n])
+  if changed.contains backwardDefeqAttr.ext.name then
+    let old := backwardDefeqAttr.ext.getState env₀
+    for n in (backwardDefeqAttr.ext.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("backwardDefeq", nameToJson n)], #[recordEntry backwardDefeqAttr.ext.name n])
   if changed.contains coeExt.ext.name then
     let old := coeExt.getState env₀
     for (n, info) in (coeExt.getState env).toList do
@@ -1345,21 +1388,26 @@ def compileCommand (inlines : Array (Name × Nat)) (impls : Array (Name × Name)
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
-a parser is made of its declaration (`mkParserOfConstant`). -/
+a parser is made of its declaration (`mkParserOfConstant`), its tokens and node kinds taken up before it as
+`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). -/
 def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
-  for (scope, ns, e) in entries do
-    let entry : Parser.ParserExtension.Entry ← match e with
-      | .token tk => pure (.token tk)
-      | .kind k => pure (.kind k)
-      | .category c d b => pure (.category c d b)
-      | .parser cat d prio => do
-        let categories := (Parser.parserExtension.getState (← getEnv)).categories
-        let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
-        pure (.parser cat d leading p prio)
+  let add (scope : Nat) (ns : Name) (entry : Parser.ParserExtension.Entry) : Command.CommandElabM Unit :=
     modifyEnv fun env => match scope with
       | 0 => Parser.parserExtension.addEntry env entry
       | 1 => Parser.parserExtension.addScopedEntry env ns entry
       | _ => Parser.parserExtension.addLocalEntry env entry
+  for (scope, ns, e) in entries do
+    match e with
+    | .token tk => add scope ns (.token tk)
+    | .kind k => add scope ns (.kind k)
+    | .category c d b => add scope ns (.category c d b)
+    | .parser cat d prio =>
+      let categories := (Parser.parserExtension.getState (← getEnv)).categories
+      let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
+      for tk in p.info.collectTokens [] do
+        add scope ns (.token tk)
+      (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
+      add scope ns (.parser cat d leading p prio)
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}

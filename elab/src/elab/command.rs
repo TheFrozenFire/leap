@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
             Some(super::hygiene::names_hash(&self.m.st_ref().names, &[n]))
-        } else if k == self.k.inductive || k == self.k.structure || k == self.k.axiom {
+        } else if k == self.k.inductive || k == self.k.coinductive || k == self.k.structure || k == self.k.axiom {
             id(&d).map(|n| super::hygiene::name_hash(names, n))
         } else {
             id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
@@ -304,7 +304,7 @@ impl<C: Core> Elab<C> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
-        if k == self.k.inductive || k == self.k.structure {
+        if k == self.k.inductive || k == self.k.structure || k == self.k.coinductive {
             return self.file_inductive(c);
         }
         if k == self.k.example {
@@ -376,7 +376,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `isDefLike`.
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
-        let inductives = [self.k.inductive, self.k.structure];
+        let inductives = [self.k.inductive, self.k.coinductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
             return self.file_inductives(&cmds);
@@ -552,7 +552,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
     /// block's): the block elaborated (`elab_inductives`) and declared through the kernel, which adds the types,
     /// their constructors and recursors; then the block's constructions, each type's attributes and the deriving
-    /// handlers.
+    /// handlers. A block with a `coinductive` command declares flat inductive types instead and defines its predicates
+    /// from them (`elab_coinductive`).
     fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
@@ -570,9 +571,20 @@ impl<C: Core> Elab<C> {
         }
         let mods = cmds[0].arg(0);
         let private = self.decl_private(&mods);
+        // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
+        let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
+        let users = names.clone();
+        if coinductive {
+            let mut hidden = users.clone();
+            names = users.iter().map(|&n| self.m.st().names.str(n, "_functor")).collect();
+            hidden.extend(&names);
+            self.reset();
+            self.m.set_hidden(&hidden);
+        } else {
+            self.reset();
+            self.m.set_hidden(&names);
+        }
         let name = names[0];
-        self.reset();
-        self.m.set_hidden(&names);
         self.decl_name = name;
         self.set_exporting(!private);
         // `elabInductiveViews` under `withDeclName` of the first type.
@@ -604,17 +616,18 @@ impl<C: Core> Elab<C> {
         let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| {
             let d = &ds[i];
-            let ctors = if d.kind() == self.k.inductive {
+            let ctors = if d.kind() == self.k.inductive || d.kind() == self.k.coinductive {
                 super::inductive::Ctors::Inductive(&ctor_stxs[i])
             } else {
                 super::inductive::Ctors::Structure { block: &ctor_stxs[i], parents: &parent_stxs[i], class: d.arg(0).has_atom("class") }
             };
-            super::inductive::IndView { d: d.clone(), ctors, name: names[i] }
+            super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
         }).collect();
         let r = self.elab_inductives(&views, &vars);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let block = r?;
+        let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
         let exported = if !self.module_file {
             crate::modules::Exported::AsIs
@@ -671,6 +684,9 @@ impl<C: Core> Elab<C> {
         let structure = ds[0].kind() == self.k.structure;
         let class = structure && ds[0].arg(0).has_atom("class");
         self.add_constructions(&types, exported)?;
+        if coinductive {
+            return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
+        }
         if structure {
             self.add_structure(name, class, exported)?;
         }
@@ -759,7 +775,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAuxConstructions` for the inductive types `types` of a block: for each, `casesOn`, `recOn`,
     /// `ctorIdx`, `ctorElimType`, `ctorElim` and the constructors' `elim`, `noConfusion` and `below`, with their
     /// records; then each one's `brecOn`.
-    fn add_constructions(&mut self, types: &[Name], exported: crate::modules::Exported) -> R<()> {
+    pub(super) fn add_constructions(&mut self, types: &[Name], exported: crate::modules::Exported) -> R<()> {
         for &ind in types {
             self.add_type_constructions(ind, exported)?;
             self.add_belows(ind, exported)?;
@@ -1094,7 +1110,7 @@ impl<C: Core> Elab<C> {
 
     /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): of the builtin ones,
     /// simp, simprocs, grind's, `elab_as_elim` and documentation's; any other as Lean's registry has it.
-    fn attr_after_compilation(&mut self, inst: &Syntax) -> bool {
+    pub(super) fn attr_after_compilation(&mut self, inst: &Syntax) -> bool {
         let name = self.attr_inst_name(inst);
         if matches!(name.as_str(), "simp" | "simproc" | "elab_as_elim" | "inherit_doc" | "builtin_doc"
             | "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?")
@@ -1197,6 +1213,7 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
+            "backward_defeq" => return self.backward_defeq_attr(decl),
             "coe" => return self.coe_attr(decl, local),
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {

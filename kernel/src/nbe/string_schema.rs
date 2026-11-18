@@ -1,0 +1,407 @@
+use super::Known;
+use crate::{
+    env::{Decl, Environment},
+    term::*,
+};
+use std::sync::{Arc, Mutex};
+
+const BINDINGS: usize = 10;
+
+/// A verdict for the immutable declarations resolved by string expansion.
+#[derive(Default)]
+pub(crate) struct Cache(Mutex<Option<Verdict>>);
+
+struct Verdict {
+    bindings: [Option<Arc<Decl>>; BINDINGS],
+    supported: bool,
+}
+
+pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
+    let bindings = [
+        known.string,
+        known.string_of_list,
+        known.char_,
+        known.char_of_nat,
+        known.list,
+        known.list_nil,
+        known.list_cons,
+        known.nat,
+        known.nat_zero,
+        known.nat_succ,
+    ]
+    .map(|name| name.and_then(|n| env.decls.get(&n)));
+    let mut cache = env
+        .string_support
+        .0
+        .lock()
+        .expect("string support cache poisoned");
+    if let Some(verdict) = &*cache
+        && bindings
+            .iter()
+            .zip(&verdict.bindings)
+            .all(|(current, cached)| match (current, cached) {
+                (Some(current), Some(cached)) => Arc::ptr_eq(current, cached),
+                (None, None) => true,
+                _ => false,
+            })
+    {
+        return verdict.supported;
+    }
+
+    let supported = matches_schema(t, bindings.map(|d| d.map(Arc::as_ref)));
+    *cache = Some(Verdict {
+        bindings: bindings.map(|d| d.cloned()),
+        supported,
+    });
+    supported
+}
+
+fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
+    let [
+        Some(string),
+        Some(of_list),
+        Some(char_),
+        Some(of_nat),
+        Some(list),
+        Some(nil),
+        Some(cons),
+        Some(nat),
+        Some(_),
+        Some(_),
+    ] = bindings
+    else {
+        return false;
+    };
+    let syntax = Syntax(t);
+    let mono = |d: &Decl| d.params.is_empty();
+    let type_one = |d: &Decl| mono(d) && syntax.sort(d.ty, |l| syntax.succ(l, |l| syntax.zero(l)));
+    let list_type = |e, u, i| {
+        syntax.app(
+            e,
+            |f| {
+                syntax.constant(f, list.name, |ls| {
+                    ls.len() == 1 && matches!(t.u.levels[ls[0] as usize], Univ::Param(p) if p == u)
+                })
+            },
+            |a| syntax.bound(a, i),
+        )
+    };
+    let poly = |d: &Decl| d.params.first().copied().filter(|_| d.params.len() == 1);
+    let domain = |e, u| {
+        syntax.sort(e, |l| {
+            syntax.succ(
+                l,
+                |l| matches!(t.u.levels[l as usize], Univ::Param(p) if p == u),
+            )
+        })
+    };
+    [
+        type_one(string),
+        mono(of_list)
+            && syntax.pi(
+                of_list.ty,
+                |a| {
+                    syntax.app(
+                        a,
+                        |f| syntax.constant(f, list.name, |ls| ls.len() == 1 && syntax.zero(ls[0])),
+                        |a| syntax.constant(a, char_.name, |ls| ls.is_empty()),
+                    )
+                },
+                |b| syntax.constant(b, string.name, |ls| ls.is_empty()),
+            ),
+        type_one(char_),
+        mono(of_nat)
+            && syntax.pi(
+                of_nat.ty,
+                |a| syntax.constant(a, nat.name, |ls| ls.is_empty()),
+                |b| syntax.constant(b, char_.name, |ls| ls.is_empty()),
+            ),
+        poly(list).is_some_and(|u| syntax.pi(list.ty, |a| domain(a, u), |b| domain(b, u))),
+        poly(nil).is_some_and(|u| syntax.pi(nil.ty, |a| domain(a, u), |b| list_type(b, u, 0))),
+        poly(cons).is_some_and(|u| {
+            syntax.pi(
+                cons.ty,
+                |a| domain(a, u),
+                |b| {
+                    syntax.pi(
+                        b,
+                        |a| syntax.bound(a, 0),
+                        |b| syntax.pi(b, |a| list_type(a, u, 1), |b| list_type(b, u, 2)),
+                    )
+                },
+            )
+        }),
+    ]
+    .into_iter()
+    .all(|ok| ok)
+}
+
+struct Syntax<'a>(&'a Terms);
+impl Syntax<'_> {
+    fn zero(&self, l: Level) -> bool {
+        matches!(self.0.u.levels[l as usize], Univ::Zero)
+    }
+    fn succ(&self, l: Level, f: impl FnOnce(Level) -> bool) -> bool {
+        matches!(self.0.u.levels[l as usize], Univ::Succ(a) if f(a))
+    }
+    fn sort(&self, e: Expr, f: impl FnOnce(Level) -> bool) -> bool {
+        matches!(self.0.nodes[e as usize], Node::Sort(l) if f(l))
+    }
+    fn bound(&self, e: Expr, i: u32) -> bool {
+        matches!(self.0.nodes[e as usize], Node::Bound(j) if i == j)
+    }
+    fn constant(&self, e: Expr, n: Name, f: impl FnOnce(&[Level]) -> bool) -> bool {
+        matches!(&self.0.nodes[e as usize], Node::Const(m, ls) if *m == n && f(ls.as_ref()))
+    }
+    fn pi(&self, e: Expr, a: impl FnOnce(Expr) -> bool, b: impl FnOnce(Expr) -> bool) -> bool {
+        matches!(self.0.nodes[e as usize], Node::Pi(x, y) if a(x) && b(y))
+    }
+    fn app(&self, e: Expr, f: impl FnOnce(Expr) -> bool, a: impl FnOnce(Expr) -> bool) -> bool {
+        matches!(self.0.nodes[e as usize], Node::App(x, y) if f(x) && a(y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::Input;
+    use std::num::NonZeroUsize;
+
+    fn input() -> Input {
+        let mut i = Input::new(NonZeroUsize::new(2).unwrap());
+        i.read(
+            include_str!("../../verification/counterexamples/string-ordinary.ndjson").as_bytes(),
+            None,
+        )
+        .unwrap();
+        i
+    }
+
+    fn declines_signature(name: &str) {
+        let mut i = input();
+        let n = i.env.name(name);
+        let original = i.env.get(n).unwrap().ty;
+        let one = i.t.succ(0);
+        let type_ = i.t.node(Node::Sort(one));
+        let prop = i.t.node(Node::Sort(0));
+        let wrapped = i.t.node(Node::Let(type_, prop, original));
+        let mut d = i.env.get(n).unwrap().clone();
+        d.ty = wrapped;
+        crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+    }
+
+    #[test]
+    fn string_requires_its_stored_type() {
+        declines_signature("String");
+    }
+    #[test]
+    fn char_requires_its_stored_type() {
+        declines_signature("Char");
+    }
+    #[test]
+    fn list_requires_its_stored_type() {
+        declines_signature("List");
+    }
+    #[test]
+    fn nil_requires_its_stored_type() {
+        declines_signature("List.nil");
+    }
+    #[test]
+    fn cons_requires_its_stored_type() {
+        declines_signature("List.cons");
+    }
+    #[test]
+    fn of_nat_requires_its_stored_type() {
+        declines_signature("Char.ofNat");
+    }
+    #[test]
+    fn of_list_requires_its_stored_type() {
+        declines_signature("String.ofList");
+    }
+
+    #[test]
+    fn universe_arities_are_exact() {
+        for name in [
+            "String",
+            "Char",
+            "List",
+            "List.nil",
+            "List.cons",
+            "Char.ofNat",
+            "String.ofList",
+        ] {
+            let mut i = input();
+            let n = i.env.name(name);
+            let mut d = i.env.get(n).unwrap().clone();
+            d.params.push(i.env.name("extra"));
+            crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+        }
+    }
+
+    #[test]
+    fn cons_checks_bound_indices_constant_names_and_universe_arguments() {
+        for variant in 0..6 {
+            let mut i = input();
+            let cons = i.env.name("List.cons");
+            let list = i.env.name("List");
+            let mut d = i.env.get(cons).unwrap().clone();
+            let Node::Pi(domain, body) = i.t.nodes[d.ty as usize] else {
+                unreachable!()
+            };
+            let Node::Pi(head, body) = i.t.nodes[body as usize] else {
+                unreachable!()
+            };
+            let Node::Pi(tail, result) = i.t.nodes[body as usize] else {
+                unreachable!()
+            };
+            let Node::App(former, _) = i.t.nodes[result as usize] else {
+                unreachable!()
+            };
+            let (mut domain, mut head, mut tail, mut result) = (domain, head, tail, result);
+            match variant {
+                0 => {
+                    let b = i.t.node(Node::Bound(1));
+                    result = i.t.app(former, b);
+                }
+                1 => {
+                    let b = i.t.node(Node::Bound(0));
+                    tail = i.t.app(former, b);
+                }
+                2 => head = i.t.node(Node::Bound(1)),
+                3 => {
+                    let u = i.t.level(Univ::Param(d.params[0]));
+                    domain = i.t.node(Node::Sort(u));
+                }
+                4 => {
+                    let former = i.t.constant(list, &[0]);
+                    let b = i.t.node(Node::Bound(2));
+                    result = i.t.app(former, b);
+                }
+                5 => {
+                    let other = i.env.name("OtherList");
+                    let u = i.t.level(Univ::Param(d.params[0]));
+                    let former = i.t.constant(other, &[u]);
+                    let b = i.t.node(Node::Bound(2));
+                    result = i.t.app(former, b);
+                }
+                _ => unreachable!(),
+            }
+            let body = i.t.node(Node::Pi(tail, result));
+            let body = i.t.node(Node::Pi(head, body));
+            d.ty = i.t.node(Node::Pi(domain, body));
+            crate::env::copy_on_write(&mut i.env.decls).insert(cons, Arc::new(d));
+            assert!(
+                !supported(&i.t, &i.env, Known::new(&i.env)),
+                "variant {variant}"
+            );
+        }
+    }
+
+    #[test]
+    fn verdict_follows_bindings_across_snapshots() {
+        let mut i = input();
+        let snapshot = i.env.snapshot_for_checking();
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        let list = i.env.name("List");
+        let saved = Arc::clone(i.env.decls.get(&list).unwrap());
+        assert!(crate::env::copy_on_write(&mut i.env.decls).remove(&list));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+
+        crate::env::copy_on_write(&mut i.env.decls).insert(list, saved);
+        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        let char_ = i.env.name("Char");
+        crate::env::copy_on_write(&mut i.env.name_map).insert(Arc::from("String"), char_);
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
+    }
+
+    #[test]
+    fn declined_string_projection_keeps_its_type_and_syntax() {
+        use crate::{
+            declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
+            env::{Hints, Kind, copy_on_write},
+        };
+
+        for schema_supported in [true, false] {
+            let mut i = input();
+            let sort = i.t.succ(0);
+            let type_ = i.t.node(Node::Sort(sort));
+            let box_name = i.env.name("Box");
+            let mk_name = i.env.name("Box.mk");
+            let box_ty = i.t.constant(box_name, &[]);
+            let nat = i.t.constant(i.env.name("Nat"), &[]);
+            let mk_ty = i.t.node(Node::Pi(nat, box_ty));
+            i.declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature {
+                        name: box_name,
+                        params: vec![],
+                        ty: type_,
+                    },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature {
+                            name: mk_name,
+                            params: vec![],
+                            ty: mk_ty,
+                        },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .unwrap();
+            i.flush().unwrap();
+
+            let string = i.env.name("String");
+            let mut d = i.env.get(string).unwrap().clone();
+            d.kind = Kind::Definition {
+                value: box_ty,
+                hints: Hints::Abbrev,
+            };
+            copy_on_write(&mut i.env.decls).insert(string, Arc::new(d));
+            let of_list = i.env.name("String.ofList");
+            let mut d = i.env.get(of_list).unwrap().clone();
+            let Node::Pi(list_ty, _) = i.t.nodes[d.ty as usize] else {
+                unreachable!()
+            };
+            let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
+            let mk = i.t.constant(mk_name, &[]);
+            let body = i.t.app(mk, zero);
+            let value = i.t.node(Node::Lam(list_ty, body));
+            d.kind = Kind::Definition {
+                value,
+                hints: Hints::Abbrev,
+            };
+            copy_on_write(&mut i.env.decls).insert(of_list, Arc::new(d));
+            if !schema_supported {
+                let of_nat = i.env.name("Char.ofNat");
+                let mut d = i.env.get(of_nat).unwrap().clone();
+                d.params.push(i.env.name("extra"));
+                copy_on_write(&mut i.env.decls).insert(of_nat, Arc::new(d));
+            }
+
+            let literal = i.t.node(Node::Str(Arc::new(String::new())));
+            let projection = i.t.node(Node::Proj(box_name, 0, literal));
+            let mut checker = crate::check::Checker::new(
+                std::mem::take(&mut i.t),
+                &i.env,
+                super::super::Store::default(),
+                vec![],
+            );
+            assert!(checker.check_type(projection, nat).unwrap());
+            let value = checker.en.eval_term(projection).unwrap();
+            let value_type = checker.en.checked_type(value).ok().unwrap();
+            let expected_type = checker.en.eval_term(nat).unwrap();
+            assert!(checker.en.types_agree(value_type, expected_type).unwrap());
+            let reduced = checker.reduce(projection).unwrap();
+            let expected = if schema_supported { zero } else { projection };
+            assert!(checker.en.t.same_structure(reduced, expected));
+            assert_eq!(checker.defeq(projection, zero).unwrap(), schema_supported);
+        }
+    }
+}

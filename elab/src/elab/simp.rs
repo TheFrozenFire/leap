@@ -545,6 +545,7 @@ impl<C: Core> Elab<C> {
                     let old = self.m.transparency();
                     self.m.set_transparency(T::Reducible);
                     let rfl = self.m.info().defeq.contains(&eqn);
+                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
                     let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
                     self.m.set_transparency(old);
                     return Ok(match r? {
@@ -615,6 +616,7 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for eqn in eqns {
             let rfl = self.m.info().defeq.contains(&eqn);
+            let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
             let mut r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
             if matches!(r, Ok(None)) && args.len() > arity {
                 r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, (args.len() - arity) as u32);
@@ -2191,6 +2193,7 @@ impl<C: Core> Elab<C> {
                         let t = self.m.info().simp_set(set).expect("the set").thm(i);
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
+                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
                     if erased || ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
                         continue;
                     }
@@ -2219,6 +2222,7 @@ impl<C: Core> Elab<C> {
                         let t = &ctx.local[i as usize];
                         (t.proof, t.perm, t.rfl, t.origin)
                     };
+                    let rfl = self.rfl_or_backward(rfl, proof);
                     if rfl_only && !rfl || origin.is_some_and(|o| ctx.erased.contains(&o)) {
                         continue;
                     }
@@ -2229,6 +2233,13 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    /// `thm.rfl || (backward.defeqAttrib.useBackward && thm.backwardRfl)`, which decides both whether `dsimp` may
+    /// use a theorem and whether its proof is left implicit (`useImplicitDefEqProof`); a theorem with a constant
+    /// proof is `backwardRfl` when that constant has the `backward_defeq` tag (`isBackwardRflProof`).
+    fn rfl_or_backward(&self, rfl: bool, proof: LocalProof) -> bool {
+        rfl || (self.m.opts().defeq_use_backward && matches!(proof, LocalProof::Const(n) if self.m.info().backward_defeq.contains(&n)))
     }
 
     /// Lean's `tryTheoremWithExtraArgs?`: unify the theorem's left side with `e` (less `extra`
@@ -3451,6 +3462,13 @@ impl<C: Core> Elab<C> {
     /// A constant simp argument (Lean's `.expr (const c)` from `resolveSimpIdTheorem?`): a definition's equation
     /// lemmas or its unfolding (`dsimp`'s only the unfolding), else the constant as a theorem; whether it was taken.
     fn add_simp_const_arg(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, post: bool, dsimp: bool) -> R<bool> {
+        // A constant whose type is a proposition is a theorem, a definition's too (`elabDeclToUnfoldOrTheorem`).
+        if let Some(ty) = self.m.find(c).map(|ci| ci.ty)
+            && self.m.is_prop(ty)
+        {
+            self.add_local_thm(ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
+            return Ok(true);
+        }
         match self.m.find(c).map(|ci| ci.kind.clone()) {
             Some(crate::env::Kind::Def { .. }) if dsimp && !inv => {
                 ctx.unfold.insert(c);
@@ -4032,10 +4050,7 @@ impl<C: Core> Elab<C> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
-        let (name, ty) = {
-            let d = self.m.fdecl(x);
-            (d.name, d.ty)
-        };
+        let ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(ty);
         let r = self.simp(ctx, ty)?;
         if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
@@ -4055,11 +4070,21 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(HypResult::Closed);
         }
+        Ok(HypResult::New(self.replace_hyp_simp_result(g, x, r.expr, hv)?))
+    }
+
+    /// Lean's `applySimpResultToLocalDeclCore` with a new type: hypothesis `x` of goal `g` asserted anew as `hv :
+    /// new_ty` at the end of the context (`assert`, `intro1P`), the old one cleared unless something depends on it
+    /// (`tryClear`); the other hypotheses keep their variables. The new goal is returned.
+    pub(super) fn replace_hyp_simp_result(&mut self, g: u32, x: u32, new_ty: Expr, hv: Expr) -> R<u32> {
+        let d = self.m.mdecl(g);
+        let (target, lctx) = (d.ty, d.lctx);
+        let name = self.m.fdecl(x).name;
         let target = self.m.instantiate_mvars(target);
         // `tryClear` of the old hypothesis fails when the target, another hypothesis or the new type (a simp
         // argument's proof may mention it) depends on it.
-        let new_ty = self.m.instantiate_mvars(r.expr);
-        let depends = self.mentions(target, x) || self.mentions(new_ty, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
+        let new_inst = self.m.instantiate_mvars(new_ty);
+        let depends = self.mentions(target, x) || self.mentions(new_inst, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
             // Through the metavariables assigned since the declaration (a `by` proof in its type).
             let t = self.m.fdecl(y).ty;
             let t = self.m.instantiate_mvars(t);
@@ -4072,10 +4097,10 @@ impl<C: Core> Elab<C> {
         let tag = self.m.mdecl(g).user_name;
         let arrow_ty = {
             let b = self.m.st().lift_loose(target, 0, 1);
-            self.m.st().pi(name, BI::Default, r.expr, b)
+            self.m.st().pi(name, BI::Default, new_ty, b)
         };
         let new = self.m.new_mvar_named(arrow_ty, crate::meta::MKind::SyntheticOpaque, tag);
-        let h = self.m.push_local(name, r.expr, None, BI::Default, false);
+        let h = self.m.push_local(name, new_ty, None, BI::Default, false);
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
@@ -4083,7 +4108,7 @@ impl<C: Core> Elab<C> {
         self.m.assign(nid, lam);
         let v = self.m.st().app(new, hv);
         self.m.assign(g, v);
-        Ok(HypResult::New(self.mvar_id(ng)))
+        Ok(self.mvar_id(ng))
     }
 
     /// `simp_all [args]` (Lean's `SimpAll.main`): every propositional hypothesis is a simp theorem;

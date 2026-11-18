@@ -7,7 +7,7 @@ fn key_hash(expr: O) -> u64 {
     (expr as usize >> 3) as u64
 }
 
-fn entry(map: O, expr: O) -> Option<O> {
+pub(super) fn entry(map: O, expr: O) -> Option<O> {
     unsafe {
         phm::phm_find(map, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key == expr))
             .unwrap().map(|(_, value)| value)
@@ -38,17 +38,28 @@ fn contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (map, key, value) = (a[0] as O, a[1] as O, a[2] as O);
-    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value).map(|map| map as u64) }
+    insert_entry(map, key, value).map(|map| map as u64)
+}
+
+/// Insert an owned key and value into an owned E-graph map.
+pub(super) fn insert_entry(map: O, key: O, value: O) -> R<O> {
+    unsafe { phm::phm_insert(&mut ExprKeys, map, key_hash(key), 1, key, value) }
+}
+
+pub(super) fn root_hash(map: O, expr: O) -> u64 {
+    key_hash(root(map, expr).unwrap_or(expr))
+}
+
+pub(super) fn equal_roots(map: O, lhs: O, rhs: O) -> bool {
+    lhs == rhs || root(map, lhs).is_some_and(|l| root(map, rhs) == Some(l))
 }
 
 fn hash_root<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let expr = a[1] as O;
-    Ok(key_hash(root(a[0] as O, expr).unwrap_or(expr)))
+    Ok(root_hash(a[0] as O, a[1] as O))
 }
 
 fn same_root<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (map, lhs, rhs) = (a[0] as O, a[1] as O, a[2] as O);
-    Ok(u64::from(lhs == rhs || root(map, lhs).is_some_and(|l| root(map, rhs) == Some(l))))
+    Ok(u64::from(equal_roots(a[0] as O, a[1] as O, a[2] as O)))
 }
 
 fn get_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {

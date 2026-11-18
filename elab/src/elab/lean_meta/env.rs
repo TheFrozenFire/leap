@@ -2290,7 +2290,8 @@ pub enum ScopeOp {
 /// What the current module exports to the extensions, as `.olean` stores it: the pair of
 /// `ModuleData.entries` arrays (extension name and its non-empty entries) of the exported and the private level.
 /// A module outside the module system has one level, the private one.
-pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
+/// `consts` are the module's constants, in the environment's order.
+pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name]) -> R<O> {
     let f = rt.find_str("Leap.exportEntriesUnsafe").expect("Leap.exportEntriesUnsafe");
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
@@ -2308,7 +2309,11 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
         let i = ext_idx(unsafe { ctor_get(p, 0) });
         let ext_name = unsafe { ctor_get(p, 1) };
         let name = lean_rt::name::name_string(ext_name);
-        let parts = if decoded(rt, &name)? {
+        let parts = if name == EXPORTED_AXIOMS {
+            let es = exported_axioms(rt, env, p, consts, is_module)?;
+            inc(es);
+            [es, es]
+        } else if decoded(rt, &name)? {
             let mut entries = Vec::new();
             for rec in &records {
                 let es = record_entries(rt, env, rec)?;
@@ -2358,6 +2363,101 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool) -> R<O> {
     // The module's `.ir`: every IR declaration, its initializers and package (Lean's `exportIREntries`).
     let ir = rt.call(rt.host.fns.export_ir_entries, &[env_root.argument(rt, rt.host.fns.export_ir_entries, 0)])? as O;
     Ok(mk(0, &[exported, private, ir], 0))
+}
+
+/// Lean's (private) extension of the axioms each declaration depends on, which importers' `collectAxioms` reads for
+/// imported declarations instead of their bodies.
+const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt";
+
+/// The entries `exportedAxiomsExt` (`ext`, borrowed) exports for the current module (the same at every level), which
+/// its `exportEntriesFnEx` computes from the environment: each of the module's constants in the exported view with
+/// the axioms it depends on, `CollectAxioms.collect` over the private view, an imported declaration's taken from the
+/// entries its module exported. The walk runs on the engine's terms.
+fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, consts: &[Name], is_module: bool) -> R<O> {
+    let mut memo = FxHashMap::default();
+    let mut pairs = Vec::new();
+    for &c in consts {
+        if is_module && !rt.host.elab().m.contains_public(c) {
+            continue;
+        }
+        let axs = axioms_of(rt, env, ext, &mut memo, c)?;
+        let axs: Vec<O> = axs.iter().map(|&a| {
+            let o = lean_name(&mut rt.host, a);
+            inc(o);
+            o
+        }).collect();
+        let n = lean_name(&mut rt.host, c);
+        inc(n);
+        pairs.push(mk(0, &[n, lean_rt::prims::array::mk_array(&axs)], 0));
+    }
+    let f = rt.find_str("Leap.exportedAxiomsEntries").expect("Leap.exportedAxiomsEntries");
+    helper(rt, f, &[lean_rt::prims::array::mk_array(&pairs)])
+}
+
+/// The axioms constant `c` depends on (`CollectAxioms.collect`): an imported declaration's from its module's
+/// `exportedAxiomsExt` entries when they have it, else those of the constants its type and value (an inductive
+/// type's: its constructors) use, and `c` itself when it is an axiom. A constant reached again while its own walk
+/// runs contributes none, as in Lean.
+fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Name, std::rc::Rc<[Name]>>, c: Name) -> R<std::rc::Rc<[Name]>> {
+    if let Some(axs) = memo.get(&c) {
+        return Ok(axs.clone());
+    }
+    if rt.host.elab().m.module_of(c).is_some() {
+        let f = rt.find_str("Leap.importedAxiomsUnsafe").expect("Leap.importedAxiomsUnsafe");
+        let n = lean_name(&mut rt.host, c);
+        inc(env);
+        inc(ext);
+        inc(n);
+        let r = helper(rt, f, &[env, ext, n])?;
+        if !is_scalar(r) {
+            let arr = unsafe { ctor_get(r, 0) };
+            let axs: std::rc::Rc<[Name]> = (0..unsafe { array_size(arr) }).map(|i| native_name(&mut rt.host, unsafe { array_get(arr, i) })).collect();
+            dec(r);
+            memo.insert(c, axs.clone());
+            return Ok(axs);
+        }
+    }
+    memo.insert(c, std::rc::Rc::from([]));
+    let (axiom, roots, ctors) = match rt.host.elab().m.find(c) {
+        None => (false, Vec::new(), Vec::new()),
+        Some(k) => match &k.kind {
+            Kind::Axiom => (true, vec![k.ty], Vec::new()),
+            Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => (false, vec![k.ty, *value], Vec::new()),
+            Kind::Quot(_) => (false, Vec::new(), Vec::new()),
+            Kind::Ctor { .. } | Kind::Rec { .. } => (false, vec![k.ty], Vec::new()),
+            Kind::Induct { ctors, .. } => (false, vec![k.ty], ctors.to_vec()),
+        },
+    };
+    let mut used = Vec::new();
+    {
+        use crate::expr::E;
+        let st = rt.host.elab().m.st_ref();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = roots;
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::Const(n, _) => used.push(n),
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                _ => {}
+            }
+        }
+    }
+    let mut acc = rustc_hash::FxHashSet::default();
+    if axiom {
+        acc.insert(c);
+    }
+    for n in used.into_iter().chain(ctors) {
+        acc.extend(axioms_of(rt, env, ext, memo, n)?.iter().copied());
+    }
+    let axs: std::rc::Rc<[Name]> = acc.into_iter().collect();
+    memo.insert(c, axs.clone());
+    Ok(axs)
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports, wherever its compilation ran.
@@ -3084,7 +3184,7 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
             let changed = changed_extensions(rt, env0, env1)?;
             let names: Vec<O> = changed.into_iter().filter(|(name, _, _)|
-                matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr")
+                matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
             ).map(|(_, n, _)| { inc(n); n }).collect();
             if !names.is_empty() {
                 let names = lean_rt::prims::array::mk_array(&names);

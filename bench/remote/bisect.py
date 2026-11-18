@@ -101,6 +101,9 @@ for c in commits:
     if c in culprits:
         subject = git('log', '-1', '--format=%s', c)
         note = ' (does not build)' if c in broken else ''
+        parents = git('log', '-1', '--format=%P', c).split()
+        if len(parents) > 1:
+            note += f' (merge of {parents[1][:12]} into {parents[0][:12]}; {parents[0][:12]} passes)'
         lines.append(f'{c[:12]} {subject[:100]}{note}')
         lines += [f'  {i}' for i in sorted(culprits[c])]
         print(f'culprit {c[:12]} for {len(culprits[c])} newly failing items in {out.name}: {subject[:100]}{note}')
