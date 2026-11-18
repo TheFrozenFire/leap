@@ -94,7 +94,6 @@ pub enum NameKey {
 }
 #[derive(Default)]
 pub struct Environment {
-    pub(crate) string_support: Arc<crate::nbe::string_schema::Cache>,
     pub decls: Arc<Map<Name, Arc<Decl>>>,
     pub names: crate::arena::Arena<Arc<str>>,
     pub name_map: Arc<Map<Arc<str>, Name>>,
@@ -156,7 +155,6 @@ impl Environment {
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
         Self {
             decls: Arc::clone(&self.decls),
-            string_support: Arc::clone(&self.string_support),
             names: self.names.fork(),
             name_map: Arc::clone(&self.name_map),
             name_keys: self.name_keys.fork(),

@@ -12,8 +12,9 @@ IDLE_TTL=600
 LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute.
+# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
 BUDGET_FLOOR=15
+BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
@@ -347,4 +348,38 @@ requalify() {
       say "requalified $id ($role): its disk came up"
     )
   done < <(cat "$R/quarantine.tsv" 2>/dev/null)
+}
+
+# The shared data's generation: a number shared-write increments after each regeneration of the shared data, which it
+# runs under the exclusive lock $R/shared.lock. Readers take the lock shared: a job for its sync, a validation for its
+# whole run, so that nothing reads a regeneration's half-written state and one validation reads one generation.
+shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
+
+# shared_read_lock: take the shared data's lock shared (descriptor SHARED_FD), waiting while a regeneration runs or
+# waits to run (so readers cannot starve it). A no-op inside a regeneration (REMOTE_SHARED_WRITER) or under a reader
+# that holds the lock for its children (REMOTE_SHARED_HELD).
+shared_read_lock() {
+  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
+  local pid waited=
+  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
+    [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
+    sleep 10
+  done
+  exec {SHARED_FD}>> "$R/shared.lock"
+  flock -s "$SHARED_FD"
+}
+
+shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
+
+# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# once; removed when the compute left is above BUDGET_WARN again).
+budget_warn() {
+  local left
+  left=$(budget_left) || return 0
+  if [ "$left" -lt "$BUDGET_WARN" ]; then
+    [ -e "$R/budget-warning" ] && return 0
+    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+  else
+    rm -f "$R/budget-warning"
+  fi
 }
