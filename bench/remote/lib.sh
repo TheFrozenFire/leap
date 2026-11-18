@@ -205,3 +205,20 @@ reap() {
     )
   done
 }
+
+# The host directories the kernel session's jobs read outside its worktrees and kernel-vm.sh's setup: the regress
+# suite's catalog witnesses (CATALOG_WITNESSES) and official findings (OFFICIAL_FINDINGS).
+KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings)
+
+# sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync.
+sync_kernel_data() {
+  local id=$1 sig d
+  sig=$(find "${KERNEL_DATA[@]}" -printf '%p %s %T@\n' | sort | sha256sum | cut -c1-16)
+  [ "$(cat "$R/shared/$id-kernel-data" 2>/dev/null)" = "$sig" ] && return 0
+  say "syncing the kernel data to $id"
+  for d in "${KERNEL_DATA[@]}"; do
+    vm_ssh "$id" "mkdir -p '$d'"
+    vm_rsync "$id" -aH --delete "$d/" "$id:$d/"
+  done
+  echo "$sig" > "$R/shared/$id-kernel-data"
+}
