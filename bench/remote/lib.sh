@@ -316,7 +316,7 @@ SH
 }
 
 # reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
-# whatever ended its last lease without releasing it.
+# whatever ended its last lease without releasing it, unless it is still downloading its disk.
 reap() {
   local id
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
@@ -324,7 +324,10 @@ reap() {
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      case $(vm_state "$id") in ready|idle|running) vm_release "$id" ;; esac
+      case $(vm_state "$id") in ready|idle|running) ;; *) exit 0 ;; esac
+      # A stop throws away a disk download in progress, which the next resume starts again.
+      [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" != fuseblk ] || exit 0
+      vm_release "$id"
     )
   done
 }
