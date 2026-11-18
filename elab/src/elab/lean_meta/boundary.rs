@@ -261,6 +261,22 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<crate::co
 /// Bring back the engine's Meta settings `enter` replaced: the let variables `whnf` unfolded under
 /// `trackZetaDelta` go to `Meta.State.zetaDeltaFVarIds`, and an exception of Lean code's unfolding predicate stops
 /// the call.
+/// Advance the name generator of the Core state `cs_ref` (borrowed) by `drawn` names (`Leap.advanceNGen`).
+fn advance_ngen<C: Core>(rt: &mut Rt<H<C>>, cs_ref: O, drawn: u64) -> R<()> {
+    if drawn == 0 {
+        return Ok(());
+    }
+    let st = unsafe { *cell_val(cs_ref) };
+    inc(st);
+    let f = rt.find_str("Leap.advanceNGen").expect("Leap.advanceNGen");
+    let st2 = rt.call(f, &[st as u64, lean_rt::prims::num::mk_nat_u64(drawn) as u64])? as O;
+    unsafe {
+        dec(*cell_val(cs_ref));
+        *cell_val(cs_ref) = st2;
+    }
+    Ok(())
+}
+
 pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<crate::core::MetaConfigSaved>) -> R<()> {
     let Some(old) = old else { return Ok(()) };
     let tracked = rt.host.elab().m.exit_meta_config(old);
@@ -279,16 +295,7 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
         }
     }
     let drawn = rt.host.elab().m.lean_fresh() - mark;
-    if drawn > 0 {
-        let st = unsafe { *cell_val(cs_ref) };
-        inc(st);
-        let f = rt.find_str("Leap.advanceNGen").expect("Leap.advanceNGen");
-        let st2 = rt.call(f, &[st as u64, lean_rt::prims::num::mk_nat_u64(drawn) as u64])? as O;
-        unsafe {
-            dec(*cell_val(cs_ref));
-            *cell_val(cs_ref) = st2;
-        }
-    }
+    advance_ngen(rt, cs_ref, drawn)?;
     if let Some(msg) = rt.host.unfold_failure.take() {
         return trap(msg);
     }
@@ -1688,6 +1695,69 @@ fn get_match_equations<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(value)
 }
 
+/// `mkAppM (constName) (xs)` and `mkAppM' (f) (xs)` with the Meta and Core contexts and states: the engine's
+/// application builder (`Elab::mk_app_m_built`), in the environment of Lean code's Core state. The application is
+/// Lean code's own objects where unification left an argument (or `mkAppM'`'s head) as it was, as Lean's
+/// `mkAppN f args` keeps them.
+fn mk_app_m_with<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], by_name: bool) -> R<u64> {
+    let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
+    let lean_xs = a[1] as O;
+    let xs: Vec<Expr> = {
+        let n = unsafe { array_size(lean_xs) };
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            v.push(to_expr_here(rt, unsafe { array_get(lean_xs, i) })?);
+        }
+        v
+    };
+    let head = if by_name {
+        Err(super::syntax::native_name(&mut rt.host, a[0] as O))
+    } else {
+        Ok(to_expr_here(rt, a[0] as O)?)
+    };
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let fresh0 = rt.host.elab().app_builder_fresh;
+    let r = super::overlay::with(rt, env, |rt| {
+        let e = rt.host.elab();
+        Ok(match head {
+            Err(c) => e.mk_app_m_built(c, &xs),
+            Ok(f) => e.mk_app_m_term_built(f, &xs),
+        })
+    })?;
+    let drawn = rt.host.elab().app_builder_fresh - fresh0;
+    advance_ngen(rt, a[5] as O, drawn)?;
+    let built = match engine_err(rt, r) {
+        Ok(b) => b,
+        Err(e) => {
+            leave(rt, a[3] as O, old, &[])?;
+            return e;
+        }
+    };
+    let app = rt.host.elab().m.st().apps(built.head, &built.args);
+    leave(rt, a[3] as O, old, &[app])?;
+    let lean_head = match head {
+        Ok(f) if f == built.head => { inc(a[0] as O); a[0] as O }
+        _ => expr(&mut rt.host, built.head),
+    };
+    let objs: Vec<O> = built.args.iter().zip(&built.from).map(|(&x, from)| match from {
+        Some(k) if xs[*k] == x => unsafe { let o = array_get(lean_xs, *k); inc(o); o },
+        _ => expr(&mut rt.host, x),
+    }).collect();
+    let arr = lean_rt::prims::array::mk_array(&objs);
+    let out = mk_app_n(rt, &[lean_head as u64, arr as u64]);
+    dec(arr);
+    dec(lean_head);
+    ok(out? as O)
+}
+
+fn mk_app_m<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    mk_app_m_with(rt, a, true)
+}
+
+fn mk_app_m_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    mk_app_m_with(rt, a, false)
+}
+
 /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
 /// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
 /// as the native tactics' are, applied to what it closes over.
@@ -1844,6 +1914,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars),
         ("Lean.Meta.mkForallFVars", mk_forall_fvars),
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
+        ("Lean.Meta.mkAppM", mk_app_m),
+        ("Lean.Meta.mkAppM'", mk_app_m_term),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
