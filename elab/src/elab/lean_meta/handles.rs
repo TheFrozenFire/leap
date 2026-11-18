@@ -22,7 +22,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr, KV, KVal};
 use crate::level::{LNode, Level, Levels};
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::name::{NameKey, mk_name_num, mk_name_str};
+use lean_rt::name::{NameKey, mk_cached_name_num, mk_cached_name_str};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 
@@ -428,11 +428,6 @@ fn level_tag(n: LNode) -> usize {
     }
 }
 
-fn persistent(o: O) -> O {
-    mark_persistent(o);
-    o
-}
-
 /// The handle of store term `e`.
 /// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
 /// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
@@ -561,8 +556,8 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
         return o;
     }
     let o = *generated.entry(i).or_insert_with(|| {
-        if prefix_obj.is_null() { *prefix_obj = persistent(mk_name_str(bx(0), prefix)); }
-        persistent(mk_name_num(*prefix_obj, i as usize))
+        if prefix_obj.is_null() { *prefix_obj = mk_cached_name_str(bx(0), prefix); }
+        mk_cached_name_num(*prefix_obj, i as usize)
     });
     map.insert(i, o);
     back.insert(NameKey(o), i);
@@ -1186,7 +1181,7 @@ mod tests {
 
     #[test]
     fn variable_names_follow_their_native_context_and_keep_saved_values_alive() {
-        let name = mk_name_str(bx(0), "a_local_name");
+        let name = lean_rt::name::mk_name_str(bx(0), "a_local_name");
         let mut outer = Handles::default();
         outer.retain_variable_name(name);
         outer.mvar_name.insert(1, name);
@@ -1349,7 +1344,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
             let h = &mut layer.rt.host;
-            let name = mk_name_str(bx(0), "imported_goal");
+            let name = lean_rt::name::mk_name_str(bx(0), "imported_goal");
             h.hs.retain_variable_name(name);
             h.hs.mvar_name.insert(42, name);
             let goals = super::super::lean_goals(h, &[42]);

@@ -6,7 +6,7 @@ use super::MetaHost;
 use crate::core::Core;
 use crate::name::{Name, Part};
 use crate::syntax::{Info, Node, Pre, Syntax as Stx};
-use lean_rt::name::{mk_name_num, mk_name_str};
+use lean_rt::name::{mk_cached_name_num, mk_cached_name_str};
 use lean_rt::obj::*;
 use lean_rt::interp::{Own, R, Rt};
 use std::rc::Rc;
@@ -44,10 +44,9 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     };
     let p = lean_name(h, pre);
     let o = match part {
-        Ok(s) => mk_name_str(p, &s),
-        Err(k) => mk_name_num(p, k as usize),
+        Ok(s) => mk_cached_name_str(p, &s),
+        Err(k) => mk_cached_name_num(p, k as usize),
     };
-    mark_persistent(o);
     h.names.insert(n.0, o);
     o
 }
