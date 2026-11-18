@@ -27,7 +27,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `lambdaTelescope` (no `let`s): the leading lambdas of `e` as locals, and the body.
-    pub(super) fn lambda_telescope(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn lambda_telescope(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
         self.lambda_bounded(e, usize::MAX)
     }
 
