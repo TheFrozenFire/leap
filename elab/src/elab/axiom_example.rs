@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         self.decl_name = name;
         self.set_exporting(false);
-        let (entries, consts) = (self.new_entries.len(), self.effects.consts.len());
+        let (entries, consts, records) = (self.new_entries.len(), self.effects.consts.len(), self.effects.entries.len());
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -116,6 +116,8 @@ impl<C: Core> Elab<C> {
         self.scope = scope;
         self.new_entries.truncate(entries);
         self.effects.consts.truncate(consts);
+        // Its environment goes with it, the extension entries its Lean code's realizations made included.
+        self.effects.entries.truncate(records);
         self.aux_decls.clear();
         r.map(|_| ())
     }

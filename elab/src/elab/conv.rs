@@ -71,10 +71,23 @@ impl<C: Core> Elab<C> {
         let (rhs, g) = self.conv_goal_for(lhs)?;
         let mut gs = vec![self.mvar_id(g)];
         run(self, &mut gs)?;
+        // `mvarId.refl <|> mvarId.inferInstance <|> pure ()` on each goal left.
         for h in gs.clone() {
             if !self.m.is_assigned(h) {
                 let mut one = vec![h];
                 let _ = self.backtracking(&mut one, |me, gs| me.tac_rfl(gs));
+            }
+            if !self.m.is_assigned(h) {
+                let mut one = vec![h];
+                let _ = self.backtracking(&mut one, |me, gs| {
+                    let ty = me.enter_goal(gs[0]);
+                    let Some(v) = me.m.synth_instance(ty)? else { return err("conv: failed to synthesize") };
+                    let mv = me.m.st().mvar(gs[0]);
+                    if !me.m.is_def_eq(mv, v)? {
+                        return err("conv: failed to synthesize");
+                    }
+                    Ok(())
+                });
             }
         }
         self.prune(&mut gs);

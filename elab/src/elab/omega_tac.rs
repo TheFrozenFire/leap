@@ -1300,13 +1300,15 @@ impl<C: Core> Elab<C> {
     /// `omega`.
     pub(super) fn tac_omega(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        self.enter_goal(g);
         let main = self.false_or_by_contra(g)?;
-        let ty = self.goal_type(main);
-        // Lean's `omegaTactic`: the problem proved for a fresh goal of the same type, whose proof becomes an
-        // auxiliary theorem (`mkAuxTheorem` with `zetaDelta`).
+        // Lean's `omegaTactic`: in the goal's context (`withContext`), its hypotheses (`getLocalHyps`), the problem
+        // proved for a fresh goal of the same type, whose proof becomes an auxiliary theorem (`mkAuxTheorem` with
+        // `zetaDelta`).
+        let ty = self.enter_goal(main);
         let fresh = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let g = self.mvar_id(fresh);
-        let hyps: Vec<Expr> = self.m.ctx_fvars(self.m.lctx()).into_iter().map(|x| self.m.st().fvar(x)).collect();
+        let hyps: Vec<Expr> = self.local_hyps().into_iter().map(|x| self.m.st().fvar(x)).collect();
         let st = State {
             atoms: Vec::new(),
             problem: Problem::default(),

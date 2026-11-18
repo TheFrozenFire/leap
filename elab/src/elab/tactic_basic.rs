@@ -987,7 +987,7 @@ impl<C: Core> Elab<C> {
         matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { ctors, nindices, .. }) if ctors.is_empty() || *nindices > 0)
     }
 
-    /// `funext x y …`: `apply funext; intro x` per name; without names, `repeat (apply funext; intro)`.
+    /// `funext x y …`: `apply funext; intro x` per term; without terms, `repeat (apply funext; intro)`.
     pub(super) fn tac_funext(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
         let funext = self.m.n("funext");
         if names.nargs() == 0 {
@@ -1002,10 +1002,11 @@ impl<C: Core> Elab<C> {
             {}
             return Ok(());
         }
+        // `apply funext; intro $x:term` for each, a pattern matched as `intro` matches it.
         for x in names.args() {
             self.apply_const_pub(funext, goals)?;
-            let g = self.main_goal_pub(goals)?;
-            goals[0] = self.intro1(g, x.ident_name())?;
+            let xs = Syntax::node(self.k.null, vec![x.clone()]);
+            self.tac_intro(&xs, goals)?;
         }
         Ok(())
     }
