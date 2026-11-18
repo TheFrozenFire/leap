@@ -253,6 +253,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.async_realized.clear();
+        self.branch_only_realized.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -1349,7 +1350,14 @@ impl<C: Core> Elab<C> {
 
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
-        std::mem::take(&mut self.effects)
+        let mut effects = std::mem::take(&mut self.effects);
+        // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
+        if !self.branch_only_realized.is_empty() {
+            let names = &self.m.st_ref().names;
+            let branch: Vec<serde_json::Value> = self.branch_only_realized.iter().map(|&n| crate::run::name_json(names, n)).collect();
+            effects.entries.retain(|r| !["funIndInfo", "congrKinds"].iter().any(|k| r.get(*k).is_some_and(|v| branch.contains(v))));
+        }
+        effects
     }
 
     /// The `noIndex` records of the command's theorems whose statements have `no_index` annotations, with its

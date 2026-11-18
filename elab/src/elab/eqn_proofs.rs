@@ -65,6 +65,7 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.async_realized.insert(n);
         } else if !self.in_example && self.async_realized.remove(&n) {
+            self.branch_only_realized.remove(&n);
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
             // found before the asynchronous one's original info (`allRealizations`). Not in an `example`, whose
             // environment is discarded.
@@ -117,6 +118,7 @@ impl<C: Core> Elab<C> {
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = private || self.async_proof;
         if self.async_proof && !reserved {
+            self.branch_only_realized.insert(c.name);
             Exported::Absent
         } else if original_view && reserved {
             Exported::AsIs
