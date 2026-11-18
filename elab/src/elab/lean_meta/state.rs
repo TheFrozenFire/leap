@@ -125,6 +125,7 @@ pub struct Fns {
     pub assign: u32,
     pub mk_local_decl: u32,
     pub mk_let_decl: u32,
+    pub mk_aux_decl: u32,
     pub lctx_empty: u32,
     pub mctx_empty: u32,
     pub phm_insert: u32,
@@ -273,9 +274,15 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::StrictImplicit => 2,
             crate::expr::BI::Inst => 3,
         };
-        l = match d.val {
-            None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
-            Some(v) => {
+        // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
+        let aux = rt.host.elab().aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, n)| n);
+        l = match (d.val, aux) {
+            (None, Some(full)) => {
+                let full = lean_name(&mut rt.host, full);
+                call(rt, f.mk_aux_decl, &[l as u64, id as u64, un as u64, ty as u64, full as u64])?
+            }
+            (None, None) => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, bi, 0])?,
+            (Some(v), _) => {
                 let v = expr(&mut rt.host, v);
                 call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
             }
