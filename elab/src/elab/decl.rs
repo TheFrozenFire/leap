@@ -875,9 +875,10 @@ impl<C: Core> Elab<C> {
             },
         };
         self.set_exporting(self.exporting() && exposed);
-        // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls. Lean's
-        // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
-        // the body mentions the name. The parameters come after it, introduced again from the header (Lean's
+        // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls: an
+        // auxiliary declaration, no local instance, that tactics do not use as a hypothesis and Lean code sees as
+        // `.auxDecl` (a tactic may apply it to a recursive goal); made when the body names it or termination hints
+        // make the declaration recursive. The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
@@ -886,7 +887,8 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let f = (short != Name::ANON && self.mentions_ident(val, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
+            let recursive = self.mentions_ident(val, short) || !termination.is_none();
+            let f = (short != Name::ANON && recursive).then(|| self.m.push_local_raw(short, t, None, BI::Default));
             if let Some(f) = f {
                 let id = self.m.fvar_id(f);
                 self.aux_rec_decls.push((id, self.decl_name));

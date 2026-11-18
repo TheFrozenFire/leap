@@ -9,7 +9,7 @@ cwd=$(pwd -P)
 top=$(git -C "$cwd" rev-parse --show-toplevel)
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
-  *) role=worker ;;
+  *) case ${REMOTE_TYPE:-} in xlarge) role=worker-xl ;; '') role=worker ;; *) echo "remote-run: REMOTE_TYPE is xlarge or unset" >&2; exit 2 ;; esac ;;
 esac
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
@@ -60,7 +60,7 @@ if [ "$role" = kernel ]; then
   sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
 fi
-if [ "$role" = worker ]; then
+if [ "$role" != kernel ]; then
   sync_shared "$id"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them.
   vm_ssh "$id" ". /home/agent/.remote-env && cd '$top/elab' && { cargo build --release -q && (cd lean-meta && lake build -q); } > /tmp/remote-build.log 2>&1 || { cat /tmp/remote-build.log; exit 1; }" >&2
@@ -91,8 +91,10 @@ vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=/home/agent/.remote-jobs/current
 echo $$ > $J/pgid
 touch $J/marker
-bash $J/job.sh > $J/out 2> $J/err < /dev/null
+oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
+/usr/bin/time -o $J/peak -f %M bash $J/job.sh > $J/out 2> $J/err < /dev/null
 status=$?
+[ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
   -o -path /home/agent/code/leap-scratch/env-cache -o -path /home/agent/code/leap-scratch/validate-target \
@@ -108,6 +110,11 @@ ran=1
 status=0
 python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$J" || status=$?
 [ "$status" != 255 ] || exit 255
+# The job's peak memory, and whether the VM's kernel killed a process of it for want of memory.
+read -r peak oom < <(vm_ssh "$id" "echo \$(tail -1 $J/peak 2>/dev/null) \$([ -e $J/oom ] && echo oom)")
+type=$(bo info "$id" | jq -r .sandbox.type)
+say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
+[ -z "$oom" ] || say "the job ran out of memory on $id ($type); run it again with REMOTE_TYPE=xlarge for a 32 GB VM"
 outs=$(mktemp)
 tmps+=("$outs")
 for delay in 0 10 30 60 120; do
