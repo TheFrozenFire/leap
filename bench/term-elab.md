@@ -7,7 +7,7 @@ The benchmark for the first milestone of [a Lean stack in Rust](../ideas/rust-st
 | number | what | stock Lean 4.35 |
 | --- | --- | ---: |
 | pass rate | share of the 985 corpus declarations whose elaboration passes the gate below | 100% |
-| instructions | user instructions to elaborate the corpus, Mathlib's environment already loaded | 85.0 G |
+| instructions | user instructions to elaborate the corpus, Mathlib's environment already loaded, on the Boat VMs ([remote/](remote/README.md)) | 84.9 G |
 
 Pass rate comes first: a stack climbs it before speed counts. Instructions count only the elaboration of the declarations, as stock Lean's are measured: not loading the environment, kernel checking or the gate.
 

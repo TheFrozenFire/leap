@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# kernel-vm.sh ID: give VM ID (role `kernel`) what the kernel session's jobs read outside its worktrees: Lake's
+# artifact cache (~/.cache/rk-lake), the Rust toolchain Charon builds with, the Charon and Aeneas binaries
+# (~/code/aeneas-pp) and the kernel gate's inputs (~/bench/arena/_build/tests/{init,mathlib}.ndjson). Run once, and
+# again when these change.
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+id=$1
+exec {fd}>> "$R/lock/$id"
+flock "$fd"
+trap 'vm_release "$id"' EXIT
+vm_up "$id"
+vm_rsync "$id" -aH --delete "$HOME/.cache/rk-lake/" "$id:/home/agent/rk-lake/"
+vm_ssh "$id" ". /home/agent/.remote-env && rustup toolchain install --profile minimal nightly-2026-09-17 --component rustc-dev,llvm-tools,rust-src,miri && mkdir -p /home/agent/code/aeneas-pp/charon /home/agent/bench/arena/_build/tests"
+vm_rsync "$id" -a "$HOME/code/aeneas-pp/bin" "$id:/home/agent/code/aeneas-pp/"
+vm_rsync "$id" -a "$HOME/code/aeneas-pp/charon/bin" "$id:/home/agent/code/aeneas-pp/charon/"
+vm_rsync "$id" -a "$HOME/bench/arena/_build/tests/init.ndjson" "$HOME/bench/arena/_build/tests/mathlib.ndjson" "$id:/home/agent/bench/arena/_build/tests/"
