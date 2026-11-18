@@ -77,6 +77,10 @@ impl Meta {
         self.erased_insts = saved.erased.clone();
         self.kernel_pending.truncate(saved.pending);
         self.environment_limit = saved.limit;
+        self.caches.clear();
+        self.dq.transient.clear();
+        self.dq.fun_info.clear();
+        self.synth.cache.clear();
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
         true
