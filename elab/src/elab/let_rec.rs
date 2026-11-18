@@ -89,7 +89,8 @@ impl<C: Core> Elab<C> {
             // `withAuxLocalDecls`.
             let mut fvars = Vec::new();
             for v in &views {
-                let x = self.m.push_local(v.short, v.ty, None, BI::Default, false);
+                // An auxiliary declaration, no local instance (`withAuxDecl`).
+                let x = self.m.push_local_raw(v.short, v.ty, None, BI::Default);
                 let id = self.m.fvar_id(x);
                 self.aux_rec_decls.push((id, v.decl_name));
                 fvars.push(x);

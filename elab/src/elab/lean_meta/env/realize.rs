@@ -93,7 +93,7 @@ impl Drop for Root {
 unsafe fn drop_root(data: usize) { drop(unsafe { Box::from_raw(data as *mut Root) }); }
 
 #[derive(Default)]
-struct View {
+pub(super) struct View {
     base: FxHashMap<usize, O>,
     envs: FxHashMap<u32, State>,
     epoch: usize,
@@ -104,6 +104,8 @@ struct View {
     order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     scoped_dependency_layer: usize,
     scoped_entries_layer: usize,
+    scope_log: Vec<ScopeOp>,
+    scope_seen: FxHashMap<usize, usize>,
     initial: rustc_hash::FxHashSet<usize>,
     replay_local: rustc_hash::FxHashSet<usize>,
     record_module: Option<(Name, String)>,
@@ -123,7 +125,8 @@ impl Clone for View {
             base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, added_at: self.added_at.clone(),
             consts: self.consts.clone(), dependency_layer: self.dependency_layer, layers_ready: self.layers_ready,
             order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
-            scoped_entries_layer: self.scoped_entries_layer, initial: self.initial.clone(), replay_local: self.replay_local.clone(),
+            scoped_entries_layer: self.scoped_entries_layer, scope_log: self.scope_log.clone(), scope_seen: self.scope_seen.clone(),
+            initial: self.initial.clone(), replay_local: self.replay_local.clone(),
             record_module: self.record_module.clone(), visible: self.visible.clone(), module_error: self.module_error.clone(),
             project: self.project.clone(), carried: self.carried.clone(), entries_layer: self.entries_layer,
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
@@ -147,14 +150,14 @@ impl View {
         view.swap(exts);
         view
     }
-    fn swap(&mut self, exts: &mut Exts) {
+    pub(super) fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, epoch, added_at, consts, dependency_layer, layers_ready,
-            order, scoped_dependency_layer, scoped_entries_layer, initial,
+            order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
-    fn capture(exts: &mut Exts) -> Self {
+    pub(super) fn capture(exts: &mut Exts) -> Self {
         let mut view = Self::take(exts);
         // Derived lookups start empty in an isolated realization; the caller keeps its warmed caches.
         let envs = std::mem::take(&mut view.envs);
@@ -687,6 +690,14 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
+            let retained = owned(rt, graph).unwrap();
+            dec(graph);
+            assert!(!unsafe { is_exclusive(retained) });
+            rt.host.exts.forget_file_terms();
+            assert!(unsafe { is_exclusive(retained) });
+            assert_eq!(unsafe { str_ref(ctor_get(retained, 0)) }, "command-local conversion memo");
+            dec(retained);
             let opts = super::super::super::options::caller(rt).unwrap() as O;
             let profile = rt.profile.replace(lean_rt::interp::Profile::new(u64::MAX, || 0));
             let original = native_options(rt, opts).unwrap();
@@ -829,15 +840,14 @@ mod tests {
             dec(root);
             assert!(rt.host.exts.realizations.immutable.borrow().contains_key(&(cached as usize)));
             dec(frozen);
-            rt.host.exts.forget_terms();
+            rt.host.exts.forget_file_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
             dec(branch);
-            rt.host.exts.forget_terms();
-            assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
-            rt.host.exts.realizations.forget_imported();
-            rt.host.exts.forget_terms();
+            rt.host.exts.forget_file_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             assert!(!rt.host.exts.realizations.immutable.borrow().contains_key(&(cached as usize)));
+            rt.host.exts.realizations.forget_imported();
+            rt.host.exts.forget_terms();
             let held = State(freeze(rt, env, false).unwrap());
             let held_id = scope(held.0);
             let held_context = rt.host.exts.realizations.context(held_id);

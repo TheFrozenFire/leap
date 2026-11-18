@@ -520,7 +520,7 @@ impl<C: Core> Elab<C> {
             match u {
                 UnfoldPre::Delta(c) => {
                     let mut cache = FxHashMap::default();
-                    return Ok(Step::Done(SRes::same(self.delta_expand(e, c, &mut cache))));
+                    return Ok(Step::Done(SRes::same(self.delta_expand(e, &[c], &mut cache))));
                 }
                 UnfoldPre::Local(x) => {
                     let d = self.m.fdecl(x);
@@ -845,48 +845,48 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `deltaExpand`: unfold every occurrence of `c` (`delta?`, `betaRev (useZeta := true)` with the
-    /// arguments), revisiting the result.
-    fn delta_expand(&mut self, e: Expr, c: Name, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    /// Lean's `deltaExpand`: unfold every occurrence of the constants `cs` (`delta?`, `betaRev (useZeta := true)`
+    /// with the arguments), revisiting the result.
+    pub(super) fn delta_expand(&mut self, e: Expr, cs: &[Name], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if let Some(&r) = cache.get(&e) {
             return r;
         }
         let (f, args) = self.m.st_ref().app_args(e);
         let r = if let E::Const(d, us) = self.m.st_ref().get(f)
-            && d == c
+            && cs.contains(&d)
             && let Some(v) = self.m.instantiate_value(d, us)
         {
             let b = self.m.st().beta_zeta(v, &args);
-            self.delta_expand(b, c, cache)
+            self.delta_expand(b, cs, cache)
         } else {
             match self.m.st_ref().get(e) {
                 E::App(g, a) => {
-                    let g2 = self.delta_expand(g, c, cache);
-                    let a2 = self.delta_expand(a, c, cache);
+                    let g2 = self.delta_expand(g, cs, cache);
+                    let a2 = self.delta_expand(a, cs, cache);
                     self.m.st().app(g2, a2)
                 }
                 E::Lam(n, bi, t, b) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().lam(n, bi, t2, b2)
                 }
                 E::Pi(n, bi, t, b) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().pi(n, bi, t2, b2)
                 }
                 E::Let(n, t, v, b, nd) => {
-                    let t2 = self.delta_expand(t, c, cache);
-                    let v2 = self.delta_expand(v, c, cache);
-                    let b2 = self.delta_expand(b, c, cache);
+                    let t2 = self.delta_expand(t, cs, cache);
+                    let v2 = self.delta_expand(v, cs, cache);
+                    let b2 = self.delta_expand(b, cs, cache);
                     self.m.st().mk(E::Let(n, t2, v2, b2, nd))
                 }
                 E::Proj(sn, i, x) => {
-                    let x2 = self.delta_expand(x, c, cache);
+                    let x2 = self.delta_expand(x, cs, cache);
                     self.m.st().mk(E::Proj(sn, i, x2))
                 }
                 E::MData(kv, x) => {
-                    let x2 = self.delta_expand(x, c, cache);
+                    let x2 = self.delta_expand(x, cs, cache);
                     self.m.st().mdata(kv, x2)
                 }
                 _ => e,
@@ -1145,7 +1145,7 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
-        let key = (f, n, self.m.transparency());
+        let key = (f, n, self.m.transparency().max(T::Default));
         if let Some(r) = self.simp_param_deps.get(&key) {
             return r.clone();
         }
@@ -1155,6 +1155,8 @@ impl<C: Core> Elab<C> {
     }
     fn param_deps_core(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
         let saved = self.m.lctx();
+        let transparency = self.m.transparency();
+        self.m.set_transparency(transparency.max(T::Default));
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
             let mut t = ft;
@@ -1186,7 +1188,8 @@ impl<C: Core> Elab<C> {
                     self.mentions(d, xj)
                 }).collect();
                 let xe = self.m.push_local(x, d, None, bi, false);
-                out.push(ParamDeps { inst: bi == BI::Inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
+                let inst = bi != BI::Default && self.m.is_class(d).is_some();
+                out.push(ParamDeps { inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
                 t = self.m.st().instantiate1(b, xe);
@@ -1201,6 +1204,7 @@ impl<C: Core> Elab<C> {
             Some(out)
         })();
         self.m.set_lctx(saved);
+        self.m.set_transparency(transparency);
         r.unwrap_or_default()
     }
 
@@ -1246,7 +1250,8 @@ impl<C: Core> Elab<C> {
     fn simp_app(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         let (f, args) = self.m.st_ref().app_args(e);
         let infos = self.param_deps(f, args.len());
-        let kinds = Self::congr_kinds(&infos);
+        let full = self.param_deps(f, usize::MAX);
+        let kinds = Self::congr_kinds(&full);
         if !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return self.simp_app_auto(ctx, e, &args, &infos, &kinds);
         }
@@ -4045,10 +4050,7 @@ impl<C: Core> Elab<C> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
-        let (name, ty) = {
-            let d = self.m.fdecl(x);
-            (d.name, d.ty)
-        };
+        let ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(ty);
         let r = self.simp(ctx, ty)?;
         if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
@@ -4068,11 +4070,21 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(HypResult::Closed);
         }
+        Ok(HypResult::New(self.replace_hyp_simp_result(g, x, r.expr, hv)?))
+    }
+
+    /// Lean's `applySimpResultToLocalDeclCore` with a new type: hypothesis `x` of goal `g` asserted anew as `hv :
+    /// new_ty` at the end of the context (`assert`, `intro1P`), the old one cleared unless something depends on it
+    /// (`tryClear`); the other hypotheses keep their variables. The new goal is returned.
+    pub(super) fn replace_hyp_simp_result(&mut self, g: u32, x: u32, new_ty: Expr, hv: Expr) -> R<u32> {
+        let d = self.m.mdecl(g);
+        let (target, lctx) = (d.ty, d.lctx);
+        let name = self.m.fdecl(x).name;
         let target = self.m.instantiate_mvars(target);
         // `tryClear` of the old hypothesis fails when the target, another hypothesis or the new type (a simp
         // argument's proof may mention it) depends on it.
-        let new_ty = self.m.instantiate_mvars(r.expr);
-        let depends = self.mentions(target, x) || self.mentions(new_ty, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
+        let new_inst = self.m.instantiate_mvars(new_ty);
+        let depends = self.mentions(target, x) || self.mentions(new_inst, x) || self.m.ctx_fvars(lctx).into_iter().any(|y| y != x && {
             // Through the metavariables assigned since the declaration (a `by` proof in its type).
             let t = self.m.fdecl(y).ty;
             let t = self.m.instantiate_mvars(t);
@@ -4085,10 +4097,10 @@ impl<C: Core> Elab<C> {
         let tag = self.m.mdecl(g).user_name;
         let arrow_ty = {
             let b = self.m.st().lift_loose(target, 0, 1);
-            self.m.st().pi(name, BI::Default, r.expr, b)
+            self.m.st().pi(name, BI::Default, new_ty, b)
         };
         let new = self.m.new_mvar_named(arrow_ty, crate::meta::MKind::SyntheticOpaque, tag);
-        let h = self.m.push_local(name, r.expr, None, BI::Default, false);
+        let h = self.m.push_local(name, new_ty, None, BI::Default, false);
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
@@ -4096,7 +4108,7 @@ impl<C: Core> Elab<C> {
         self.m.assign(nid, lam);
         let v = self.m.st().app(new, hv);
         self.m.assign(g, v);
-        Ok(HypResult::New(self.mvar_id(ng)))
+        Ok(self.mvar_id(ng))
     }
 
     /// `simp_all [args]` (Lean's `SimpAll.main`): every propositional hypothesis is a simp theorem;

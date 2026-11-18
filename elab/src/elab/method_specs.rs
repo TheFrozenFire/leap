@@ -190,11 +190,11 @@ impl<C: Core> Elab<C> {
                 return err(format!("failed to generate unfolding theorem for {}", self.m.st_ref().names.display(impl_name)));
             };
             let name = self.spec_theorem_name(inst, info.private_specs, &format!("{field}_spec"));
-            self.rewrite_spec_thm(&mut ctx, unfold, name)?;
+            self.rewrite_spec_thm(&mut ctx, inst, unfold, name)?;
             if let Some(eqns) = self.eqns_for(impl_name)? {
                 for (i, eqn) in eqns.into_iter().enumerate() {
                     let name = self.spec_theorem_name(inst, info.private_specs, &format!("{field}_spec_{}", i + 1));
-                    self.rewrite_spec_thm(&mut ctx, eqn, name)?;
+                    self.rewrite_spec_thm(&mut ctx, inst, eqn, name)?;
                 }
             }
         }
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `rewriteThm`: `dest : T'` by `Eq.mp` from `eqn : T`, `T'` what simp makes of `T`.
-    fn rewrite_spec_thm(&mut self, ctx: &mut SimpCtx, eqn: Name, dest: Name) -> R<()> {
+    fn rewrite_spec_thm(&mut self, ctx: &mut SimpCtx, inst: Name, eqn: Name, dest: Name) -> R<()> {
         let Some(c) = self.m.find(eqn).cloned() else { return err("method_specs: unknown equation theorem") };
         let r = self.simp(ctx, c.ty)?;
         let proof = self.get_proof(r)?;
@@ -237,7 +237,11 @@ impl<C: Core> Elab<C> {
         let value = self.m.instantiate_mvars(value);
         let ty = self.m.instantiate_mvars(r.expr);
         let kind = super::decl::AuxKind::Thm;
-        let d = super::decl::AuxDecl { name: dest, lparams: c.lparams.clone(), ty, value, kind, exported: self.aux_export(dest, kind), unsafe_: false };
+        // A realization of `inst`'s reserved name: exported as `realizeConst` gives it (a private spec theorem is
+        // found through the realizations, as it is).
+        let spec = crate::env::Const { name: dest, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false };
+        let exported = self.realized_export(inst, &spec);
+        let d = super::decl::AuxDecl { name: dest, lparams: c.lparams.clone(), ty, value, kind, exported, unsafe_: false };
         self.add_aux_decl(d, None, None);
         Ok(())
     }

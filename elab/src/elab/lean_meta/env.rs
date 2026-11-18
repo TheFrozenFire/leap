@@ -20,6 +20,17 @@ type ImageEntryTable = std::rc::Rc<[[std::cell::Cell<O>; 2]]>;
 
 #[path = "env/realize.rs"]
 mod realize;
+
+pub(super) struct Checkpoint(realize::View);
+
+pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
+    Checkpoint(realize::View::capture(exts))
+}
+
+pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
+    let mut view = saved.map_or_else(realize::View::default, |s| s.0.clone());
+    view.swap(exts);
+}
 mod compiler;
 pub(super) mod lifetimes;
 mod maps;
@@ -425,6 +436,12 @@ impl Exts {
             if retired.is_empty() && !collected { break; }
             for o in retired { dec(o); }
         }
+    }
+
+    /// File commands keep their extension states and release their term-conversion roots.
+    pub fn forget_file_terms(&mut self) {
+        self.realizations.end_declaration();
+        self.forget_terms();
     }
 
     pub fn end_declaration(&mut self) {

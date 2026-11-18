@@ -23,6 +23,14 @@ impl<C: Core> Elab<C> {
     /// the environment (not a matcher, nor one of the declaration's own pending constants) whose kinds cast or
     /// resynthesize an argument. Lean's realization swallows a theorem it cannot make; so does this.
     pub(super) fn realize_congr_simp(&mut self, f: Expr) -> R<()> {
+        let transparency = self.m.transparency();
+        self.m.set_transparency(crate::meta::Transparency::Default);
+        let r = self.realize_congr_simp_core(f);
+        self.m.set_transparency(transparency);
+        r
+    }
+
+    fn realize_congr_simp_core(&mut self, f: Expr) -> R<()> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(()) };
         if self.m.info().matchers.contains_key(&c) {
             return Ok(());
@@ -100,7 +108,8 @@ impl<C: Core> Elab<C> {
                     self.realize_congr_simp(f)?;
                 }
                 let infos = self.param_deps(f, args.len());
-                let kinds = Self::congr_kinds(&infos);
+                let full = self.param_deps(f, usize::MAX);
+                let kinds = Self::congr_kinds(&full);
                 let auto = !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) && kinds.len() == args.len();
                 for (i, &a) in args.iter().enumerate() {
                     let visit = match infos.get(i) {
