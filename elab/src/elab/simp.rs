@@ -1112,7 +1112,7 @@ impl<C: Core> Elab<C> {
             }
             let is_iff = self.m.st_ref().const_name(head) == Some(self.m.n("Iff"));
             let lhs = self.m.instantiate_mvars(args[args.len() - 2]);
-            let r = self.simp(ctx, lhs)?;
+            let r = self.with_new_lemmas(ctx, &locals, |me, ctx| me.simp(ctx, lhs))?;
             let (m, zs) = self.m.st_ref().app_args(args[args.len() - 1]);
             let val = self.m.mk_lambda(&zs, r.expr)?;
             if !self.m.with_transparency(T::Instances, |me| me.is_def_eq(m, val))? {
@@ -1375,7 +1375,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `tryAutoCongrTheorem?` gives up where a dependent instance cannot be synthesized at the new
         // arguments; `congrDefault` then simplifies by `congrArgs`.
-        match self.congr_steps(f, cur, infos, kinds, changes)? {
+        match self.congr_steps(f, cur, infos, kinds, changes, None)? {
             Some(r) => Ok(r),
             None => self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos)),
         }
@@ -1384,7 +1384,10 @@ impl<C: Core> Elab<C> {
     /// `f cur = f next`, rewriting the arguments of `changes` one at a time, by `congrArg`, or by
     /// `Eq.ndrec` with the dependent instances equated by `Subsingleton.elim` (resynthesized at the
     /// new argument) and the dependent proofs cast along.
-    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<Option<SRes>> {
+    /// With `new_insts` (conv's congruence, Lean's `subsingletonInstImplicitRhs := false`), a dependent instance at a
+    /// new argument is a fresh metavariable pushed there, a goal after the argument's; otherwise it is kept when its
+    /// type still fits, else synthesized.
+    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>, mut new_insts: Option<&mut Vec<Expr>>) -> R<Option<SRes>> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
         for (i, r) in changes {
@@ -1415,6 +1418,12 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.simp_param_type(f, &next, k)?;
+                if let Some(insts) = new_insts.as_deref_mut() {
+                    let v = self.m.new_mvar(d, crate::meta::MKind::Natural);
+                    insts.push(v);
+                    next[k] = v;
+                    continue;
+                }
                 let at = self.m.infer(cur[k])?;
                 next[k] = if self.m.is_def_eq(at, d)? {
                     cur[k]
@@ -1502,7 +1511,7 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)? else { return Ok(None) };
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, None)? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
         }
@@ -1580,7 +1589,9 @@ impl<C: Core> Elab<C> {
             goals.push(h);
             changes.push((i, SRes { expr: r, proof: Some(h) }));
         }
-        let Some(r) = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)? else { return err("congruence: failed to synthesize a dependent instance") };
+        let mut insts = Vec::new();
+        let Some(r) = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return err("congruence: failed to synthesize a dependent instance") };
+        goals.extend(insts);
         Ok((r, goals))
     }
 
@@ -1906,10 +1917,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
-    /// theorems and a fresh cache, both restored after.
+    /// theorems and a fresh cache, both restored after; otherwise a fresh cache when the discharger is not
+    /// well behaved (a tactic, which may use the new variables: Lean's `wellBehavedDischarge := false`).
     fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         if !ctx.cfg.contextual {
-            return f(self, ctx);
+            if ctx.disch.is_none() {
+                return f(self, ctx);
+            }
+            let cache = std::mem::take(&mut ctx.cache);
+            let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
+            let out = f(self, ctx);
+            ctx.cache = cache;
+            ctx.dsimp_cache = dsimp_cache;
+            return out;
         }
         let start = ctx.local.len();
         let cache = std::mem::take(&mut ctx.cache);
@@ -2558,7 +2578,9 @@ impl<C: Core> Elab<C> {
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
             });
             self.m.set_lctx(lctx);
-            return Ok(ok.is_ok().then(|| self.m.instantiate_mvars(g)));
+            // A proof that still has metavariables is no discharge.
+            let proof = self.m.instantiate_mvars(g);
+            return Ok((ok.is_ok() && !self.m.st_ref().has_mvar(proof)).then_some(proof));
         }
         if ctx.norm_cast == Some(NormCastStep::Up) {
             // `NormCast.prove`: a hypothesis of the type.
@@ -3756,13 +3778,8 @@ impl<C: Core> Elab<C> {
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
-            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
-            // its left side's head are wildcards.
-            use crate::meta::discr::Key;
-            let keys = match keys[0] {
-                Key::Const(_, n) | Key::FVar(_, n) => std::iter::once(keys[0]).chain((0..n).map(|_| Key::Star)).collect(),
-                _ => keys,
-            };
+            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
+            let keys = no_index_at_args(&keys);
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
             ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
@@ -4493,4 +4510,39 @@ fn subst_level_mvars(lv: &mut crate::level::LevelStore, l: Level, map: &FxHashMa
         }
         _ => l,
     }
+}
+
+/// Lean's `DiscrTree.mkPath` with `noIndexAtArgs` (how `simp` indexes a proof term), from the full path `keys`: an
+/// application's arguments are wildcards; a projection's structure, which `pushArgs` pushes besides its arguments,
+/// keeps its own key under the same rule.
+fn no_index_at_args(keys: &[crate::meta::discr::Key]) -> Vec<crate::meta::discr::Key> {
+    use crate::meta::discr::Key;
+    // The index after the subtree starting at `i`.
+    fn skip(keys: &[Key], i: usize) -> usize {
+        let mut j = i + 1;
+        for _ in 0..keys[i].arity() {
+            j = skip(keys, j);
+        }
+        j
+    }
+    fn go(keys: &[Key], i: usize, out: &mut Vec<Key>) -> usize {
+        let k = keys[i];
+        out.push(k);
+        match k {
+            Key::Const(_, n) | Key::FVar(_, n) => {
+                out.extend((0..n).map(|_| Key::Star));
+                (0..n).fold(i + 1, |j, _| skip(keys, j))
+            }
+            Key::Proj(_, _, n) => {
+                out.extend((0..n).map(|_| Key::Star));
+                let j = (0..n).fold(i + 1, |j, _| skip(keys, j));
+                go(keys, j, out)
+            }
+            Key::Arrow => go(keys, i + 1, out),
+            _ => i + 1,
+        }
+    }
+    let mut out = Vec::with_capacity(keys.len());
+    go(keys, 0, &mut out);
+    out
 }
