@@ -1475,6 +1475,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// The scalar offset of `Term.Context.holesAsSyntheticOpaque` among the context's `Bool`s (`mayPostpone`, `errToSorry`,
+/// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
+/// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
+const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+
 // `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
 // contexts and references: the native term elaborator.
 fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1482,9 +1487,14 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, meta_ctx, ms_ref, a[8] as O, a[9] as O)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
-    // `Term.Context.mayPostpone` (its first `Bool`): the caller's, as Lean's `elabTerm` runs under it.
-    let may_postpone = unsafe { *ctor_scalar(a[4] as O, ctor_num_objs(a[4] as O), 0) != 0 };
+    // `Term.Context.mayPostpone` (its first `Bool`) and `holesAsSyntheticOpaque` (its tenth): the caller's, as Lean's
+    // `elabTerm` runs under them.
+    let (may_postpone, holes_opaque) = unsafe {
+        let n = ctor_num_objs(a[4] as O);
+        (*ctor_scalar(a[4] as O, n, 0) != 0, *ctor_scalar(a[4] as O, n, TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE) != 0)
+    };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
@@ -1493,6 +1503,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
+    rt.host.elab().holes_as_synthetic_opaque = outer_holes;
     let r = r?;
     if rt.trace_frames {
         let e = rt.host.elab();

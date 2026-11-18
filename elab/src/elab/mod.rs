@@ -377,6 +377,8 @@ pub struct Elab<C: Core> {
     pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
     /// Elaborating a `match` pattern (Lean's `inPattern`): holes and `?x` make fresh natural metavariables.
     pub in_pattern: bool,
+    /// Lean's `holesAsSyntheticOpaque` (set by `refine'`): `_` outside patterns makes a synthetic opaque metavariable.
+    pub holes_as_synthetic_opaque: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -484,6 +486,7 @@ impl<C: Core> Elab<C> {
             module_file: false,
             pending_matcher: None,
             in_pattern: false,
+            holes_as_synthetic_opaque: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
