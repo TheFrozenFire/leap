@@ -47,8 +47,9 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 role_type() { case $1 in worker) echo large ;; *) echo xlarge ;; esac; }
 
 # vm_up ID TYPE: resume VM ID if it is not running (as size TYPE), push its auto-stop out for the lease, wait for its disk, write its
-# ssh_config, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM Boat reports
-# broken (state `error`, health `degraded`) and for one that does not come up within the bounds below.
+# ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
+# Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
+# whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
 vm_up() {
   local id=$1 type=$2 info state health cur r
   for _ in $(seq 100); do
@@ -81,8 +82,17 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 144); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 12 minutes (a healthy one takes 5 to 10)"; return 1; }
+  vm_ssh "$id" 'for _ in $(seq 240); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
+    || { say "$id: no ssh, or its disk did not come up in 20 minutes (a healthy one takes 5 to 15)"; return 1; }
+  # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
+  # job; the shared data's sync record on the host would not notice.
+  local missing
+  missing=$(vm_ssh "$id" 'for f in /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 \
+    /home/agent/.cargo/bin/cargo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl \
+    /home/agent/code/leap-scratch/verif-elab/corpus.jsonl /home/agent/code/leap-scratch/snap/mathlib \
+    /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean; do [ -e $f ] || echo $f; done') ||
+    { say "$id: no ssh for the seed check"; return 1; }
+  [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
 }
 
@@ -199,25 +209,29 @@ lease() {
     mark=$R/priority/$role.$$
     touch "$mark"
   fi
-  home=$(cat "$R/affinity/$key" 2>/dev/null || true)
-  if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
-    home=$(homes "$role" | head -1)
-    [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
-    echo "$home" > "$R/affinity/$key"
-  fi
-  ids="$home $(homes "$role" | grep -vx "$home" || true)"
   while :; do
     if [ -z "$mark" ] && priority_waiting "$role"; then
       [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
       sleep 10
       continue
     fi
+    # The pool is read again every round: VMs come (refills) and go (quarantine) while a lease waits.
+    home=$(cat "$R/affinity/$key" 2>/dev/null || true)
+    if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
+      home=$(homes "$role" | head -1)
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+      echo "$home" > "$R/affinity/$key"
+    fi
+    ids="$home $(homes "$role" | grep -vx "$home" || true)"
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
-        LEASED=$id
-        [ -z "$mark" ] || rm -f "$mark"
-        return 0
+        # A VM quarantined between reading the pool and taking its lock is not leased.
+        if pool "$role" | grep -qx "$id"; then
+          LEASED=$id
+          [ -z "$mark" ] || rm -f "$mark"
+          return 0
+        fi
       fi
       exec {LEASE_FD}>&-
     done
