@@ -396,7 +396,7 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
 }
 
-/// A persistent constructor in immutable-cache storage. Fields consume their values as in `alloc_ctor`.
+/// A persistent constructor for context-independent immutable caches. Fields consume their values as in `alloc_ctor`.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
     unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
@@ -959,7 +959,7 @@ mod tests {
                     assert_eq!((*cached).rc, 0);
                     assert_eq!((*ctor_get(cached, 1)).rc, 0);
                     assert_eq!(str_bytes(ctor_get(cached, 1)), text.as_bytes());
-                    assert_eq!(*(ctor_get(cached, 1) as *const u8).add(7), STRING);
+                    assert_eq!(tag(ctor_get(cached, 1)), STRING);
                 }
                 dec(ordinary);
                 let start = heartbeats();
