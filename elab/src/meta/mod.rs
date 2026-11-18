@@ -342,6 +342,8 @@ pub struct Meta {
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
+    /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
+    membership_pool: Vec<ctx::Membership>,
     pub env: Env,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
@@ -533,6 +535,7 @@ impl Meta {
         let mut m = Meta {
             st,
             realization_stores: Vec::new(),
+            membership_pool: Vec::new(),
             env,
             info,
             fvars: vec![FVarDecl {

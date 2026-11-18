@@ -72,6 +72,10 @@ impl Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let mut inner = Meta::with_known(empty, Env::new(Vec::new()), Info::default(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
+        // A cleared table of an earlier realization, if any.
+        if let Some(m) = inner.membership_pool.pop() {
+            inner.ctx_membership = m;
+        }
         inner.visible = env.visible.clone();
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();
@@ -105,6 +109,9 @@ impl Meta {
         let (revision, wf) = inner.realization_parent.take().expect("an isolated realization");
         inner.env.select(revision);
         inner.env.wf = wf;
+        let mut membership = std::mem::take(&mut inner.ctx_membership);
+        membership.clear();
+        inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.local_len();
@@ -115,7 +122,7 @@ impl Meta {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores);
+        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
     }
 }
