@@ -3446,6 +3446,13 @@ impl<C: Core> Elab<C> {
     /// A constant simp argument (Lean's `.expr (const c)` from `resolveSimpIdTheorem?`): a definition's equation
     /// lemmas or its unfolding (`dsimp`'s only the unfolding), else the constant as a theorem; whether it was taken.
     fn add_simp_const_arg(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, post: bool, dsimp: bool) -> R<bool> {
+        // A constant whose type is a proposition is a theorem, a definition's too (`elabDeclToUnfoldOrTheorem`).
+        if let Some(ty) = self.m.find(c).map(|ci| ci.ty)
+            && self.m.is_prop(ty)
+        {
+            self.add_local_thm(ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
+            return Ok(true);
+        }
         match self.m.find(c).map(|ci| ci.kind.clone()) {
             Some(crate::env::Kind::Def { .. }) if dsimp && !inv => {
                 ctx.unfold.insert(c);

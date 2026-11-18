@@ -13,11 +13,14 @@ use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
-/// One type of an inductive block: its command's declaration syntax, constructors and name.
+/// One type of an inductive block: its command's declaration syntax, constructors and name, and the name whose last
+/// component names the type's local while it is elaborated (`shortDeclName`; a `coinductive` predicate's, for its
+/// flat type).
 pub(super) struct IndView<'a> {
     pub d: Syntax,
     pub ctors: Ctors<'a>,
     pub name: Name,
+    pub short: Name,
 }
 
 /// Where a block's constructors come from.
@@ -44,7 +47,7 @@ impl<C: Core> Elab<C> {
     /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
     /// constructors in order.
     pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
-        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name }], vars)
+        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name, short: name }], vars)
     }
 
     /// Lean's `elabInductiveViews` for the block `views` (a `mutual` block's inductive types, or one `inductive` or
@@ -178,7 +181,7 @@ impl<C: Core> Elab<C> {
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
             let short = {
-                let last = self.m.st_ref().names.last_str(v.name).unwrap_or_default().to_string();
+                let last = self.m.st_ref().names.last_str(v.short).unwrap_or_default().to_string();
                 self.m.n(&last)
             };
             let ind = self.m.push_local(short, header, None, BI::Default, false);

@@ -561,6 +561,9 @@ impl<C: Core> Elab<C> {
                 add(self, &mut set, t);
             }
         }
+        // `saveEqn` sorts the target's dependencies once. Additional relevant propositions and their
+        // dependencies are appended, so they do not take names before the target's own binders during `intros`.
+        let mut set: Vec<Expr> = g.ctx.iter().copied().filter(|z| set.contains(z)).collect();
         loop {
             let mut modified = false;
             for &z in &g.ctx {
@@ -578,8 +581,7 @@ impl<C: Core> Elab<C> {
                 break;
             }
         }
-        let ordered: Vec<Expr> = g.ctx.iter().copied().filter(|z| set.contains(z)).collect();
-        let ty = self.m.mk_forall(&ordered, target)?;
+        let ty = self.m.mk_forall(&set, target)?;
         self.simp_eqn_type(ty)
     }
 
