@@ -4,6 +4,12 @@
 use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::Info, modules::ModuleSet, name::Name};
 
+pub(super) struct Parent {
+    revision: usize,
+    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
+}
+
 pub struct Environment {
     revision: usize,
     constants: usize,
@@ -13,6 +19,7 @@ pub struct Environment {
     info: Info,
     modules: Option<crate::modules::Modules>,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
     rank: std::rc::Rc<[u32]>,
     trie: super::discr::Trie,
     visible: Option<ModuleSet>,
@@ -34,6 +41,7 @@ pub struct Checkpoint {
     info: Info,
     modules: Option<crate::modules::Modules>,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
     trie: super::discr::Trie,
     local: super::localinst::LocalInsts,
     xcache: super::xcache::XCache,
@@ -50,7 +58,7 @@ impl Meta {
     pub fn environment_checkpoint(&self) -> Checkpoint {
         Checkpoint {
             revision: self.env.revision(), generation: self.environment_generation,
-            info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(),
+            info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(), structural: self.env.structural.clone(),
             trie: self.inst_trie.clone(), local: self.local.environment(),
             xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
@@ -65,6 +73,7 @@ impl Meta {
         }
         self.env.select(saved.revision);
         self.env.wf = saved.wf.clone();
+        self.env.structural = saved.structural.clone();
         self.info.restore(saved.info.clone_for_realization());
         self.modules = saved.modules.clone();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
@@ -115,7 +124,7 @@ impl Meta {
         Environment {
             revision: self.env.revision(), constants: self.env.len(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
-            wf: self.env.wf.clone(), rank: self.import_rank.clone(), trie, visible,
+            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
             import_all_modules: self.import_all_modules.clone(),
@@ -149,7 +158,8 @@ impl Meta {
         let revision = inner.env.revision();
         inner.env.select(env.revision);
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
-        inner.realization_parent = Some((revision, wf));
+        let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
+        inner.realization_parent = Some(Parent { revision, wf, structural });
         inner.hb.counted = inner.st.ex.local_len();
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
@@ -161,9 +171,10 @@ impl Meta {
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
         inner.restore(super::Saved { trail: 0, postponed: Vec::new() });
-        let (revision, wf) = inner.realization_parent.take().expect("an isolated realization");
+        let Parent { revision, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
         inner.env.select(revision);
         inner.env.wf = wf;
+        inner.env.structural = structural;
         Self::swap_realization_data(self, &mut inner);
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.local_len();

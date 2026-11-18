@@ -40,12 +40,12 @@ mod tests {
         let prop = st.prop();
         let ty = st.mk(E::MData(kv, prop));
         let c = Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
-        let exported = Writer::module(&st, &[&c]);
+        let exported = Writer::module(&st, &[&c], &FxHashMap::default());
         let packet = Writer::transport(&st, &[&c]);
         assert_ne!(packet, exported);
         let (st, cs) = crate::ingest::read_module(st, &packet);
         assert_eq!(cs[0].ty, ty);
-        assert_eq!(Writer::module(&st, &cs.iter().collect::<Vec<_>>()), exported);
+        assert_eq!(Writer::module(&st, &cs.iter().collect::<Vec<_>>(), &FxHashMap::default()), exported);
         assert_eq!(Writer::transport(&st, &cs.iter().collect::<Vec<_>>()), packet);
     }
 }
@@ -68,9 +68,12 @@ impl<'a> Writer<'a> {
 
     /// The output of the constants `cs`: a constant of an inductive block comes with the block, written where its
     /// first type is.
-    pub fn module(st: &'a Store, cs: &[&Const]) -> Vec<u8> {
+    pub fn module(st: &'a Store, cs: &[&Const], structural: &FxHashMap<Name, crate::env::StructuralEqnInfo>) -> Vec<u8> {
         let mut w = Writer::new(st);
         w.constants(cs);
+        for c in cs {
+            if let Some(info) = structural.get(&c.name) { w.structural_eqn(c.name, info); }
+        }
         w.out
     }
 
@@ -80,6 +83,35 @@ impl<'a> Writer<'a> {
         w.metadata = true;
         w.constants(cs);
         w.out
+    }
+
+    fn structural_eqn(&mut self, name: Name, info: &crate::env::StructuralEqnInfo) {
+        let name = self.name(name);
+        let lparams = self.names_of(&info.lparams);
+        let ty = self.expr(info.ty);
+        let value = self.expr(info.value);
+        let names = self.names_of(&info.decl_names);
+        self.out.push(37);
+        self.nat(name);
+        self.nats(&lparams);
+        self.nat(ty);
+        self.nat(value);
+        self.nats(&names);
+        self.nat(info.rec_arg_pos as u64);
+        self.nat(info.num_fixed as u64);
+        self.nat(info.perms.len() as u64);
+        for perm in &info.perms {
+            self.nat(perm.len() as u64);
+            for k in perm { self.nat(k.map_or(0, |k| k as u64 + 1)); }
+        }
+        self.nat(info.rev_deps.len() as u64);
+        for deps in &info.rev_deps {
+            self.nat(deps.len() as u64);
+            for dep in deps {
+                self.nat(dep.len() as u64);
+                for &k in dep { self.nat(k as u64); }
+            }
+        }
     }
 
     fn constants(&mut self, cs: &[&Const]) {

@@ -486,7 +486,7 @@ pub struct Meta {
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
     pub(crate) environment_limit: usize,
-    realization_parent: Option<(usize, crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>)>,
+    realization_parent: Option<realize::Parent>,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
