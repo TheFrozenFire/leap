@@ -137,6 +137,18 @@ struct Chunk {
 const CHUNK_HEADER: usize = std::mem::size_of::<Chunk>();
 static NEXT_OWNER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
+/// Immutable cache objects use their own bump storage for the process lifetime.
+struct Permanent {
+    next: *mut u8,
+    end: *mut u8,
+    reserved: usize,
+    live: usize,
+}
+
+impl Permanent {
+    const fn new() -> Self { Self { next: ptr::null_mut(), end: ptr::null_mut(), reserved: 0, live: 0 } }
+}
+
 struct Free {
     /// The head of each size class's list; a free cell's first word is the next one.
     heads: [*mut u8; SMALL / 8 + 1],
@@ -152,12 +164,13 @@ struct Free {
     chunk_size: usize,
     owner: usize,
     reclaim_at: usize,
+    permanent: Permanent,
 }
 
 impl Free {
     const fn new() -> Self {
         Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0,
-            chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 64 << 20 }
+            chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 64 << 20, permanent: Permanent::new() }
     }
 }
 
@@ -166,7 +179,7 @@ thread_local! {
 }
 
 /// Bytes reserved by this thread's small-object allocator.
-pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { (*f.get()).reserved }) }
+pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { let f = &*f.get(); f.reserved + f.permanent.reserved }) }
 
 /// Reserved bytes and live bytes, excluding free-list cells and unused chunk tails. Scans the free lists.
 pub fn small_object_memory() -> (usize, usize) {
@@ -180,7 +193,7 @@ pub fn small_object_memory() -> (usize, usize) {
                 cell = *(cell as *const *mut u8);
             }
         }
-        (f.reserved, f.reserved - unused)
+        (f.reserved + f.permanent.reserved, f.reserved - unused + f.permanent.live)
     })
 }
 
@@ -281,6 +294,28 @@ unsafe fn raw_alloc(sz: usize) -> O {
     })
 }
 
+/// Allocate a cache object with the same heartbeat accounting as ordinary object allocation.
+unsafe fn permanent_alloc(sz: usize) -> O {
+    if sz > SMALL { return unsafe { big_alloc(sz) }; }
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        f.beats += 1;
+        let p = &mut f.permanent;
+        let bytes = align8(sz);
+        if p.end as usize - (p.next as usize) < bytes {
+            let chunk = alloc(Layout::from_size_align_unchecked(CHUNK, 8));
+            if chunk.is_null() { panic!("out of memory"); }
+            p.next = chunk;
+            p.end = chunk.add(CHUNK);
+            p.reserved += CHUNK;
+        }
+        let object = p.next;
+        p.next = object.add(bytes);
+        p.live += bytes;
+        object as O
+    })
+}
+
 #[cold]
 unsafe fn carve(f: &mut Free, sz: usize) -> O {
     unsafe {
@@ -358,8 +393,18 @@ unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
 /// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
 pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
+    unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
+}
+
+/// A persistent constructor in immutable-cache storage. Fields consume their values as in `alloc_ctor`.
+pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
+    let sz = align8(8 + 8 * num_objs + scalar_sz);
+    unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
+}
+
+#[inline(always)]
+unsafe fn init_ctor(o: O, tag: u8, num_objs: usize, sz: usize) {
     unsafe {
-        let o = raw_alloc(sz);
         init(o, tag, num_objs as u8, sz as u16);
         // The scalar area is whole words, usually few.
         let w = (o as *mut u64).add(1 + num_objs);
@@ -373,9 +418,9 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
             n => ptr::write_bytes(w, 0, n),
         }
         watch(o, "alloc_ctor");
-        o
     }
 }
+
 #[inline(always)]
 pub unsafe fn ctor_num_objs(o: O) -> usize {
     unsafe { (*o).other as usize }
@@ -449,8 +494,12 @@ pub unsafe fn sarray_data(o: O) -> *mut u8 {
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
 pub unsafe fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
+    unsafe { let o = raw_alloc(32 + cap); init_string(o, s, cap, len_chars); o }
+}
+
+#[inline(always)]
+unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
     unsafe {
-        let o = raw_alloc(32 + cap);
         init(o, STRING, 0, 0);
         let p = o as *mut u8;
         *(p.add(8) as *mut usize) = s.len() + 1;
@@ -458,12 +507,24 @@ pub unsafe fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
         *(p.add(24) as *mut usize) = len_chars;
         ptr::copy_nonoverlapping(s.as_ptr(), p.add(32), s.len());
         *p.add(32 + s.len()) = 0;
-        o
     }
 }
+
 pub fn mk_string(s: &str) -> O {
     unsafe { alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count()) }
 }
+
+/// A persistent string in immutable-cache storage.
+pub fn mk_cached_string(s: &str) -> O {
+    unsafe {
+        let cap = s.len() + 1;
+        let o = permanent_alloc(32 + cap);
+        init_string(o, s.as_bytes(), cap, s.chars().count());
+        (*o).rc = 0;
+        o
+    }
+}
+
 /// The bytes of a string object, without the terminator.
 #[inline(always)]
 pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
@@ -872,6 +933,58 @@ mod tests {
             *(cell as *mut *mut u8) = f.heads[bytes / 8];
             f.heads[bytes / 8] = cell as *mut u8;
         }
+    }
+
+    #[test]
+    fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
+        std::thread::spawn(|| {
+            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_eq, name_hash};
+            assert_eq!(small_object_reserved(), 0);
+            let mut saved = Vec::new();
+            for i in 0..8192 {
+                let text = match i % 3 {
+                    0 => format!("cached_{i}"),
+                    1 => format!("α_日本語_{i}"),
+                    _ => "long".repeat(160),
+                };
+                let start = heartbeats();
+                let cached = mk_cached_name_str(bx(0), &text);
+                let beats = heartbeats() - start;
+                let start = heartbeats();
+                let ordinary = mk_name_str(bx(0), &text);
+                assert_eq!(heartbeats() - start, beats);
+                unsafe {
+                    assert!(name_eq(cached, ordinary));
+                    assert_eq!(name_hash(cached), name_hash(ordinary));
+                    assert_eq!((*cached).rc, 0);
+                    assert_eq!((*ctor_get(cached, 1)).rc, 0);
+                    assert_eq!(str_bytes(ctor_get(cached, 1)), text.as_bytes());
+                    assert_eq!(*(ctor_get(cached, 1) as *const u8).add(7), STRING);
+                }
+                dec(ordinary);
+                let start = heartbeats();
+                let cached_num = mk_cached_name_num(cached, i);
+                let beats = heartbeats() - start;
+                let start = heartbeats();
+                let ordinary_num = mk_name_num(cached, i);
+                assert_eq!(heartbeats() - start, beats);
+                assert!(unsafe { name_eq(cached_num, ordinary_num) });
+                dec(ordinary_num);
+                saved.push(cached_num);
+            }
+            let released = FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) });
+            assert!(released > 0);
+            assert_eq!(FREE.with(|f| unsafe { (*f.get()).reserved }), 0);
+            let (reserved, live) = small_object_memory();
+            assert!(reserved >= live && live > 8192 * 32);
+            for (i, cached) in saved.into_iter().enumerate() {
+                unsafe {
+                    assert_eq!((*cached).rc, 0);
+                    assert_eq!(unbx(ctor_get(cached, 1)), i);
+                    assert_eq!((*ctor_get(cached, 0)).rc, 0);
+                }
+            }
+        }).join().unwrap();
     }
 
     #[test]

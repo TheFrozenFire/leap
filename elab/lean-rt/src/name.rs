@@ -285,6 +285,30 @@ pub fn mk_name_num(p: O, k: usize) -> O {
     }
 }
 
+/// `Name.str` in immutable-cache storage, consuming its prefix.
+pub fn mk_cached_name_str(p: O, s: &str) -> O {
+    unsafe {
+        let o = alloc_cached_ctor(1, 2, 8);
+        let h = mix_hash(name_hash(p), string_hash(s.as_bytes()));
+        ctor_set(o, 0, p);
+        ctor_set(o, 1, mk_cached_string(s));
+        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
+        o
+    }
+}
+
+/// `Name.num` in immutable-cache storage, consuming its prefix.
+pub fn mk_cached_name_num(p: O, k: usize) -> O {
+    unsafe {
+        let o = alloc_cached_ctor(2, 2, 8);
+        let h = mix_hash(name_hash(p), k as u64);
+        ctor_set(o, 0, p);
+        ctor_set(o, 1, bx(k));
+        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
+        o
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
