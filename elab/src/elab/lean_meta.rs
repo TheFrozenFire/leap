@@ -2062,8 +2062,6 @@ impl<C: Core> Elab<C> {
         id
     }
 
-    /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
-    /// `attrInstance`) through `LeapMeta.runAttribute`.
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
@@ -2091,6 +2089,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
+    /// `attrInstance`) through `LeapMeta.runAttribute`.
     pub(super) fn lean_meta_handler(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
