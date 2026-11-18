@@ -105,18 +105,37 @@ mod tests {
         let mut current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
         current.insert(1, constant(1));
         let mut saved = current.clone();
-        let dependency = current.get(&0).unwrap() as *const Const;
-        let inherited = current.get(&1).unwrap() as *const Const;
+        let dependency = current.get(&0, &constant(0)).unwrap() as *const Const;
+        let inherited = current.get(&1, &constant(1)).unwrap() as *const Const;
         current.insert(2, constant(2));
         saved.insert(3, constant(3));
-        assert_eq!(saved.get(&0).unwrap() as *const Const, dependency);
-        assert_eq!(current.get(&0).unwrap() as *const Const, dependency);
-        assert_eq!(saved.get(&1).unwrap() as *const Const, inherited);
-        assert_eq!(current.get(&1).unwrap() as *const Const, inherited);
-        assert!(current.get(&3).is_none());
-        assert!(saved.get(&2).is_none());
+        assert_eq!(saved.get(&0, &constant(0)).unwrap() as *const Const, dependency);
+        assert_eq!(current.get(&0, &constant(0)).unwrap() as *const Const, dependency);
+        assert_eq!(saved.get(&1, &constant(1)).unwrap() as *const Const, inherited);
+        assert_eq!(current.get(&1, &constant(1)).unwrap() as *const Const, inherited);
+        assert!(current.get(&3, &constant(3)).is_none());
+        assert!(saved.get(&2, &constant(2)).is_none());
         assert_eq!(current.keys().count(), 3);
         assert_eq!(saved.keys().count(), 3);
+    }
+
+    #[test]
+    fn unread_dependency_axiom_views_are_shared_by_saved_branches() {
+        let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
+            kind: Kind::Thm { value: crate::expr::Expr(10) }, unsafe_: true };
+        let mut current = Axioms::from_indices([0]);
+        let saved = current.clone();
+        assert!(current.contains_key(&0));
+        assert!(current.base.get(&0).unwrap().get().is_none());
+        assert!(saved.base.get(&0).unwrap().get().is_none());
+        current.insert(1, Const { name: Name(11), ..original.clone() });
+        let view = current.get(&0, &original).unwrap();
+        assert!(matches!(view.kind, Kind::Axiom));
+        assert_eq!((view.name, view.ty, &view.lparams, view.unsafe_),
+            (original.name, original.ty, &original.lparams, original.unsafe_));
+        assert!(std::ptr::eq(view, saved.get(&0, &original).unwrap()));
+        assert!(!saved.contains_key(&1));
+        assert!(matches!(original.kind, Kind::Thm { .. }));
     }
 
     #[test]
@@ -542,27 +561,83 @@ pub enum Exported {
     Absent,
 }
 
-/// Axiom exports of the dependency snapshot, with persistent additions from build modules. Saved
-/// realization environments share both the immutable dependency table and the branches they inherit.
+/// Axiom exports of the dependency snapshot, materialized on first read, with persistent additions from build
+/// modules. Saved realization environments share the dependency views and the branches they inherit.
 #[derive(Clone, Default)]
 struct Axioms {
-    base: crate::shared::Shared<FxHashMap<u32, Const>>,
+    base: crate::shared::Shared<AxiomViews>,
     added: im::HashMap<u32, std::rc::Rc<Const>, rustc_hash::FxBuildHasher>,
 }
 
+/// Dependency constant positions are dense; the index holds only positions exported as axioms.
+#[derive(Default)]
+struct AxiomViews {
+    positions: Box<[u32]>,
+    values: Box<[std::cell::OnceCell<Box<Const>>]>,
+}
+
+impl AxiomViews {
+    fn from_indices(indices: impl IntoIterator<Item = u32>) -> Self {
+        let indices: Vec<_> = indices.into_iter().collect();
+        let len = indices.iter().max().map_or(0, |&i| i as usize + 1);
+        let mut positions = vec![u32::MAX; len];
+        let mut values = Vec::with_capacity(indices.len());
+        for i in indices {
+            if positions[i as usize] != u32::MAX { continue; }
+            positions[i as usize] = values.len() as u32;
+            values.push(std::cell::OnceCell::new());
+        }
+        Self { positions: positions.into_boxed_slice(), values: values.into_boxed_slice() }
+    }
+    #[inline]
+    fn get(&self, i: &u32) -> Option<&std::cell::OnceCell<Box<Const>>> {
+        let &position = self.positions.get(*i as usize)?;
+        (position != u32::MAX).then(|| &self.values[position as usize])
+    }
+    fn contains_key(&self, i: &u32) -> bool {
+        self.positions.get(*i as usize).is_some_and(|&position| position != u32::MAX)
+    }
+    fn keys(&self) -> impl Iterator<Item = u32> {
+        self.positions.iter().enumerate().filter_map(|(i, &position)| (position != u32::MAX).then_some(i as u32))
+    }
+}
+
+#[cfg(test)]
 impl From<FxHashMap<u32, Const>> for Axioms {
-    fn from(base: FxHashMap<u32, Const>) -> Self { Self { base: base.into(), added: Default::default() } }
+    fn from(base: FxHashMap<u32, Const>) -> Self {
+        let views = AxiomViews::from_indices(base.keys().copied());
+        for (i, c) in base { views.get(&i).unwrap().set(Box::new(c)).unwrap(); }
+        Self { base: views.into(), added: Default::default() }
+    }
 }
 
 impl Axioms {
-    fn get(&self, i: &u32) -> Option<&Const> {
-        self.base.get(i).or_else(|| self.added.get(i).map(std::rc::Rc::as_ref))
+    fn from_indices(indices: impl IntoIterator<Item = u32>) -> Self {
+        Self { base: AxiomViews::from_indices(indices).into(), added: Default::default() }
     }
+    fn prepare(&self, env: &Env) {
+        for i in self.base.keys() { self.get(&i, &env.since(i as usize)[0]); }
+    }
+    /// Dependency positions identify immutable constants, independently of the branch's name index.
+    fn get(&self, i: &u32, c: &Const) -> Option<&Const> {
+        self.base.get(i).map(|cell| match cell.get() {
+            Some(view) => view.as_ref(),
+            None => Self::materialize(cell, c),
+        })
+            .or_else(|| self.added.get(i).map(std::rc::Rc::as_ref))
+    }
+    #[cold]
+    #[inline(never)]
+    fn materialize<'a>(cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+        cell.get_or_init(|| Box::new(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty,
+            kind: Kind::Axiom, unsafe_: c.unsafe_ })).as_ref()
+    }
+    fn contains_key(&self, i: &u32) -> bool { self.base.contains_key(i) || self.added.contains_key(i) }
     fn insert(&mut self, i: u32, c: Const) {
         assert!(!self.base.contains_key(&i), "a dependency axiom export is immutable");
         self.added.insert(i, std::rc::Rc::new(c));
     }
-    fn keys(&self) -> impl Iterator<Item = &u32> { self.base.keys().chain(self.added.keys()) }
+    fn keys(&self) -> impl Iterator<Item = u32> { self.base.keys().chain(self.added.keys().copied()) }
 }
 
 #[derive(Clone)]
@@ -608,17 +683,17 @@ impl Modules {
                 let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
                 saved.added_names.restore(names);
                 let by_name = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
-                let axioms = saved.axioms.into_iter().map(|i| (i, Const { kind: Kind::Axiom, ..env.since(i as usize)[0].clone() })).collect::<FxHashMap<_, _>>().into();
+                let axioms = Axioms::from_indices(saved.axioms);
                 let by_module = Self::index_constants(saved.of_const.iter().copied());
                 Modules { current: None, closures: Default::default(), names: saved.names, by_name, imports: saved.imports,
                     is_module: saved.is_module, of_const: saved.of_const, by_module, form: saved.form, axioms, adopted: saved.adopted }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let first = names.len();
-                let modules = Self::load(dir, names, env);
+                let modules = Self::read(dir, names, env);
                 let saved = SavedModules { added_names: NameDelta::capture(names, first), names: modules.names, imports: modules.imports,
                     is_module: modules.is_module, of_const: modules.of_const, form: modules.form,
-                    axioms: modules.axioms.keys().copied().collect(), adopted: modules.adopted };
+                    axioms: modules.axioms.keys().collect(), adopted: modules.adopted };
                 crate::env::replace(&path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
                 Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
                     form: saved.form, adopted: saved.adopted, ..modules }
@@ -629,6 +704,13 @@ impl Modules {
     /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
     /// `modules.bin` from build-env), whose environment is `env`.
     pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        let modules = Self::read(dir, names, env);
+        // A declaration replay imports its complete snapshot once. File builds load a dependency plan
+        // through `load_cached`, whose axiom views follow the selected modules' reads.
+        modules.axioms.prepare(env);
+        modules
+    }
+    fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
@@ -657,7 +739,7 @@ impl Modules {
         }
         let mut is_module = Vec::new();
         let mut form = vec![Exported::AsIs; of_const.len()];
-        let mut axioms = FxHashMap::default();
+        let mut axioms = rustc_hash::FxHashSet::default();
         // The constants several modules have: each later module's, exported as its visibility says.
         let mut adopted: FxHashMap<u32, Vec<(u32, Exported)>> = FxHashMap::default();
         for [m, i] in crate::env::read_dups(dir) {
@@ -669,7 +751,7 @@ impl Modules {
             for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
-                    let Some((i, c)) = env.get_indexed(n) else { continue };
+                    let Some((i, _)) = env.get_indexed(n) else { continue };
                     if of_const.get(i) == Some(&(k as u32)) {
                         form[i] = f;
                     } else if let Some(a) = adopted.get_mut(&(i as u32)).and_then(|a| a.iter_mut().find(|(m, _)| *m == k as u32)) {
@@ -678,14 +760,14 @@ impl Modules {
                         continue;
                     }
                     if f == Exported::Axiom {
-                        axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() });
+                        axioms.insert(i as u32);
                     }
                 }
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = Self::index_constants(of_const.iter().copied());
-        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: axioms.into(), adopted: adopted.into() }
+        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(axioms), adopted: adopted.into() }
     }
     fn index_constants(owners: impl Iterator<Item = u32>) -> im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher> {
         let mut by_module = FxHashMap::<u32, Vec<u32>>::default();
@@ -757,7 +839,7 @@ impl Modules {
     /// Set module `m`'s export view of the environment's `i`-th constant, `c`. Realization replay updates that
     /// owner's view; independently realizing modules retain their own views, which import merges.
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
-        if export == Exported::Axiom && self.axioms.get(&(i as u32)).is_none() {
+        if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
         if self.of_const[i] == m {
@@ -981,7 +1063,7 @@ impl Modules {
         }
         match form {
             Exported::AsIs => Some(c),
-            Exported::Axiom => Some(self.axioms.get(&(i as u32)).expect("an axiom export's constant")),
+            Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
             Exported::Absent => None,
         }
     }
