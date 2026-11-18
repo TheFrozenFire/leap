@@ -545,6 +545,7 @@ impl<C: Core> Elab<C> {
                     let old = self.m.transparency();
                     self.m.set_transparency(T::Reducible);
                     let rfl = self.m.info().defeq.contains(&eqn);
+                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
                     let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
                     self.m.set_transparency(old);
                     return Ok(match r? {
@@ -615,6 +616,7 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for eqn in eqns {
             let rfl = self.m.info().defeq.contains(&eqn);
+            let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
             let mut r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
             if matches!(r, Ok(None)) && args.len() > arity {
                 r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, (args.len() - arity) as u32);
@@ -2186,6 +2188,7 @@ impl<C: Core> Elab<C> {
                         let t = self.m.info().simp_set(set).expect("the set").thm(i);
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
+                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
                     if erased || ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
                         continue;
                     }
@@ -2214,6 +2217,7 @@ impl<C: Core> Elab<C> {
                         let t = &ctx.local[i as usize];
                         (t.proof, t.perm, t.rfl, t.origin)
                     };
+                    let rfl = self.rfl_or_backward(rfl, proof);
                     if rfl_only && !rfl || origin.is_some_and(|o| ctx.erased.contains(&o)) {
                         continue;
                     }
@@ -2224,6 +2228,13 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    /// `thm.rfl || (backward.defeqAttrib.useBackward && thm.backwardRfl)`, which decides both whether `dsimp` may
+    /// use a theorem and whether its proof is left implicit (`useImplicitDefEqProof`); a theorem with a constant
+    /// proof is `backwardRfl` when that constant has the `backward_defeq` tag (`isBackwardRflProof`).
+    fn rfl_or_backward(&self, rfl: bool, proof: LocalProof) -> bool {
+        rfl || (self.m.opts().defeq_use_backward && matches!(proof, LocalProof::Const(n) if self.m.info().backward_defeq.contains(&n)))
     }
 
     /// Lean's `tryTheoremWithExtraArgs?`: unify the theorem's left side with `e` (less `extra`
