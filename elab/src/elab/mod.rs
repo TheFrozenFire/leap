@@ -393,6 +393,29 @@ impl<C: Core> Elab<C> {
     pub fn exporting(&self) -> bool {
         self.m.exporting()
     }
+    /// Whether `a` is an attribute instance of the attribute named `n`: its name the first token of the attribute,
+    /// an identifier's with its macro scopes erased (as Lean's `getAttrName` reads quotation-made attributes).
+    pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
+        fn first_leaf(s: &Syntax) -> Option<Syntax> {
+            if s.is_ident() || s.atom_val().is_some_and(|v| !v.is_empty()) {
+                return Some(s.clone());
+            }
+            s.args().iter().find_map(first_leaf)
+        }
+        if a.kind() != self.k.attr_instance {
+            return false;
+        }
+        match first_leaf(&a.arg(1)) {
+            Some(t) => match t.ident_name() {
+                Some(x) => {
+                    let names = &self.m.st_ref().names;
+                    names.display(names.erase_macro_scopes(x)) == n
+                }
+                None => t.head_token(&self.m.st_ref().names) == n,
+            },
+            None => false,
+        }
+    }
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
     }
