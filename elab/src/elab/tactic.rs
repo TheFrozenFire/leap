@@ -486,6 +486,9 @@ impl<C: Core> Elab<C> {
             goals[0] = self.subst_vars(g)?;
             return Ok(());
         }
+        if k == kk.tactic_repeat_prime {
+            return self.tac_repeat_prime(stx, goals);
+        }
         if k == kk.tactic_match {
             return self.tac_match(stx, goals);
         }
