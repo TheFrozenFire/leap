@@ -349,12 +349,20 @@ impl Handles {
             }
         });
         let before = self.lists.len();
+        let (slots, indexed) = (&self.slots, &self.lasting_lv);
         self.lists.retain(|_, value| {
             let mut list = value.0;
             if is_scalar(list) { return true; }
             while !is_scalar(list) {
                 unsafe {
                     if (*list).rc != 1 { return true; }
+                    let level = ctor_get(list, 0);
+                    if !is_scalar(level) {
+                        if tag(level) != EXTERNAL || external_kind(level) != K_LEVEL { return true; }
+                        let slot = external_data(level);
+                        // Several handles can denote one persisted level. A rebuilt list must reuse this handle.
+                        if slot & LOCAL != 0 || indexed.get(&slots[slot].id) != Some(&level) { return true; }
+                    }
                     list = ctor_get(list, 1);
                 }
             }
@@ -1252,6 +1260,29 @@ mod tests {
         assert!(h.lists.is_empty());
         assert!(h.lasting_lv.is_empty());
         assert_eq!(h.free_lasting_slots.len(), 2);
+    }
+
+    #[test]
+    fn materialized_level_lists_preserve_distinct_live_handles_of_one_level() {
+        let mut h = Handles::default();
+        let original = lasting(&mut h, K_LEVEL, 1);
+        let list = unsafe {
+            let o = alloc_ctor(1, 2, 0);
+            ctor_set(o, 0, original); ctor_set(o, 1, bx(0));
+            o
+        };
+        h.lists.insert(1, FieldValue(list));
+        inc(original);
+        let replacement = lasting(&mut h, K_LEVEL, 1);
+        dec(replacement);
+        h.collect_lasting();
+        assert_eq!(h.lists[&1].0, list);
+        assert_eq!(unsafe { ctor_get(list, 0) }, original);
+        dec(original);
+        h.lasting_lv.insert(1, original);
+        h.collect_lasting();
+        assert!(h.lists.is_empty());
+        assert!(h.lasting_lv.is_empty());
     }
 
     #[test]
