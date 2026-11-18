@@ -2438,15 +2438,15 @@ fn generate_nested(
     let restored = nested.restore_recursors(input, generated, &recmap)
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
-    // The group's recursors are declared again, with their own types. The
-    // constructor types, whose nested parameters no earlier stage checks, are
-    // checked before the recursors exist, so they cannot mention them.
+    // Check the original constructor types, including their nested parameters,
+    // with only the group's formers declared, so they cannot mention the
+    // group's constructors or recursors.
     input.checks = Store::default();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    declare_constructors(input, ctors, inds[0].params)
-        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2589,15 +2589,27 @@ mod tests {
             include_str!("../tests/nested/nested-phantom-illtyped-parameter.ndjson"),
             "function type expected",
         );
-        // Lean rejects this one too; the other two it accepts, typing the
-        // parameters with the restored recursor and its computation rule.
+        // The recursor signature itself mentions the block's constructor.
+        rejected(
+            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
+            "unknown constant T.mk",
+        );
+        // Lean rejects the mismatch but accepts the matching iota case.
         for source in [
             include_str!("../tests/nested/nested-phantom-recursor-iota-mismatch.ndjson"),
-            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
             include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson"),
         ] {
             rejected(source, "unknown constant T.rec");
         }
+    }
+
+    #[test]
+    fn nested_parameters_are_checked_without_the_block_constructors() {
+        rejected(
+            include_str!("../tests/nested/nested-phantom-mentions-constructor.ndjson"),
+            "unknown constant T.s",
+        );
+        check(include_str!("../tests/nested/nested-phantom-identity.ndjson")).unwrap();
     }
 
     /// `N : Type` with `z : N` and `s : N → N`, and an `N.rec` record of
