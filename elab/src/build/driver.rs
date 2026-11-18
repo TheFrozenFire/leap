@@ -67,9 +67,12 @@ impl Stages {
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
     let startup = crate::instr::count_with_workers();
-    let mut phase = crate::instr::raw();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out);
+    // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
+    let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
+    let dependency_start = crate::instr::count_with_workers();
+    let mut phase = crate::instr::raw();
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
@@ -82,7 +85,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
+    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
@@ -179,7 +182,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
-    if !crate::tactic_dump::enabled() { cx.unloaded = start_kernel(&mut cx.e.m, kernel); }
+    if let Some(kernel_worker) = kernel_worker {
+        cx.unloaded = match kernel_worker {
+            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+            Err(reason) => Some(reason),
+        };
+    }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
@@ -682,20 +690,18 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     Ok(())
 }
 
-/// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
-/// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every
-/// module with constants then fails the check.
-fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
+/// Start the checking process on the trusted base of the dependencies' export. The frontend attaches it to its
+/// `Meta` after setup, for inductive blocks and background checks; a load error makes modules with constants fail.
+fn start_kernel(kernel: &Path) -> Result<crate::kernel::worker::BuildKernel, String> {
     let i0 = crate::instr::count_with_workers();
     match crate::kernel::worker::BuildKernel::start(kernel) {
         Ok(k) => {
             eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_workers() - i0) as f64 / 1e9);
-            m.kernel = Some(k);
-            None
+            Ok(k)
         }
         Err(e) => {
             eprintln!("kernel check: {e}");
-            Some(e)
+            Err(e)
         }
     }
 }
@@ -731,7 +737,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &[]);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");

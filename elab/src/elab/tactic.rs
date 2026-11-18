@@ -486,6 +486,19 @@ impl<C: Core> Elab<C> {
             goals[0] = self.subst_vars(g)?;
             return Ok(());
         }
+        if k == kk.tactic_match {
+            return self.tac_match(stx, goals);
+        }
+        if k == kk.tactic_subst_eqs {
+            let g = self.main_goal_pub(goals)?;
+            match self.subst_eqs(g)? {
+                Some(g) => goals[0] = g,
+                None => {
+                    goals.remove(0);
+                }
+            }
+            return Ok(());
+        }
         if k == kk.tactic_revert {
             return self.tac_revert(stx, goals);
         }

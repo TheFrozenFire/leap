@@ -1827,27 +1827,41 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
         let e2 = m.st().head_beta(e2);
         return expand_coe_go(m, e2, depth + 1);
     }
+    // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
+    // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
             let f2 = expand_coe_go(m, f, depth + 1);
             let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1)).collect();
-            let r = m.st().apps(f2, &args2);
-            if f2 != f && matches!(m.st().get(f2), E::Lam(..)) { m.st().head_beta(r) } else { r }
+            m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().pi(x, bi, t2, b2)
+        }
+        E::Let(x, t, v, b, nd) => {
+            let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
+            let v2 = expand_coe_go(m, v, depth + 1);
+            let b2 = expand_coe_go(m, b, depth + 1);
+            m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
             let x2 = expand_coe_go(m, x, depth + 1);
             m.st().mdata(kv, x2)
+        }
+        E::Proj(s, i, x) => {
+            let x2 = expand_coe_go(m, x, depth + 1);
+            m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,
     }

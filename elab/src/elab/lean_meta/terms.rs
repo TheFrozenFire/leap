@@ -16,6 +16,7 @@ mod queries;
 mod trees;
 mod sharing;
 mod normalize;
+pub(super) mod transform;
 mod classify;
 mod mark;
 mod apps;
@@ -27,6 +28,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trees::register(rt);
     sharing::register(rt);
     normalize::register(rt);
+    transform::register(rt);
     classify::register(rt);
     mark::register(rt);
     apps::register(rt);

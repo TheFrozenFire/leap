@@ -81,7 +81,7 @@ impl<C: Core> Elab<C> {
     /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
-    fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
+    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
         }
