@@ -728,7 +728,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
 /// stock's export of it (the `stock`-th module there).
 fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], parser: &crate::parse::state::Module, stages: &mut Stages) -> Status {
     let i0 = crate::instr::raw();
-    let bin = super::write::Writer::module(&cx.e.m.st, consts);
+    let bin = super::write::Writer::module(&cx.e.m.st, consts, &cx.e.m.env.structural);
     let jsonl: String = entries.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");

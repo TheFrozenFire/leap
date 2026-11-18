@@ -12,6 +12,7 @@ struct Builder {
     /// The module whose export is being read, and the functions defined by well-founded recursion so far.
     module: u32,
     wf: FxHashMap<Name, crate::env::WfEqnInfo>,
+    structural: FxHashMap<Name, crate::env::StructuralEqnInfo>,
     consts: Vec<Const>,
     index: FxHashMap<Name, u32>,
     /// Constants a later module's export has again (a constant several modules realize, which Lean's import merges),
@@ -215,6 +216,16 @@ impl Builder {
                 let w = crate::env::WfEqnInfo { lparams, ty, value, decl_names, non_rec, num_fixed, perms, rev_deps, module: self.module };
                 self.wf.insert(n, w);
             }
+            37 => {
+                let n = self.name(r);
+                let lparams = self.names_of(r);
+                let (ty, value) = (self.expr(r), self.expr(r));
+                let decl_names = self.names_of(r);
+                let (rec_arg_pos, num_fixed) = (r.u32(), r.u32());
+                let perms = (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32().checked_sub(1)).collect()).collect();
+                let rev_deps = (0..r.u()).map(|_| (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32()).collect()).collect()).collect();
+                self.structural.insert(n, crate::env::StructuralEqnInfo { lparams, ty, value, decl_names, rec_arg_pos, num_fixed, perms, rev_deps, module: self.module });
+            }
             t => panic!("unknown record tag {t} at byte {}", r.at - 1),
         }
     }
@@ -295,9 +306,10 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     };
     let hashes: Vec<u64> = (0..n).map(|i| hash(&export(i))).collect();
     let mut recs = crate::env::read_modules(snap);
-    // A snapshot without `wf.bin` predates it: nothing of it is kept.
+    // Recursion metadata and constants share the same retained module prefix.
     let old_wf = crate::env::read_wf(snap);
-    let keep = if old_wf.is_some() { recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count() } else { 0 };
+    let old_structural = crate::env::read_structural(snap);
+    let keep = if old_wf.is_some() && old_structural.is_some() { recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count() } else { 0 };
     recs.truncate(keep);
     let prefix = recs.last().map(|r| r.bounds[4] as usize);
     let (st, consts) = match recs.last() {
@@ -306,8 +318,9 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     };
     let index = consts.iter().enumerate().map(|(i, c)| (c.name, i as u32)).collect();
     let wf = old_wf.unwrap_or_default().into_iter().filter(|(_, w)| (w.module as usize) < keep).collect();
+    let structural = old_structural.unwrap_or_default().into_iter().filter(|(_, x)| (x.module as usize) < keep).collect();
     let dups = crate::env::read_dups(snap).into_iter().filter(|[m, _]| (*m as usize) < keep).collect();
-    let mut b = Builder { st, module: 0, wf, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, wf, structural, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
     for i in keep..n {
         b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
@@ -336,12 +349,13 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     };
     let mut env = Env::new(b.consts);
     env.wf = b.wf.into();
+    env.structural = b.structural.into();
     (b.st, env, recs, table, b.dups)
 }
 
 /// The constants of one module's export `bytes`, their terms made in `st`.
 pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
-    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);
@@ -360,4 +374,39 @@ fn hash(b: &[u8]) -> u64 {
         h = (h.rotate_left(5) ^ x as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     h
+}
+
+#[cfg(test)]
+mod structural_source_tests {
+    use super::*;
+
+    #[test]
+    fn structural_equation_source_survives_module_transport() {
+        let mut st = Store::empty();
+        let name = st.names.of("source");
+        let binder = st.names.of("unused");
+        let prop = st.prop();
+        let bound = st.bvar(0);
+        let outer = st.bvar(1);
+        let body = st.mk(E::Let(binder, prop, bound, outer, false));
+        let value = st.lam(binder, BI::Default, prop, body);
+        let ty = st.pi(binder, BI::Default, prop, prop);
+        let info = crate::env::StructuralEqnInfo {
+            lparams: vec![], ty, value, decl_names: vec![name], rec_arg_pos: 1, num_fixed: 1,
+            perms: vec![vec![Some(0), None]], rev_deps: vec![vec![vec![1], vec![]]], module: 0,
+        };
+        let constant = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let bytes = crate::build::write::Writer::module(&st, &[&constant], &FxHashMap::from_iter([(name, info.clone())]));
+        let mut b = Builder { st, module: 0, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: vec![], index: FxHashMap::default(), dups: vec![], names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: vec![] };
+        let mut r = R { b: &bytes, at: 0 };
+        while r.at < bytes.len() { b.record(&mut r); }
+        let actual = &b.structural[&name];
+        assert_eq!(actual.ty, ty);
+        assert_eq!(actual.value, value);
+        assert_eq!(actual.decl_names, info.decl_names);
+        assert_eq!(actual.rec_arg_pos, info.rec_arg_pos);
+        assert_eq!(actual.num_fixed, info.num_fixed);
+        assert_eq!(actual.perms, info.perms);
+        assert_eq!(actual.rev_deps, info.rev_deps);
+    }
 }

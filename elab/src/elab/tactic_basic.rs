@@ -9,6 +9,14 @@ use crate::meta::{MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
+/// Lean's `Elab.Tactic.GuardExpr.MatchKind`.
+#[derive(Clone, Copy)]
+enum GuardKind {
+    Syntactic,
+    DefEq(T),
+    Alpha,
+}
+
 impl<C: Core> Elab<C> {
     fn ident_list(&mut self, stx: &Syntax) -> Vec<Name> {
         stx.args().iter().map(|a| {
@@ -302,6 +310,196 @@ impl<C: Core> Elab<C> {
         }
         acc.retain(|&g| !self.m.is_assigned(g));
         *goals = acc;
+        Ok(())
+    }
+
+    /// Lean's `MatchKind` of a `guard_*` relation (`equal`, `colon`, `colonEq`): the plain token is
+    /// definitional equality at reducible transparency, `~` at default transparency, `ₛ` syntactic equality,
+    /// `ₐ` alpha-equivalence.
+    fn guard_match_kind(tok: &Syntax) -> R<GuardKind> {
+        fn atom(s: &Syntax) -> Option<&str> {
+            s.atom_val().or_else(|| s.args().iter().find_map(atom))
+        }
+        let t = atom(tok).unwrap_or("").trim();
+        Ok(if t.ends_with('~') {
+            GuardKind::DefEq(T::Default)
+        } else if t.ends_with('ₛ') {
+            GuardKind::Syntactic
+        } else if t.ends_with('ₐ') {
+            GuardKind::Alpha
+        } else if matches!(t, "=" | ":" | ":=") {
+            GuardKind::DefEq(T::Reducible)
+        } else {
+            return err(format!("unsupported guard relation `{t}`"));
+        })
+    }
+
+    /// `MatchKind.isEq`.
+    fn guard_is_eq(&mut self, kind: GuardKind, a: Expr, b: Expr) -> bool {
+        match kind {
+            GuardKind::Syntactic => {
+                let strip = |me: &Self, mut e: Expr| {
+                    while let E::MData(_, x) = me.m.st_ref().get(e) {
+                        e = x;
+                    }
+                    e
+                };
+                let (a, b) = (strip(self, a), strip(self, b));
+                self.alpha_eq(a, b)
+            }
+            GuardKind::Alpha => self.alpha_eq(a, b),
+            // `withoutModifyingState <| withTransparency red <| isDefEqGuarded a b`.
+            GuardKind::DefEq(t) => {
+                let s = self.m.save();
+                let ok = self.m.with_transparency(t, |m| m.is_def_eq(a, b)).unwrap_or(false);
+                self.m.restore(s);
+                ok
+            }
+        }
+    }
+
+    /// Lean's `Tactic.elabTerm`: the term elaborated against `expected`, pending metavariables synthesized
+    /// without postponing, instantiated.
+    fn guard_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let e = self.with_synthesize(|el| el.elab_term(stx, expected, true, true))?;
+        Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// Lean's `guard_target r` (`evalGuardTarget`): the main target against `r`, elaborated at the target's type.
+    pub(super) fn tac_guard_target(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.goal_type(g);
+        let tt = self.m.infer(t)?;
+        let r = self.guard_elab(&stx.arg(2), Some(tt))?;
+        let kind = Self::guard_match_kind(&stx.arg(1))?;
+        if !self.guard_is_eq(kind, r, t) {
+            return err(format!("The main goal is\n  {}\nbut was expected to be\n  {}", self.show(t), self.show(r)));
+        }
+        Ok(())
+    }
+
+    /// Lean's `guard_hyp h : ty := val` (`evalGuardHyp`).
+    pub(super) fn tac_guard_hyp(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        self.goal_type(g);
+        let h = stx.arg(1);
+        let hname = h.ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+        let x = self.elab_term(&h, None, true, true)?;
+        let E::FVar(x) = self.m.st_ref().get(x) else { return err(format!("Hypothesis `{hname}` not found")) };
+        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).val);
+        let ty_part = stx.arg(2);
+        if ty_part.nargs() == 2 {
+            let kind = Self::guard_match_kind(&ty_part.arg(0))?;
+            let e = self.guard_elab(&ty_part.arg(1), None)?;
+            let hty = self.m.instantiate_mvars(ty);
+            if !self.guard_is_eq(kind, e, hty) {
+                return err(format!("Hypothesis `{hname}` has type\n  {}\nbut was expected to have type\n  {}", self.show(hty), self.show(e)));
+            }
+        }
+        let val_part = stx.arg(3);
+        match (val, val_part.nargs() == 2) {
+            (None, true) => return err(format!("`{hname}` is not a let binding")),
+            (Some(_), false) => return err(format!("`{hname}` is a let binding")),
+            (Some(hval), true) => {
+                let kind = Self::guard_match_kind(&val_part.arg(0))?;
+                let e = self.guard_elab(&val_part.arg(1), Some(ty))?;
+                let hval = self.m.instantiate_mvars(hval);
+                if !self.guard_is_eq(kind, e, hval) {
+                    return err(format!("Hypothesis `{hname}` has value\n  {}\nbut was expected to have value\n  {}", self.show(hval), self.show(e)));
+                }
+            }
+            (None, false) => {}
+        }
+        Ok(())
+    }
+
+    /// Lean's `rotate_left n` / `rotate_right n` (`List.rotateLeft`, `List.rotateRight`; `n` 1 when omitted).
+    pub(super) fn tac_rotate(&mut self, stx: &Syntax, goals: &mut Goals, left: bool) -> R<()> {
+        let n = match stx.arg(1).args().first() {
+            Some(lit) => lit.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0),
+            None => 1,
+        };
+        if goals.len() > 1 {
+            let k = n % goals.len();
+            if left { goals.rotate_left(k) } else { goals.rotate_right(k) }
+        }
+        Ok(())
+    }
+
+    /// Lean's `delta c₁ … cₙ (at loc)?` (`evalDelta`): `deltaExpand` of the constants at each location, a location
+    /// it leaves unchanged an error (`withLocation`, at `*` an error only when no location changed).
+    pub(super) fn tac_delta(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut cs = Vec::new();
+        for id in stx.arg(1).args() {
+            let Some(n) = id.ident_name() else { continue };
+            cs.push(self.resolve_global_const(n)?);
+        }
+        let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
+        let names = format!("#[{}]", names.join(", "));
+        match self.expand_location(&stx.arg(2)) {
+            Some((hyps, target)) => {
+                for h in &hyps {
+                    let g = self.main_goal(goals)?;
+                    self.goal_type(g);
+                    let Some(n) = h.ident_name() else { return err("delta at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis `{}`", self.m.st_ref().names.display(n))) };
+                    let x = self.m.fvar_id(x);
+                    self.delta_local(&cs, &names, x, goals)?;
+                }
+                if target {
+                    self.delta_target(&cs, &names, goals)?;
+                }
+            }
+            None => {
+                let mut worked = self.backtracking(goals, |me, gs| me.delta_target(&cs, &names, gs)).is_ok();
+                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
+                self.goal_type(g);
+                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
+                    if self.m.fdecl(x).impl_detail {
+                        continue;
+                    }
+                    worked |= self.backtracking(goals, |me, gs| {
+                        let g = me.main_goal(gs)?;
+                        me.goal_type(g);
+                        me.delta_local(&cs, &names, x, gs)
+                    }).is_ok();
+                }
+                if !worked {
+                    return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
+    fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.goal_type(g);
+        let new = self.delta_expand(target, cs, &mut Default::default());
+        if new == target {
+            return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+        }
+        let ng = self.new_goal_of(g, new);
+        let u = self.m.get_level(target)?;
+        let value = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, value);
+        goals[0] = self.mvar_id(ng);
+        Ok(())
+    }
+
+    /// Lean's `deltaLocalDecl`: hypothesis `x`'s type delta-expanded (`replaceLocalDeclDefEq`), or an error if
+    /// unchanged.
+    fn delta_local(&mut self, cs: &[Name], names: &str, x: u32, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let ty = self.m.fdecl(x).ty;
+        let new = self.delta_expand(ty, cs, &mut Default::default());
+        if new == ty {
+            let user = self.m.st_ref().names.display(self.m.fdecl(x).name).to_string();
+            return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
+        }
+        let (_, g2) = self.replace_local_defeq(g, x, new)?;
+        goals[0] = g2;
         Ok(())
     }
 

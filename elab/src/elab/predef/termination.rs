@@ -35,8 +35,8 @@ impl<C: Core> Elab<C> {
             let mut t = t;
             for v in &hint.vars {
                 let w = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t) };
-                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return err("termination_by: too many variables") };
-                let name = v.ident_name().unwrap_or(n);
+                let E::Pi(_, bi, d, b) = self.m.st_ref().get(w) else { return err("termination_by: too many variables") };
+                let name = v.ident_name().unwrap_or_else(|| self.macro_scoped("x"));
                 let x = self.m.push_local(name, d, None, bi, false);
                 t = self.m.st().instantiate1(b, x);
                 xs.push(x);
