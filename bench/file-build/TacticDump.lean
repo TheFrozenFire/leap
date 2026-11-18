@@ -267,7 +267,7 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     loop input selector h out mod scopes observer
 
 def jsonName (j : Json) : Except String Name := do
-  (← j.getArr?).foldlM (init := .anonymous) fun n p =>
+  (← j.getArr?).foldlM (init := .anonymous) fun n p => do
     match p.getStr? with
     | .ok s => pure (.str n s)
     | .error _ => pure (.num n (← p.getNat?))
@@ -302,7 +302,7 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
   let ranges := (cmds.push decl).foldl (fun ranges s => syntaxRanges s ranges) ({} : Std.HashSet (Nat × Nat))
   let later ← ofJ <| (← ofJ <| (← ofJ <| row.getObjVal? "laterInstances").getArr?).mapM jsonName
   let opts := ({} : Options).setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-    |>.setBool `autoImplicit false |>.setNat `maxSynthPendingDepth 3
+    |>.setBool `autoImplicit false |>.set `maxSynthPendingDepth (3 : Nat)
   let opts := traces.foldl (fun opts name => opts.setBool ("trace." ++ name).toName true) opts
   let imports : Array Import := #[{ module, importAll := true, isExported := true }]
   let env ← withImporting do
@@ -319,7 +319,7 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
     mods.setArg 4 (mkNullNode #[mkNode `Lean.Parser.Command.noncomputable #[mkAtom "noncomputable"]])
   let pos := if decl[1].getKind == `Lean.Parser.Command.instance then 3 else 1
   let id := if pos == 3 then decl[1][pos][0] else decl[1][pos]
-  let id := if id.isMissing then mkNode `Lean.Parser.Command.declId #[mkIdent (Name.mkSimple (short ++ suffix)), mkNullNode]
+  let id : Syntax := if id.isMissing then mkNode `Lean.Parser.Command.declId #[mkIdent (Name.mkSimple (short ++ suffix)), mkNullNode]
     else id.setArg 0 (mkIdent (id[0].getId.appendAfter suffix))
   let named := (decl.setArg 0 mods).setArg 1 (decl[1].setArg pos (if pos == 3 then mkNullNode #[id] else id))
   let act : Command.CommandElabM Unit := do

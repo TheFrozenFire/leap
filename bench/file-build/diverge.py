@@ -216,6 +216,7 @@ def run_corpus(args, binary, image, out):
                                      text=True, capture_output=True, check=True).stdout.strip()
     env['LEAN_PATH'] = ':'.join(str((project / p).resolve()) for p in env['LEAN_PATH'].split(':'))
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+    env['LEAP_LEAN_IMPORTS'] = str(SCRATCH / 'term-elab/mathlib-modules/modules.txt')
     with (out / 'stock.log').open('w') as log:
         subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), 'corpus', str(out / 'corpus.jsonl'), str(out), *args.trace],
                        cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
