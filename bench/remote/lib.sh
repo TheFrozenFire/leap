@@ -104,21 +104,30 @@ vm_release() { bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not se
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
 
-# lease ROLE KEY: take a VM of ROLE, preferring the one KEY used last, waiting while all are leased. Sets LEASED (the
-# VM's id) and keeps its lock on descriptor LEASE_FD until the process exits or vm_release + unlock.
+# homes ROLE: the VMs of ROLE, each after the number of keys that have it as their home, fewest first.
+homes() {
+  local id
+  for id in $(pool "$1"); do echo "$(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"; done | sort -n -s -k1,1 | cut -d' ' -f2
+}
+
+# lease ROLE KEY: take a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased. KEY's home
+# VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the fewest keys.
+# While the home is leased, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's id) and keeps
+# its lock on descriptor LEASE_FD until the process exits.
 lease() {
-  local role=$1 key=$2 prev id
-  prev=$(cat "$R/affinity/$key" 2>/dev/null || true)
-  local ids
-  ids=$( { [ -n "$prev" ] && pool "$role" | grep -x "$prev"; pool "$role" | grep -vx "${prev:-^}"; } || true)
-  [ -n "$ids" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
-  local waited=
+  local role=$1 key=$2 home id ids waited=
+  home=$(cat "$R/affinity/$key" 2>/dev/null || true)
+  if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
+    home=$(homes "$role" | head -1)
+    [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+    echo "$home" > "$R/affinity/$key"
+  fi
+  ids="$home $(homes "$role" | grep -vx "$home" || true)"
   while :; do
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
         LEASED=$id
-        echo "$id" > "$R/affinity/$key"
         return 0
       fi
       exec {LEASE_FD}>&-
@@ -164,4 +173,21 @@ sync_packages() {
   vm_ssh "$id" "mkdir -p '$project/.lake'"
   vm_rsync "$id" -aH --delete ${other:+--link-dest="$other/"} "$project/.lake/packages/" "$id:$project/.lake/packages/"
   echo "$sig" > "$R/shared/$id-$key"
+}
+
+# vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
+# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts.
+vm_tree() {
+  local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
+  ref=refs/remote-run/$(basename "$tree")
+  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
+  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" <<'SH'
+set -euo pipefail
+tree=$1 ref=$2 target=$3
+[ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
+git -C "$tree" checkout -q --detach -f "$ref"
+git -C "$tree" clean -fdq
+mkdir -p "$target"
+ln -sfn "$target" "$tree/elab/target"
+SH
 }

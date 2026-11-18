@@ -8,11 +8,11 @@ A VM resumed within 10 minutes of its stop gets its machine back at once. Later,
 
 `bench/remote/remote-run CMD...` runs CMD on a VM as `heavy-run CMD...` runs it on the host: same arguments, same working directory, stdout, stderr and exit status. It
 
-1. leases a VM (role `worker` for checkouts of leap, role `kernel` for checkouts under `~/kp-wt/`), the one the calling checkout used last if it is free, waiting while all of the role's VMs are leased, and resumes it if it is stopped;
+1. leases a VM (role `worker` for checkouts of leap, role `kernel` for checkouts under `~/kp-wt/`): the checkout's home VM (the role's VM that is home to the fewest checkouts when the checkout first runs), or while that one is leased another free one, waiting while all of the role's VMs are leased; and resumes it if it is stopped;
 2. checks out the caller's `HEAD` at the caller's path on the VM (pushed over ssh, so unpushed commits work) and copies the caller's uncommitted changes and untracked files over it;
 3. for role `worker`, syncs the shared data if it changed on the host and builds `elab` (`cargo build --release`) and the meta layer's image (`lake build` in `elab/lean-meta`) incrementally; for role `kernel`, syncs the Lean project's dependencies (`kernel/verification/aeneas/lean/.lake/packages`) if they changed on the host;
 4. runs CMD with the host's `LEAP_*`, `LEAN_*`, `LAKE_*`, `KERNEL_*`, `RUST*`, `SCRATCH`, `ENV`, `CORPUS`, `EXPORT`, `ONLY`, `CONLECHE`, `CHARON` and `AENEAS` variables and those CMD passes to `systemd-run -E`;
-5. copies the files CMD wrote under `/home/agent` back to the same paths on the host, except build directories (`target`, `.lake`, `.git`), toolchains, caches (`~/.cache`, `~/rk-lake`, `env-cache`, `validate-target`) and the kernel's base files (`*.kernelbase*`);
+5. copies the files CMD wrote under `/home/agent` back to the same paths on the host, except build directories (`target`, `.lake`, `.git`), toolchains, caches (`~/.cache`, `~/rk-lake`, `env-cache`, `build-cache`, `validate-target`, the validation VMs' `/home/agent/validate`) and the kernel's base files (`*.kernelbase*`);
 6. releases the VM, which stops after 10 minutes unless another lease takes it.
 
 Outputs CMD writes outside `/home/agent` (`/tmp`) stay on the VM. A shell redirection on the host (`remote-run CMD > LOG`) writes LOG on the host as it streams. A warm VM adds a few seconds to a job.
@@ -21,7 +21,9 @@ Instruction counts on the VMs' processors (Zen 5) are not comparable with the ho
 
 ## Validation
 
-`bench/remote/validate.sh SHA OUT` runs `bench/validate.sh`'s suites on the pool's validation VMs (role `validate`): all start at once, one builds SHA, the others take its binary and meta-layer image, each runs a lane of `bench/validate-part.sh` parts, and OUT on the host gets the results and `bench/validate-board.sh`'s boards as `bench/validate.sh` writes them, plus `timing.txt`. The validation VMs stop as soon as their lane is done.
+`bench/remote/validate.sh SHA OUT` runs `bench/validate.sh`'s suites on the pool's validation VMs (role `validate`): four lanes start at once, each leasing its own VM; one builds SHA, the others take its binary and meta-layer image, each runs its `bench/validate-part.sh` parts, and OUT on the host gets the results and `bench/validate-board.sh`'s boards as `bench/validate.sh` writes them, plus `timing.txt`. The board compares the pass set with the run of the closest earlier revision (`previous`) and lists the items it lost in `newly-failing.txt`.
+
+The validation lane is the user service `validate-watch` (`watch-main.sh`, unit file `validate-watch.service`): every minute it checks origin/main, and when the head has no validation yet and fewer than two are running, it starts `lane.sh` for it as unit `validate-lane-SHORT` into `~/code/leap-scratch/validate/MMDD-HHMM-SHORT`. `lane.sh` runs `validate.sh` and, when items were lost, `bisect.py`: it bisects main's first-parent commits since the previous run's revision with focused runs (`probe.sh`: a plain release build of the commit and only the parts the items need, file builds restricted to the item modules), all open ranges in parallel, and writes `culprits.txt` (each culprit commit with its items, then any items that pass in a focused run at the validated revision) and one line per culprit to the unit's journal (`journalctl --user -u 'validate-lane-*'`).
 
 ## Pool
 

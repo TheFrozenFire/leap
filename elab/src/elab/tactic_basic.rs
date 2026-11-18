@@ -341,9 +341,14 @@ impl<C: Core> Elab<C> {
         let t = self.m.instantiate_mvars(t);
         match hyps.as_slice() {
             [] => {
-                let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
-                self.m.assign(g, ng);
-                goals[0] = self.mvar_id(ng);
+                let target = self.m.instantiate_mvars(target);
+                if target != t {
+                    let ng = self.new_goal_of(g, t);
+                    let u = self.m.get_level(target)?;
+                    let value = self.mk_const_app("id", &[u], &[target, ng]);
+                    self.m.assign(g, value);
+                    goals[0] = self.mvar_id(ng);
+                }
             }
             [h] => goals[0] = self.change_local_decl(g, *h, t)?,
             _ => unreachable!(),
