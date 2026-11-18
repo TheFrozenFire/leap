@@ -427,6 +427,12 @@ impl Exts {
         }
     }
 
+    /// File commands keep their extension states and release their term-conversion roots.
+    pub fn forget_file_terms(&mut self) {
+        self.realizations.end_declaration();
+        self.forget_terms();
+    }
+
     pub fn end_declaration(&mut self) {
         self.forget_terms();
         self.realizations.end_declaration();

@@ -1597,7 +1597,11 @@ pub fn preload<C: Core>() {
 /// is discarding (the elaborator's `reset`, for each declaration a run or a file elaborates).
 pub fn forget_terms<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
-        m.rt.host.exts.forget_terms();
+        if file_build() {
+            m.rt.host.exts.forget_file_terms();
+        } else {
+            m.rt.host.exts.forget_terms();
+        }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
