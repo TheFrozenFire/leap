@@ -808,7 +808,6 @@ impl<'v, 'a> View<'v, 'a> {
     fn spine(self, v: V) -> (Head, u32) {
         match self.val(v) {
             Val::Neutral(h, sp) => (h, sp),
-            Val::Str(e) => (Head::Str(e), 0),
             _ => unreachable!("spine of a non-neutral value"),
         }
     }
@@ -1291,20 +1290,28 @@ impl<'a> Engine<'a> {
         self.constant(n, l)
     }
 
+    #[inline(always)]
     fn neutral_app(&mut self, f: V, elim: Elim) -> V {
-        let slot = match elim {
-            Elim::App(a) => match self.s.apps.probe(pack(f.0, a.0)) {
-                Probe::Found(v) => return v,
-                Probe::Vacant(slot) => Some(slot),
-            },
-            Elim::Proj(..) => {
-                if let Some(&v) = self.s.proj_apps.get(&(f, elim)) {
-                    return v;
-                }
-                None
-            }
+        match elim {
+            Elim::App(a) => self.neutral_apply(f, a),
+            Elim::Proj(n, i) => self.neutral_proj(f, n, i),
+        }
+    }
+
+    fn neutral_apply(&mut self, f: V, a: V) -> V {
+        let key = pack(f.0, a.0);
+        let slot = match self.s.apps.probe(key) {
+            Probe::Found(v) => return v,
+            Probe::Vacant(slot) => slot,
         };
         let (head, prev) = self.view().spine(f);
+        let v = self.push_spine(head, prev, Elim::App(a));
+        self.s.apps.insert_at(slot, key, v);
+        v
+    }
+
+    #[inline(always)]
+    fn push_spine(&mut self, head: Head, prev: u32, elim: Elim) -> V {
         let node = self.s.spines[prev as usize];
         let sp = id(self.s.spines.len());
         self.s.spines.push(SpineNode {
@@ -1313,13 +1320,21 @@ impl<'a> Engine<'a> {
             len: node.len + 1,
             projections: node.projections + u32::from(matches!(elim, Elim::Proj(..))),
         });
-        let v = self.push(Val::Neutral(head, sp));
-        match (slot, elim) {
-            (Some(slot), Elim::App(a)) => self.s.apps.insert_at(slot, pack(f.0, a.0), v),
-            _ => {
-                self.s.proj_apps.insert((f, elim), v);
-            }
+        self.push(Val::Neutral(head, sp))
+    }
+
+    fn neutral_proj(&mut self, s: V, n: Name, i: u32) -> V {
+        let elim = Elim::Proj(n, i);
+        if let Some(&v) = self.s.proj_apps.get(&(s, elim)) {
+            return v;
         }
+        let (head, prev) = match self.view().val(s) {
+            Val::Neutral(h, sp) => (h, sp),
+            Val::Str(e) => (Head::Str(e), 0),
+            _ => unreachable!("projection spine of a non-neutral, non-string value"),
+        };
+        let v = self.push_spine(head, prev, elim);
+        self.s.proj_apps.insert((s, elim), v);
         v
     }
 
