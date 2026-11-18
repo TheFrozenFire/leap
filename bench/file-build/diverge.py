@@ -168,8 +168,6 @@ def prepare_environment(out, project, module, source, envdir, env):
 
 
 def run(args):
-    if '/leap.slice/' not in Path('/proc/self/cgroup').read_text():
-        raise RuntimeError('run probes with bench/file-build/diverge.sh inside leap.slice')
     project = PROJECTS[args.project]
     source = project / (args.module.replace('.', '/') + '.lean')
     if not source.is_file():
@@ -249,7 +247,7 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Find the first printed tactic-goal divergence on identical stock imports. Runs through diverge.sh in leap.slice.')
+    parser = argparse.ArgumentParser(description='Find the first printed tactic-goal divergence on identical stock imports. Runs through diverge.sh on a Boat VM.')
     parser.add_argument('project', choices=PROJECTS)
     parser.add_argument('module')
     parser.add_argument('selector', help='declaration name (full or suffix), or source line')
