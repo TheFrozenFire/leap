@@ -93,12 +93,10 @@ impl<C: Core> Elab<C> {
         }
         if self.is_recursive_definition(c) {
             if self.m.info().structural_rec.contains_key(&c) {
-                // Structural `mkUnfoldEq`: the equation of the pre-definition the equation info holds, which is
-                // `c._sunfold`'s value.
-                let su = self.m.st().names.str(c, "_sunfold");
-                let Some(v) = self.m.find(su).and_then(|k| k.value()) else { return Ok(None) };
-                let lparams = self.m.find(c).unwrap().lparams.clone();
-                let v = self.m.st().strip_mdata(v);
+                // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
+                let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
+                let lparams = info.lparams;
+                let v = self.m.st().strip_mdata(info.value);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
                 if self.in_file && !rfl {
                     // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations

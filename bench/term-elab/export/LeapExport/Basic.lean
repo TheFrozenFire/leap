@@ -625,6 +625,25 @@ def dumpWfEqnInfo (info : Elab.WF.EqnInfo) : M Unit := do
       b := Binary.nats b d
   (← IO.getStdout).write b
 
+/-- A structural pre-definition as record 37, including its source value before smart unfolding. -/
+def dumpStructuralEqnInfo (info : Elab.Structural.EqnInfo) : M Unit := do
+  let name ← dumpName info.declName
+  let lps ← info.levelParams.toArray.mapM dumpName
+  let ty ← dumpExpr info.type
+  let value ← dumpExpr info.value
+  let decls ← info.declNames.mapM dumpName
+  let mut b := Binary.nats (Binary.nat (Binary.nat (Binary.nats (Binary.nat (Binary.tag 37) name) lps) ty) value) decls
+  b := Binary.nat (Binary.nat b info.recArgPos) info.fixedParamPerms.numFixed
+  b := Binary.nat b info.fixedParamPerms.perms.size
+  for perm in info.fixedParamPerms.perms do
+    b := Binary.nats b (perm.map fun | some k => k + 1 | none => 0)
+  b := Binary.nat b info.fixedParamPerms.revDeps.size
+  for ds in info.fixedParamPerms.revDeps do
+    b := Binary.nat b ds.size
+    for d in ds do
+      b := Binary.nats b d
+  (← IO.getStdout).write b
+
 /--
 Exports the constants of each module of `env`'s import closure to its own file in `dir`, `i.bin` for the
 `i`-th module in import order (whose names `modules.txt` lists and whose direct imports `imports.txt` lists by
@@ -670,10 +689,11 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
       IO.withStdout (.ofHandle h) do
         for c in env.header.moduleData[i]!.constNames do
           dumpConstant c
-        -- After the constants, the equation information of each function defined by well-founded recursion
-        -- (`WF.eqnInfoExt`): the definition its equation lemmas are stated from.
+        -- The source definitions from which recursive functions' equation lemmas are stated.
         for c in env.header.moduleData[i]!.constNames do
           if let some info := Elab.WF.eqnInfoExt.find? env c then
             dumpWfEqnInfo info
+          if let some info := Elab.Structural.eqnInfoExt.find? env c then
+            dumpStructuralEqnInfo info
 
 end LeapExport
