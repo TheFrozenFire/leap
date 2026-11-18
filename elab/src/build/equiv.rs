@@ -6,8 +6,9 @@
 //! scopes; such names compare up to one injective renaming per module,
 //! and one present on one side only does not count. A binder name with macro scopes, which no other declaration
 //! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
-//! fields, types, and values for all but theorems; the elaboration-data records (`TermElab.lean meta`) must be the same
-//! set. A module is compatible when what importers read is: the exported constants in their export forms, the
+//! fields, types, and values for all but theorems. The elaboration-data records (`TermElab.lean meta`) must be the
+//! same set under the same renaming, a record that mentions an auxiliary constant present on one side only left out.
+//! A module is compatible when what importers read is: the exported constants in their export forms, the
 //! elaboration-data records and the parser entries.
 use crate::env::{Const, Kind, Store};
 use crate::expr::{E, Expr};
@@ -30,6 +31,10 @@ pub struct Report {
     pub extra_records: Vec<String>,
     /// The renaming's pairs of an auxiliary name of stock's and a different name of ours.
     pub renamed: Vec<(Name, Name)>,
+    /// The auxiliary constants of stock's and of ours the renaming pairs with none of the other side's.
+    pub one_sided: [Vec<Name>; 2],
+    /// The namespaces (canonical name arrays) of stock's and of ours only one-sided auxiliary constants are in.
+    pub one_sided_namespaces: [Vec<String>; 2],
 }
 
 impl Report {
@@ -49,12 +54,16 @@ impl Report {
     }
 }
 
-/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal`), a matcher (`D.match_N`, as `mkAuxName`
-/// names them) or a declaration under one, or carrying macro scopes.
+/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal` of its user name, a private name's
+/// `_private.M.0` prefix aside), a matcher (`D.match_N`, as `mkAuxName` names them, `D.match_N_M` on a branch) or a
+/// declaration under one, or carrying macro scopes.
 pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
-    let matcher = |s: &str| s.strip_prefix("match_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+    // `match_N`, or `match_N_M…` on a branch's name generator.
+    let matcher = |s: &str| s.strip_prefix("match_").is_some_and(|k| k.split('_').all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())));
+    let parts = names.parts(n);
+    let user = if names.is_private(n) { parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).map_or(&parts[..], |i| &parts[i + 1..]) } else { &parts[..] };
     names.has_macro_scopes(n)
-        || names.parts(n).iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_') || matcher(names.sym_str(*s))))
+        || user.iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_') || matcher(names.sym_str(*s))))
 }
 
 /// What the renaming made: undone back to a checkpoint when a comparison fails.
@@ -268,7 +277,8 @@ impl Renaming<'_> {
 
 /// The check of the constants: `stock` and `ours` are module outputs in the binary form of the per-module export.
 /// Stock's constants pair with ours of the same name, an auxiliary one with ours of the name the renaming gives it;
-/// one the renaming has not met pairs with the first of our unpaired auxiliary constants it agrees with.
+/// one the renaming has not met pairs with our unpaired auxiliary constant of the same name if they agree, else with
+/// the first of our unpaired auxiliary constants it agrees with.
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
@@ -282,20 +292,20 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
     let mut r = Report::default();
     {
         let by_name: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
-        let stock_names: FxHashSet<Name> = s.iter().map(|c| c.name).collect();
         let mut paired: FxHashSet<Name> = FxHashSet::default();
         let mut rn = Renaming { st, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
         for &(a, b) in renamed {
             assert!(rn.name(a, b), "an injective hygienic renaming");
         }
         let mut pending: Vec<&Const> = s.iter().collect();
+        let mut one_sided = Vec::new();
         loop {
             let before = pending.len();
             pending.retain(|c| {
                 let aux = auxiliary(&st.names, c.name);
                 let target = match rn.map.get(&c.name) {
                     Some(&m) => m,
-                    None if aux && !by_name.contains_key(&c.name) => return true,
+                    None if aux => return true,
                     None => c.name,
                 };
                 match by_name.get(&target) {
@@ -314,15 +324,33 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
                 break;
             }
             if pending.len() == before {
-                // An auxiliary constant no comparison has named: the first unpaired auxiliary one of ours it agrees
-                // with, if any.
+                // An auxiliary constant no comparison has named: our unpaired one of the same name if they agree, else
+                // the first unpaired auxiliary one of ours it agrees with, if any.
                 let c = pending.remove(0);
-                if let Some(d) = o.iter().find(|d| auxiliary(&st.names, d.name) && !paired.contains(&d.name) && !stock_names.contains(&d.name) && rn.difference(c, d).is_none()) {
-                    paired.insert(d.name);
+                let same = by_name.get(&c.name).filter(|d| !paired.contains(&d.name));
+                let found = same.copied().filter(|d| rn.difference(c, d).is_none()).or_else(|| {
+                    o.iter().find(|d| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name) && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind) && rn.difference(c, d).is_none())
+                });
+                match found {
+                    Some(d) => {
+                        paired.insert(d.name);
+                    }
+                    None => one_sided.push(c.name),
                 }
             }
         }
         r.extra = o.iter().filter(|c| !paired.contains(&c.name) && !auxiliary(&st.names, c.name)).map(|c| c.name).collect();
+        let ours_one_sided = o.iter().filter(|c| !paired.contains(&c.name) && auxiliary(&st.names, c.name)).map(|c| c.name).collect();
+        r.one_sided = [one_sided, ours_one_sided];
+        r.one_sided_namespaces = [0, 1].map(|side| {
+            let cs = if side == 0 { s } else { o };
+            let lone: FxHashSet<Name> = r.one_sided[side].iter().copied().collect();
+            let others: FxHashSet<String> = cs.iter().filter(|c| !lone.contains(&c.name)).flat_map(|c| namespaces_of(&st.names, c.name)).collect();
+            let mut ns: Vec<String> = lone.iter().flat_map(|&n| namespaces_of(&st.names, n)).filter(|p| !others.contains(p)).collect();
+            ns.sort();
+            ns.dedup();
+            ns
+        });
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
     }
@@ -384,19 +412,26 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 }
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
-/// check renamed them.
+/// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
+/// other's does not count, nor the namespace record of a namespace only such constants are in.
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
-    let set = |s: &str, rn: bool| -> FxHashMap<String, usize> {
+    let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
+        let json = |ns: &[Name]| -> FxHashSet<String> { ns.iter().map(|&n| canonical(&crate::run::name_json(names, n))).collect() };
+        let one_sided = json(&r.one_sided[side]);
+        let namespaces: FxHashSet<&String> = r.one_sided_namespaces[side].iter().collect();
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).expect("a JSON record");
-            let v = if rn { to.apply(v) } else { v };
+            if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n))) {
+                continue;
+            }
+            let v = if side == 0 { to.apply(v) } else { v };
             *m.entry(canonical(&v)).or_default() += 1;
         }
         m
     };
-    let (a, b) = (set(stock, true), set(ours, false));
+    let (a, b) = (set(stock, 0), set(ours, 1));
     let mut missing = Vec::new();
     for (k, &n) in &a {
         for _ in b.get(k).copied().unwrap_or(0)..n {
@@ -455,6 +490,30 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         if !used[j] {
             r.extra_records.push(e);
         }
+    }
+}
+
+/// The namespaces `addDecl` registers for a declaration `n` (canonical name arrays): the proper prefixes of its user
+/// name (`privateToUserName`).
+fn namespaces_of(names: &crate::name::Names, n: Name) -> Vec<String> {
+    let serde_json::Value::Array(parts) = crate::run::name_json(names, n) else { unreachable!("a name array") };
+    let user = if parts.first().and_then(|p| p.as_str()) == Some("_private") {
+        parts.iter().position(|p| p.is_u64()).map_or(&parts[..], |i| &parts[i + 1..])
+    } else {
+        &parts[..]
+    };
+    (1..user.len()).map(|k| canonical(&serde_json::Value::Array(user[..k].to_vec()))).collect()
+}
+
+/// Whether record `v` mentions a name of `names` (as canonical name arrays).
+fn mentions(v: &serde_json::Value, names: &FxHashSet<String>) -> bool {
+    use serde_json::Value;
+    match v {
+        _ if names.is_empty() => false,
+        Value::Array(a) if a.iter().all(|x| x.is_string() || x.as_u64().is_some()) => names.contains(&canonical(v)),
+        Value::Array(a) => a.iter().any(|x| mentions(x, names)),
+        Value::Object(o) => o.values().any(|x| mentions(x, names)),
+        _ => false,
     }
 }
 

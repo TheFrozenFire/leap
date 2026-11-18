@@ -589,6 +589,9 @@ fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Res
         .map(|i| &i.d)
         .chain(ctors.iter().map(|c| &c.d))
     {
+        if input.env.has_root(d.name, "_nested") {
+            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names[d.name as usize]).into());
+        }
         reject_nested_names(input, d.name, d.ty)?;
     }
     Ok(())
@@ -987,7 +990,9 @@ fn ctors_of(ctors: &[Ctor], induct: Name) -> Vec<Name> {
 /// For each field of a constructor, whether it is recursive and if so its
 /// reduced type: the Π telescope over the parameters, the earlier fields and
 /// the field's own arguments, ending in the application of a block type.
-type FieldShapes = Vec<Option<Expr>>;
+/// Each field's shape when it is recursive: its reduced type closed over
+/// the parameters and earlier fields, and the number of its own arguments.
+type FieldShapes = Vec<Option<(Expr, usize)>>;
 /// Check the constructors' types. Returns whether one is reflexive, and each
 /// constructor's field shapes.
 fn check_ctors(
@@ -1060,7 +1065,7 @@ fn check_ctor(
                 for &y in &xs {
                     binders.push(y);
                 }
-                shapes.push(Some(ck.bind(&binders, family, false)));
+                shapes.push(Some((ck.bind(&binders, family, false), xs.len())));
                 recursive_fields.push(x);
             }
             None => shapes.push(None),
@@ -1198,6 +1203,9 @@ fn motive_info(
 ) -> Result<Info> {
     let ty = instantiate_pis(ck, i.d.ty, params)?;
     let indices = index_locals(ck, ty)?;
+    if indices.len() != i.indices {
+        return Err("recursor motive's index count differs from its former's".into());
+    }
     let cf = ck.en.t.constant(i.d.name, levels);
     let it = ck.en.t.apps(cf, params);
     let it = ck.en.t.apps(it, &indices);
@@ -1234,7 +1242,7 @@ type RecursiveField = (Expr, usize, Vec<Expr>, Vec<Expr>);
 fn minor_premise(
     ck: &mut Checker<'_>,
     c: &Ctor,
-    shapes: &[Option<Expr>],
+    shapes: &[Option<(Expr, usize)>],
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
@@ -1254,12 +1262,15 @@ fn minor_premise(
     let mut recursive = Vec::new();
     let mut opened = params.to_vec();
     for (&f, &shape) in fields.iter().zip(shapes) {
-        if let Some(shape) = shape {
+        if let Some((shape, nargs)) = shape {
             // Reopen the reduced type at this context's parameters and
             // earlier fields, with fresh locals for the field's arguments.
             let (values, family) = ck.telescope(shape, |ck, i, a, binder| {
                 Ok(Some(if i < opened.len() { opened[i] } else { ck.local(a, None, Some(binder)) }))
             })?;
+            if values.len() != opened.len() + nargs {
+                return Err("recursive field's argument count differs from its constructor check's".into());
+            }
             let xs = values[opened.len()..].to_vec();
             let (idx, is) =
                 ind_app(ck, family, inds, params, levels).ok_or("invalid recursive field")?;
@@ -1928,6 +1939,28 @@ impl Nested {
         }
         Ok(restored)
     }
+    /// Fully infer each nested occurrence at the block's parameters, with
+    /// only the block's formers declared, so every occurrence is well typed
+    /// on its own and not only as part of the constructor type it came from.
+    fn check_occurrences(&self, input: &mut Input) -> Result<()> {
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            self.ps.clone(),
+        );
+        ck.en.locals = self.locals.clone();
+        ck.en.local_binders = self.local_binders.clone();
+        let mut result = Ok(());
+        for &(_, occurrence) in &self.mapping {
+            if let Err(error) = ck.infer(occurrence, true) {
+                result = Err(error);
+                break;
+            }
+        }
+        (input.t, input.checks) = ck.into_parts();
+        result
+    }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
@@ -2438,15 +2471,17 @@ fn generate_nested(
     let restored = nested.restore_recursors(input, generated, &recmap)
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
-    // The group's recursors are declared again, with their own types. The
-    // constructor types, whose nested parameters no earlier stage checks, are
-    // checked before the recursors exist, so they cannot mention them.
+    // Check the original constructor types, including their nested parameters,
+    // with only the group's formers declared, so they cannot mention the
+    // group's constructors or recursors.
     input.checks = Store::default();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    declare_constructors(input, ctors, inds[0].params)
-        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    nested.check_occurrences(input)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2584,20 +2619,40 @@ mod tests {
     }
 
     #[test]
+    fn block_members_cannot_use_the_reserved_nested_root() {
+        rejected(
+            include_str!("../tests/nested/nested-reserved-member-name.ndjson"),
+            "it uses the reserved prefix '_nested'",
+        );
+    }
+
+    #[test]
     fn nested_parameters_are_checked_without_the_block_recursors() {
         rejected(
             include_str!("../tests/nested/nested-phantom-illtyped-parameter.ndjson"),
             "function type expected",
         );
-        // Lean rejects this one too; the other two it accepts, typing the
-        // parameters with the restored recursor and its computation rule.
+        // The recursor signature itself mentions the block's constructor.
+        rejected(
+            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
+            "unknown constant T.mk",
+        );
+        // Lean rejects the mismatch but accepts the matching iota case.
         for source in [
             include_str!("../tests/nested/nested-phantom-recursor-iota-mismatch.ndjson"),
-            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
             include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson"),
         ] {
             rejected(source, "unknown constant T.rec");
         }
+    }
+
+    #[test]
+    fn nested_parameters_are_checked_without_the_block_constructors() {
+        rejected(
+            include_str!("../tests/nested/nested-phantom-mentions-constructor.ndjson"),
+            "unknown constant T.s",
+        );
+        check(include_str!("../tests/nested/nested-phantom-identity.ndjson")).unwrap();
     }
 
     /// `N : Type` with `z : N` and `s : N → N`, and an `N.rec` record of

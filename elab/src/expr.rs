@@ -246,10 +246,10 @@ impl LocalTable {
     fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
         self.slots[slot] = Self::entry(h, idx);
         self.len += 1;
-        // Large declarations keep the index at most 60% full before committing another large array.
+        // Large declarations keep the index at most 75% full before committing another large array.
         // The small tables retain spare buckets for their frequent unsuccessful probes.
         if self.len * 2 > self.slots.len()
-            && (self.slots.len() < 1 << 26 || self.len * 5 > self.slots.len() * 3)
+            && (self.slots.len() < 1 << 26 || self.len * 4 > self.slots.len() * 3)
         {
             self.rebuild(self.slots.len() * 2, infos);
         }
@@ -883,7 +883,10 @@ pub fn build_table(parts: &[&[Info]]) -> Vec<u32> {
 
 /// The size of the table of `len` nodes.
 pub fn table_cap(len: usize) -> usize {
-    (len * 2).next_power_of_two().max(16)
+    // Large immutable dependency indexes use their fingerprints to reject collisions before touching
+    // nodes. Keep them below three-quarter occupancy without reserving another large array early.
+    let slots = if len >= 1 << 24 { len.div_ceil(3) * 4 } else { len * 2 };
+    slots.next_power_of_two().max(16)
 }
 
 /// Add node `id`, whose hash is `hash`, to a table built by inserting ids in order.
@@ -912,20 +915,23 @@ mod tests {
 
     #[test]
     fn dependency_fingerprints_preserve_collisions_empty_slots_and_missing_nodes() {
-        let nodes: Vec<_> = (0..2048).map(|n| Node::of(E::Nat(n))).collect();
+        let nodes: Vec<_> = (0..3072).map(|n| Node::of(E::Nat(n))).collect();
         let infos: Vec<_> = (0..nodes.len()).map(|i| Info {
             hash: [0, u32::MAX, 0x4000_0000, 0x8000_0000][i % 4], data: 0,
         }).collect();
-        let raw = build_table(&[&infos]);
-        let encoded = encode_index(&raw, &infos);
-        assert_eq!(raw.len(), encoded.len());
-        for (&s, &e) in raw.iter().zip(&encoded) { assert_eq!(s == 0, e == 0); }
         let nodes = Vec::leak(nodes);
         let infos = Vec::leak(infos);
-        let ex = Exprs::new(Base { nodes, info: infos, table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
-        for (i, n) in nodes.iter().enumerate() {
-            assert_eq!(ex.base_find(n, infos[i].hash), Some(Expr(i as u32)));
-            assert_eq!(ex.base_find(&Node::of(E::Nat(i as u64 + 2048)), infos[i].hash), None);
+        for capacity in [table_cap(nodes.len()), 4096] {
+            let mut raw = vec![0; capacity];
+            for (i, info) in infos.iter().enumerate() { table_insert(&mut raw, i as u32, info.hash); }
+            let encoded = encode_index(&raw, infos);
+            assert_eq!(raw.len(), encoded.len());
+            for (&s, &e) in raw.iter().zip(&encoded) { assert_eq!(s == 0, e == 0); }
+            let ex = Exprs::new(Base { nodes, info: infos, table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
+            for (i, n) in nodes.iter().enumerate() {
+                assert_eq!(ex.base_find(n, infos[i].hash), Some(Expr(i as u32)));
+                assert_eq!(ex.base_find(&Node::of(E::Nat(i as u64 + nodes.len() as u64)), infos[i].hash), None);
+            }
         }
         for len in [1, 2, 255, 256, 1 << 26, 1 << 28, u32::MAX] {
             let mask = index_mask(len);
