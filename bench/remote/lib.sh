@@ -42,11 +42,15 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# vm_up ID: resume VM ID if it is not running, push its auto-stop out for the lease, wait for its disk, write its
+# role_type ROLE: the VM size ROLE runs on. Workers' focused jobs fit 16 GB (`large`); `worker-xl` (REMOTE_TYPE=xlarge)
+# is for the ones that do not, and validation and the kernel session keep `xlarge`.
+role_type() { case $1 in worker) echo large ;; *) echo xlarge ;; esac; }
+
+# vm_up ID TYPE: resume VM ID if it is not running (as size TYPE), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM Boat reports
 # broken (state `error`, health `degraded`) and for one that does not come up within the bounds below.
 vm_up() {
-  local id=$1 info state health
+  local id=$1 type=$2 info state health cur r
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
     state=$(jq -r .sandbox.state <<< "$info")
@@ -54,7 +58,20 @@ vm_up() {
     case $state/$health in
       error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
       ready/*|idle/*|running/*) break ;;
-      stopped/*|archived/*) budget_check || return 1; boat resume "$id" --json > /dev/null 2>&1 || true ;;
+      stopped/*|archived/*)
+        budget_check || return 1
+        cur=$(jq -r .sandbox.type <<< "$info")
+        r=
+        if [ "$cur" != "$type" ]; then
+          # A VM changes size on resume, when its data fits the new size's disk.
+          r=$(boat resume "$id" --type "$type" --json 2>&1) ||
+            { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
+              r=$(boat resume "$id" --json 2>&1) || true; }
+        else
+          r=$(boat resume "$id" --json 2>&1) || true
+        fi
+        # Boat out of machines is no fault of the VM: the caller waits and tries again.
+        if grep -qi 'capacity' <<< "$r"; then say "Boat has no machine to resume $id on: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)"; return 2; fi ;;
       *) sleep 3 ;;
     esac
   done
@@ -81,13 +98,20 @@ quarantine() {
 }
 
 # lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
-# quarantined and the next one leased. Sets LEASED and LEASE_FD as lease does.
+# quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
   while :; do
     lease "$1" "$2" || return 1
-    vm_up "$LEASED" && return 0
-    quarantine "$LEASED" "did not come up for a lease"
+    local status=0
+    vm_up "$LEASED" "$(role_type "$1")" || status=$?
+    [ "$status" != 0 ] || return 0
     exec {LEASE_FD}>&-
+    if [ "$status" = 2 ]; then
+      say "waiting two minutes for Boat capacity"
+      sleep 120
+    else
+      quarantine "$LEASED" "did not come up for a lease"
+    fi
   done
 }
 
@@ -258,11 +282,11 @@ ln -sfn "$target" "$tree/elab/target"
 SH
 }
 
-# reap: every running VM of the pool that no lease holds gets the idle stop, whatever ended its last lease without
-# releasing it.
+# reap: every running VM of the pool or the quarantine that no lease holds gets the idle stop, whatever ended its last
+# lease without releasing it.
 reap() {
   local id
-  for id in $(awk '{print $1}' "$R/pool.tsv"); do
+  for id in $(awk '{print $1}' "$R/pool.tsv" "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0

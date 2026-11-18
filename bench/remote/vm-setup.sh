@@ -48,3 +48,28 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
 export RUSTFLAGS=-Ctarget-cpu=znver4
 SH
+# Disk, so that the shared data fits a `large` VM's 111 GB: the kernel's base files of older kernel ABIs untouched for
+# a day (the gate rebuilds a missing one), file-build cache entries untouched for two days, and, once per VM, one copy of the
+# byte-identical Mathlib builds that `lake exe cache get` put into the term-elab checkout and the three projects.
+(
+  set +e
+  s=$H/code/leap-scratch
+  find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
+  find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
+    awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
+  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
+  if [ ! -e $H/.remote-mathlib-dedup ]; then
+    for pkg in .lake/build .lake/packages/{batteries,aesop,Qq,proofwidgets,importGraph,LeanSearchClient,plausible}/.lake/build; do
+      src=$s/ml-check/$pkg
+      [ -d "$src" ] || continue
+      for proj in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+        case $pkg in .lake/build) dst=$s/$proj/.lake/packages/mathlib/.lake/build ;; *) dst=$s/$proj/$pkg ;; esac
+        [ -d "$dst" ] || continue
+        (cd "$src" && find . -type f -print0) | while IFS= read -r -d '' f; do
+          [ -f "$dst/$f" ] && [ ! "$src/$f" -ef "$dst/$f" ] && cmp -s "$src/$f" "$dst/$f" && ln -f "$src/$f" "$dst/$f"
+        done
+      done
+    done
+    touch $H/.remote-mathlib-dedup
+  fi
+) || true
