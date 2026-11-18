@@ -514,7 +514,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
-                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
+                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "backwardDefeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
                 if !keyed || keyed_entries.insert(rec.to_string()) {
                     entries.push(rec);
                 }

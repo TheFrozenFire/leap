@@ -133,9 +133,9 @@ pub struct HostFns {
 /// also recorded, as stock's records hold them: the `[term_elab]` table.
 const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute"];
 /// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
-/// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information, `backward_defeq`
-/// tags (read by `dsimp` only under `backward.defeqAttrib.useBackward`) and the lemmas `@[simps]` generated.
-const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "Lean.backwardDefeqAttr", "simpsAttr"];
+/// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
+/// lemmas `@[simps]` generated.
+const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "simpsAttr"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -375,7 +375,7 @@ struct LeanRecord {
 /// (`env::catch_up`). A class's record is the one with `outParams`.
 pub fn log_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
     if file_build() && ["simp", "simproc", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
-        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams", "defeq", "coe"]
+        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams", "defeq", "backwardDefeq", "coe"]
         .iter().any(|k| v.get(*k).is_some()) {
         push_record(module(), v);
     }

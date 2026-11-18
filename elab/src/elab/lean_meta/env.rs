@@ -3073,7 +3073,7 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
             let changed = changed_extensions(rt, env0, env1)?;
             let names: Vec<O> = changed.into_iter().filter(|(name, _, _)|
-                matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr")
+                matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
             ).map(|(_, n, _)| { inc(n); n }).collect();
             if !names.is_empty() {
                 let names = lean_rt::prims::array::mk_array(&names);
