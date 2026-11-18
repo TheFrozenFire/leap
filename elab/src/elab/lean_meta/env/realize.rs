@@ -93,7 +93,7 @@ impl Drop for Root {
 unsafe fn drop_root(data: usize) { drop(unsafe { Box::from_raw(data as *mut Root) }); }
 
 #[derive(Default)]
-struct View {
+pub(super) struct View {
     base: FxHashMap<usize, O>,
     envs: FxHashMap<u32, State>,
     epoch: usize,
@@ -147,14 +147,14 @@ impl View {
         view.swap(exts);
         view
     }
-    fn swap(&mut self, exts: &mut Exts) {
+    pub(super) fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, epoch, added_at, consts, dependency_layer, layers_ready,
             order, scoped_dependency_layer, scoped_entries_layer, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
-    fn capture(exts: &mut Exts) -> Self {
+    pub(super) fn capture(exts: &mut Exts) -> Self {
         let mut view = Self::take(exts);
         // Derived lookups start empty in an isolated realization; the caller keeps its warmed caches.
         let envs = std::mem::take(&mut view.envs);

@@ -20,6 +20,17 @@ type ImageEntryTable = std::rc::Rc<[[std::cell::Cell<O>; 2]]>;
 
 #[path = "env/realize.rs"]
 mod realize;
+
+pub(super) struct Checkpoint(realize::View);
+
+pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
+    Checkpoint(realize::View::capture(exts))
+}
+
+pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
+    let mut view = saved.map_or_else(realize::View::default, |s| s.0.clone());
+    view.swap(exts);
+}
 mod compiler;
 pub(super) mod lifetimes;
 mod maps;

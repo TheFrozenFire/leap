@@ -5,21 +5,26 @@ connections.
 The job (remote-run starts it on VM ID) writes JOBDIR/out and JOBDIR/err as it runs and JOBDIR/status (its exit
 status) once it has exited and its outputs are listed. Every second this asks the VM, over ssh, for the bytes of out
 and err after the ones already copied, and copies them to this process's stdout and stderr; it exits with the job's
-status once status exists and out and err are drained. When ssh fails it retries with backoff (2 s doubling to 60 s)
-and gives up, exiting 255, after 60 minutes without a connection."""
+status once status exists and out and err are drained. When ssh fails (exit 255) it retries with backoff (2 s doubling
+to 60 s) and gives up, exiting 255, after 60 minutes without a connection; any other failure to read the job exits 255
+at once."""
 import subprocess, sys, time
 
 config, vm, jobdir = sys.argv[1:]
 sep = b'\0remote-run-follow\0'
 offsets = [0, 0]
 script = ('cd {d} && tail -c +{o} out; printf "\\0remote-run-follow\\0"; tail -c +{e} err; '
-          'printf "\\0remote-run-follow\\0"; cat status 2>/dev/null')
+          'printf "\\0remote-run-follow\\0"; if [ -e status ]; then cat status; fi')
 delay, down_since = 2, None
 while True:
     cmd = script.format(d=jobdir, o=offsets[0] + 1, e=offsets[1] + 1)
     r = subprocess.run(['ssh', '-F', config, vm, cmd], capture_output=True)
     parts = r.stdout.split(sep)
-    if r.returncode != 0 or len(parts) != 3:
+    if r.returncode not in (0, 255) or (r.returncode == 0 and len(parts) != 3):
+        print(f'remote: reading the job on {vm} failed (exit {r.returncode}: '
+              f'{r.stderr.decode(errors="replace").strip()[-200:]}); its state is in {jobdir} there', file=sys.stderr, flush=True)
+        sys.exit(255)
+    if r.returncode == 255:
         now = time.monotonic()
         down_since = down_since or now
         if now - down_since > 3600:
