@@ -28,7 +28,7 @@ def steps(rows):
     groups = {}
     for row in rows:
         kind = row['kind']
-        if kind == 'null' or 'tacticSeq' in kind or kind.endswith('byTactic'):
+        if kind in {'null', 'Lean.cdotTk', 'Lean.Parser.Tactic.paren'} or 'tacticSeq' in kind or kind.endswith('byTactic'):
             continue
         groups.setdefault((row['start'], row['end']), []).append(row)
     result = {}
@@ -252,7 +252,7 @@ def run(args):
     if result.returncode:
         print(f'Native process exited {result.returncode}; see {out}/native.log')
     if status and not complete:
-        print('Native stopped:', status[-1].get('reason', status[-1]['status']))
+        print('Native stopped:', status[-1].get('reason', status[-1]['status']).splitlines()[0])
     print(f'{len(rows)} source steps; {gaps} recording gaps. Report: {out}/report.txt')
     return 1 if first or not complete or gaps or not rows else 0
 

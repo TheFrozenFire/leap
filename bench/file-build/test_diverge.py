@@ -33,7 +33,8 @@ class ComparisonTests(unittest.TestCase):
         result.decode('utf-8')
 
     def test_macro_nodes_use_outer_source_tactic(self):
-        stock = [dict(node(after='expansion'), depth=2), dict(node(), depth=1), node(0, 10, 'Lean.Parser.Tactic.tacticSeq1Indented')]
+        stock = [dict(node(after='expansion'), depth=2), dict(node(), depth=1), node(0, 10, 'Lean.Parser.Tactic.tacticSeq1Indented'),
+                 node(0, 1, 'Lean.cdotTk'), node(0, 8, 'Lean.Parser.Tactic.paren')]
         rows, first = compare(stock, [node()])
         self.assertIsNone(first)
         self.assertEqual([r['status'] for r in rows], ['equal'])
