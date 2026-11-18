@@ -161,10 +161,11 @@ sync_shared() {
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
-# the host, when their manifest or top-level entries changed since the last sync. Files equal to another checkout's
+# the host, when their manifest or top-level entries changed since the last sync; nothing for a checkout without them. Files equal to another checkout's
 # copy on the VM are hard-linked from it instead of sent.
 sync_packages() {
   local id=$1 project=$2 sig key other
+  [ -d "$project/.lake/packages" ] || return 0
   sig=$( { cat "$project/lake-manifest.json"; find "$project/.lake/packages" -maxdepth 3 -printf '%p %T@\n' | sort; } | sha256sum | cut -c1-16)
   key=$(echo "$project" | sha256sum | cut -c1-16)
   [ "$(cat "$R/shared/$id-$key" 2>/dev/null)" = "$sig" ] && return 0
