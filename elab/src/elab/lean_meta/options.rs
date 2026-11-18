@@ -75,19 +75,35 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 
 /// Options used when importing the module, before any source command changes them.
 pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
-    let base = rt.call(rt.host.fns.options_empty, &[])? as O;
-    let entries = rt.host.elab().project_options.clone();
-    extend(rt, base, &entries)
+    memoized(rt, Vec::new())
 }
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
-    let (base, from) = match INHERITED.get() {
-        Some((base, from)) => { inc(base); (base, from) }
-        None => (imported(rt)?, 0),
+    let Some((base, from)) = INHERITED.get() else {
+        let scope = rt.host.elab().scope.options.clone();
+        return memoized(rt, scope).map(|o| o as u64);
     };
+    inc(base);
     let entries: Vec<_> = rt.host.elab().scope.options.iter().skip(from).cloned().collect();
     extend(rt, base, &entries).map(|o| o as u64)
+}
+
+/// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
+/// combination is made once.
+fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<O> {
+    let key = (rt.host.elab().project_options.clone(), scope);
+    if let Some(&o) = rt.host.options_memo.get(&key) {
+        inc(o);
+        return Ok(o);
+    }
+    let base = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let mut entries = key.0.clone();
+    entries.extend(key.1.iter().cloned());
+    let o = extend(rt, base, &entries)?;
+    inc(o);
+    rt.host.options_memo.insert(key, o);
+    Ok(o)
 }
 
 fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String)]) -> R<O> {

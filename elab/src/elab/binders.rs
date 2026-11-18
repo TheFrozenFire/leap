@@ -345,6 +345,8 @@ impl<C: Core> Elab<C> {
             // A `let` that is always kept (`usedLetOnly := false`).
             let ab = self.m.elim_mvar_deps(&[xid], b)?;
             let ab = self.m.st().abstract_fvars(ab, &[xid]);
+            // `mkLetFVars` instantiates the declaration's type too (`elimMVarDeps`).
+            let ty = self.m.instantiate_mvars(ty);
             Ok(self.m.st().mk(E::Let(id, ty, val, ab, nondep)))
         })();
         self.m.set_lctx(saved);
