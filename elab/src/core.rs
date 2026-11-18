@@ -185,6 +185,7 @@ pub trait Core: 'static {
     fn lassign_set(&mut self, m: u32, l: Level);
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn mctx_depth(&self) -> u32;
     /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
@@ -652,6 +653,9 @@ impl Core for Meta {
     }
     fn enter_depth(&mut self) {
         self.depth += 1;
+    }
+    fn mctx_depth(&self) -> u32 {
+        self.depth
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;

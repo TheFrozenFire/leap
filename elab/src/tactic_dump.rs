@@ -10,6 +10,8 @@ struct Recorder {
     end: u32,
     source: String,
     file: std::fs::File,
+    terms: std::fs::File,
+    do_terms: std::fs::File,
 }
 
 thread_local! { static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) }; }
@@ -21,6 +23,8 @@ pub fn init(source: &Path, out: &Path, start: u32, end: u32, traces: &[String]) 
         state: serde_json::from_slice(&std::fs::read(out.parent().expect("probe parent").join("command.json")).expect("prefix state")).expect("prefix state JSON"),
         start, end, source: std::fs::read_to_string(source).expect("probe source"),
         file: std::fs::File::create(out.join("tactics.jsonl")).expect("tactic dump"),
+        terms: std::fs::File::create(out.join("terms.jsonl")).expect("term dump"),
+        do_terms: std::fs::File::create(out.join("do.jsonl")).expect("do dump"),
     }));
 }
 
@@ -51,9 +55,68 @@ fn span(stx: &Syntax) -> Option<(u32, u32)> {
 }
 
 pub fn selected(stx: &Syntax) -> bool {
+    if !enabled() { return false }
     if !matches!(&*stx.0, Node::Node(..)) { return false }
     let Some((pos, end)) = span(stx) else { return false };
     RECORDER.with(|r| r.borrow().as_ref().is_some_and(|r| pos >= r.start && end <= r.end && pos < end))
+}
+
+/// The result of elaborating a do element, before its enclosing binders close.
+pub fn do_term<C: Core>(e: &Elab<C>, stx: &Syntax, expected: crate::expr::Expr, value: crate::expr::Expr) {
+    if !enabled() { return }
+    let Some((pos, end)) = span(stx) else { return };
+    RECORDER.with(|r| {
+        let mut r = r.borrow_mut();
+        let Some(r) = r.as_mut() else { return };
+        if pos < r.start || end > r.end || pos >= end { return }
+        let raw = |x| crate::pp::pp(&e.m, x, 32);
+        let row = serde_json::json!({"start":pos,"end":end,"line":r.source[..pos as usize].matches('\n').count()+1,
+            "kind":e.m.st_ref().names.display(stx.kind()),"depth":0,"source":&r.source[pos as usize..end as usize],
+            "binder":false,"expected":raw(expected),"value":raw(value),"binderType":null});
+        writeln!(r.do_terms, "{row}").expect("write do checkpoint");
+    });
+}
+
+/// Terms in the native InfoTree, rendered under the declaration's final assignments before reset.
+pub fn terms<C: Core>(e: &Elab<C>) {
+    if !enabled() { return }
+    fn visit<C: Core>(e: &Elab<C>, tree: &crate::elab::info_tree::Tree, depth: usize) {
+        use crate::elab::info_tree::{Info, Tree};
+        match tree {
+            Tree::Context(_, child) => visit(e, child, depth + 1),
+            Tree::Node(info, children) => {
+                for child in children { visit(e, child, depth + 1); }
+                if let Info::Term { stx, expected, expr, is_binder, .. } = info {
+                    term(e, stx, *expected, *expr, *is_binder, depth);
+                }
+            }
+            Tree::Hole(id) => if let Some(child) = e.info.assignment.get(id) { visit(e, child, depth); },
+            Tree::Lean(_) | Tree::Frozen(_) => {}
+        }
+    }
+    for frame in e.info.frames.iter().chain(std::iter::once(&e.info.trees)) {
+        for tree in frame { visit(e, tree, 0); }
+    }
+}
+
+/// Structural term checkpoints at the native TermInfo recording point, before scoped variables disappear.
+fn term<C: Core>(e: &Elab<C>, stx: &Syntax, expected: Option<crate::expr::Expr>, expr: crate::expr::Expr, binder: bool, depth: usize) {
+    if !enabled() { return }
+    let Some((pos, end)) = span(stx) else { return };
+    RECORDER.with(|r| {
+        let mut r = r.borrow_mut();
+        let Some(r) = r.as_mut() else { return };
+        if pos < r.start || end > r.end || pos >= end { return }
+        let raw = |x| crate::pp::pp(&e.m, x, 12);
+        let ty = if binder {
+            match e.m.st_ref().get(expr) { crate::expr::E::FVar(id) => Some(raw(e.m.fdecl(id).ty)), _ => None }
+        } else { None };
+        let kind = if stx.is_ident() { "ident".into() } else { e.m.st_ref().names.display(stx.kind()) };
+        let row = serde_json::json!({"start":pos,"end":end,"line":r.source[..pos as usize].matches('\n').count()+1,
+            "kind":kind,"depth":depth,"source":&r.source[pos as usize..end as usize],
+            "binder":binder,"expected":expected.map(raw),"value":raw(expr),"binderType":ty});
+        writeln!(r.terms, "{row}").expect("write term checkpoint");
+    });
 }
 
 /// The file-local caches and declaration generator that `.olean` does not serialize.

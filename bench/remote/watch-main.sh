@@ -3,13 +3,13 @@
 # running, validates it with lane.sh (from a temporary worktree at the head, as systemd user unit
 # validate-lane-SHORT) into ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every ten minutes it returns quarantined
 # VMs that came up after all to the pool and gives running VMs that no lease holds the idle stop (lib.sh's requalify
-# and reap). Runs as the user service validate-watch.
+# and reap), and warns when the plan's compute runs low (budget_warn). Runs as the user service validate-watch.
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out n=0
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { requalify; reap; }
+    [ $((n % 10)) != 1 ] || { requalify; reap; budget_warn; }
     git -C "$repo" fetch -q origin || true
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}

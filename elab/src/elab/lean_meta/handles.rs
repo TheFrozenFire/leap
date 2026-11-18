@@ -46,6 +46,27 @@ pub(super) mod tags {
     pub const PROJ: usize = 11;
 }
 
+/// Variable-name maps borrow their keys and values until the native context ends.
+#[derive(Default)]
+struct VariableNames(Vec<O>);
+
+impl VariableNames {
+    fn retain(&mut self, name: O) {
+        if !is_scalar(name) && unsafe { (*name).rc != 0 } {
+            inc(name);
+            self.0.push(name);
+        }
+    }
+    fn clear(&mut self) {
+        for name in self.0.drain(..) { dec(name); }
+        crate::shared::clear_vec(&mut self.0);
+    }
+}
+
+impl Drop for VariableNames {
+    fn drop(&mut self) { self.clear(); }
+}
+
 #[derive(Default)]
 pub struct Handles {
     /// The objects `make_lasting` went through, whose handles are lasting.
@@ -80,6 +101,7 @@ pub struct Handles {
     free_slots: Vec<usize>,
     /// Handle allocations before the next cache sweep.
     until_collection: usize,
+    variable_names: VariableNames,
     /// Immutable generated names shared across declarations and isolated realization contexts.
     generated_names: [FxHashMap<u32, O>; 3],
     generated_prefixes: [O; 3],
@@ -123,13 +145,15 @@ impl Handles {
             "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
             "converted": self.conv_held.len(), "reclaimedConversions": self.conv_reclaimed,
             "durable": self.durable.len(), "localDurable": self.local_durable.len(),
+            "generatedNames": self.generated_names.iter().map(|names| names.len()).sum::<usize>(), "variableNames": self.variable_names.0.len(),
             "fvarNames": self.fvar_name.len(), "mvarNames": self.mvar_name.len(), "levelNames": self.lmvar_name.len()})
     }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
-            lmvar_name, lmvar_of, lmvar_log, renamed, retired, mvar_index);
+            lmvar_name, lmvar_of, lmvar_log, renamed, retired, mvar_index, variable_names);
     }
+    pub(super) fn retain_variable_name(&mut self, name: O) { self.variable_names.retain(name); }
     pub fn set_fvar_decl(&mut self, x: u32, d: O) {
         inc(d);
         if let Some(old) = self.fvar_decl.insert(x, d) {
@@ -172,6 +196,7 @@ impl Handles {
         crate::shared::clear_vec(&mut self.renamed);
         crate::shared::clear_map(&mut self.retired);
         crate::shared::clear_map(&mut self.mvar_index);
+        self.variable_names.clear();
     }
 }
 
@@ -614,8 +639,8 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
             let n = h.elab().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => bx(j as usize),
-                (E::FVar(x), 0) => fvar_name(h, x),
-                (E::MVar(m), 0) => mvar_name(h, m),
+                (E::FVar(x), 0) => { let name = fvar_name(h, x); inc(name); name },
+                (E::MVar(m), 0) => { let name = mvar_name(h, m); inc(name); name },
                 (E::Sort(l), 0) => level(h, l),
                 (E::Const(c, _), 0) => lean_name(h, c),
                 (E::Const(_, us), 1) => levels(h, us),
@@ -643,7 +668,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
                 (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
                 (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
                 (LNode::Param(n), 0) => lean_name(h, n),
-                (LNode::MVar(m), 0) => lmvar_name(h, m),
+                (LNode::MVar(m), 0) => { let name = lmvar_name(h, m); inc(name); name },
                 (n, _) => return trap(format!("field {i} of level {n:?}")),
             })
         }
@@ -854,7 +879,7 @@ fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: O) -> Expr {
     let name = h.elab().m.st().names.of(&shown);
     let e = h.elab().m.undeclared_fvar(name);
     let x = h.elab().m.fvar_id(e);
-    mark_persistent(id);
+    h.hs.retain_variable_name(id);
     h.hs.fvar_name.insert(x, id);
     h.hs.map_fvar(NameKey(id), x);
     e
@@ -866,7 +891,7 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: O) -> Expr {
     let name = native_name(h, id);
     let e = h.elab().m.undeclared_mvar(name);
     let m = match h.elab().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
-    mark_persistent(id);
+    h.hs.retain_variable_name(id);
     h.hs.mvar_name.insert(m, id);
     h.hs.mvar_of.insert(NameKey(id), m);
     e
@@ -1082,7 +1107,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
             None => {
                 let l = h.elab().m.undeclared_lmvar();
                 let LNode::MVar(m) = h.elab().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
-                mark_persistent(f(0));
+                h.hs.retain_variable_name(f(0));
                 h.hs.lmvar_name.insert(m, f(0));
                 h.hs.lmvar_of.insert(NameKey(f(0)), m);
                 l
@@ -1111,6 +1136,48 @@ mod tests {
         h.cache_lasting(kind, id, slot, o);
         inc(o);
         o
+    }
+
+    #[test]
+    fn variable_names_follow_their_native_context_and_keep_saved_values_alive() {
+        let name = mk_name_str(bx(0), "a_local_name");
+        let mut outer = Handles::default();
+        outer.retain_variable_name(name);
+        outer.mvar_name.insert(1, name);
+        outer.mvar_of.insert(NameKey(name), 1);
+        assert_eq!(unsafe { (*name).rc }, 2);
+        let mut isolated = Handles::default();
+        outer.swap_context(&mut isolated);
+        outer.end_declaration();
+        assert_eq!(unsafe { (*name).rc }, 2);
+        assert_eq!(isolated.mvar_name[&1], name);
+        isolated.end_declaration();
+        assert_eq!(unsafe { (*name).rc }, 1);
+        outer.retain_variable_name(name);
+        drop(outer);
+        assert_eq!(unsafe { (*name).rc }, 1);
+        assert_eq!(lean_rt::name::name_string(name), "a_local_name");
+        dec(name);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn goal_lists_retain_imported_variable_names() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let h = &mut layer.rt.host;
+            let name = mk_name_str(bx(0), "imported_goal");
+            h.hs.retain_variable_name(name);
+            h.hs.mvar_name.insert(42, name);
+            let goals = super::super::lean_goals(h, &[42]);
+            assert_eq!(unsafe { (*name).rc }, 3);
+            h.hs.end_declaration();
+            assert_eq!(unsafe { (*name).rc }, 2);
+            dec(name);
+            assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(goals, 0) }), "imported_goal");
+            dec(goals);
+        }).unwrap().join().unwrap();
     }
 
     #[test]

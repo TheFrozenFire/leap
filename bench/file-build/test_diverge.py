@@ -1,6 +1,6 @@
 """Focused tests for source alignment and reporting, independent of the project snapshots."""
 import unittest
-from diverge import compare, normalized, mask_source, overlay_search_path
+from diverge import compare, normalized, mask_source, overlay_search_path, term_differences, term_normalized
 from pathlib import Path
 import tempfile
 
@@ -31,6 +31,20 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(result[b:c], raw[b:c])
         self.assertNotIn(b'caf', result)
         result.decode('utf-8')
+
+    def test_term_checkpoint_renaming_preserves_hygienic_name_sharing(self):
+        a = dict(expected='F (fun x._hyg.1 : Nat => #0)', value='F (fun x._hyg.2 : Nat => #0)')
+        b = dict(expected='F (fun x._hyg.8 : Nat => #0)', value='F (fun x._hyg.9 : Nat => #0)')
+        self.assertEqual(term_normalized(a), term_normalized(b))
+        b['value'] = 'F (fun x._hyg.8 : Nat => #0)'
+        self.assertNotEqual(term_normalized(a), term_normalized(b))
+
+    def test_term_binders_do_not_align_with_macro_nodes_at_the_same_range(self):
+        binder = dict(node(), binder=True, source='h', expected=None, value='h', binderType='True')
+        macro = dict(binder, binder=False, value='dite', binderType=None)
+        self.assertEqual(term_differences([binder], [macro]), [])
+        changed = dict(binder, binderType='False')
+        self.assertEqual(len(term_differences([binder], [changed])), 1)
 
     def test_macro_nodes_use_outer_source_tactic(self):
         stock = [dict(node(after='expansion'), depth=2), dict(node(), depth=1), node(0, 10, 'Lean.Parser.Tactic.tacticSeq1Indented'),

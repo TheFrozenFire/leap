@@ -75,3 +75,27 @@ fn applied_instantiation_tracks_assignments_and_restores_shared_prefixes() {
     m.set_assignment(id, identity);
     assert_eq!(m.instantiate_mvars(arg), p);
 }
+
+#[test]
+fn later_assignments_restart_instantiation_at_the_original_application() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let a = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let zero = m.st.bvar(0);
+    let identity = m.st.lam(Name::ANON, BI::Default, prop, zero);
+    let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let argument = m.new_mvar(arrow, MKind::Natural);
+    let function_type = m.st.pi(Name::ANON, BI::Default, arrow, arrow);
+    let function = m.new_mvar(function_type, MKind::Natural);
+    let E::MVar(function_id) = m.st.get(function) else { unreachable!() };
+    let outer_identity = m.st.lam(Name::ANON, BI::Default, arrow, zero);
+    m.assign(function_id, outer_identity);
+    let original = m.st.apps(function, &[argument, a]);
+    let first = m.st.app(argument, a);
+    assert_eq!(m.instantiate_mvars(original), first);
+    let E::MVar(argument_id) = m.st.get(argument) else { unreachable!() };
+    m.assign(argument_id, identity);
+    let expected = m.st.app(identity, a);
+    assert_eq!(m.instantiate_mvars(original), expected);
+    assert_eq!(m.instantiate_mvars(first), a);
+}
