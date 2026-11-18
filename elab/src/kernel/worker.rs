@@ -352,6 +352,9 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
 fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
     let start = crate::instr::count_with_threads();
     let mut kernel = Kernel::load(path, std::num::NonZeroUsize::MIN)?;
+    // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
+    kernel.input.flush().map_err(|e| e.to_string())?;
+    release_checking_memory(&mut kernel)?;
     send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
