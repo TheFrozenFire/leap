@@ -90,5 +90,5 @@ EOF
 outs=$(mktemp)
 trap 'vm_release "$id"; rm -f "$changed" "$deleted" "$outs"' EXIT
 vm_ssh "$id" cat /tmp/remote-run.outputs > "$outs"
-[ ! -s "$outs" ] || vm_rsync "$id" -a --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /
+[ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /
 exit $status

@@ -51,6 +51,7 @@
 + /projects/CompPoly/***
 + /projects/CompStark/***
 + /aeneas-lib/
++ /aeneas-lib/.git/***
 + /aeneas-lib/backends/
 + /aeneas-lib/backends/lean/***
 + /ml-check/***
