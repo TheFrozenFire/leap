@@ -1138,7 +1138,7 @@ impl<C: Core> Elab<C> {
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
     /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
-    fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
         if args.nargs() == 0 {
             let g = self.main_goal(goals)?;
             goals[0] = self.intro1(g, None)?;

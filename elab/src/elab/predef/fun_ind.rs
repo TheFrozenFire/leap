@@ -981,8 +981,8 @@ impl<C: Core> Elab<C> {
         Ok(mask)
     }
 
-    /// Register the correspondence of a realized principle, retaining it with the module's metadata.
-    fn set_fun_ind_info(&mut self, info: FunIndInfo) {
+    /// Register the correspondence of a realized principle, retaining it with the module's metadata when `exported`.
+    fn set_fun_ind_info(&mut self, info: FunIndInfo, exported: bool) {
         let names = &self.m.st_ref().names;
         let record = serde_json::json!({
             "funIndInfo": crate::run::name_json(names, info.induct_name),
@@ -993,7 +993,9 @@ impl<C: Core> Elab<C> {
         self.fun_ind_infos.insert(info.induct_name, info);
         if self.in_file {
             self.m.add_entry(&record);
-            self.effects.entries.push(record);
+            if exported {
+                self.effects.entries.push(record);
+            }
         }
     }
 
@@ -1014,8 +1016,10 @@ impl<C: Core> Elab<C> {
         self.m.st().names.str(f, &s)
     }
 
-    /// Lean's `deriveUnaryInduction`: `name.induct` of a unary function by well-founded recursion.
-    fn derive_unary_induction(&mut self, unfolding: bool, name: Name) -> R<Name> {
+    /// Lean's `deriveUnaryInduction`: `name.induct` of a unary function by well-founded recursion. `nested`: its
+    /// realization runs inside another's (`_unary.induct` inside `f.induct`'s), whose environment branch keeps its
+    /// `funIndInfoExt` entry; the module exports none.
+    fn derive_unary_induction(&mut self, unfolding: bool, name: Name, nested: bool) -> R<Name> {
         let induct = self.fun_ind_name(name, "induct", unfolding);
         if self.m.find(induct).is_some() {
             return Ok(induct);
@@ -1128,7 +1132,7 @@ impl<C: Core> Elab<C> {
         let level_mask = at("statement", self.add_fun_ind_thm(induct, &info.lparams, r))?;
         let mut params: Vec<_> = param_mask.into_iter().map(|used| if used { "param" } else { "dropped" }).collect();
         params.push("target");
-        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: induct, level_mask, params });
+        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: induct, level_mask, params }, !nested);
         Ok(induct)
     }
 
@@ -1150,7 +1154,7 @@ impl<C: Core> Elab<C> {
                     let mutual = self.unpack_mutual_induction(unfolding, info)?;
                     self.project_mutual_induct(unfolding, decl_names, mutual)?;
                 } else if *non_rec == decl_names[0] {
-                    self.derive_unary_induction(unfolding, *non_rec)?;
+                    self.derive_unary_induction(unfolding, *non_rec, false)?;
                 } else {
                     let _ = ap;
                     self.unpack_mutual_induction(unfolding, info)?;
@@ -1197,7 +1201,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(induct).is_some() {
             return Ok(induct);
         }
-        let unary = self.derive_unary_induction(unfolding, *non_rec)?;
+        let unary = self.derive_unary_induction(unfolding, *non_rec, true)?;
         let Some(ci) = self.m.find(unary).cloned() else { return err("unpackMutualInduction: no unary induction principle") };
         let us = self.lparams_of(&ci);
         let motive_pos = self.scoped(|me| {
@@ -1259,7 +1263,7 @@ impl<C: Core> Elab<C> {
             if j + 1 != unary_info.params.len() {
                 return err("unary induction principle argument metadata has the wrong arity");
             }
-            self.set_fun_ind_info(FunIndInfo { fun_name: decl_names[0], induct_name: induct, level_mask: unary_info.level_mask, params });
+            self.set_fun_ind_info(FunIndInfo { fun_name: decl_names[0], induct_name: induct, level_mask: unary_info.level_mask, params }, true);
         }
         Ok(induct)
     }
@@ -1644,7 +1648,7 @@ impl<C: Core> Elab<C> {
                 Some(_) => "dropped",
                 None => "target",
             }).collect();
-            self.set_fun_ind_info(FunIndInfo { fun_name: names[0], induct_name: induct, level_mask, params });
+            self.set_fun_ind_info(FunIndInfo { fun_name: names[0], induct_name: induct, level_mask, params }, true);
         }
         Ok(induct)
     }
@@ -1789,7 +1793,7 @@ impl<C: Core> Elab<C> {
                 if used { "param" } else { "dropped" }
             }
         }).collect();
-        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: cases, level_mask, params });
+        self.set_fun_ind_info(FunIndInfo { fun_name: name, induct_name: cases, level_mask, params }, true);
         Ok(cases)
     }
 }
