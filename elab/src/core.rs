@@ -410,6 +410,8 @@ impl Core for Meta {
         self.aux.truncate(len);
     }
     fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
+        info.ty = self.instantiate_mvars(info.ty);
+        info.value = self.instantiate_mvars(info.value);
         info.ty = self.st.persist(info.ty).expect("persistent structural type");
         info.value = self.st.persist(info.value).expect("persistent structural value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);

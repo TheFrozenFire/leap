@@ -860,3 +860,33 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
         }
     })
 }
+
+#[cfg(test)]
+mod structural_source_tests {
+    use super::*;
+
+    #[test]
+    fn structural_equation_source_survives_snapshot_transport() {
+        let mut st = Store::empty();
+        let n = st.names.of("source");
+        let ty = st.prop();
+        let info = StructuralEqnInfo { lparams: vec![n], ty, value: ty, decl_names: vec![n],
+            rec_arg_pos: 2, num_fixed: 1, perms: vec![vec![Some(0), None]],
+            rev_deps: vec![vec![vec![1], vec![]]], module: 17 };
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("leap-structural-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        write_structural(&dir, &rustc_hash::FxHashMap::from_iter([(n, info.clone())])).unwrap();
+        let actual = read_structural(&dir).unwrap().remove(&n).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(actual.lparams, info.lparams);
+        assert_eq!(actual.ty, info.ty);
+        assert_eq!(actual.value, info.value);
+        assert_eq!(actual.decl_names, info.decl_names);
+        assert_eq!(actual.rec_arg_pos, info.rec_arg_pos);
+        assert_eq!(actual.num_fixed, info.num_fixed);
+        assert_eq!(actual.perms, info.perms);
+        assert_eq!(actual.rev_deps, info.rev_deps);
+        assert_eq!(actual.module, info.module);
+    }
+}
