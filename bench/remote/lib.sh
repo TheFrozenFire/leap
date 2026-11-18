@@ -99,8 +99,13 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 240); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 20 minutes (a healthy one takes 5 to 15)"; return 1; }
+  # Boat's downloads of a disk take 5 minutes on a good day and over half an hour on a bad one; say so while waiting.
+  local m
+  for m in $(seq 0 5 40); do
+    vm_ssh "$id" 'for _ in $(seq 60); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' && break
+    [ "$m" != 40 ] || { say "$id: no ssh, or its disk did not come up in 45 minutes"; return 1; }
+    say "$id: its disk is still downloading ($((m + 5)) minutes)"
+  done
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
