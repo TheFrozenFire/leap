@@ -1198,6 +1198,9 @@ fn motive_info(
 ) -> Result<Info> {
     let ty = instantiate_pis(ck, i.d.ty, params)?;
     let indices = index_locals(ck, ty)?;
+    if indices.len() != i.indices {
+        return Err("recursor motive's index count differs from its former's".into());
+    }
     let cf = ck.en.t.constant(i.d.name, levels);
     let it = ck.en.t.apps(cf, params);
     let it = ck.en.t.apps(it, &indices);

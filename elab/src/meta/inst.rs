@@ -9,17 +9,17 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 pub struct Caches {
-    pub whnf: FxHashMap<(Expr, Transparency), Expr>,
+    pub whnf: super::termcache::TermCache<Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
-    pub unfold: FxHashMap<(Expr, Transparency), Option<Expr>>,
+    pub unfold: super::termcache::TermCache<Option<Expr>>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.
-    pub matcher: FxHashMap<(Expr, Transparency), Option<(usize, Vec<Expr>)>>,
+    pub matcher: super::termcache::MatcherCache,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Whether a term is a marked matcher application of the smart unfolding of a function, and
@@ -47,14 +47,14 @@ pub struct Caches {
 impl Caches {
     /// Forget the declaration's entries, retaining ordinary scratch-table capacity.
     pub fn clear(&mut self) {
-        crate::shared::clear_map(&mut self.whnf);
+        self.whnf.clear();
         crate::shared::clear_map(&mut self.infer);
         crate::shared::clear_map(&mut self.const_type);
         crate::shared::clear_map(&mut self.const_value);
         crate::shared::clear_map(&mut self.rec_rhs);
-        crate::shared::clear_map(&mut self.unfold);
+        self.unfold.clear();
         crate::shared::clear_map(&mut self.delta);
-        crate::shared::clear_map(&mut self.matcher);
+        self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
         self.sunfold_marked.clear();
@@ -73,14 +73,14 @@ impl Caches {
 impl Default for Caches {
     fn default() -> Self {
         Caches {
-            whnf: FxHashMap::default(),
+            whnf: Default::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),
             rec_rhs: FxHashMap::default(),
-            unfold: FxHashMap::default(),
+            unfold: Default::default(),
             delta: FxHashMap::default(),
-            matcher: FxHashMap::default(),
+            matcher: Default::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             sunfold_marked: Default::default(),
