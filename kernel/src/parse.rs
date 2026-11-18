@@ -1097,7 +1097,7 @@ impl Input {
 pub const STACK_BYTES: usize = 1 << 30;
 /// Size of the entries at which a worker starts its value store afresh: large
 /// enough that little is recomputed, small enough to bound each worker's memory.
-const STORE_BYTES: usize = 256 << 20;
+const STORE_BYTES: usize = 216 << 20;
 
 /// Declarations checked between two snapshots of the environment.
 const BATCH: usize = 32768;

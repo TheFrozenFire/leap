@@ -1,7 +1,7 @@
 //! Trusted packed-page implementation. A Pages<T> denotes one immutable
 //! sequence; get(i) returns its ith value, independently of page-cache state.
 //! Decoder function pointers and OnceLock initialization stay behind this API.
-use crate::flat::Image;
+use crate::flat::{Data, Image};
 use std::sync::{Arc, OnceLock};
 
 const PAGE: usize = 256;
@@ -31,5 +31,18 @@ impl<T> Pages<T> {
     #[cfg(test)]
     pub(crate) fn decoded_pages(&self) -> usize {
         self.cache.iter().filter(|p| p.get().is_some()).count()
+    }
+}
+
+/// A hash index sharing the immutable image backing.
+pub(crate) struct HashSlots(Data);
+
+impl HashSlots {
+    pub(crate) fn new(image: &Image, section: usize) -> Self {
+        Self(image.section(section))
+    }
+
+    pub(super) fn as_slice(&self) -> &[u64] {
+        bytemuck::cast_slice(self.0.bytes())
     }
 }

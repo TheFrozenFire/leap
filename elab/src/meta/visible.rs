@@ -90,6 +90,7 @@ impl Meta {
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
+        self.environment_generation += 1;
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let ty = persist(c.ty);
@@ -137,6 +138,7 @@ impl Meta {
         let Some(modules) = &mut self.modules else { return false };
         let m = modules.current.expect("adopt_const outside a module");
         modules.adopt(m, i, &k, export);
+        self.environment_generation += 1;
         true
     }
     /// A file build's measurement on stand-ins: adopt the constant of `c`'s name that a stock stand-in module realized
@@ -168,6 +170,7 @@ impl Meta {
         let modules = self.modules.as_mut().expect("modules");
         let m = modules.current.expect("adopt outside a module");
         modules.adopt(m, i, &k, export);
+        self.environment_generation += 1;
         true
     }
     /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
@@ -181,6 +184,7 @@ impl Meta {
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
     pub fn add_held_entry(&mut self, v: &serde_json::Value) {
+        self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(v);
         // The scope's local instances are the last instances; the environment's go before them.

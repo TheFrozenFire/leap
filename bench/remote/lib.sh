@@ -13,7 +13,7 @@ LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
 # loses its VM for want of compute.
-BUDGET_FLOOR=5
+BUDGET_FLOOR=15
 
 say() { echo "remote: $*" >&2; }
 
@@ -43,24 +43,52 @@ budget_check() {
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
 # vm_up ID: resume VM ID if it is not running, push its auto-stop out for the lease, wait for its disk, write its
-# ssh_config, and run vm-setup.sh on it (perf counters, job environment).
+# ssh_config, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM Boat reports
+# broken (state `error`, health `degraded`) and for one that does not come up within the bounds below.
 vm_up() {
-  local id=$1 state
-  for _ in $(seq 60); do
-    state=$(vm_state "$id")
-    case $state in
-      ready|idle|running) break ;;
-      stopped|archived) budget_check; boat resume "$id" --json > /dev/null 2>&1 || true ;;
+  local id=$1 info state health
+  for _ in $(seq 100); do
+    info=$(bo info "$id") || return 1
+    state=$(jq -r .sandbox.state <<< "$info")
+    health=$(jq -r .sandbox.health <<< "$info")
+    case $state/$health in
+      error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
+      ready/*|idle/*|running/*) break ;;
+      stopped/*|archived/*) budget_check || return 1; boat resume "$id" --json > /dev/null 2>&1 || true ;;
       *) sleep 3 ;;
     esac
   done
-  bo extend "$id" --hours "$LEASE_HOURS" > /dev/null
+  case $state in ready|idle|running) ;; *) say "$id did not start: state $state"; return 1 ;; esac
+  bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || return 1
+  vm_ssh_config "$id" || return 1
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh_config "$id"
-  vm_ssh "$id" 'until [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ]; do sleep 5; done'
-  vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh"
+  vm_ssh "$id" 'for _ in $(seq 144); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
+    || { say "$id: no ssh, or its disk did not come up in 12 minutes (a healthy one takes 5 to 10)"; return 1; }
+  vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
+}
+
+# quarantine ID REASON: take VM ID out of the pool (pool.tsv) into quarantine.tsv, with REASON, so that no lease
+# picks it until someone repairs it and moves its line back.
+quarantine() {
+  (
+    flock 9
+    awk -v id="$1" '$1 == id' "$R/pool.tsv" | sed "s|\$| $(date -u +%FT%TZ) $2|" >> "$R/quarantine.tsv"
+    awk -v id="$1" '$1 != id' "$R/pool.tsv" > "$R/pool.tsv.tmp" && mv "$R/pool.tsv.tmp" "$R/pool.tsv"
+  ) 9>> "$R/pool.lock"
+  say "quarantined $1 ($2); see $R/quarantine.tsv"
+}
+
+# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
+# quarantined and the next one leased. Sets LEASED and LEASE_FD as lease does.
+lease_up() {
+  while :; do
+    lease "$1" "$2" || return 1
+    vm_up "$LEASED" && return 0
+    quarantine "$LEASED" "did not come up for a lease"
+    exec {LEASE_FD}>&-
+  done
 }
 
 # vm_ssh_config ID: an ssh_config for the VM's current machine. `boat ssh` authorizes ~/.ssh/ascii_box_ed25519 and
@@ -68,8 +96,10 @@ vm_up() {
 # machine presents.
 vm_ssh_config() {
   local id=$1 info endpoint host port key file
-  for _ in $(seq 10); do boat ssh "$id" true && break; sleep 5; done
-  info=$(bo info "$id")
+  local ok=
+  for _ in $(seq 5); do timeout 60 boat ssh "$id" true && { ok=1; break; }; sleep 5; done
+  [ -n "$ok" ] || { say "$id: boat ssh failed 5 times"; return 1; }
+  info=$(bo info "$id") || return 1
   endpoint=$(jq -r '.sandbox.sshEndpoint // empty' <<< "$info")
   if [ -n "$endpoint" ]; then host=${endpoint%:*}; port=${endpoint##*:}; else host=$(jq -r .sandbox.ip <<< "$info"); port=22; fi
   key=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
@@ -85,6 +115,7 @@ Host $id
   UserKnownHostsFile $file
   HostKeyAlias $(awk '{print $1}' "$file")
   BatchMode yes
+  ConnectTimeout 30
   ServerAliveInterval 30
   ServerAliveCountMax 6
   ControlMaster auto
@@ -95,6 +126,16 @@ EOF
 }
 
 vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+
+# vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
+# loudly instead of holding its lane.
+vm_ssh_for() {
+  local t=$1 id=$2 status=0
+  shift 2
+  timeout "$t" ssh -F "$R/ssh/$id" "$id" "$@" || status=$?
+  [ "$status" != 124 ] || say "$id: step timed out after $t s: ${1:0:80}"
+  return "$status"
+}
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
 vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
 
