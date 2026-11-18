@@ -195,6 +195,48 @@ impl<C: Core> Elab<C> {
             return Ok(g);
         }
     }
+
+    /// Lean's `MVarId.substEqs`: `casesRec` on the hypotheses whose type is an `Eq` or `HEq` (each `cases` tried
+    /// under `observing?`, the first that succeeds taken, saturated over its subgoals), then `ensureAtMostOne`.
+    pub(super) fn subst_eqs(&mut self, g: u32) -> R<Option<u32>> {
+        let mut out = Vec::new();
+        self.cases_rec_eqs(g, &mut out)?;
+        match out[..] {
+            [] => Ok(None),
+            [g] => Ok(Some(g)),
+            _ => err("unexpected number of goals"),
+        }
+    }
+
+    /// `saturate` with `casesRec`'s step for `substEqs`.
+    fn cases_rec_eqs(&mut self, g: u32, out: &mut Vec<u32>) -> R<()> {
+        self.goal_type(g);
+        let (eq, heq) = (self.m.k().eq, self.m.k().heq);
+        for x in self.m.ctx_fvars(self.m.lctx()) {
+            let ty = self.m.fdecl(x).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            if !(self.m.st_ref().is_app_of(ty, eq, 3) || self.m.st_ref().is_app_of(ty, heq, 4)) {
+                continue;
+            }
+            let s = self.save_elab();
+            let lctx = self.m.lctx();
+            match self.meta_cases(g, x, &[], false, None) {
+                Ok(subs) => {
+                    for sub in subs {
+                        self.cases_rec_eqs(sub.g, out)?;
+                    }
+                    return Ok(());
+                }
+                Err(_) => {
+                    self.restore_elab(&s);
+                    self.m.set_lctx(lctx);
+                    self.goal_type(g);
+                }
+            }
+        }
+        out.push(g);
+        Ok(())
+    }
 }
 
 /// Lean's `InjectionAnyResult`.
