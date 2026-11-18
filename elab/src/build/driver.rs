@@ -162,6 +162,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     e.m.project_opts.set("Elab.async", "true");
+    crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
@@ -405,6 +406,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
+        if crate::tactic_dump::enabled() { fe.imports.push(format!("{m}._divergencePrefix")); }
         fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
@@ -446,6 +448,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             pre.matches('\n').count() + 1 + lead
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
+        crate::tactic_dump::enter_command(e, &stx.to_syntax());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);

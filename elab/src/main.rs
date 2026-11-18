@@ -41,7 +41,7 @@ fn command() {
             // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
-            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"));
+            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), &args[10..]);
             build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8]);
         }
         Some("build") => {

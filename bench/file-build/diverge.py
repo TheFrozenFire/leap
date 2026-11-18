@@ -24,13 +24,18 @@ def read_rows(path):
 
 
 def steps(rows):
-    """Retain the outer source tactic for duplicate macro ranges, in completion order."""
-    result = {}
+    """Discard nested macro nodes of the same range, retaining repeated evaluations of source syntax."""
+    groups = {}
     for row in rows:
         kind = row['kind']
         if kind == 'null' or 'tacticSeq' in kind or kind.endswith('byTactic'):
             continue
-        result[row['start'], row['end']] = row
+        groups.setdefault((row['start'], row['end']), []).append(row)
+    result = {}
+    for span, group in groups.items():
+        depth = min(row['depth'] for row in group)
+        for occurrence, row in enumerate(row for row in group if row['depth'] == depth):
+            result[*span, occurrence] = row
     return result
 
 
@@ -40,18 +45,19 @@ def normalized(row):
     def rename(match):
         return names.setdefault(match[0], f'?goal{len(names)}')
     text = row['before'] + '\0' + row['after']
-    text = re.sub(r'\?(?:m[._]?\d+|_uniq\.\d+|_leap_info_mvar(?:\.\d+)+)', rename, text)
-    return re.sub(r'\s+', ' ', text).strip()
+    pattern = r'"(?:\\.|[^"\\])*"|(?P<space>\s+)|(?P<mvar>\?(?:m[._]?\d+|_uniq\.\d+|_leap_info_mvar(?:\.\d+)+))|.'
+    return ''.join(' ' if token.lastgroup == 'space' else rename(token) if token.lastgroup == 'mvar'
+                   else token[0] for token in re.finditer(pattern, text, re.DOTALL)).strip()
 
 
 def compare(stock, native):
     stock, native = steps(stock), steps(native)
     rows = []
-    for key in sorted(stock.keys() | native.keys(), key=lambda k: (k[1], -k[0])):
+    for key in sorted(stock.keys() | native.keys(), key=lambda k: (k[1], -k[0], k[2])):
         a, b = stock.get(key), native.get(key)
         state = ('recording gap' if a is None or b is None else
                  'different' if normalized(a) != normalized(b) else 'equal')
-        rows.append({'status': state, 'stock': a, 'native': b})
+        rows.append({'status': state, 'occurrence': key[2] + 1, 'stock': a, 'native': b})
     # Missing nodes can be macro instrumentation differences; never call them a goal divergence.
     first = next((r for r in rows if r['status'] == 'different'), None)
     return rows, first
@@ -68,7 +74,7 @@ def render_step(row):
 
 def detail(row):
     step = row['stock'] or row['native']
-    lines = [f"First goal divergence: L{step['line']} {step['tactic'].strip()}"]
+    lines = [f"First recorded goal divergence: L{step['line']} {step['tactic'].strip()}"]
     for side in ('stock', 'native'):
         node = row[side]
         lines.extend([f'{side} before:\n{node["before"]}', f'{side} after:\n{node["after"]}'])
@@ -77,7 +83,77 @@ def detail(row):
     return '\n\n'.join(lines)
 
 
+def mask_source(raw, ranges):
+    """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import."""
+    prepared = bytearray(10 if byte == 10 else 32 for byte in raw)
+    for start, end in ranges:
+        prepared[start:end] = raw[start:end]
+    return prepared
+
+
+def prepare_environment(out, project, module, source, envdir, env):
+    """Import only stock's exact command prefix, with original declaration names and scope syntax."""
+    command = json.loads((out / 'command.json').read_text())
+    prefix = command['prefixModule']
+    env['LEAN_PATH'] = str(out / 'prefix') + ':' + env['LEAN_PATH']
+    exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+    with (out / 'prefix.log').open('w') as log:
+        if not exporter.is_file():
+            subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'],
+                           cwd=ROOT / 'bench/term-elab/export', env=env, stdout=log,
+                           stderr=subprocess.STDOUT, check=True)
+        modules = out / 'environment/modules'
+        metadata = out / 'environment/meta'
+        subprocess.run([str(exporter), f'--modules={modules}', prefix, '--', prefix],
+                       cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        subprocess.run([str(LEAN), '--run', str(ROOT / 'bench/term-elab/TermElab.lean'),
+                        'meta', str(metadata), prefix, '--', prefix],
+                       cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        subprocess.run([str(LEAN), '--run', str(HERE / 'ParseExport.lean'),
+                        str(out / 'environment/parse.jsonl'), prefix],
+                       cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    names = (modules / 'modules.txt').read_text().splitlines()
+    original = (envdir / 'modules/modules.txt').read_text().splitlines()
+    original_indices = {name: i for i, name in enumerate(original)}
+    for i, name in enumerate(names):
+        if name == prefix:
+            continue
+        j = original_indices[name]
+        (modules / f'{i}.bin').symlink_to(envdir / f'modules/{j}.bin')
+        (metadata / f'{i}.jsonl').symlink_to(envdir / f'meta/{j}.jsonl')
+    # Preserve the target's original direct import flags, with the prefix's private declarations visible.
+    target_imports = (envdir / 'modules/imports.txt').read_text().splitlines()[original_indices[module]]
+    indices = {name: i for i, name in enumerate(names)}
+    imports = []
+    for token in target_imports.split():
+        match = re.fullmatch(r'(\d+)([pam]*)', token)
+        imports.append(str(indices[original[int(match[1])]]) + match[2])
+    imports.append(str(indices[prefix]) + 'a')
+    for path in [modules / 'modules.txt', metadata / 'modules.txt']:
+        with path.open('a') as f:
+            f.write(module + '\n')
+    with (modules / 'imports.txt').open('a') as f:
+        f.write(' '.join(imports) + '\n')
+    with (modules / 'visibility.jsonl').open('a') as f:
+        f.write(json.dumps({'module': True, 'absent': [], 'axioms': []}) + '\n')
+    # Parser registration lives in the prefix; the target is parsed under that registration and its scopes.
+    target_parse = next(row for row in read_rows(SCRATCH / f'parse/stock/{envdir.name[:-4]}/export.jsonl')
+                        if row.get('module') == module.split('.'))
+    target_parse['imports'].append({'module': prefix.split('.'), 'exported': False, 'all': True, 'meta': False})
+    with (out / 'environment/parse.jsonl').open('a') as f:
+        f.write(json.dumps(target_parse) + '\n')
+    raw = source.read_bytes()
+    prepared = mask_source(raw, [*command['scopes'], [command['start'], command['end']]])
+    checkout = out / 'source'
+    target = checkout / (module.replace('.', '/') + '.lean')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(prepared)
+    return command, checkout, modules, metadata
+
+
 def run(args):
+    if '/leap.slice/' not in Path('/proc/self/cgroup').read_text():
+        raise RuntimeError('run probes with bench/file-build/diverge.sh inside leap.slice')
     project = PROJECTS[args.project]
     source = project / (args.module.replace('.', '/') + '.lean')
     if not source.is_file():
@@ -93,30 +169,31 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise RuntimeError(f'output directory must be empty: {out}')
+    args.out = out
+    args.created_output = True
     envdir = SCRATCH / f'verif-elab/{args.project}-env'
     env = os.environ.copy()
     env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
     with (out / 'stock.log').open('w') as log:
         subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
-                        str(source), args.selector, str(out)], cwd=project, env=env,
+                        str(source), args.selector, str(out), *args.trace], cwd=project, env=env,
                        stdout=log, stderr=subprocess.STDOUT, check=True)
-    command = json.loads((out / 'command.json').read_text())
+    command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, env)
+    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
     native = out / 'native'
     with (out / 'native.log').open('w') as log:
-        result = subprocess.run([str(binary), 'tactic-dump', str(project), str(envdir / 'modules'),
-                                 str(envdir / 'meta'), str(SCRATCH / f'parse/stock/{args.project}/export.jsonl'),
-                                 str(native), args.module, str(command['start']), str(command['end'])],
+        result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(modules),
+                                 str(metadata), str(out / 'environment/parse.jsonl'),
+                                 str(native), args.module, str(command['start']), str(command['end']), *args.trace],
                                 cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-    if result.returncode:
-        raise RuntimeError(f'native probe exited {result.returncode}; see {out}/native.log')
     if not (native / 'tactics.jsonl').is_file():
         raise RuntimeError(f'binary does not support tactic-dump; see {out}/native.log')
-    status = read_rows(native / 'status.jsonl')
+    status = read_rows(native / 'status.jsonl') if (native / 'status.jsonl').is_file() else []
     stock = read_rows(out / 'stock.jsonl')
     ours = read_rows(native / 'tactics.jsonl')
     rows, first = compare(stock, ours)
-    complete = bool(status and status[-1]['status'] == 'probed')
+    complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
@@ -129,7 +206,7 @@ def run(args):
     else:
         summary = 'All recorded tactic states agree.'
     report = {'project': args.project, 'module': args.module, 'command': command,
-              'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
+              'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
               'firstDifference': first, 'steps': rows}
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
@@ -139,12 +216,16 @@ def run(args):
     text = summary + '\n\n' + '\n\n'.join(render_step(r) for r in rows)
     if status and not complete:
         text += '\n\nNative stopped:\n' + json.dumps(status[-1], ensure_ascii=False)
+    if result.returncode:
+        text += f'\n\nNative process exited {result.returncode}; see native.log.'
     if messages:
         text += '\n\n' + '\n\n'.join(messages)
     (out / 'report.txt').write_text(text + '\n')
     # Retain the diagnostic artifacts; the content-addressed shared snapshot has its own retention policy.
     shutil.rmtree(native / 'deps', ignore_errors=True)
     print(summary)
+    if result.returncode:
+        print(f'Native process exited {result.returncode}; see {out}/native.log')
     if status and not complete:
         print('Native stopped:', status[-1].get('reason', status[-1]['status']))
     print(f'{len(rows)} source steps; {gaps} recording gaps. Report: {out}/report.txt')
@@ -157,8 +238,10 @@ def main():
     parser.add_argument('module')
     parser.add_argument('selector', help='declaration name (full or suffix), or source line')
     parser.add_argument('--bin', type=Path, default=ROOT / 'elab/target/release/leap-elab', help='instrumented leap-elab binary, with its matching checkout Lean image')
+    parser.add_argument('--trace', action='append', default=[], metavar='CLASS', help='enable a Lean trace class on both sides (repeatable)')
     parser.add_argument('--out', type=Path, help='empty output directory (default: scratch/diverge-*)')
     args = parser.parse_args()
+    args.created_output = False
     try:
         return run(args)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
@@ -166,6 +249,10 @@ def main():
         if args.out:
             print(f'Logs: {args.out.resolve()}', file=sys.stderr)
         return 2
+    finally:
+        if args.created_output:
+            for path in ['environment', 'prefix', 'source', 'native/deps']:
+                shutil.rmtree(args.out / path, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -2064,9 +2064,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
     /// `attrInstance`) through `LeapMeta.runAttribute`.
+    /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
+    pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let r = meta.unsolved_goals_message(goals);
+        meta.rt.host.elab = saved;
+        r
+    }
+
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
     /// meta layer renders; the first goal's type without it.
-    pub(crate) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
+    pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
         let Some(meta) = Meta::<C>::get() else {
             let ty = self.m.mdecl(goals[0]).ty;
             let ty = self.m.instantiate_mvars(ty);

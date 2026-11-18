@@ -1,18 +1,36 @@
 """Focused tests for source alignment and reporting, independent of the project snapshots."""
 import unittest
-from diverge import compare, normalized
+from diverge import compare, normalized, mask_source
 
 
 def node(start=1, end=5, kind='Lean.Parser.Tactic.exact', before='⊢ True', after='no goals'):
-    return dict(start=start, end=end, kind=kind, before=before, after=after, line=1, tactic='exact h')
+    return dict(start=start, end=end, depth=0, kind=kind, before=before, after=after, line=1, tactic='exact h')
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_prefix_mask_preserves_unicode_offsets_and_lines(self):
+        raw = 'module\nnamespace Δ\ndef café := 1\ntheorem t : True := by trivial\nend Δ\n'.encode()
+        a, b = raw.index(b'def'), raw.index(b'theorem')
+        c = raw.index(b'end')
+        result = mask_source(raw, [(0, a), (b, c)])
+        self.assertEqual(len(result), len(raw))
+        self.assertEqual(result.count(10), raw.count(10))
+        self.assertEqual(result[b:c], raw[b:c])
+        self.assertNotIn(b'caf', result)
+        result.decode('utf-8')
+
     def test_macro_nodes_use_outer_source_tactic(self):
-        stock = [node(after='expansion'), node(), node(0, 10, 'Lean.Parser.Tactic.tacticSeq1Indented')]
+        stock = [dict(node(after='expansion'), depth=2), dict(node(), depth=1), node(0, 10, 'Lean.Parser.Tactic.tacticSeq1Indented')]
         rows, first = compare(stock, [node()])
         self.assertIsNone(first)
         self.assertEqual([r['status'] for r in rows], ['equal'])
+
+    def test_repeated_tactic_source_is_not_collapsed(self):
+        stock = [dict(node(), depth=4), dict(node(), depth=4)]
+        native = [dict(node(after='⊢ False'), depth=8), dict(node(), depth=8)]
+        rows, first = compare(stock, native)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(first['occurrence'], 1)
 
     def test_inner_divergence_precedes_enclosing_tactic(self):
         stock = [node(5, 10), node(1, 20)]
@@ -28,6 +46,13 @@ class ComparisonTests(unittest.TestCase):
     def test_before_state_is_compared_even_when_both_solve_goal(self):
         _, first = compare([node()], [node(before='⊢ False')])
         self.assertIsNotNone(first)
+
+    def test_string_literals_keep_whitespace_and_metavariable_text(self):
+        a = node(before='⊢ "a  b ?m.2" = "x"')
+        b = node(before='⊢ "a b ?m.3" = "x"')
+        self.assertNotEqual(normalized(a), normalized(b))
+        b['before'] = '\n⊢   "a  b ?m.2"   = "x"'
+        self.assertEqual(normalized(a), normalized(b))
 
     def test_metavariable_renaming_preserves_aliases_across_states(self):
         a = node(before='⊢ ?m.2 = ?m.2', after='⊢ ?m.2 = ?m.3')
