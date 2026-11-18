@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation yet and fewer than two
 # are running, validates it with lane.sh (from a temporary worktree at the head, as systemd user unit
-# validate-lane-SHORT) into ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Runs as the user service validate-watch.
+# validate-lane-SHORT) into ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every ten minutes it gives the pool's
+# running VMs that no lease holds the idle stop (lib.sh's reap). Runs as the user service validate-watch.
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out n=0
+  source "$repo/bench/remote/lib.sh"
   while :; do
+    n=$((n + 1))
+    [ $((n % 10)) != 1 ] || reap
     git -C "$repo" fetch -q origin || true
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
