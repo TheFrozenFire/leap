@@ -1194,8 +1194,7 @@ impl Meta {
                 self.check_go(d, seen)?;
                 let saved = self.lctx;
                 let h = self.push_local_raw(x, d, None, bi);
-                let b2 = self.st.instantiate1(b, h);
-                let r = self.check_go(b2, &mut rustc_hash::FxHashSet::default());
+                let r = self.check_binder_body(b, smallvec::smallvec![h]);
                 self.lctx = saved;
                 r
             }
@@ -1204,13 +1203,42 @@ impl Meta {
                 self.check_go(v, seen)?;
                 let saved = self.lctx;
                 let h = self.push_local_raw(x, t, Some(v), BI::Default);
-                let b2 = self.st.instantiate1(b, h);
-                let r = self.check_go(b2, &mut rustc_hash::FxHashSet::default());
+                let r = self.check_binder_body(b, smallvec::smallvec![h]);
                 self.lctx = saved;
                 r
             }
             E::MData(_, x) => self.check_go(x, seen),
             _ => Ok(()),
+        }
+    }
+
+    /// Open a binder telescope without rebuilding its remaining body after every local declaration.
+    /// Domains and let values are instantiated in preceding locals and checked before introducing their binder.
+    fn check_binder_body(&mut self, mut body: Expr, mut locals: crate::term::Args) -> R<()> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        loop {
+            match self.st.get(body) {
+                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                    let d = self.st.instantiate_rev(d, &locals);
+                    self.check_go(d, &mut seen)?;
+                    locals.push(self.push_local_raw(x, d, None, bi));
+                    body = b;
+                }
+                E::Let(x, t, v, b, _) => {
+                    let t = self.st.instantiate_rev(t, &locals);
+                    self.check_go(t, &mut seen)?;
+                    let v = self.st.instantiate_rev(v, &locals);
+                    self.check_go(v, &mut seen)?;
+                    locals.push(self.push_local_raw(x, t, Some(v), BI::Default));
+                    body = b;
+                }
+                _ => {
+                    let body = self.st.instantiate_rev(body, &locals);
+                    return self.check_go(body, &mut seen);
+                }
+            }
+            // Each opened binder gives its body a distinct local context.
+            seen.clear();
         }
     }
 
@@ -2379,6 +2407,48 @@ impl From<Ex> for CA {
 mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
+
+    #[test]
+    fn checking_binder_telescopes_does_not_copy_each_remaining_body() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let p = m.st.prop();
+        let mut body = m.st.bvar(0);
+        for _ in 0..256 { body = m.st.lam(Name::ANON, BI::Default, p, body); }
+        let before = m.st.ex.local_len();
+        let context = m.lctx;
+        m.check(body).unwrap();
+        assert_eq!(m.lctx, context);
+        assert!(m.st.ex.local_len() - before < 1024, "checking opens each binder once");
+    }
+
+    #[test]
+    fn checking_telescopes_instantiates_dependent_domains_and_let_values() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one = m.st.lv.succ(Level(0));
+        let ty = m.st.sort(one);
+        let b0 = m.st.bvar(0);
+        let b1 = m.st.bvar(1);
+        let body = m.st.mk(E::Let(Name::ANON, b1, b0, b0, false));
+        let body = m.st.pi(Name::ANON, BI::Default, b0, body);
+        let body = m.st.lam(Name::ANON, BI::Default, ty, body);
+        let context = m.lctx;
+        let first = m.fvars.len();
+        m.check(body).unwrap();
+        assert_eq!(m.lctx, context);
+        let alpha = m.st.fvar(first as u32);
+        let x = m.st.fvar(first as u32 + 1);
+        assert_eq!(m.fvars[first].ty, ty);
+        assert_eq!(m.fvars[first + 1].ty, alpha);
+        assert_eq!(m.fvars[first + 2].ty, alpha);
+        assert_eq!(m.fvars[first + 2].val, Some(x));
+
+        let p = m.st.prop();
+        let invalid = m.st.app(p, p);
+        let inner = m.st.lam(Name::ANON, BI::Default, p, invalid);
+        let outer = m.st.lam(Name::ANON, BI::Default, p, inner);
+        assert!(m.check(outer).is_err());
+        assert_eq!(m.lctx, context);
+    }
 
     #[test]
     fn delta_keeps_the_shared_dependency_folded() {
