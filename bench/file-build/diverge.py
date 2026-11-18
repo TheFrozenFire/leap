@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the source tactic nodes recorded by stock and native InfoTrees."""
+"""Compare elaborated declaration terms and source checkpoints from stock and native InfoTrees."""
 import argparse
 import copy
 import json
