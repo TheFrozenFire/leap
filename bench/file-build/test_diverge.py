@@ -1,6 +1,8 @@
 """Focused tests for source alignment and reporting, independent of the project snapshots."""
 import unittest
-from diverge import compare, normalized, mask_source
+from diverge import compare, normalized, mask_source, overlay_search_path
+from pathlib import Path
+import tempfile
 
 
 def node(start=1, end=5, kind='Lean.Parser.Tactic.exact', before='⊢ True', after='no goals'):
@@ -8,6 +10,17 @@ def node(start=1, end=5, kind='Lean.Parser.Tactic.exact', before='⊢ True', aft
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_prefix_overlay_keeps_pinned_package_modules_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'pinned/Pkg/Deep').mkdir(parents=True)
+            (root / 'overlay/Pkg/Deep/Target').mkdir(parents=True)
+            (root / 'pinned/Pkg/Deep/Import.olean').write_text('pinned')
+            (root / 'overlay/Pkg/Deep/Target/Prefix.olean').write_text('prefix')
+            overlay_search_path(root / 'overlay', [str(root / 'pinned')])
+            self.assertEqual((root / 'overlay/Pkg/Deep/Import.olean').read_text(), 'pinned')
+            self.assertEqual((root / 'overlay/Pkg/Deep/Target/Prefix.olean').read_text(), 'prefix')
+
     def test_prefix_mask_preserves_unicode_offsets_and_lines(self):
         raw = 'module\nnamespace Δ\ndef café := 1\ntheorem t : True := by trivial\nend Δ\n'.encode()
         a, b = raw.index(b'def'), raw.index(b'theorem')

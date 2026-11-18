@@ -91,10 +91,26 @@ def mask_source(raw, ranges):
     return prepared
 
 
+def overlay_search_path(destination, roots):
+    """Lean chooses package directories before checking module files; merge a sparse prefix overlay."""
+    def merge(source, target):
+        for child in source.iterdir():
+            link = target / child.name
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(child.resolve())
+            elif link.is_dir() and not link.is_symlink() and child.is_dir():
+                merge(child, link)
+    for root in roots:
+        source = Path(root)
+        if source.is_dir():
+            merge(source, destination)
+
+
 def prepare_environment(out, project, module, source, envdir, env):
     """Import only stock's exact command prefix, with original declaration names and scope syntax."""
     command = json.loads((out / 'command.json').read_text())
     prefix = command['prefixModule']
+    overlay_search_path(out / 'prefix', env['LEAN_PATH'].split(':'))
     env['LEAN_PATH'] = str(out / 'prefix') + ':' + env['LEAN_PATH']
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     with (out / 'prefix.log').open('w') as log:
