@@ -1379,7 +1379,7 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
     super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
-fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
+pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
         crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
