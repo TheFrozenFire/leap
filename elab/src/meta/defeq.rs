@@ -1741,6 +1741,13 @@ impl Meta {
             _ => return None,
         }
         let c = self.st.head_const(e)?;
+        let k = &self.k;
+        // Only the operations below evaluate; the head decides before the spine is read.
+        let ops = [k.nat_succ, k.nat_add, k.nat_sub, k.nat_mul, k.nat_div, k.nat_mod, k.nat_pow, k.of_nat, k.add_add, k.sub_sub,
+            k.mul_mul, k.div_div, k.mod_mod, k.nat_pow_pow, k.pow_pow, k.hadd, k.hsub, k.hmul, k.hdiv, k.hmod, k.hpow];
+        if !ops.contains(&c) {
+            return None;
+        }
         let (_, args) = self.st.app_args(e);
         let k = &self.k;
         let is = |me: &Self, i: Expr, c: Name| me.st.is_const_of(i, c);
@@ -2263,9 +2270,10 @@ impl Meta {
     }
 
     fn eta_struct(&mut self, a: Expr, b: Expr) -> R<bool> {
-        let (bf, bargs) = self.st.app_args(b);
+        let bf = self.st.app_fn(b);
         let E::Const(c, us) = self.st.get(bf) else { return Ok(false) };
         let Some(&Kind::Ctor { induct, nparams, nfields, .. }) = self.find(c).map(|x| &x.kind) else { return Ok(false) };
+        let (_, bargs) = self.st.app_args(b);
         if !self.use_eta_struct(induct) {
             return Ok(false);
         }

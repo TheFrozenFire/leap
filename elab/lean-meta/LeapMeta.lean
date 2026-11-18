@@ -222,8 +222,10 @@ structure FrameSpec where
   isNoncomputableSection : Bool
   isMetaSection : Bool
   isPublic : Bool
-  /-- The scope's section variables (`variable`), one binder each, as Lean's `Scope.varDecls` elaborates them. -/
-  varDecls : Array (TSyntax ``Parser.Term.bracketedBinder)
+  /-- The scope's section variables (`variable`): names, types and kinds, as `sectionVarDecls` takes them. -/
+  varNames : Array Name
+  varTypes : Array Syntax
+  varKinds : Array Nat
   varUIds : Array Name
 
 open Parser.Term in
@@ -253,7 +255,7 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
   { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, varDecls := sectionVarDecls varNames varTypes varKinds, varUIds }
+    isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
 /-- The run's options: the scope's, terms printed raw unless messages go to a Lean caller (`runOptions`), the trace
 classes `traces` enabled. -/
@@ -556,7 +558,8 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     scopes := [{
       header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
-      isNoncomputable := s.isNoncomputableSection, varDecls := s.varDecls, varUIds := s.varUIds }]
+      isNoncomputable := s.isNoncomputableSection, varDecls := sectionVarDecls s.varNames s.varTypes s.varKinds,
+      varUIds := s.varUIds }]
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
   return (ctx, st)
 
