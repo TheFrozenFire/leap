@@ -924,7 +924,7 @@ def decodedExtensions : IO (Array Name) := do
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
-      defeqAttr.ext.name, coeExt.ext.name]
+      defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1023,7 +1023,7 @@ unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) 
   return #[recordEntry reducibilityExtraExt.ext.name (scopedEntry scope (n, status))]
 
 /-- Declaration `n` in a tag extension: `meta` (0), `noncomputable` (1), an auxiliary recursor (2), a constructor
-eliminator (3, `sparseCasesOnExt`) or matcher-like (4). -/
+eliminator (3, `sparseCasesOnExt`), matcher-like (4), `defeq` (5) or `backward_defeq` (6). -/
 unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
   let ext := match kind with
     | 0 => metaExtName
@@ -1031,7 +1031,8 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 2 => auxRecExt.name
     | 3 => sparseCasesOnExtName
     | 4 => Meta.matcherLikeExt.name
-    | _ => defeqAttr.ext.name
+    | 5 => defeqAttr.ext.name
+    | _ => backwardDefeqAttr.ext.name
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1161,7 +1162,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
-      noncomputableExt.name, defeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
+      noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       coeExt.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -1288,6 +1289,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (defeqAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("defeq", nameToJson n)], #[recordEntry defeqAttr.ext.name n])
+  if changed.contains backwardDefeqAttr.ext.name then
+    let old := backwardDefeqAttr.ext.getState env₀
+    for n in (backwardDefeqAttr.ext.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("backwardDefeq", nameToJson n)], #[recordEntry backwardDefeqAttr.ext.name n])
   if changed.contains coeExt.ext.name then
     let old := coeExt.getState env₀
     for (n, info) in (coeExt.getState env).toList do
