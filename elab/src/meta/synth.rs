@@ -20,6 +20,8 @@ pub struct Cached {
 pub struct State {
     pub cache: FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>,
     pub pending_depth: u32,
+    /// Lean's Expr equality for cache keys ignores binder names and binder annotations.
+    alpha_keys: FxHashMap<Expr, Expr>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
     pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
@@ -128,7 +130,7 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, key_ty, self.synth.pending_depth);
+        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth);
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.use_cached(ty, c);
         }
@@ -473,11 +475,46 @@ impl Meta {
         Ok(r)
     }
 
+    /// Canonical representatives for Lean's `Expr.eqv`, retaining metadata and the let dependency flag.
+    fn synth_alpha_key(&mut self, e: Expr) -> Expr {
+        if let Some(&r) = self.synth.alpha_keys.get(&e) { return r; }
+        let r = match self.st.get(e) {
+            E::App(f, a) => {
+                let f = self.synth_alpha_key(f);
+                let a = self.synth_alpha_key(a);
+                self.st.app(f, a)
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                let t = self.synth_alpha_key(t);
+                let b = self.synth_alpha_key(b);
+                if matches!(self.st.get(e), E::Lam(..)) { self.st.lam(Name::ANON, BI::Default, t, b) }
+                else { self.st.pi(Name::ANON, BI::Default, t, b) }
+            }
+            E::Let(_, t, v, b, nd) => {
+                let t = self.synth_alpha_key(t);
+                let v = self.synth_alpha_key(v);
+                let b = self.synth_alpha_key(b);
+                self.st.mk(E::Let(Name::ANON, t, v, b, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x = self.synth_alpha_key(x);
+                self.st.mk(E::Proj(s, i, x))
+            }
+            E::MData(kv, x) => {
+                let x = self.synth_alpha_key(x);
+                self.st.mdata(kv, x)
+            }
+            _ => e,
+        };
+        self.synth.alpha_keys.insert(e, r);
+        r
+    }
+
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
     pub(crate) fn table_key(&mut self, ty: Expr) -> Expr {
         let ty = self.instantiate_mvars(ty);
         if !self.st.ex.has_any_mvar(ty) {
-            return ty;
+            return self.synth_alpha_key(ty);
         }
         let mut next = 0u32;
         let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
@@ -486,7 +523,7 @@ impl Meta {
         let mut seen = self.st.pool.take();
         let r = self.tk_go(ty, &mut next, &mut emap, &mut lmap, &mut seen);
         self.st.pool.give(seen);
-        r
+        self.synth_alpha_key(r)
     }
     fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
         use crate::level::LNode;
@@ -1135,6 +1172,36 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::env::{Env, Store};
+
+    #[test]
+    fn cached_instance_retains_the_first_alpha_equivalent_type() {
+        use crate::{env::{Const, Kind}, info::ClassInfo};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let function = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let class = m.n("Class");
+        let class_type = m.st.pi(Name::ANON, BI::Default, function, prop);
+        m.env.push(Const { name: class, lparams: vec![], ty: class_type, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, ClassInfo::default());
+        let class_expr = m.st.cnst(class, &[]);
+        let body = m.st.bvar(0);
+        let x = m.n("first");
+        let y = m.n("second");
+        let first = m.st.lam(x, BI::Default, prop, body);
+        let second = m.st.lam(y, BI::Implicit, prop, body);
+        let first_type = m.st.app(class_expr, first);
+        let second_type = m.st.app(class_expr, second);
+        let instance = m.n("instance");
+        m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
+        let value = m.st.cnst(instance, &[]);
+        let first_key = m.synth_alpha_key(first_type);
+        m.synth.cache.insert((vec![], first_key, 0), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
+        assert_eq!(m.table_key(first_type), m.table_key(second_type));
+        let different = m.st.lam(y, BI::Default, prop, prop);
+        let different = m.st.app(class_expr, different);
+        assert_ne!(m.table_key(first_type), m.table_key(different));
+    }
 
     #[test]
     fn abstract_shared_dependent_metavariables_preserves_binder_order() {
