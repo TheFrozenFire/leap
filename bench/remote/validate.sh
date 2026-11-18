@@ -42,7 +42,8 @@ lane() {
   local i=$1 id part t
   lease validate "validate-lane-$i"
   id=$LEASED
-  trap 'vm_release "$id"' EXIT
+  # The trap runs after lane returns, when its locals are gone: it gets the id now.
+  trap "vm_release $id" EXIT
   up "$id"
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
