@@ -5,6 +5,7 @@ use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::Info, modules::ModuleSet, name::Name};
 
 pub struct Environment {
+    exporting: bool,
     revision: usize,
     constants: usize,
     xcache: super::xcache::XCache,
@@ -29,6 +30,7 @@ pub struct Environment {
 /// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
 /// metavariable assignments and local contexts have their own checkpoints.
 pub struct Checkpoint {
+    exporting: bool,
     revision: usize,
     generation: u64,
     info: Info,
@@ -49,6 +51,7 @@ pub struct Checkpoint {
 impl Meta {
     pub fn environment_checkpoint(&self) -> Checkpoint {
         Checkpoint {
+            exporting: self.exporting,
             revision: self.env.revision(), generation: self.environment_generation,
             info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(),
             trie: self.inst_trie.clone(), local: self.local.environment(),
@@ -60,10 +63,11 @@ impl Meta {
 
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
-        if self.env.revision() == saved.revision && self.environment_generation == saved.generation {
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
             return false;
         }
         self.env.select(saved.revision);
+        self.exporting = saved.exporting;
         self.env.wf = saved.wf.clone();
         self.info.restore(saved.info.clone_for_realization());
         self.modules = saved.modules.clone();
@@ -113,6 +117,7 @@ impl Meta {
         if imported { local.entries.clear(); }
         let xcands = self.xcands.environment(info.instances.len());
         Environment {
+            exporting: self.exporting,
             revision: self.env.revision(), constants: self.env.len(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
             wf: self.env.wf.clone(), rank: self.import_rank.clone(), trie, visible,
@@ -135,6 +140,7 @@ impl Meta {
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
         }
+        inner.exporting = env.exporting;
         inner.visible = env.visible.clone();
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();
@@ -205,6 +211,9 @@ mod tests {
         let id = m.fvar_id(local);
         let saved = m.environment_checkpoint();
         assert!(!m.restore_environment(&saved));
+        m.exporting = false;
+        assert!(m.restore_environment(&saved));
+        assert!(m.exporting);
         m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
         crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
         let fvar = m.st.fvar(id);
@@ -275,7 +284,9 @@ mod tests {
         let var = m.new_mvar(prop, super::super::MKind::Natural);
         m.hidden_instances.insert(n);
         m.import_all_modules.push(n);
+        m.exporting = false;
         let saved = m.realization_environment(false);
+        m.exporting = true;
         m.hidden_instances.clear();
         m.import_all_modules.clear();
         m.env.forget(n);
@@ -286,6 +297,7 @@ mod tests {
         m.opts.max_heartbeats = 456;
         let lctx = m.lctx;
         let mut inner = m.fork_realization(&saved);
+        assert!(!inner.exporting);
         assert!(inner.find(n).is_some());
         assert!(inner.find(late).is_none());
         assert_eq!(inner.info.red(n), Red::Reducible);
