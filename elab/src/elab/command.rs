@@ -28,7 +28,15 @@ pub struct CommandEffects {
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
-    pub commands: Vec<(crate::parse::stx::Stx, bool)>,
+    pub commands: Vec<(crate::parse::stx::Stx, HandlerScope)>,
+}
+
+/// The scope a deriving handler runs its commands in (`applyDerivingHandlers`' `withScope`): `meta` when every type is,
+/// public unless a type is private.
+#[derive(Clone, Copy)]
+pub struct HandlerScope {
+    pub meta: bool,
+    pub public: bool,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that

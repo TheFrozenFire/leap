@@ -42,6 +42,9 @@ def coreOptions (ctx : Core.Context) : Options := ctx.options
 
 def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 
+/-- Whether the innermost scope of `s` is public (`applyDerivingHandlers` makes it private for a private type). -/
+def commandScopePublic (s : Command.State) : Bool := s.scopes.head!.isPublic
+
 /-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
 def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
   (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString

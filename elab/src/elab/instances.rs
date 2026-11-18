@@ -177,6 +177,8 @@ impl<C: Core> Elab<C> {
     /// (`mkUnusedBaseName`). The elaboration leaves nothing behind (`set savedState`), auxiliary declarations
     /// included.
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
+        // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
+        self.reset();
         let saved = self.save_elab();
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());

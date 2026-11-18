@@ -1413,6 +1413,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
     let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
+    // And with the scope's visibility (`isPublic`), which names its declarations private or public.
+    let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
+    let public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
+    let outer_public = std::mem::replace(&mut rt.host.elab().scope.public, public);
     // The messages the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
     rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
@@ -1433,6 +1437,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // What the command added stays, whatever environment the Lean code around it ends with.
     super::env::keep_constants_since(rt, epoch0);
     rt.host.elab().scope.ns = outer_ns;
+    rt.host.elab().scope.public = outer_public;
     rt.host.command = command;
     // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
     // from the engine's state now, so that Lean code using a context from before traps.
