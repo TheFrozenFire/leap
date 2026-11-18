@@ -12,7 +12,7 @@ A VM resumed within 10 minutes of its stop gets its machine back at once. Later,
 2. checks out the caller's `HEAD` at the caller's path on the VM (pushed over ssh, so unpushed commits work) and copies the caller's uncommitted changes and untracked files over it;
 3. for role `worker`, syncs the shared data if it changed on the host and builds `elab` (`cargo build --release`) and the meta layer's image (`lake build` in `elab/lean-meta`) incrementally; for role `kernel`, syncs the Lean project's dependencies (`kernel/verification/aeneas/lean/.lake/packages`) if they changed on the host;
 4. runs CMD with the host's `LEAP_*`, `LEAN_*`, `LAKE_*`, `KERNEL_*`, `RUST*`, `SCRATCH`, `ENV`, `CORPUS`, `EXPORT`, `ONLY`, `CONLECHE`, `CHARON` and `AENEAS` variables and those CMD passes to `systemd-run -E`;
-5. copies the files CMD wrote under `/home/agent` back to the same paths on the host, except build directories (`target`, `.lake`, `.git`), toolchains, caches (`~/.cache`, `~/rk-lake`, `env-cache`, `validate-target`) and the kernel's base files (`*.kernelbase*`);
+5. copies the files CMD wrote under `/home/agent` back to the same paths on the host, except build directories (`target`, `.lake`, `.git`), toolchains, caches (`~/.cache`, `~/rk-lake`, `env-cache`, `build-cache`, `validate-target`, the validation VMs' `/home/agent/validate`) and the kernel's base files (`*.kernelbase*`);
 6. releases the VM, which stops after 10 minutes unless another lease takes it.
 
 Outputs CMD writes outside `/home/agent` (`/tmp`) stay on the VM. A shell redirection on the host (`remote-run CMD > LOG`) writes LOG on the host as it streams. A warm VM adds a few seconds to a job.

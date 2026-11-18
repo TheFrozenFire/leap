@@ -82,7 +82,8 @@ wait $job; status=$?
 : > /home/agent/.remote-job
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/code/leap-scratch/env-cache \
-  -o -path /home/agent/code/leap-scratch/validate-target -o -name target -o -name .lake -o -name .git \) -prune \
+  -o -path /home/agent/code/leap-scratch/validate-target -o -path /home/agent/code/leap-scratch/build-cache \
+  -o -path /home/agent/validate -o -name target -o -name .lake -o -name .git \) -prune \
   -o -type f -newer "$marker" ! -name '*.kernelbase*' ! -name '*.gatesnap' ! -name '.remote-job*' -print0 > /tmp/remote-run.outputs
 rm -f "$marker"
 exit $status
