@@ -255,6 +255,7 @@ impl<C: Core> Elab<C> {
             if strict {
                 self.m.info_mut().defeq.insert(name);
             }
+            self.m.info_mut().backward_defeq.insert(name);
         }
         self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
     }
@@ -287,6 +288,7 @@ impl<C: Core> Elab<C> {
         if strict {
             self.tag_defeq(name);
         }
+        self.tag_backward_defeq(name);
         Ok(())
     }
 
@@ -424,18 +426,14 @@ impl<C: Core> Elab<C> {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else if self.in_file
                 && !self.is_recursive_definition(c)
                 && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
@@ -443,9 +441,7 @@ impl<C: Core> Elab<C> {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                if self.infers_defeq(ty, value) {
-                    self.tag_defeq(n);
-                }
+                self.infer_defeq_attr(n, ty, value);
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }

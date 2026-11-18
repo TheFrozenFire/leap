@@ -197,6 +197,8 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
 }
@@ -216,6 +218,7 @@ impl Default for Opts {
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            defeq_use_backward: false,
             max_rec_depth: 512,
         }
     }
@@ -236,6 +239,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),

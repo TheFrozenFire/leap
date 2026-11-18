@@ -400,6 +400,9 @@ impl Info {
             "defeq" => {
                 self.defeq.insert(name(names, x));
             }
+            "backwardDefeq" => {
+                self.backward_defeq.insert(name(names, x));
+            }
             "noIndex" => {
                 let keys = v["keys"].as_array().unwrap().iter().map(|ks| ks.as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect()).collect();
                 self.no_index_keys.insert((name(names, x), v["inv"].as_bool().unwrap()), keys);
@@ -597,6 +600,7 @@ impl Clone for Info {
             congr_thms: self.congr_thms.clone(),
             no_index_keys: self.no_index_keys.clone(),
             defeq: self.defeq.clone(),
+            backward_defeq: self.backward_defeq.clone(),
             eqns: self.eqns.clone(),
             wf_rec: self.wf_rec.clone(),
             partial_fixpoint: self.partial_fixpoint.clone(),
