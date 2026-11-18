@@ -64,6 +64,31 @@ def compare(stock, native):
     return rows, first
 
 
+def term_normalized(row):
+    names = {}
+    pattern = r'"(?:\\.|[^"\\])*"|(?P<hyg>[^\s()\[\]{}:;,=→]+\._hyg\.\d+)|(?P<sort>Sort\([^()]*\))'
+    def clean(value):
+        return re.sub(pattern, lambda m: names.setdefault(m[0], f'hyg{len(names)}') if m.lastgroup == 'hyg'
+                      else 'Sort' if m.lastgroup == 'sort' else m[0], value or '')
+    return normalized({'before': clean(row.get('expected')), 'after': clean(row['value']) + '\0' + clean(row.get('binderType'))})
+
+
+def term_differences(stock, native):
+    def indexed(rows):
+        groups = {}
+        for row in rows:
+            groups.setdefault((row['start'], row['end'], row['binder']), []).append(row)
+        result = {}
+        for span, group in groups.items():
+            depth = min(row['depth'] for row in group)
+            for occurrence, row in enumerate(row for row in group if row['depth'] == depth):
+                result[*span, occurrence] = row
+        return result
+    stock, native = indexed(stock), indexed(native)
+    return [{'stock': stock[key], 'native': native[key]} for key in sorted(stock.keys() & native.keys(), key=lambda k: (k[1], -k[0], k[2:]))
+            if term_normalized(stock[key]) != term_normalized(native[key])]
+
+
 def render_step(row):
     step = row['stock'] or row['native']
     lines = [f"L{step['line']} {step['tactic'].strip()} [{row['status']}]"]
@@ -82,6 +107,27 @@ def detail(row):
         if node.get('error'):
             lines.append(f'{side} error: {node["error"]}')
     return '\n\n'.join(lines)
+
+
+def declaration_differences(binary, envdir, module, command, native, env):
+    """Compare the selected declarations under the module contract, including hygienic-name sharing."""
+    diagnostic = native / 'command.bin'
+    if not diagnostic.is_file():
+        raise RuntimeError(f'probe did not save command terms: {diagnostic}')
+    names = (envdir / 'modules/modules.txt').read_text().splitlines()
+    stock = envdir / f'modules/{names.index(module)}.bin'
+    result = subprocess.run([str(binary), 'equiv', str(stock), str(diagnostic)], env=env,
+                            text=True, capture_output=True, check=True)
+    differences = []
+    for name in command['declarations']:
+        for line in result.stdout.splitlines():
+            if line.startswith(f'differs {name}: '):
+                field = line.removeprefix(f'differs {name}: ')
+                selector = name + ('@type' if field == 'type' else '')
+                detail = subprocess.run([str(binary), 'equiv-show', str(stock), str(diagnostic), selector, '12'],
+                                        env=env, text=True, capture_output=True, check=True).stdout
+                differences.append({'name': name, 'field': field, 'detail': detail})
+    return differences
 
 
 def mask_source(raw, ranges):
@@ -145,7 +191,7 @@ def prepare_environment(out, project, module, source, envdir, env):
     for token in target_imports.split():
         match = re.fullmatch(r'(\d+)([pam]*)', token)
         imports.append(str(indices[original[int(match[1])]]) + match[2])
-    imports.append(str(indices[prefix]) + 'a')
+    imports.append(str(indices[prefix]) + 'pa')
     for path in [modules / 'modules.txt', metadata / 'modules.txt']:
         with path.open('a') as f:
             f.write(module + '\n')
@@ -156,7 +202,7 @@ def prepare_environment(out, project, module, source, envdir, env):
     # Parser registration lives in the prefix; the target is parsed under that registration and its scopes.
     target_parse = next(row for row in read_rows(SCRATCH / f'parse/stock/{envdir.name[:-4]}/export.jsonl')
                         if row.get('module') == module.split('.'))
-    target_parse['imports'].append({'module': prefix.split('.'), 'exported': False, 'all': True, 'meta': False})
+    target_parse['imports'].append({'module': prefix.split('.'), 'exported': True, 'all': True, 'meta': False})
     with (out / 'environment/parse.jsonl').open('a') as f:
         f.write(json.dumps(target_parse) + '\n')
     raw = source.read_bytes()
@@ -218,20 +264,26 @@ def run(args):
     ours = read_rows(native / 'tactics.jsonl')
     rows, first = compare(stock, ours)
     complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
+    declarations = declaration_differences(binary, envdir, args.module, command, native, env) if complete else []
+    terms = term_differences(read_rows(out / 'stock-terms.jsonl'), read_rows(native / 'terms.jsonl'))
+    do_terms = term_differences(read_rows(out / 'stock-do.jsonl'), read_rows(native / 'do.jsonl'))
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
-    elif not rows:
-        summary = 'No tactic states recorded in the selected command.'
+    elif declarations:
+        summary = '\n\n'.join(f'Declaration divergence: {d["name"]} ({d["field"]})\n{d["detail"]}' for d in declarations)
     elif not complete:
         summary = 'No goal divergence in the recorded steps; native elaboration stopped before completing the declaration.'
     elif gaps:
         summary = 'No goal divergence in aligned steps; recording gaps prevent a complete comparison.'
     else:
-        summary = 'All recorded tactic states agree.'
+        summary = 'The selected declarations and all recorded tactic states agree.'
+    if declarations and do_terms and not first:
+        node = do_terms[0]['stock']
+        summary = f'First live do checkpoint divergence: L{node["line"]} {node["source"].strip()}\n\n' + summary
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
-              'firstDifference': first, 'steps': rows}
+              'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'doDifferences': do_terms[:100], 'steps': rows}
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
     for label, path in [('stock', out / 'stock.messages'), ('native', native / f'{args.module}.messages')]:
@@ -244,6 +296,15 @@ def run(args):
         text += f'\n\nNative process exited {result.returncode}; see native.log.'
     if messages:
         text += '\n\n' + '\n\n'.join(messages)
+    for label, checkpoints in [('Live do checkpoint', do_terms), ('Term checkpoint', terms)]:
+        for row in checkpoints[:20]:
+            node = row['stock']
+            text += f'\n\n{label} L{node["line"]}: {node["source"]}\n'
+            for side in ['stock', 'native']:
+                r = row[side]
+                text += f'{side} expected: {r["expected"]}\n{side} value: {r["value"]}\n'
+                if r.get('binderType'):
+                    text += f'{side} binder type: {r["binderType"]}\n'
     (out / 'report.txt').write_text(text + '\n')
     # Retain the diagnostic artifacts; the content-addressed shared snapshot has its own retention policy.
     cleanup_prefix_cache(native)
@@ -254,11 +315,11 @@ def run(args):
     if status and not complete:
         print('Native stopped:', status[-1].get('reason', status[-1]['status']).splitlines()[0])
     print(f'{len(rows)} source steps; {gaps} recording gaps. Report: {out}/report.txt')
-    return 1 if first or not complete or gaps or not rows else 0
+    return 1 if first or declarations or not complete or gaps else 0
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Find the first printed tactic-goal divergence on identical stock imports. Runs through diverge.sh on a Boat VM.')
+    parser = argparse.ArgumentParser(description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
     parser.add_argument('project', choices=PROJECTS)
     parser.add_argument('module')
     parser.add_argument('selector', help='declaration name (full or suffix), or source line')

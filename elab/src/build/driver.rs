@@ -540,7 +540,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         }
         e.leave_top_level_command(e.m.project_opts);
         if crate::tactic_dump::enabled() {
-            if crate::tactic_dump::done(fe.file.pos) { return Status::Probed; }
+            if crate::tactic_dump::done(fe.file.pos) {
+                let refs: Vec<_> = consts.iter().collect();
+                let bin = super::write::Writer::module(&e.m.st, &refs, &e.m.env.structural);
+                std::fs::write(cx.out.join("command.bin"), bin).expect("diagnostic command terms");
+                return Status::Probed;
+            }
             continue;
         }
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {

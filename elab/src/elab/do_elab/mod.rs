@@ -310,7 +310,6 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let x = self.m.push_local(name, ty, Some(val), BI::Default, true);
             let b = k(self)?;
-            let b = self.m.instantiate_mvars(b);
             let id = self.m.fvar_id(x);
             // `replaceFVarsM`: `abstractM`, which eliminates the metavariables' dependencies on `x` first.
             let b = self.m.elim_mvar_deps(&[id], b)?;
@@ -501,7 +500,6 @@ impl<C: Core> Elab<C> {
             if info.num_regular_exits > 1 {
                 self.m.mk_let_fvars(&[jid], body, true)
             } else {
-                let body = self.m.instantiate_mvars(body);
                 let body = self.m.elim_mvar_deps(&[jid], body)?;
                 let b = self.m.st().abstract_fvars(body, &[jid]);
                 Ok(self.m.instantiate_beta_rev(b, &[rhs]))
@@ -666,7 +664,12 @@ impl<C: Core> Elab<C> {
         }
         let stx = self.expand_elem_terms(&stx)?;
         let s = self.save_elab();
-        match self.elab_do_elem_core(ctx, &stx, dec.clone()) {
+        let result = self.elab_do_elem_core(ctx, &stx, dec.clone());
+        if crate::tactic_dump::enabled() && let Ok(value) = result {
+            let expected = self.monad_app(ctx, ctx.block_ty);
+            crate::tactic_dump::do_term(self, &stx, expected, value);
+        }
+        match result {
             Err(Ex::Postpone) if catch_postpone => {
                 self.restore_elab(&s);
                 self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone()))
@@ -880,5 +883,37 @@ impl<C: Core> Elab<C> {
         let b = body(self, hole);
         let wait = Syntax::node(self.k.wait_if_type_mvar, vec![Syntax::atom("wait_if_type_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(";"), b]);
         Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(":="), c, Syntax::atom(";"), wait])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn zeta_scope_closure_preserves_assignment_application_boundaries() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let prop = m.st.prop();
+        let p = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let q = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let binary = m.st.pi(Name::ANON, BI::Default, prop, arrow);
+        let f = m.new_mvar(binary, MKind::Natural);
+        let E::MVar(fid) = m.st.get(f) else { unreachable!() };
+        let one = m.st.bvar(1);
+        let body = m.st.lam(Name::ANON, BI::Default, prop, one);
+        let choose_first = m.st.lam(Name::ANON, BI::Default, prop, body);
+        m.assign(fid, choose_first);
+        let g = m.new_mvar(arrow, MKind::Natural);
+        let E::MVar(gid) = m.st.get(g) else { unreachable!() };
+        let partial = m.st.app(f, p);
+        m.assign(gid, partial);
+        let call = m.st.app(g, q);
+        let lambda = m.st.lam(Name::ANON, BI::Default, prop, p);
+        let expected = m.st.app(lambda, q);
+        let mut e = Elab::new(m);
+        let result = e.map_let_decl_zeta(Name::ANON, prop, p, |_| Ok(call)).unwrap();
+        assert_eq!(result, expected);
     }
 }
