@@ -158,7 +158,7 @@ impl<C: Core> Elab<C> {
     fn syntax_exposed(&self, attrs: &Stx) -> bool {
         let attrs = attrs.to_syntax();
         let attrs = attrs.arg(0).arg(1);
-        let has = |name: &str| attrs.args().iter().any(|a| a.kind() == self.k.attr_instance && a.arg(1).head_token(&self.m.st_ref().names) == name);
+        let has = |name: &str| attrs.args().iter().any(|a| self.attr_named(a, name));
         if has("no_expose") { false } else if has("expose") { true } else { self.scope.expose && self.scope.meta }
     }
 
