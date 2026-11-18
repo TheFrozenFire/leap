@@ -1231,7 +1231,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// Lean's `consumeMData.consumeTypeAnnotations`, repeated until the expression is unchanged.
-    fn cleanup_annotations(&mut self, root: O) -> R<O> {
+    pub fn cleanup_annotations_borrowed(&mut self, root: O) -> R<O> {
         let mut e = root;
         loop {
             match self.expr_tag(e)? {
@@ -1254,6 +1254,11 @@ impl<H: Host> Rt<H> {
                 _ => break,
             }
         }
+        Ok(e)
+    }
+
+    fn cleanup_annotations(&mut self, root: O) -> R<O> {
+        let e = self.cleanup_annotations_borrowed(root)?;
         if e != root { inc(e); dec(root); }
         Ok(e)
     }

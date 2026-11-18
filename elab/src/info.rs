@@ -662,6 +662,9 @@ pub struct Info {
     pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
     pub defeq: crate::shared::Shared<FxHashSet<Name>>,
+    /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
+    /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
+    pub backward_defeq: crate::shared::Shared<FxHashSet<Name>>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,

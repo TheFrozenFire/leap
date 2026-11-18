@@ -938,6 +938,7 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if Meta.coeDeclAttr.hasTag env n then o.emit [("coeDecl", j)]
   if isProtected env n then o.emit [("protected", j)]
   if defeqAttr.hasTag env n then o.emit [("defeq", j)]
+  if backwardDefeqAttr.hasTag env n then o.emit [("backwardDefeq", j)]
   if isAuxRecursor env n then o.emit [("auxRecursor", j)]
   if Meta.isMatcherLikeCore env n then o.emit [("matcherLike", j)]
   if isMarkedMeta env n then o.emit [("meta", j)]
