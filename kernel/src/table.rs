@@ -3,7 +3,7 @@
 //! Lookups hash with one multiplication and probe linearly through slots that
 //! hold key and value side by side, so a hit usually touches one cache line.
 //! `u64::MAX` marks an empty slot and is not a valid key. The table stays at
-//! most three quarters full; clearing keeps the allocation.
+//! most 77% full; clearing keeps the allocation.
 
 const EMPTY: [u32; 2] = [u32::MAX; 2];
 const MIN_SLOTS: usize = 1 << 10;
@@ -157,7 +157,7 @@ impl<T: Copy + Default> Table<T> {
         };
         let old = std::mem::replace(&mut self.slots, vec![empty; size]);
         self.shift = 64 - size.trailing_zeros();
-        self.limit = size / 4 * 3;
+        self.limit = size / 64 * 49;
         let mask = size - 1;
         for slot in old {
             if slot.key != EMPTY {
