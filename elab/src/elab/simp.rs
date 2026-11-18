@@ -1112,7 +1112,7 @@ impl<C: Core> Elab<C> {
             }
             let is_iff = self.m.st_ref().const_name(head) == Some(self.m.n("Iff"));
             let lhs = self.m.instantiate_mvars(args[args.len() - 2]);
-            let r = self.simp(ctx, lhs)?;
+            let r = self.with_new_lemmas(ctx, &locals, |me, ctx| me.simp(ctx, lhs))?;
             let (m, zs) = self.m.st_ref().app_args(args[args.len() - 1]);
             let val = self.m.mk_lambda(&zs, r.expr)?;
             if !self.m.with_transparency(T::Instances, |me| me.is_def_eq(m, val))? {
@@ -1906,10 +1906,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
-    /// theorems and a fresh cache, both restored after.
+    /// theorems and a fresh cache, both restored after; otherwise a fresh cache when the discharger is not
+    /// well behaved (a tactic, which may use the new variables: Lean's `wellBehavedDischarge := false`).
     fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         if !ctx.cfg.contextual {
-            return f(self, ctx);
+            if ctx.disch.is_none() {
+                return f(self, ctx);
+            }
+            let cache = std::mem::take(&mut ctx.cache);
+            let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
+            let out = f(self, ctx);
+            ctx.cache = cache;
+            ctx.dsimp_cache = dsimp_cache;
+            return out;
         }
         let start = ctx.local.len();
         let cache = std::mem::take(&mut ctx.cache);
@@ -2558,7 +2567,9 @@ impl<C: Core> Elab<C> {
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
             });
             self.m.set_lctx(lctx);
-            return Ok(ok.is_ok().then(|| self.m.instantiate_mvars(g)));
+            // A proof that still has metavariables is no discharge.
+            let proof = self.m.instantiate_mvars(g);
+            return Ok((ok.is_ok() && !self.m.st_ref().has_mvar(proof)).then_some(proof));
         }
         if ctx.norm_cast == Some(NormCastStep::Up) {
             // `NormCast.prove`: a hypothesis of the type.
