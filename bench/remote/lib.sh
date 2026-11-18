@@ -65,11 +65,11 @@ vm_up() {
         r=
         if [ "$cur" != "$type" ]; then
           # A VM changes size on resume, when its data fits the new size's disk.
-          r=$(boat resume "$id" --type "$type" --json 2>&1) ||
+          r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) ||
             { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
-              r=$(boat resume "$id" --json 2>&1) || true; }
+              r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true; }
         else
-          r=$(boat resume "$id" --json 2>&1) || true
+          r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
         fi
         # Boat out of machines is no fault of the VM: the caller waits and tries again.
         if grep -qi 'capacity' <<< "$r"; then say "Boat has no machine to resume $id on: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)"; return 2; fi ;;
