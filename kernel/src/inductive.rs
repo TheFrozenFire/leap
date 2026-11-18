@@ -990,7 +990,9 @@ fn ctors_of(ctors: &[Ctor], induct: Name) -> Vec<Name> {
 /// For each field of a constructor, whether it is recursive and if so its
 /// reduced type: the Π telescope over the parameters, the earlier fields and
 /// the field's own arguments, ending in the application of a block type.
-type FieldShapes = Vec<Option<Expr>>;
+/// Each field's shape when it is recursive: its reduced type closed over
+/// the parameters and earlier fields, and the number of its own arguments.
+type FieldShapes = Vec<Option<(Expr, usize)>>;
 /// Check the constructors' types. Returns whether one is reflexive, and each
 /// constructor's field shapes.
 fn check_ctors(
@@ -1063,7 +1065,7 @@ fn check_ctor(
                 for &y in &xs {
                     binders.push(y);
                 }
-                shapes.push(Some(ck.bind(&binders, family, false)));
+                shapes.push(Some((ck.bind(&binders, family, false), xs.len())));
                 recursive_fields.push(x);
             }
             None => shapes.push(None),
@@ -1240,7 +1242,7 @@ type RecursiveField = (Expr, usize, Vec<Expr>, Vec<Expr>);
 fn minor_premise(
     ck: &mut Checker<'_>,
     c: &Ctor,
-    shapes: &[Option<Expr>],
+    shapes: &[Option<(Expr, usize)>],
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
@@ -1260,12 +1262,15 @@ fn minor_premise(
     let mut recursive = Vec::new();
     let mut opened = params.to_vec();
     for (&f, &shape) in fields.iter().zip(shapes) {
-        if let Some(shape) = shape {
+        if let Some((shape, nargs)) = shape {
             // Reopen the reduced type at this context's parameters and
             // earlier fields, with fresh locals for the field's arguments.
             let (values, family) = ck.telescope(shape, |ck, i, a, binder| {
                 Ok(Some(if i < opened.len() { opened[i] } else { ck.local(a, None, Some(binder)) }))
             })?;
+            if values.len() != opened.len() + nargs {
+                return Err("recursive field's argument count differs from its constructor check's".into());
+            }
             let xs = values[opened.len()..].to_vec();
             let (idx, is) =
                 ind_app(ck, family, inds, params, levels).ok_or("invalid recursive field")?;
@@ -1934,6 +1939,28 @@ impl Nested {
         }
         Ok(restored)
     }
+    /// Fully infer each nested occurrence at the block's parameters, with
+    /// only the block's formers declared, so every occurrence is well typed
+    /// on its own and not only as part of the constructor type it came from.
+    fn check_occurrences(&self, input: &mut Input) -> Result<()> {
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            self.ps.clone(),
+        );
+        ck.en.locals = self.locals.clone();
+        ck.en.local_binders = self.local_binders.clone();
+        let mut result = Ok(());
+        for &(_, occurrence) in &self.mapping {
+            if let Err(error) = ck.infer(occurrence, true) {
+                result = Err(error);
+                break;
+            }
+        }
+        (input.t, input.checks) = ck.into_parts();
+        result
+    }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
@@ -2451,6 +2478,8 @@ fn generate_nested(
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    nested.check_occurrences(input)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
