@@ -246,10 +246,10 @@ impl LocalTable {
     fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
         self.slots[slot] = Self::entry(h, idx);
         self.len += 1;
-        // Large declarations keep the index at most 60% full before committing another large array.
+        // Large declarations keep the index at most 75% full before committing another large array.
         // The small tables retain spare buckets for their frequent unsuccessful probes.
         if self.len * 2 > self.slots.len()
-            && (self.slots.len() < 1 << 26 || self.len * 5 > self.slots.len() * 3)
+            && (self.slots.len() < 1 << 26 || self.len * 4 > self.slots.len() * 3)
         {
             self.rebuild(self.slots.len() * 2, infos);
         }

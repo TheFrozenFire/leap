@@ -1012,13 +1012,14 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, v);
         self.append_parent_tag(g, &ms, &bis);
         let ids: Vec<u32> = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
-        // `reorderGoals .nonDependentFirst`.
+        // `reorderGoals .nonDependentFirst`: `dependsOnOthers` finds the metavariable in another's type as declared
+        // (`findMVar?` on `inferType`, not instantiated).
         let mut nondep = Vec::new();
         let mut dep = Vec::new();
         for &m in &ids {
             let occurs = ids.iter().any(|&o| o != m && {
                 let t = self.m.mdecl(o).ty;
-                self.m.collect_mvars(t).contains(&m)
+                self.mentions_mvar_raw(t, m)
             });
             if occurs { dep.push(m) } else { nondep.push(m) }
         }
@@ -1029,6 +1030,27 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(nondep)
+    }
+
+    /// Lean's `findMVar?`: whether `e` itself, not what its metavariables are assigned, mentions `m`.
+    fn mentions_mvar_raw(&self, e: Expr, m: u32) -> bool {
+        let st = self.m.st_ref();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !st.has_mvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::MVar(x) if x == m => return true,
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Lean's `appendParentTag`: a single new goal takes the goal's tag; with several, each unassigned one that is

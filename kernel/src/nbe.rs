@@ -2662,10 +2662,19 @@ impl<'a> Engine<'a> {
     /// A structure's major premise as its constructor applied to projections,
     /// when the structure is not a proposition or has only proof fields.
     fn structure_eta(&mut self, induct: Name, major: V) -> Result<V> {
-        if !self.view().nonrec_structure(induct) || !matches!(self.view().val(major), Val::Neutral(..)) {
+        let Val::Neutral(_, major_spine) = self.view().val(major) else {
+            return Ok(major);
+        };
+        if !self.view().nonrec_structure(induct) {
             return Ok(major);
         }
-        let ty = self.value_type(major)?;
+        // A major that projects gets its type by full inference: its
+        // projections' typing is then checked rather than assumed.
+        let ty = if self.view().has_projections(major_spine) {
+            self.checked_type(major)?
+        } else {
+            self.value_type(major)?
+        };
         let ty = self.whnf(ty)?;
         let Val::Neutral(Head::Const(i, ls, _), sp) = self.view().val(ty) else {
             return Ok(major);

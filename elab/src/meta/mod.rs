@@ -20,6 +20,7 @@ pub mod xcands;
 pub mod lasting;
 pub mod localinst;
 mod ctx;
+mod termcache;
 mod visible;
 #[cfg(test)]
 mod assignment_tests;

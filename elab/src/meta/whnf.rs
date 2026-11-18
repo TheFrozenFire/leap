@@ -625,14 +625,17 @@ impl Meta {
         let key = (head, self.transparency);
         let plain = !self.st.ex.has_any_mvar(head);
         if plain && let Some(r) = self.caches.matcher.get(&key) {
-            return match r.clone() {
-                Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
+            return match r {
+                Some((j, rargs)) => {
+                    let rargs = smallvec::SmallVec::<[Expr; 4]>::from_slice(rargs);
+                    self.matcher_alt(&args, prefix, nalts, j, &rargs)
+                }
                 None => Matcher::Stuck,
             };
         }
         let (r, local) = self.matcher_alt_of(c, us, &args, prefix, nalts);
         if plain && !local {
-            self.caches.matcher.insert(key, r.clone());
+            self.caches.matcher.insert(key, r.as_ref().map(|(j, args)| (*j, args.as_slice())));
         }
         match r {
             Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),

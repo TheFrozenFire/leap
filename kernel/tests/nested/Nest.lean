@@ -1,14 +1,13 @@
 import Lean
 open Lean
 
-/-! Nested blocks whose constructor types mention the block's own recursor `T.rec`, or an
-ill-typed parameter, inside the erased argument of a nested occurrence of an empty family.
-Each case is submitted to Lean's kernel, and the dependencies and block are written as
-lean4export NDJSON (format 3.1.0) for leap-kernel. -/
+/-! Nested blocks whose constructor types contain the block's own constructors or recursors, an ill-typed parameter, or an identity function inside a phantom nested parameter. Each case is submitted to Lean's kernel, and the dependencies and block are written as lean4export NDJSON (format 3.1.0) for leap-kernel. -/
 
 inductive Phantom (α : Type) : Type
 inductive U : Type
   | star
+inductive C (α : Type) (f : α → α) : Type
+  | nil
 
 structure Out where
   lines : Array String := #[]
@@ -139,5 +138,30 @@ def decl (arg : Expr) : Declaration :=
     IO.FS.writeFile s!"{dir}/{name}.ndjson" (caseFile arg)
     let env ← getEnv
     match Kernel.Environment.addDecl env.toKernelEnv {} (decl arg) none with
+    | .ok _ => IO.println s!"{name}: Lean accepts"
+    | .error e => IO.println s!"{name}: Lean rejects: {← (e.toMessageData {}).toString}"
+
+/-- `T` has a nested field `C T f`, whose second parameter is phantom. -/
+def constructorCase (f : Expr) : InductiveType :=
+  { name := `T, type := ty1, ctors := [
+    { name := `T.z, type := tT },
+    { name := `T.s, type := .forallE `t tT tT .default },
+    { name := `T.mk, type := .forallE `a (mkAppN (mkConst ``C) #[tT, f]) tT .default }] }
+
+#eval show CoreM Unit from do
+  let c ← getConstInfo ``C
+  let nil ← getConstInfo ``C.nil
+  for (name, f) in [
+      ("nested-phantom-mentions-constructor", mkConst `T.s),
+      ("nested-phantom-identity", Expr.lam `t tT (.bvar 0) .default)] do
+    let t := constructorCase f
+    let w : W Unit := do
+      block [] 2 [(``C, c.type, [(``C.nil, nil.type, 0)])] 0 false
+      block [] 0 [(t.name, t.type, t.ctors.map fun c => (c.name, c.type, if c.name == `T.z then 0 else 1))] 1 true
+    let (_, o) := w.run {}
+    IO.FS.writeFile s!"{name}.ndjson"
+      ("\n".intercalate (#["{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}"] ++ o.lines).toList ++ "\n")
+    let env ← getEnv
+    match Kernel.Environment.addDecl env.toKernelEnv {} (.inductDecl [] 0 [t] false) none with
     | .ok _ => IO.println s!"{name}: Lean accepts"
     | .error e => IO.println s!"{name}: Lean rejects: {← (e.toMessageData {}).toString}"

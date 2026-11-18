@@ -53,9 +53,17 @@ mod tests {
             };
             check(&modules);
             let saved = modules.clone();
-            modules.stand_in(5);
+            let replacement = modules.stand_in(5);
             check(&modules);
             check(&saved);
+            for (before, after) in saved.imports.iter().zip(modules.imports.iter()) {
+                if before.iter().any(|i| i.module == 5) {
+                    assert!(!after.iter().any(|i| i.module == 5));
+                    assert!(after.iter().any(|i| i.module == replacement));
+                } else {
+                    assert!(std::ptr::eq(&**before, &**after), "an unchanged import list stays shared");
+                }
+            }
         }
     }
 
@@ -368,9 +376,37 @@ mod tests {
                 for &i in info.inst_index.values() {
                     assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
                 }
+                let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
+                assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
                 assert_eq!(info.inst_index.contains_key(&private), m != b);
                 assert!(info.inst_index.contains_key(&public));
             }
+        }
+        // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
+        let mut project = Info::default();
+        let mut built_records = Vec::new();
+        for (m, v) in records.iter().filter(|(m, _)| *m == ALWAYS) {
+            project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+            built_records.push((*m, v.clone()));
+        }
+        project.cache_views(&cache);
+        project.plan_views(&modules, a..=c);
+        for m in a..=c {
+            for (source, v) in records.iter().filter(|(source, _)| *source == m) {
+                project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source);
+                built_records.push((*source, v.clone()));
+            }
+            project.prepare_instance_priorities();
+            modules.current = Some(m);
+            let visible = modules.visible(m);
+            project.module_view(&st.names, &modules, &visible);
+            let mut replay = Info::default();
+            for (source, v) in &built_records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source); }
+            replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
+            assert_eq!(project.aliases, replay.aliases);
+            assert_eq!(project.inst_index, replay.inst_index);
+            let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
+            assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
         }
         // A replacement is appended after its importer: record order still decides equal-name overrides.
         let replacement = modules.stand_in(a);
@@ -646,7 +682,7 @@ pub struct Modules {
     closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, bool, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
-    imports: crate::shared::Shared<Vec<Vec<Import>>>,
+    imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
     /// Whether each module is a `module` file (others export everything).
     is_module: crate::shared::Shared<Vec<bool>>,
     /// The module of each constant, in the environment's order.
@@ -665,7 +701,7 @@ pub struct Modules {
 struct SavedModules {
     added_names: NameDelta,
     names: crate::shared::Shared<Vec<Name>>,
-    imports: crate::shared::Shared<Vec<Vec<Import>>>,
+    imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
     is_module: crate::shared::Shared<Vec<bool>>,
     of_const: crate::shared::AppendVec<u32>,
     form: crate::shared::AppendVec<Exported>,
@@ -711,7 +747,7 @@ impl Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
-        let imports: Vec<Vec<Import>> = read("imports.txt")
+        let imports: Vec<crate::shared::Shared<Vec<Import>>> = read("imports.txt")
             .lines()
             .map(|l| {
                 l.split_whitespace()
@@ -725,7 +761,7 @@ impl Modules {
                             meta: flags.contains('m'),
                         }
                     })
-                    .collect()
+                    .collect::<Vec<_>>().into()
             })
             .collect();
         let recs = crate::env::read_modules(dir);
@@ -785,7 +821,7 @@ impl Modules {
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
         self.names.push(name);
-        self.imports.push(imports.iter().map(|&(module, public, all, meta)| Import { module, public, all, meta }).collect());
+        self.imports.push(imports.iter().map(|&(module, public, all, meta)| Import { module, public, all, meta }).collect::<Vec<_>>().into());
         self.is_module.push(is_module);
         m
     }
@@ -801,9 +837,10 @@ impl Modules {
         let is_module = self.is_module[m as usize];
         self.imports.push(imports);
         self.is_module.push(is_module);
-        for i in self.imports.iter_mut().flatten() {
-            if i.module == m {
-                i.module = n;
+        for imports in self.imports.iter_mut() {
+            if !imports.iter().any(|i| i.module == m) { continue; }
+            for i in imports.iter_mut() {
+                if i.module == m { i.module = n; }
             }
         }
         n
