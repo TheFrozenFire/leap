@@ -2,6 +2,9 @@
 pub mod ac;
 pub mod app;
 pub mod axiom_example;
+#[cfg(test)]
+mod synth_tests;
+
 mod auto_param;
 pub mod binders;
 mod coinductive;
@@ -638,35 +641,38 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.mdecl(id).lctx;
         let saved = self.m.lctx();
         self.m.set_lctx(lctx);
-        let r = self.m.synth_instance(ty);
-        self.m.set_lctx(saved);
-        match r {
-            Ok(Some(v)) => {
-                let mv = self.m.st().mvar(id);
-                if self.m.is_assigned(id) {
-                    let old = self.m.instantiate_mvars(mv);
-                    if !self.m.is_def_eq(old, v)? {
-                        if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
-                            return Ok(false);
+        let r = (|| {
+            let result = self.m.synth_instance(ty);
+            match result {
+                Ok(Some(v)) => {
+                    let mv = self.m.st().mvar(id);
+                    if self.m.is_assigned(id) {
+                        let old = self.m.instantiate_mvars(mv);
+                        if !self.m.is_def_eq(old, v)? {
+                            if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
+                                return Ok(false);
+                            }
+                            return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
                         }
-                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
+                    } else if !self.m.is_def_eq(mv, v)? {
+                        return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
                     }
-                } else if !self.m.is_def_eq(mv, v)? {
-                    return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
+                    Ok(true)
                 }
-                Ok(true)
-            }
-            Err(Ex::Stuck) => Ok(false),
-            Ok(None) => {
-                if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
-                    // Lean reports failure here; a later assignment cannot help
-                    // when the search failed outright, but keep it pending.
-                    return err(format!("failed to synthesize {}", self.show(ty)));
+                Err(Ex::Stuck) => Ok(false),
+                Ok(None) => {
+                    if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
+                        // Lean reports failure here; a later assignment cannot help
+                        // when the search failed outright, but keep it pending.
+                        return err(format!("failed to synthesize {}", self.show(ty)));
+                    }
+                    err(format!("failed to synthesize {}", self.show(ty)))
                 }
-                err(format!("failed to synthesize {}", self.show(ty)))
+                Err(e) => Err(e),
             }
-            Err(e) => Err(e),
-        }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
     /// `containsPendingMVar`: `e` mentions an unassigned metavariable, directly, through a delayed
     /// assignment or through the value of a let-variable.

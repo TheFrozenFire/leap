@@ -666,7 +666,12 @@ impl<C: Core> Elab<C> {
         }
         let stx = self.expand_elem_terms(&stx)?;
         let s = self.save_elab();
-        match self.elab_do_elem_core(ctx, &stx, dec.clone()) {
+        let result = self.elab_do_elem_core(ctx, &stx, dec.clone());
+        if let Ok(value) = result {
+            let expected = self.monad_app(ctx, ctx.block_ty);
+            crate::tactic_dump::do_term(self, &stx, expected, value);
+        }
+        match result {
             Err(Ex::Postpone) if catch_postpone => {
                 self.restore_elab(&s);
                 self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone()))

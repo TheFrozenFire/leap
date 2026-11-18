@@ -155,22 +155,12 @@ impl<C: Core> Elab<C> {
 
     /// `mkLambdaFVars xs b (generalizeNondepLet := false)`: `let`s, `have`s included, stay `let`s.
     fn mk_lambda_keeping_haves(&mut self, xs: &[Expr], b: Expr) -> R<Expr> {
-        let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let b = self.m.instantiate_mvars(b);
-        let b = self.m.elim_mvar_deps(&ids, b)?;
-        let mut r = self.m.st().abstract_fvars(b, &ids);
-        for i in (0..xs.len()).rev() {
-            let d = self.m.fdecl(ids[i]).clone();
-            let t = self.m.st().abstract_fvars(d.ty, &ids[..i]);
-            r = match d.val {
-                Some(v) => {
-                    let v = self.m.st().abstract_fvars(v, &ids[..i]);
-                    self.m.st().mk(E::Let(d.name, t, v, r, d.nondep))
-                }
-                None => self.m.st().lam(d.name, d.bi, t, r),
-            };
-        }
-        Ok(r)
+        use crate::meta::binding::{BindingOpts, Bound};
+        let xs: Vec<Bound> = xs.iter().map(|&x| Bound::FVar(self.m.fvar_id(x))).collect();
+        self.m.mk_binding_vars(&xs, b, BindingOpts {
+            lambda: true, used_only: false, used_let_only: false,
+            eta_reduce: false, generalize_nondep: false, mvar_bi: crate::expr::BI::Implicit,
+        }, &[])
     }
 
     /// Whether `e` mentions `sorryAx`.
@@ -273,4 +263,25 @@ fn beta_reduce_store(st: &mut crate::env::Store, e: Expr) -> Expr {
             None
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, expr::BI, meta::Meta};
+
+    #[test]
+    fn nested_proof_traversal_head_beta_reduces_lambda_binder_types() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.of_nat(1);
+        let sort = e.m.st.sort(one);
+        let body = e.m.st.bvar(0);
+        let identity = e.m.st.lam(Name::ANON, BI::Default, sort, body);
+        let domain = e.m.st.app(identity, prop);
+        let name = e.m.n("p");
+        let value = e.m.st.lam(name, BI::Default, domain, body);
+        let expected = e.m.st.lam(name, BI::Default, prop, body);
+        assert_eq!(e.abstract_nested_proofs(value, Name::ANON, false).unwrap(), expected);
+    }
 }

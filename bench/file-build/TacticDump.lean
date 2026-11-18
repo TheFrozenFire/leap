@@ -112,6 +112,9 @@ structure Observer where
   trees : IO.Ref (Array (Nat × InfoTree))
   depth : IO.Ref Nat
   originals : IO.Ref (NameMap Tactic.Tactic)
+  doOriginals : IO.Ref (NameMap Do.DoElab)
+  doTerms : IO.Ref (Array Json)
+  input : InputContext
 
 def watched (o : Observer) (decl : Name) (f : Tactic.Tactic) : Tactic.Tactic := fun stx => do
   let depth ← o.depth.get
@@ -126,6 +129,22 @@ def watched (o : Observer) (decl : Name) (f : Tactic.Tactic) : Tactic.Tactic := 
     let ctx ← CommandContextInfo.save
     o.trees.modify (·.push (depth, .context (.commandCtx ctx) (.node info {})))
     o.depth.set depth
+
+def watchedDo (o : Observer) (_decl : Name) (f : Do.DoElab) : Do.DoElab := fun stx cont => do
+  let expr ← f stx cont
+  if let some range := stx.raw.getRange? then
+    let expected ← Do.mkMonadApp (← readThe Do.Context).doBlockResultType
+    let mctx ← getMCtx
+    let lctx ← getLCtx
+    let raw := fun e => rawTerm mctx lctx e 12
+    let row := Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
+      ("line", (o.input.fileMap.toPosition range.start).line), ("depth", 0),
+      ("kind", stx.raw.getKind.toString), ("binder", false),
+      ("source", range.start.extract o.input.input range.stop),
+      ("expected", raw expected), ("value", raw expr), ("binderType", Json.null)]
+    o.doTerms.modify (·.push row)
+  return expr
 
 unsafe def instrumentAttribute {α : Type} (attr : KeyedDeclsAttribute α) (originalsRef : IO.Ref (NameMap α))
     (wrap : Name → α → α) (env : Environment) : IO Environment := do
@@ -143,7 +162,8 @@ unsafe def instrumentAttribute {α : Type} (attr : KeyedDeclsAttribute α) (orig
   return attr.ext.modifyState env fun s => { s with table }
 
 unsafe def instrument (o : Observer) (env : Environment) : IO Environment := do
-  instrumentAttribute Tactic.tacticElabAttribute o.originals (watched o) env
+  let env ← instrumentAttribute Tactic.tacticElabAttribute o.originals (watched o) env
+  instrumentAttribute Do.doElemElabAttribute o.doOriginals (watchedDo o) env
 
 unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     (out : System.FilePath) (mod : Name) (scopes : Array Json) (observer : Observer) : FrontendM Unit := do
@@ -159,6 +179,7 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
   let prefixEnv := state.env
   let commandIndex := state.auxDeclNGen.idx
   observer.trees.set #[]
+  observer.doTerms.set #[]
   observer.depth.set 0
   let env ← instrument observer state.env
   modify fun s => { s with commandState.env := env }
@@ -192,6 +213,9 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     let terms ← IO.FS.Handle.mk (out / "stock-terms.jsonl") .write
     for tree in info.trees.toArray do dumpTerms input terms tree
     terms.flush
+    let doTerms ← IO.FS.Handle.mk (out / "stock-do.jsonl") .write
+    for row in ← observer.doTerms.get do doTerms.putStrLn row.compress
+    doTerms.flush
     let messages := state.snapshotTasks.foldl (init := state.messages) fun messages task =>
       task.task.get.getAll.foldl (init := messages) fun messages snap => messages ++ snap.diagnostics.msgLog
     let texts ← messages.toList.mapM (·.toString)
@@ -225,7 +249,14 @@ unsafe def main (args : List String) : IO Unit := do
   if messages.hasErrors then throw <| IO.userError "stock header import failed"
   let commandState := { Command.mkState env messages opts with infoState.enabled := true }
   let h ← IO.FS.Handle.mk (out ++ "/stock.jsonl") .write
-  let observer := { trees := ← IO.mkRef #[], depth := ← IO.mkRef 0, originals := ← IO.mkRef {} : Observer }
+  let observer : Observer := {
+    trees := ← IO.mkRef #[]
+    depth := ← IO.mkRef 0
+    originals := ← IO.mkRef {}
+    doOriginals := ← IO.mkRef {}
+    doTerms := ← IO.mkRef #[]
+    input := input
+  }
   discard <| (loop input selector h out mod.toName #[Json.arr #[0, parserState.pos.byteIdx]] observer).run { inputCtx := input }
     |>.run { commandState, parserState, cmdPos := parserState.pos }
 

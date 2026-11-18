@@ -74,8 +74,18 @@ def term_normalized(row):
 
 
 def term_differences(stock, native):
-    stock, native = steps(stock), steps(native)
-    return [{'stock': stock[key], 'native': native[key]} for key in sorted(stock.keys() & native.keys(), key=lambda k: (k[1], -k[0], k[2]))
+    def indexed(rows):
+        groups = {}
+        for row in rows:
+            groups.setdefault((row['start'], row['end'], row['binder']), []).append(row)
+        result = {}
+        for span, group in groups.items():
+            depth = min(row['depth'] for row in group)
+            for occurrence, row in enumerate(row for row in group if row['depth'] == depth):
+                result[*span, occurrence] = row
+        return result
+    stock, native = indexed(stock), indexed(native)
+    return [{'stock': stock[key], 'native': native[key]} for key in sorted(stock.keys() & native.keys(), key=lambda k: (k[1], -k[0], k[2:]))
             if term_normalized(stock[key]) != term_normalized(native[key])]
 
 
@@ -256,6 +266,7 @@ def run(args):
     complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
     declarations = declaration_differences(binary, envdir, args.module, command, native, env) if complete else []
     terms = term_differences(read_rows(out / 'stock-terms.jsonl'), read_rows(native / 'terms.jsonl'))
+    do_terms = term_differences(read_rows(out / 'stock-do.jsonl'), read_rows(native / 'do.jsonl'))
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
@@ -267,9 +278,12 @@ def run(args):
         summary = 'No goal divergence in aligned steps; recording gaps prevent a complete comparison.'
     else:
         summary = 'The selected declarations and all recorded tactic states agree.'
+    if declarations and do_terms and not first:
+        node = do_terms[0]['stock']
+        summary = f'First live do checkpoint divergence: L{node["line"]} {node["source"].strip()}\n\n' + summary
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
-              'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'steps': rows}
+              'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'doDifferences': do_terms[:100], 'steps': rows}
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
     for label, path in [('stock', out / 'stock.messages'), ('native', native / f'{args.module}.messages')]:
@@ -282,14 +296,15 @@ def run(args):
         text += f'\n\nNative process exited {result.returncode}; see native.log.'
     if messages:
         text += '\n\n' + '\n\n'.join(messages)
-    for row in terms[:20]:
-        node = row['stock']
-        text += f'\n\nTerm checkpoint L{node["line"]}: {node["source"]}\n'
-        for side in ['stock', 'native']:
-            r = row[side]
-            text += f'{side} expected: {r["expected"]}\n{side} value: {r["value"]}\n'
-            if r.get('binderType'):
-                text += f'{side} binder type: {r["binderType"]}\n'
+    for label, checkpoints in [('Live do checkpoint', do_terms), ('Term checkpoint', terms)]:
+        for row in checkpoints[:20]:
+            node = row['stock']
+            text += f'\n\n{label} L{node["line"]}: {node["source"]}\n'
+            for side in ['stock', 'native']:
+                r = row[side]
+                text += f'{side} expected: {r["expected"]}\n{side} value: {r["value"]}\n'
+                if r.get('binderType'):
+                    text += f'{side} binder type: {r["binderType"]}\n'
     (out / 'report.txt').write_text(text + '\n')
     # Retain the diagnostic artifacts; the content-addressed shared snapshot has its own retention policy.
     cleanup_prefix_cache(native)
