@@ -329,6 +329,7 @@ kinds! {
     tactic_seq1_sep = "Lean.Parser.Tactic.seq1",
     tactic_subst_vars = "Lean.Parser.Tactic.substVars",
     tactic_subst_eqs = "Lean.Parser.Tactic.substEqs",
+    tactic_match = "Lean.Parser.Tactic.match",
     tactic_revert = "Lean.Parser.Tactic.revert",
     tactic_clear = "Lean.Parser.Tactic.clear",
     tactic_exfalso = "Lean.Parser.Tactic.tacticExfalso",
