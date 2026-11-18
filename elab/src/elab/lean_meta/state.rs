@@ -913,11 +913,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             {
                 continue;
             }
-            // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, and
-            // one of the engine's names (only the engine makes them; the type Lean has may be the engine's under
-            // other assignments, from a context the engine wrote back to before).
+            // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, one
+            // of the engine's names (only the engine makes them; the type Lean has may be the engine's under other
+            // assignments, from a context the engine wrote back to before), and the declaration the engine
+            // metavariable was made for entering a context again (its `index`; a context Lean restored, as
+            // gcongr's `setMCtx`, then extended).
+            let lean_index = unbx(unsafe { ctor_get(d, 6) });
             if let Some(j) = before
-                && (undeclared || rt.host.hs.generated_mvar_name(j, k))
+                && (undeclared || rt.host.hs.generated_mvar_name(j, k) || rt.host.hs.mvar_index.get(&j) == Some(&lean_index))
             {
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
                 let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
@@ -925,6 +928,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
                 rt.host.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
+                rt.host.hs.mvar_index.insert(j, lean_index);
                 open.insert(j);
                 skipped.remove(&j);
                 continue;
@@ -975,6 +979,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             mark_persistent(k);
             rt.host.hs.mvar_name.insert(idx, k);
+            rt.host.hs.mvar_index.insert(idx, lean_index);
             let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
             rt.host.hs.renamed.push((k, prev, false));
             if let Some(prev) = prev {
