@@ -1497,7 +1497,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
 /// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects whose root is the pair of
 /// the exported and the private level's `ModuleData.entries`; the engine's terms in them become Lean's own `Expr`s.
 /// The region, mapped back, gives the module's importers the entries (`addImportedFn`'s input).
-pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) -> Result<(), String> {
+pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, consts: &[crate::name::Name]) -> Result<(), String> {
     if Meta::<C>::get().is_none() || !file_build() {
         return Ok(());
     }
@@ -1512,7 +1512,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path) ->
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
     let r = (|| {
-        let root = env::module_export(rt, is_module).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+        let root = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
         let hash = blake3::hash(module.as_bytes());
         // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);

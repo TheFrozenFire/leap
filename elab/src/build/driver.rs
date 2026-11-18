@@ -552,7 +552,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         }
     }
     let i0 = crate::instr::raw();
-    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")));
+    let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
+    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")), &names);
     stages.write += crate::instr::raw() - i0;
     if !refs.is_empty() {
         let i0 = crate::instr::count_with_workers();
