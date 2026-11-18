@@ -38,6 +38,9 @@ Wall time is not recorded. A module that fails is reported with the first comman
 
 `bench/validate.sh SHA OUT` runs the term-elab corpus, the verification board and this board on one commit and prints the changes against the previous run; the orchestrator runs it.
 
+`bench/file-build/diverge.sh PROJECT MODULE DECLARATION_OR_LINE` compares a declaration's source tactic steps with stock Lean 4.35 on identical stock imports, retaining all preceding commands of the pinned module. Build `elab/` with `cargo build --release` and `elab/lean-meta/` with `lake build` first. The command runs through the heavy slot in `leap.slice`; `--bin PATH` selects an instrumented binary and its matching checkout's Lean image, and `--out DIR` selects an empty output directory. It writes both pretty-printed goal lists after each step to `report.txt` and `report.json`, and prints the first differing step with both sides' goals before and after. Stock states come from `TacticInfo.mctxBefore`/`mctxAfter`; native states are rendered at the native InfoTree recording point. Steps align by source range, ignoring sequence wrappers and duplicate macro nodes; missing nodes are reported as recording gaps. Comparison ignores whitespace and metavariable numbering, so it diagnoses printed goal differences rather than proving expression equivalence. Messages and available traces from `stock.messages` and `native/M.messages` are included in the report. The diagnostic stops after the selected command and produces no checked module output. Exit codes are 0 for agreement, 1 for a difference or incomplete comparison, and 2 for a probe error.
+
+
 ## The board
 
 | | aeneas | comppoly | compstark |

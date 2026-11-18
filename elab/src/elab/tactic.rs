@@ -158,12 +158,18 @@ impl<C: Core> Elab<C> {
             return self.eval_tactic_core(stx, goals);
         }
         let before = self.unsolved_goals(goals);
+        let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
         let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
         self.push_info_frame();
         let r = self.eval_tactic_core(stx, goals);
         let after = self.unsolved_goals(goals);
         let children = self.pop_info_frame();
+        let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
+        if let Some((before, after)) = dump {
+            let error = r.as_ref().err().map(|e| format!("{e:?}"));
+            crate::tactic_dump::record(self, &info, before, after, error);
+        }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
     }
