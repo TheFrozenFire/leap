@@ -43,14 +43,18 @@ if runs:
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{p}\n' for p in sorted(before - items)))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
-    # Instruction counts depend on the processor (the build's, through -Ctarget-cpu=native, and the run's).
+    # Instruction counts depend on the build's target and on each part's processor (cpus.txt).
     def cpus(p):
         f = p / 'cpus.txt'
         return dict(l.split(' ', 1) for l in f.read_text().splitlines() if ' ' in l) if f.exists() else {}
     a, b = cpus(prev), cpus(out)
-    differ = sorted(k for k in a.keys() & b.keys() if a[k] != b[k])
-    if differ or not a or not b:
-        print('  instruction counts are NOT comparable with it: ' + (', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ) or 'processors unknown for one run'))
+    if a.get('target') != b.get('target'):
+        print(f'  new reference: built for {b.get("target", "an unknown target")}, the previous run for '
+              f'{a.get("target", "an unknown target")}; instruction counts are NOT comparable with it')
+        (out / 'timing.txt').open('a').write(f'new reference: built for {b.get("target")}\n')
+    differ = sorted(k for k in a.keys() & b.keys() if k != 'target' and a[k] != b[k])
+    if differ:
+        print('  instruction counts are NOT comparable with it: ' + ', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ))
     for p in sorted(before - items):
         print(f'  newly failing: {p}')
     for p in sorted(items - before):

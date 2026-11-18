@@ -54,8 +54,8 @@ lane() {
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
-    # -Ctarget-cpu=native: the build's processor shapes the binary's instructions.
-    echo "build $(vm_ssh "$id" "sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1")" >> "$out/cpus.txt"
+    # The build's target shapes the binary's instructions; its processor does not.
+    echo "target $(grep -o 'target-cpu=[a-z0-9]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"

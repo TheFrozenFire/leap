@@ -45,4 +45,6 @@ chmod +x $H/.local/remote-bin/systemd-run $H/code/leap-scratch/heavy-run
 cat > $H/.remote-env <<SH
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+# Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
+export RUSTFLAGS=-Ctarget-cpu=znver4
 SH
