@@ -168,6 +168,8 @@ enum Head {
     Var(u32, V),
     /// A local of the term-level interface; an index into `Store::locals`.
     Local(u32),
+    /// A string literal at the head of a stuck projection.
+    Str(Expr),
     Const(Name, List, Class),
 }
 
@@ -621,6 +623,8 @@ impl Store {
     }
 }
 
+pub(crate) mod string_schema;
+
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
 struct Known {
@@ -631,6 +635,7 @@ struct Known {
     string_of_list: Option<Name>,
     char_: Option<Name>,
     char_of_nat: Option<Name>,
+    list: Option<Name>,
     list_nil: Option<Name>,
     list_cons: Option<Name>,
     bool_true: Option<Name>,
@@ -649,6 +654,7 @@ impl Known {
             string_of_list: name("String.ofList"),
             char_: name("Char"),
             char_of_nat: name("Char.ofNat"),
+            list: name("List"),
             list_nil: name("List.nil"),
             list_cons: name("List.cons"),
             bool_true: name("Bool.true"),
@@ -722,6 +728,7 @@ pub struct Engine<'a> {
     pub(crate) local_binders: Vec<(u32, Expr)>,
     scope: u32,
     known: Known,
+    string_expansion_supported: Option<bool>,
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
@@ -1154,6 +1161,7 @@ impl<'a> Engine<'a> {
             local_binders: Vec::new(),
             scope,
             known: Known::new(env),
+            string_expansion_supported: None,
             eager: false,
             d: 0,
             depth: 0,
@@ -1282,20 +1290,28 @@ impl<'a> Engine<'a> {
         self.constant(n, l)
     }
 
+    #[inline(always)]
     fn neutral_app(&mut self, f: V, elim: Elim) -> V {
-        let slot = match elim {
-            Elim::App(a) => match self.s.apps.probe(pack(f.0, a.0)) {
-                Probe::Found(v) => return v,
-                Probe::Vacant(slot) => Some(slot),
-            },
-            Elim::Proj(..) => {
-                if let Some(&v) = self.s.proj_apps.get(&(f, elim)) {
-                    return v;
-                }
-                None
-            }
+        match elim {
+            Elim::App(a) => self.neutral_apply(f, a),
+            Elim::Proj(n, i) => self.neutral_proj(f, n, i),
+        }
+    }
+
+    fn neutral_apply(&mut self, f: V, a: V) -> V {
+        let key = pack(f.0, a.0);
+        let slot = match self.s.apps.probe(key) {
+            Probe::Found(v) => return v,
+            Probe::Vacant(slot) => slot,
         };
         let (head, prev) = self.view().spine(f);
+        let v = self.push_spine(head, prev, Elim::App(a));
+        self.s.apps.insert_at(slot, key, v);
+        v
+    }
+
+    #[inline(always)]
+    fn push_spine(&mut self, head: Head, prev: u32, elim: Elim) -> V {
         let node = self.s.spines[prev as usize];
         let sp = id(self.s.spines.len());
         self.s.spines.push(SpineNode {
@@ -1304,21 +1320,30 @@ impl<'a> Engine<'a> {
             len: node.len + 1,
             projections: node.projections + u32::from(matches!(elim, Elim::Proj(..))),
         });
-        let v = self.push(Val::Neutral(head, sp));
-        match (slot, elim) {
-            (Some(slot), Elim::App(a)) => self.s.apps.insert_at(slot, pack(f.0, a.0), v),
-            _ => {
-                self.s.proj_apps.insert((f, elim), v);
-            }
+        self.push(Val::Neutral(head, sp))
+    }
+
+    fn neutral_proj(&mut self, s: V, n: Name, i: u32) -> V {
+        let elim = Elim::Proj(n, i);
+        if let Some(&v) = self.s.proj_apps.get(&(s, elim)) {
+            return v;
         }
+        let (head, prev) = match self.view().val(s) {
+            Val::Neutral(h, sp) => (h, sp),
+            Val::Str(e) => (Head::Str(e), 0),
+            _ => unreachable!("projection spine of a non-neutral, non-string value"),
+        };
+        let v = self.push_spine(head, prev, elim);
+        self.s.proj_apps.insert((s, elim), v);
         v
     }
 
-    /// The neutral with the same head and an empty spine.
+    /// The value at the head of a spine.
     fn head_value(&mut self, h: Head) -> V {
         match h {
             Head::Var(level, ty) => self.fresh(level, ty),
             Head::Local(id) => self.s.locals[id as usize].head,
+            Head::Str(e) => self.literal(e),
             Head::Const(n, l, _) => self.constant(n, l),
         }
     }
@@ -2079,7 +2104,9 @@ impl<'a> Engine<'a> {
     fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
-                let c = self.string_constructor(s)?;
+                let Some(c) = self.string_constructor(s)? else {
+                    return Ok(self.neutral_app(s, Elim::Proj(n, i)));
+                };
                 self.whnf(c)?
             }
             _ => s,
@@ -2217,12 +2244,19 @@ impl<'a> Engine<'a> {
         Ok(list)
     }
 
-    /// A string literal's constructor form `String.ofList [c₁, …]`.
-    fn string_constructor(&mut self, s: V) -> Result<V> {
+    /// A string literal's constructor form `String.ofList [c₁, …]`, when
+    /// the resolved constants have the signatures required for expansion.
+    fn string_constructor(&mut self, s: V) -> Result<Option<V>> {
+        let supported = *self.string_expansion_supported.get_or_insert_with(|| {
+            string_schema::supported(&self.t, self.env, self.known)
+        });
+        if !supported {
+            return Ok(None);
+        }
         let list = self.string_list(s, false)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
-        self.apply(of_list, list)
+        self.apply(of_list, list).map(Some)
     }
 
     /// The type of a string literal: `String`, after checking (in checking
@@ -2554,6 +2588,9 @@ impl<'a> Engine<'a> {
         // a constructor the major premise reduced to would have that type,
         // and the major premise, a proof, need not have a weak head normal form.
         if k {
+            if matches!(self.view().val(major), Val::Str(_)) {
+                return Ok(None);
+            }
             match self.k_constructor(induct, params, major)? {
                 Some(c) => major = c,
                 None => return Ok(None),
@@ -2566,10 +2603,17 @@ impl<'a> Engine<'a> {
             major = self.structure_eta(induct, major)?;
         }
         major = self.whnf(major)?;
+        let mut string_major = false;
         major = match self.view().val(major) {
             Val::Nat(_) => self.nat_constructor(major)?,
             Val::Str(_) => {
-                let c = self.string_constructor(major)?;
+                if k {
+                    return Ok(None);
+                }
+                string_major = true;
+                let Some(c) = self.string_constructor(major)? else {
+                    return Ok(None);
+                };
                 self.whnf(c)?
             }
             _ => major,
@@ -2588,7 +2632,8 @@ impl<'a> Engine<'a> {
         else {
             return Ok(None);
         };
-        if self.view().has_projections(csp)
+        if (string_major && ctor_params != 0)
+            || self.view().has_projections(csp)
             || fields != rule.nfields
             || self.view().spine_len(csp) as usize != ctor_params + fields
         {
@@ -2603,7 +2648,11 @@ impl<'a> Engine<'a> {
             let expected = self.major_premise(n, levels, &args[..major_index])?;
             let sort = self.value_type(expected)?;
             let level = self.value_sort_level(sort, expected)?;
-            let inhabits = if self.s.u.positive(level) {
+            let positive = self.s.u.positive(level);
+            if string_major && !positive {
+                return Ok(None);
+            }
+            let inhabits = if positive {
                 // Outside propositions it suffices that the constructor's
                 // universe levels and parameters are the major premise's.
                 self.constructor_of_family(ctor_induct, clevels, csp, ctor_params, expected)?
@@ -2896,6 +2945,10 @@ impl<'a> Engine<'a> {
         match h {
             Head::Var(_, ty) => Ok(ty),
             Head::Local(id) => Ok(self.s.locals[id as usize].ty),
+            Head::Str(e) => {
+                let s = self.literal(e);
+                self.string_type(s, false)
+            }
             Head::Const(n, levels, _) => self.const_type(n, levels),
         }
     }
@@ -3001,8 +3054,13 @@ impl<'a> Engine<'a> {
     }
 
     fn checked_head_type(&mut self, h: Head) -> Result<V> {
-        if let Head::Const(n, levels, _) = h {
-            self.check_constant(n, levels)?;
+        match h {
+            Head::Const(n, levels, _) => self.check_constant(n, levels)?,
+            Head::Str(e) => {
+                let s = self.literal(e);
+                return self.string_type(s, true);
+            }
+            _ => {}
         }
         self.head_type(h)
     }
@@ -3669,6 +3727,7 @@ impl<'a> Engine<'a> {
         };
         match (hx, hy) {
             (Head::Const(a, la, _), Head::Const(b, lb, _)) => a == b && self.levels_eq(la, lb),
+            (Head::Str(a), Head::Str(b)) => self.view().node(a) == self.view().node(b),
             _ => hx == hy,
         }
     }
@@ -3961,14 +4020,16 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Next(x, c));
             }
             (Val::Str(_), Val::Neutral(..)) => {
-                let c = self.string_constructor(x)?;
-                let c = self.whnf(c)?;
-                return Ok(Step::Next(c, y));
+                if let Some(c) = self.string_constructor(x)? {
+                    let c = self.whnf(c)?;
+                    return Ok(Step::Next(c, y));
+                }
             }
             (Val::Neutral(..), Val::Str(_)) => {
-                let c = self.string_constructor(y)?;
-                let c = self.whnf(c)?;
-                return Ok(Step::Next(x, c));
+                if let Some(c) = self.string_constructor(y)? {
+                    let c = self.whnf(c)?;
+                    return Ok(Step::Next(x, c));
+                }
             }
             _ => {}
         }
@@ -4282,6 +4343,7 @@ impl<'a> Engine<'a> {
                         let index = en.s.locals[id as usize].index;
                         en.t.node(Node::Free(index))
                     }
+                    Head::Str(e) => e,
                     Head::Const(n, l, _) => {
                         let mut levels = en.view().levels(l).to_vec();
                         for i in 0..levels.len() {
@@ -4376,6 +4438,96 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
+        use crate::parse::Input;
+        use std::num::NonZeroUsize;
+        let mut input = Input::new(NonZeroUsize::new(1).unwrap());
+        input.read(include_str!("../verification/counterexamples/string-ordinary.ndjson").as_bytes(), None).unwrap();
+        let mut t = std::mem::take(&mut input.t);
+        let env = &mut input.env;
+        let one = t.succ(0);
+        let sort = t.node(Node::Sort(if positive { one } else { 0 }));
+        let type_ = t.node(Node::Sort(one));
+        let carrier = env.name("Carrier");
+        let ctor = env.name("Carrier.mk");
+        let rec = env.name("Carrier.rec");
+        let char_ = t.constant(env.name("Char"), &[]);
+        let mut family = t.constant(carrier, &[]);
+        let family_ty = if ctor_params == 0 { sort } else {
+            family = t.app(family, char_);
+            t.node(Node::Pi(type_, sort))
+        };
+        let ctor_ty = if ctor_params == 0 { family } else {
+            let former = t.constant(carrier, &[]);
+            let bound = t.node(Node::Bound(0));
+            let result = t.app(former, bound);
+            t.node(Node::Pi(type_, result))
+        };
+        let nat = t.constant(env.name("Nat"), &[]);
+        let rec_ty = t.node(Node::Pi(family, nat));
+        let rhs = t.node(Node::Nat(BigUint::from(37u32).into()));
+        for (name, ty, kind) in [
+            (carrier, family_ty, Kind::Inductive { params: ctor_params, indices: 0,
+                ctors: vec![ctor], recursive: false, reflexive: false, nested: 0,
+                all: vec![carrier], result: if positive { one } else { 0 }, index: 0 }),
+            (ctor, ctor_ty, Kind::Constructor { induct: carrier, params: ctor_params, fields: 0 }),
+            (rec, rec_ty, Kind::Recursor { params: 0, indices: 0, motives: 0, minors: 0,
+                rules: vec![crate::env::Rule { ctor, nfields: 0, rhs }], k, induct: carrier }),
+        ] {
+            env.insert(Decl { name, params: vec![], ty, kind, unsafe_: false, partial: false, identity: None }).unwrap();
+        }
+        let string = env.name("String");
+        let mut d = env.get(string).unwrap().clone();
+        d.kind = Kind::Definition { value: family, hints: Hints::Abbrev };
+        copy_on_write(&mut env.decls).insert(string, Arc::new(d));
+        let of_list = env.name("String.ofList");
+        let mut d = env.get(of_list).unwrap().clone();
+        let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
+        let mut body = t.constant(ctor, &[]);
+        if ctor_params != 0 { body = t.app(body, char_); }
+        let value = t.node(Node::Lam(list, body));
+        d.kind = Kind::Definition { value, hints: Hints::Abbrev };
+        copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
+        if !supported {
+            let of_nat = env.name("Char.ofNat");
+            let mut d = env.get(of_nat).unwrap().clone();
+            d.params.push(env.name("extra"));
+            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+        }
+        let literal = t.node(Node::Str(Arc::new(String::new())));
+        let rec_expr = t.constant(rec, &[]);
+        let call = t.app(rec_expr, literal);
+        let mut en = Engine::new(t, None, None, env, Store::default(), vec![], false, false);
+        let call = en.eval_term(call).unwrap();
+        let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
+        en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
+    }
+
+    #[test]
+    fn string_iota_requires_a_parameterless_constructor() {
+        assert!(string_iota_is_stuck(1, true, false, true));
+    }
+
+    #[test]
+    fn string_iota_requires_a_positive_major_level() {
+        assert!(string_iota_is_stuck(0, false, false, true));
+    }
+
+    #[test]
+    fn string_iota_does_not_use_k_reduction() {
+        assert!(string_iota_is_stuck(0, false, true, true));
+    }
+
+    #[test]
+    fn string_iota_fires_at_a_positive_parameterless_constructor() {
+        assert!(!string_iota_is_stuck(0, true, false, true));
+    }
+
+    #[test]
+    fn string_iota_declines_an_unsupported_expansion() {
+        assert!(string_iota_is_stuck(0, true, false, false));
+    }
 
     #[test]
     fn lambda_body_congruence_does_not_read_conversion_cache() {

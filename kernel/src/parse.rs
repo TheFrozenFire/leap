@@ -1531,6 +1531,85 @@ mod tests {
         }
     }
     #[test]
+    fn proposition_valued_string_literals_typecheck_but_do_not_expand() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        let mut generated = String::new();
+        let mut doc = crate::json::Document::default();
+        for line in source.lines() {
+            let record = doc.parse(line).unwrap();
+            if let Some(def) = record.get("def") {
+                let name = def.field("name").unwrap().as_u64().unwrap();
+                if name == 1_000_000_000_004 {
+                    generated.push_str(r#"{"ie":1000000000100,"sort":0}
+{"axiom":{"name":1000000000004,"levelParams":[],"type":1000000000100,"isUnsafe":false}}
+"#);
+                    continue;
+                }
+                if name == 1_000_000_000_017 {
+                    generated.push_str(r#"{"axiom":{"name":1000000000017,"levelParams":[],"type":1000000000014,"isUnsafe":false}}
+"#);
+                    continue;
+                }
+            }
+            generated.push_str(line);
+            generated.push('\n');
+        }
+        for threads in [1, 2, 4] {
+            let mut input = input_with(threads);
+            input.read(generated.as_bytes(), None).unwrap();
+            let char_ = input.t.constant(input.env.name("Char"), &[]);
+            let nil = input.t.constant(input.env.name("List.nil"), &[0]);
+            let list = input.t.app(nil, char_);
+            let of_list = input.t.constant(input.env.name("String.ofList"), &[]);
+            let expansion = input.t.app(of_list, list);
+            let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+            let mut checker = crate::check::Checker::new(
+                std::mem::take(&mut input.t), &input.env, Store::default(), vec![],
+            );
+            assert!(!checker.defeq(literal, expansion).unwrap());
+        }
+    }
+
+    #[test]
+    fn string_literals_do_not_reduce_through_parameterized_list_constructors() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        let string_decl = source.lines().find(|l| l.starts_with(r#"{"def":{"name":1000000000004,"#)).unwrap();
+        let mut generated = source.replace(&format!("{string_decl}\n"), "");
+        let list_type = r#"{"ie":1000000000013,"app":{"fn":1000000000012,"arg":1000000000006}}"#;
+        let string_decl = string_decl.replace(r#""value":1000000000003"#, r#""value":1000000000013"#);
+        generated = generated.replace(list_type, &format!("{list_type}\n{string_decl}"));
+        generated = generated.replace(r#""body":1000000000015"#, r#""body":1000000000009"#);
+        // The support signatures are exact; the recursor must remain stuck on the literal.
+        generated.push_str(r#"{"ie":1000000000200,"const":{"name":63,"us":[2,0]}}
+{"ie":1000000000201,"lam":{"name":0,"type":1000000000013,"body":336,"binderInfo":"default"}}
+{"ie":1000000000202,"lam":{"name":0,"type":336,"body":1000000000015,"binderInfo":"default"}}
+{"ie":1000000000203,"lam":{"name":0,"type":1000000000013,"body":1000000000202,"binderInfo":"default"}}
+{"ie":1000000000204,"lam":{"name":0,"type":1000000000006,"body":1000000000203,"binderInfo":"default"}}
+{"ie":1000000000205,"app":{"fn":1000000000200,"arg":1000000000006}}
+{"ie":1000000000206,"app":{"fn":1000000000205,"arg":1000000000201}}
+{"ie":1000000000207,"app":{"fn":1000000000206,"arg":1000000000015}}
+{"ie":1000000000208,"app":{"fn":1000000000207,"arg":1000000000204}}
+{"ie":1000000000209,"app":{"fn":1000000000208,"arg":1000000000020}}
+{"in":1000000000300,"str":{"pre":0,"str":"Family"}}
+{"ie":1000000000301,"forallE":{"name":0,"type":336,"body":138,"binderInfo":"default"}}
+{"axiom":{"name":1000000000300,"levelParams":[],"type":1000000000301,"isUnsafe":false}}
+{"ie":1000000000302,"const":{"name":1000000000300,"us":[]}}
+{"ie":1000000000303,"app":{"fn":1000000000302,"arg":1000000000015}}
+{"in":1000000000304,"str":{"pre":0,"str":"baseValue"}}
+{"axiom":{"name":1000000000304,"levelParams":[],"type":1000000000303,"isUnsafe":false}}
+{"ie":1000000000305,"const":{"name":1000000000304,"us":[]}}
+{"ie":1000000000306,"app":{"fn":1000000000302,"arg":1000000000209}}
+{"in":1000000000307,"str":{"pre":0,"str":"badReduction"}}
+{"def":{"name":1000000000307,"levelParams":[],"type":1000000000306,"value":1000000000305,"all":[1000000000307],"hints":"abbrev","safety":"safe"}}
+"#);
+        for threads in [1, 2, 4] {
+            let error = input_with(threads).read(generated.as_bytes(), None).unwrap_err();
+            assert!(error.to_string().contains("badReduction"), "{error}");
+            assert!(matches!(error.exception(), crate::error::KernelException::DeclTypeMismatch { .. }), "{error}");
+        }
+    }
+
+    #[test]
     fn long_string_constructor_inference_uses_checked_tail_results() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         let mut generated = String::new();
