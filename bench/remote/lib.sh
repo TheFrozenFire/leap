@@ -64,8 +64,8 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 360); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 30 minutes"; return 1; }
+  vm_ssh "$id" 'for _ in $(seq 144); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
+    || { say "$id: no ssh, or its disk did not come up in 12 minutes (a healthy one takes 5 to 10)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
 }
 
