@@ -110,17 +110,13 @@ impl Meta {
             return e;
         }
         let (k, v, ep, uep) = self.imv_memo[slot];
-        // Instantiating an earlier instantiation gives the same term as long as assignments only grew.
-        let from = if k == e.0 && uep == self.undo_epoch {
-            if ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v)) {
-                return Expr(v);
-            }
-            Expr(v)
-        } else {
-            e
-        };
+        // A new assignment can expose a lambda at a substitution boundary. Restart from the original
+        // expression: instantiating an earlier result may contract a redex that Lean retains.
+        if k == e.0 && uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))) {
+            return Expr(v);
+        }
         let mut cache = self.st.pool.take();
-        let r = self.imv(from, &mut cache);
+        let r = self.imv(e, &mut cache);
         self.st.pool.give(cache);
         self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
         r

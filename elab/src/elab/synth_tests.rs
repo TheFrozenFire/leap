@@ -1,5 +1,6 @@
-use super::Elab;
+use super::{Elab, SynthKind};
 use crate::{
+    core::Core,
     env::{Const, Env, Kind, Store},
     expr::{BI, E},
     info::ClassInfo,
@@ -37,7 +38,8 @@ fn pending_instance_assignment_keeps_its_local_context() {
     m.assign(pending_id, application);
     m.set_lctx(outer);
     let mut e = Elab::new(m);
-    assert!(e.synth_inst_core(pending_id).unwrap());
+    e.register(pending_id, SynthKind::TypeClass);
+    assert!(e.synthesize_one(pending_id, false).unwrap());
     assert_eq!(e.m.lctx(), outer);
     let body = e.m.st.lam(h_name, BI::Default, zero, value);
     let body = e.m.st.mk(E::Let(i_name, prop, zero, body, false));

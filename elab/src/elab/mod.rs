@@ -642,41 +642,34 @@ impl<C: Core> Elab<C> {
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
         let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let lctx = self.m.mdecl(id).lctx;
-        let saved = self.m.lctx();
-        self.m.set_lctx(lctx);
-        let r = (|| {
-            let result = self.m.synth_instance(ty);
-            match result {
-                Ok(Some(v)) => {
-                    let mv = self.m.st().mvar(id);
-                    if self.m.is_assigned(id) {
-                        let old = self.m.instantiate_mvars(mv);
-                        if !self.m.is_def_eq(old, v)? {
-                            if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
-                                return Ok(false);
-                            }
-                            return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
+        let r = self.m.synth_instance(ty);
+        match r {
+            Ok(Some(v)) => {
+                let mv = self.m.st().mvar(id);
+                if self.m.is_assigned(id) {
+                    let old = self.m.instantiate_mvars(mv);
+                    if !self.m.is_def_eq(old, v)? {
+                        if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
+                            return Ok(false);
                         }
-                    } else if !self.m.is_def_eq(mv, v)? {
-                        return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
+                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
                     }
-                    Ok(true)
+                } else if !self.m.is_def_eq(mv, v)? {
+                    return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
                 }
-                Err(Ex::Stuck) => Ok(false),
-                Ok(None) => {
-                    if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
-                        // Lean reports failure here; a later assignment cannot help
-                        // when the search failed outright, but keep it pending.
-                        return err(format!("failed to synthesize {}", self.show(ty)));
-                    }
-                    err(format!("failed to synthesize {}", self.show(ty)))
-                }
-                Err(e) => Err(e),
+                Ok(true)
             }
-        })();
-        self.m.set_lctx(saved);
-        r
+            Err(Ex::Stuck) => Ok(false),
+            Ok(None) => {
+                if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
+                    // Lean reports failure here; a later assignment cannot help
+                    // when the search failed outright, but keep it pending.
+                    return err(format!("failed to synthesize {}", self.show(ty)));
+                }
+                err(format!("failed to synthesize {}", self.show(ty)))
+            }
+            Err(e) => Err(e),
+        }
     }
     /// `containsPendingMVar`: `e` mentions an unassigned metavariable, directly, through a delayed
     /// assignment or through the value of a let-variable.
@@ -752,7 +745,14 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         match k {
-            SynthKind::TypeClass => self.synth_inst_core(id),
+            SynthKind::TypeClass => {
+                // `synthesizePendingInstMVar`: both synthesis and assignment use the instance's context.
+                let saved = self.m.lctx();
+                self.m.set_lctx(self.m.mdecl(id).lctx);
+                let result = self.synth_inst_core(id);
+                self.m.set_lctx(saved);
+                result
+            },
             SynthKind::Coe { e, expected } => {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();
