@@ -1458,6 +1458,10 @@ impl Meta {
         let r = f(self);
         (r, self.exit_zeta_tracking(saved))
     }
+    /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.
+    pub fn zeta_tracked_contains(&self, x: u32) -> bool {
+        self.zeta_tracked.as_ref().is_some_and(|t| t.contains(&x))
+    }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
         let ticks = self.caches.ticks;

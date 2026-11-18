@@ -10,6 +10,46 @@ use crate::level::Level;
 use crate::meta::{err, R};
 use crate::modules::Exported;
 use crate::name::Name;
+use super::matcher::{AltLhs, DiscrInfo, Pattern};
+use rustc_hash::FxHashMap;
+
+/// Lean's `IndPredBelow.RecursionContext`: for proofs `h : ∀ x y z, I …`, the `below` inductive and a proof of
+/// `∀ x y z, I.below … (h x y z)` (to rewrite further matches on `h`), and the motive index and a proof of the
+/// motive at `h` (to replace recursive calls on `h`).
+#[derive(Clone, Default)]
+pub(in crate::elab) struct RecursionContext {
+    pub belows: FxHashMap<u32, (Name, Expr)>,
+    pub motives: FxHashMap<u32, (usize, Expr)>,
+}
+
+/// Lean's `IndPredBelow.NewDecl`: a pattern variable a rewritten match adds, the proof of `below` or of a motive for
+/// the pattern variables `vars`.
+#[derive(Clone)]
+enum NewDecl {
+    Below { x: u32, ind: Name, vars: Vec<u32> },
+    Motive { x: u32, idx: usize, vars: Vec<u32> },
+}
+
+impl NewDecl {
+    fn decl(&self) -> u32 {
+        match self {
+            NewDecl::Below { x, .. } | NewDecl::Motive { x, .. } => *x,
+        }
+    }
+}
+
+/// The variables that bind pattern `p` completely (Lean's `collectDirectVarsInPattern`).
+fn direct_vars(p: &Pattern) -> Vec<u32> {
+    match p {
+        Pattern::Var(v) => vec![*v],
+        Pattern::As(v, q, _) => {
+            let mut out = vec![*v];
+            out.extend(direct_vars(q));
+            out
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// Lean's `IndPredBelow.Context`.
 struct Ctx {
@@ -361,5 +401,254 @@ impl<C: Core> Elab<C> {
     fn fresh_user_name_of(&mut self, base: &str) -> Name {
         let n = self.m.n(base);
         self.inaccessible(n)
+    }
+
+    /// Lean's `IndPredBelow.mkBelowMatcher`: the match `app` with a `below` discriminant after each discriminant that
+    /// is a proof `ctx` has a `below` for, its patterns turned into patterns of the `below` inductive exposing the
+    /// motive proofs of recursive arguments, and each alternative transformed by `transform` in the context
+    /// extended by the new pattern variables. `None` when no discriminant has a `below`.
+    pub(in crate::elab) fn mk_below_matcher(&mut self, app: &super::predef::MatcherApp, below_params: &[Expr], nreal_params: usize, ctx: &RecursionContext,
+        transform: &mut dyn FnMut(&mut Self, &RecursionContext, Expr) -> R<Expr>) -> R<Option<Expr>> {
+        let mut input = self.mk_matcher_input_in_context(app, false)?;
+        let mut discrs = app.discrs.clone();
+        let mut match_type_add: Vec<(usize, Name)> = Vec::new();
+        let old_counts: Vec<usize> = input.lhss.iter().map(|l| l.fvar_decls.len()).collect();
+        let mut new_decls: Vec<Vec<NewDecl>> = vec![Vec::new(); input.lhss.len()];
+        let mut i = discrs.len();
+        while i > 0 {
+            i -= 1;
+            let discr = self.m.whnf_core(discrs[i]);
+            let (h, dargs) = self.m.st_ref().app_args(discr);
+            let dargs = dargs.to_vec();
+            let E::FVar(var) = self.m.st_ref().get(h) else { continue };
+            let Some((below_name, below)) = ctx.belows.get(&var).cloned() else { continue };
+            let b = self.m.st().apps(below, &dargs);
+            discrs.insert(i + 1, b);
+            let mut new_lhss = Vec::new();
+            for (j, lhs) in input.lhss.iter().enumerate() {
+                let (l, adds) = self.add_below_pattern(below_name, i, lhs, below_params, nreal_params)?;
+                new_lhss.push(l);
+                new_decls[j].extend(adds);
+            }
+            input.discr_infos.insert(i + 1, DiscrInfo::default());
+            input.lhss = new_lhss;
+            match_type_add.push((i, below_name));
+        }
+        if match_type_add.is_empty() {
+            return Ok(None);
+        }
+        // The `below` variables inserted after their proofs, in the match type and in the motive.
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (vars, body) = self.telescope_locals_all(input.match_type);
+            let vars = self.add_below_vars(&match_type_add, vars, below_params)?;
+            self.m.mk_forall(&vars, body)
+        })();
+        self.m.set_lctx(saved);
+        input.match_type = r?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (vars, body) = self.lambda_telescope(app.motive);
+            let vars = self.add_below_vars(&match_type_add, vars, below_params)?;
+            self.m.mk_lambda(&vars, body)
+        })();
+        self.m.set_lctx(saved);
+        let motive = r?;
+        input.name = self.mk_aux_decl_name("match");
+        let has_eqns = input.discr_infos.iter().any(|d| d.h_name.is_some());
+        let lhss = input.lhss.clone();
+        let res = self.mk_matcher(input)?;
+        let mut alts = Vec::new();
+        for (idx, &alt) in app.alts.iter().enumerate() {
+            let lhs = &lhss[idx];
+            let fvars: Vec<Expr> = lhs.fvar_decls.iter().map(|&x| self.m.st().fvar(x)).collect();
+            let old = old_counts[idx];
+            let mut t = self.m.st().beta(alt, &fvars[..old]);
+            // Previously `Unit → motive …`, now with variables.
+            if old == 0 && !has_eqns && !fvars.is_empty() {
+                let unit_name = self.m.n("Unit.unit");
+                let unit = self.m.st().cnst(unit_name, &[]);
+                t = self.m.st().beta(t, &[unit]);
+            }
+            let mut c = ctx.clone();
+            for d in &new_decls[idx] {
+                match d {
+                    NewDecl::Below { x, ind, vars } => {
+                        let e = self.m.st().fvar(*x);
+                        for &v in vars {
+                            c.belows.insert(v, (*ind, e));
+                        }
+                    }
+                    NewDecl::Motive { x, idx, vars } => {
+                        let e = self.m.st().fvar(*x);
+                        for &v in vars {
+                            c.motives.insert(v, (*idx, e));
+                        }
+                    }
+                }
+            }
+            let e2 = transform(self, &c, t)?;
+            alts.push(self.m.mk_lambda(&fvars, e2)?);
+        }
+        let new_app = self.m.st().app(res.matcher, motive);
+        let new_app = self.m.st().apps(new_app, &discrs);
+        Ok(Some(self.m.st().apps(new_app, &alts)))
+    }
+
+    /// `addVars` of `mkBelowMatcher`: a `below` variable after each discriminant `match_type_add` names.
+    fn add_below_vars(&mut self, match_type_add: &[(usize, Name)], mut vars: Vec<Expr>, below_params: &[Expr]) -> R<Vec<Expr>> {
+        for &(i, ind) in match_type_add {
+            let ty = self.to_below_type(ind, vars[i], below_params)?;
+            let n = self.m.n("below");
+            let x = self.m.push_local(n, ty, None, BI::Default, false);
+            vars.insert(i + 1, x);
+        }
+        Ok(vars)
+    }
+
+    /// `toBelowType`: for `h : ∀ x y z, I a b c`, the type `∀ x y z, @B params… motives… b c (h x y z)`.
+    fn to_below_type(&mut self, below_ind: Name, h: Expr, below_params: &[Expr]) -> R<Expr> {
+        let ty = self.m.infer(h)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (more, body) = self.m.forall_telescope_reducing(ty);
+            let body = self.m.whnf(body);
+            let (f, args) = self.m.st_ref().app_args(body);
+            let args = args.to_vec();
+            let E::Const(nm, us) = self.m.st_ref().get(f) else { return err("expected constant application") };
+            let us = self.m.st_ref().lv.list_get(us).to_vec();
+            let Some(Kind::Induct { nparams, .. }) = self.m.const_kind(nm).cloned() else { return err("expected an inductive") };
+            let c = self.m.st().cnst(below_ind, &us);
+            let c = self.m.st().apps(c, below_params);
+            let c = self.m.st().apps(c, &args[nparams as usize..]);
+            let ha = self.m.st().apps(h, &more);
+            let c = self.m.st().app(c, ha);
+            self.m.mk_forall(&more, c)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// `addBelowPattern`: the `idx`th pattern of `lhs` split into a pattern on the proof and one on its `below`.
+    fn add_below_pattern(&mut self, ind: Name, idx: usize, lhs: &AltLhs, below_params: &[Expr], nreal_params: usize) -> R<(AltLhs, Vec<NewDecl>)> {
+        let Some(orig) = lhs.patterns.get(idx).cloned() else { return err("invalid amount of patterns") };
+        let mut decls = Vec::new();
+        let (pred, below) = self.convert_to_below(ind, &orig, None, below_params, nreal_params, &mut decls)?;
+        let mut patterns = lhs.patterns[..idx].to_vec();
+        patterns.push(pred);
+        patterns.push(below);
+        patterns.extend_from_slice(&lhs.patterns[idx + 1..]);
+        let mut fvar_decls = lhs.fvar_decls.clone();
+        fvar_decls.extend(decls.iter().map(|d| d.decl()));
+        Ok((AltLhs { fvar_decls, patterns }, decls))
+    }
+
+    /// The fields of `below` constructor `ctor` that hold motive proofs: per recursive argument, its motive's index
+    /// and the index of the field it is about (Lean's `belowRecIndices`).
+    fn below_rec_indices(&mut self, ctor: Name, nreal_params: usize) -> R<Vec<(usize, usize)>> {
+        let Some(c) = self.m.find(ctor).cloned() else { return err("unknown below constructor") };
+        let Kind::Ctor { nparams, .. } = c.kind else { return err("not a constructor") };
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (vars, _) = self.telescope_locals_all(c.ty);
+            let np = nparams as usize;
+            let motives = vars[nreal_params..np].to_vec();
+            let mut out = Vec::new();
+            for &e in &vars[np..] {
+                let ty = self.m.infer(e)?;
+                let st = self.m.st_ref();
+                let mut t = ty;
+                while let E::Pi(_, _, _, b) = st.get(t) {
+                    t = b;
+                }
+                let E::App(f, a) = st.get(t) else { continue };
+                let (ah, _) = st.app_args(a);
+                if !matches!(st.get(ah), E::FVar(_)) {
+                    continue;
+                }
+                let (fh, _) = st.app_args(f);
+                if !matches!(st.get(fh), E::FVar(_)) {
+                    continue;
+                }
+                let Some(mi) = motives.iter().position(|&m| m == fh) else { continue };
+                let Some(ai) = vars.iter().position(|&v| v == a) else { continue };
+                out.push((mi, ai - np));
+            }
+            Ok(out)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// `convertToBelow`: pattern `p` on a proof of an inductive predicate as a pair of patterns, one on the proof and
+    /// one on its `below` (of the inductive `below_ind`), exposing as many motive and `below` proofs as it can.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_to_below(&mut self, below_ind: Name, p: &Pattern, var: Option<Expr>, below_params: &[Expr], nreal_params: usize,
+        decls: &mut Vec<NewDecl>) -> R<(Pattern, Pattern)> {
+        match p {
+            Pattern::Ctor(ctor, us, _, fields) => {
+                let Some(Kind::Ctor { induct, .. }) = self.m.const_kind(*ctor).cloned() else { return err("not a constructor") };
+                let short = {
+                    let names = &self.m.st_ref().names;
+                    let (ps, cs) = (names.parts(induct), names.parts(*ctor));
+                    cs[ps.len()..].to_vec()
+                };
+                let mut below_ctor = below_ind;
+                for part in short {
+                    below_ctor = self.m.st().names.mk(below_ctor, part);
+                }
+                let Some(bc) = self.m.find(below_ctor).cloned() else { return err("unknown below constructor") };
+                let ty = self.m.st().instantiate_lparams(bc.ty, &bc.lparams, us);
+                let ty = self.instantiate_forall(ty, below_params)?;
+                let field_exprs: Vec<Expr> = fields.iter().map(|f| self.pattern_expr(f)).collect();
+                let ty = self.instantiate_forall(ty, &field_exprs)?;
+                let rec_idxs = self.below_rec_indices(below_ctor, nreal_params)?;
+                let (vars, _) = self.telescope_locals_all(ty);
+                let mut below_fields = fields.clone();
+                let mut i = 0;
+                while i + 1 < vars.len() {
+                    let vty = self.m.infer(vars[i])?;
+                    let ind2 = {
+                        let st = self.m.st_ref();
+                        let mut t = vty;
+                        while let E::Pi(_, _, _, b) = st.get(t) {
+                            t = b;
+                        }
+                        let (f, _) = st.app_args(t);
+                        st.const_name(f)
+                    };
+                    let Some(ind2) = ind2 else { return err("unexpected below field") };
+                    let Some(&(motive_idx, real_idx)) = rec_idxs.get(i / 2) else { return err("unexpected below field") };
+                    let (pp, bp) = self.convert_to_below(ind2, &below_fields[real_idx].clone(), Some(vars[i]), below_params, nreal_params, decls)?;
+                    below_fields[real_idx] = pp.clone();
+                    let mx = self.m.fvar_id(vars[i + 1]);
+                    decls.push(NewDecl::Motive { x: mx, idx: motive_idx, vars: direct_vars(&pp) });
+                    below_fields.push(bp);
+                    below_fields.push(Pattern::Var(mx));
+                    i += 2;
+                }
+                let ctor_pattern = Pattern::Ctor(below_ctor, us.clone(), below_params.to_vec(), below_fields);
+                let orig = self.pattern_expr(p);
+                Ok((Pattern::Inaccessible(orig), ctor_pattern))
+            }
+            Pattern::As(v, q, h) => {
+                let (pp, bp) = self.convert_to_below(below_ind, q, var, below_params, nreal_params, decls)?;
+                Ok((Pattern::As(*v, Box::new(pp), *h), bp))
+            }
+            _ => {
+                if let Some(var) = var {
+                    let x = self.m.fvar_id(var);
+                    decls.push(NewDecl::Below { x, ind: below_ind, vars: direct_vars(p) });
+                    return Ok((p.clone(), Pattern::Var(x)));
+                }
+                let old = self.pattern_expr(p);
+                let tgt = self.to_below_type(below_ind, old, below_params)?;
+                let n = self.fresh_user_name_of("h");
+                let h = self.m.push_local(n, tgt, None, BI::Default, false);
+                let x = self.m.fvar_id(h);
+                decls.push(NewDecl::Below { x, ind: below_ind, vars: direct_vars(p) });
+                Ok((p.clone(), Pattern::Var(x)))
+            }
+        }
     }
 }

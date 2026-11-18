@@ -196,6 +196,11 @@ pub trait Core: 'static {
     fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>);
     /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables unfolded in it.
     fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, rustc_hash::FxHashSet<u32>);
+    /// `with_zeta_delta_tracking` in two halves, for code outside `Core`.
+    fn enter_zeta_tracking(&mut self) -> crate::meta::ZetaTrackSaved;
+    fn exit_zeta_tracking(&mut self, saved: crate::meta::ZetaTrackSaved) -> rustc_hash::FxHashSet<u32>;
+    /// Whether the running zeta-delta tracking has seen the let variable `x` unfolded.
+    fn zeta_tracked_contains(&self, x: u32) -> bool;
     /// Lean's `Meta.check`.
     fn check(&mut self, e: Expr) -> R<()>;
     /// Infer `e` with the independent kernel in the current local context, rejecting metavariables and hidden constants.
@@ -653,6 +658,15 @@ impl Core for Meta {
     }
     fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, rustc_hash::FxHashSet<u32>) {
         Meta::with_zeta_delta_tracking(self, f)
+    }
+    fn enter_zeta_tracking(&mut self) -> crate::meta::ZetaTrackSaved {
+        Meta::enter_zeta_tracking(self)
+    }
+    fn exit_zeta_tracking(&mut self, saved: crate::meta::ZetaTrackSaved) -> rustc_hash::FxHashSet<u32> {
+        Meta::exit_zeta_tracking(self, saved)
+    }
+    fn zeta_tracked_contains(&self, x: u32) -> bool {
+        Meta::zeta_tracked_contains(self, x)
     }
     fn check(&mut self, e: Expr) -> R<()> {
         Meta::check(self, e)

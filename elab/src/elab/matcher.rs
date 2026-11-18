@@ -2090,9 +2090,18 @@ impl<C: Core> Elab<C> {
         let mut cl = ClosureState { zeta_delta, ..ClosureState::default() };
         let ty = self.m.instantiate_mvars(ty);
         let value = self.m.instantiate_mvars(value);
-        let ty2 = self.closure_expr(&mut cl, ty)?;
-        let value2 = self.closure_expr(&mut cl, value)?;
-        self.closure_process(&mut cl)?;
+        // Without `zeta_delta`, under `withTrackingZetaDelta`: a `let` variable the type checks unfold stays a `let`.
+        let tracking = (!zeta_delta).then(|| self.m.enter_zeta_tracking());
+        let r = (|| {
+            let ty2 = self.closure_expr(&mut cl, ty)?;
+            let value2 = self.closure_expr(&mut cl, value)?;
+            self.closure_process(&mut cl)?;
+            Ok((ty2, value2))
+        })();
+        if let Some(t) = tracking {
+            self.m.exit_zeta_tracking(t);
+        }
+        let (ty2, value2) = r?;
         let mut decls: Vec<ClosureDecl> = cl.new_decls.iter().rev().cloned().collect();
         let mut args: Vec<Expr> = cl.fvar_args.iter().rev().copied().collect();
         if !cl.mvar_decls.is_empty() {
@@ -2140,6 +2149,10 @@ impl<C: Core> Elab<C> {
 
     fn closure_expr(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
+        // Lean's `preprocess`: type checked, which finds the dependent `let` variables.
+        if !cl.zeta_delta {
+            self.m.check(e)?;
+        }
         self.closure_visit(cl, e)
     }
 
@@ -2255,11 +2268,24 @@ impl<C: Core> Elab<C> {
             }
             let (x, y) = elem;
             let d = self.m.fdecl(x).clone();
-            let ty = self.closure_expr(cl, d.ty)?;
-            // A `let` variable is abstracted like the others: the type check Lean runs first does not unfold the
-            // variables of a matcher's context.
-            let bi = if d.val.is_some() { BI::Default } else { d.bi };
             let name = self.m.local_name(self.m.lctx(), x);
+            // A dependent `let` variable (one the type checks unfolded) stays a `let`, its value replacing it in the
+            // declarations collected so far; any other is abstracted like a hypothesis.
+            if let Some(v) = d.val
+                && !d.nondep
+                && self.m.zeta_tracked_contains(x)
+            {
+                let ty = self.closure_expr(cl, d.ty)?;
+                let val = self.closure_expr(cl, v)?;
+                cl.let_decls.push(ClosureDecl { id: y, name, ty, val: Some(val), bi: BI::Default });
+                for nd in cl.new_decls.iter_mut() {
+                    let a = self.m.st().abstract_fvars(nd.ty, &[y]);
+                    nd.ty = self.m.st().instantiate1(a, val);
+                }
+                continue;
+            }
+            let ty = self.closure_expr(cl, d.ty)?;
+            let bi = if d.val.is_some() { BI::Default } else { d.bi };
             cl.new_decls.push(ClosureDecl { id: y, name, ty, val: None, bi });
             cl.fvar_args.push(self.m.st().fvar(x));
         }
