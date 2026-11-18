@@ -824,6 +824,12 @@ impl Meta {
             _ => panic!("not an fvar"),
         }
     }
+    /// Replace the type and value of free variable `x`'s declaration (Lean's `LocalContext.modifyLocalDecl`);
+    /// returns the previous ones.
+    pub fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>) {
+        let d = &mut self.fvars[x as usize];
+        (std::mem::replace(&mut d.ty, ty), std::mem::replace(&mut d.val, val))
+    }
     /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
     pub fn set_impl_detail(&mut self, x: u32) {
         self.fvars[x as usize].impl_detail = true;
