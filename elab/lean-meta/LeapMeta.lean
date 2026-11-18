@@ -887,7 +887,7 @@ def decodedExtensions : IO (Array Name) := do
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
-      defeqAttr.ext.name]
+      defeqAttr.ext.name, coeExt.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -996,6 +996,24 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 4 => Meta.matcherLikeExt.name
     | _ => defeqAttr.ext.name
   return #[recordEntry ext n]
+
+/-- A coercion's type as a record names it. -/
+def coeFnTypeString : CoeFnType → String
+  | .coe => "coe"
+  | .coeFun => "coeFun"
+  | .coeSort => "coeSort"
+
+def coeFnTypeOfString : String → Except String CoeFnType
+  | "coe" => pure .coe
+  | "coeFun" => pure .coeFun
+  | "coeSort" => pure .coeSort
+  | s => throw s!"a coercion type {s}"
+
+/-- The coercion `n` (`coeExt`): `numArgs` arguments, the `coercee`th coerced. -/
+unsafe def coeEntries (n : Name) (numArgs coercee : Nat) (type : String) (scope : Name) : IO (Array RecordEntry) := do
+  let type ← IO.ofExcept (coeFnTypeOfString type)
+  let info : CoeFnInfo := { numArgs, coercee, type }
+  return #[recordEntry coeExt.ext.name (scopedEntry scope (n, info))]
 
 /-- `n`'s `noConfusion` shape: per constructor with `fields` when `perCtor`, else regular with `lhs` and `rhs`. -/
 unsafe def noConfusionEntries (n : Name) (arity : Nat) (perCtor : Bool) (fields lhs rhs : Nat) :
@@ -1106,7 +1124,8 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
-      noncomputableExt.name, defeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name] ++
+      noncomputableExt.name, defeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
+      coeExt.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1232,6 +1251,13 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (defeqAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("defeq", nameToJson n)], #[recordEntry defeqAttr.ext.name n])
+  if changed.contains coeExt.ext.name then
+    let old := coeExt.getState env₀
+    for (n, info) in (coeExt.getState env).toList do
+      unless (old.find? n).isSome do
+        out := out.push (record [("coe", nameToJson n), ("type", toJson (coeFnTypeString info.type)),
+          ("numArgs", info.numArgs), ("coercee", info.coercee), ("scope", Json.null)],
+          #[recordEntry coeExt.ext.name (ScopedEnvExtension.Entry.global (n, info))])
   if changed.contains matchPatternAttr.ext.name then
     let old := matchPatternAttr.ext.getState env₀
     for n in (matchPatternAttr.ext.getState env).toList do

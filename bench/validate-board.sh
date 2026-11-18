@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# validate-board.sh OUT: the boards of validate.sh's parts in OUT (term-board.txt, verif-board.txt, file-board.md,
+# standin-causes.txt), and passes.txt (passes.py): the passing term and verification lines and the modules built on
+# own imports and compatible with stock. Compares passes.txt with the previous run's (beside OUT, at the closest
+# ancestor of OUT's revision, named in OUT/previous), writes the items it lost to OUT/newly-failing.txt, and prints
+# the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
+# gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
+# status.jsonl stay.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+out=$(cd "$1" && pwd)
+s=${SCRATCH:-$HOME/code/leap-scratch}
+python3 "$repo/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out/term-board.txt" 2>&1 || true
+{ cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true
+  python3 "$repo/elab/verif.py" "$out/verification" "$s/verif-elab/baseline.jsonl"; } > "$out/verif-board.txt" 2>&1 || true
+python3 "$repo/bench/file-build/board.py" "$out/files" "$s/baseline-run/out" > "$out/file-board.md" 2>&1 || true
+python3 "$repo/bench/file-build/standin_causes.py" "$out/files" > "$out/standin-causes.txt" 2>&1 || true
+
+python3 - "$out" "$repo" <<'EOF'
+import subprocess, sys
+from pathlib import Path
+out, repo = Path(sys.argv[1]), sys.argv[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, f'{repo}/bench')
+from passes import passes
+items, heads = passes(out)
+(out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(items)))
+# The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
+# finish out of order).
+rev = (out / 'revision').read_text().strip()
+def git(*a):
+    return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True)
+def depth(p):
+    r = (p / 'revision').read_text().strip()
+    if git('merge-base', '--is-ancestor', r, rev).returncode != 0:
+        return None
+    return int(git('rev-list', '--count', r).stdout), (p / 'passes.txt').stat().st_mtime
+runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists()
+        for d in [depth(p)] if d is not None]
+if runs:
+    prev = max(runs, key=lambda x: x[0])[1]
+    before = set((prev / 'passes.txt').read_text().splitlines())
+    (out / 'previous').write_text(f'{prev.name}\n')
+    (out / 'newly-failing.txt').write_text(''.join(f'{p}\n' for p in sorted(before - items)))
+    print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
+    for p in sorted(before - items):
+        print(f'  newly failing: {p}')
+    for p in sorted(items - before):
+        print(f'  newly passing: {p}')
+for h in heads:
+    print(h)
+EOF
+find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl -delete 2>/dev/null || true
+find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
+find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} +

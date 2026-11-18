@@ -971,6 +971,18 @@ enum Head {
     /// A splice `$[contents]*` (`$[contents],*` with `sep_by`) as the whole node (`quoted`), binding the arrays of
     /// the antiquotations `ids` in it.
     ManySplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name>, sep_by: bool },
+    /// `x@p` of a node or splice pattern `p`: `p`'s test and expansion, the right-hand side under `have x := __discr`.
+    At(Name, Box<Head>),
+}
+
+impl Head {
+    /// The head under its `x@` names.
+    fn base(&self) -> &Head {
+        match self {
+            Head::At(_, h) => h.base(),
+            h => h,
+        }
+    }
 }
 
 enum MatchResult {
@@ -988,7 +1000,7 @@ impl<H: Host> Q<'_, H> {
             Pat::At(x, p) => Ok(match self.head(p)? {
                 Head::Unconditional(b) => Head::Unconditional(Bind::At(*x, Box::new(b))),
                 Head::Antiquot(ks, b) => Head::Antiquot(ks, Bind::At(*x, Box::new(b))),
-                Head::Node { .. } | Head::OptSplice { .. } | Head::ManySplice { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
+                h => Head::At(*x, Box::new(h)),
             }),
             Pat::Quot(quoted) => {
                 if matches!(quoted, Stx::Atom(..)) || kind_is(self.h, quoted, "patternIgnore") {
@@ -1066,13 +1078,14 @@ impl<H: Host> Q<'_, H> {
     }
 
     fn check(h: &Head) -> Check {
-        match h {
+        match h.base() {
             Head::Unconditional(_) => Check::Unconditional,
             Head::Antiquot(ks, _) => Check::Shape(ks.clone(), None),
             Head::Node { quoted, kind, args, ident, lit } => {
                 if *ident || *lit { Check::Other(quoted.clone()) } else { Check::Shape(vec![*kind], Some(args.len())) }
             }
             Head::OptSplice { quoted, .. } | Head::ManySplice { quoted, .. } => Check::Other(quoted.clone()),
+            Head::At(..) => unreachable!("a base head"),
         }
     }
 
@@ -1132,6 +1145,13 @@ impl<H: Host> Q<'_, H> {
     /// remaining patterns.
     fn on_match(&mut self, head: &Head, taken: &Check, rest: Alt, discr: Name) -> MatchResult {
         match head {
+            Head::At(x, inner) => match self.on_match(inner, taken, rest, discr) {
+                MatchResult::Covered((pats, rhs), exh) => {
+                    let rhs = self.have(Syntax::ident(*x), Syntax::ident(discr), rhs);
+                    MatchResult::Covered((pats, rhs), exh)
+                }
+                r => r,
+            },
             Head::Unconditional(b) => {
                 let (pats, rhs) = Self::adapt(taken, rest);
                 let rhs = self.bind_rhs(b, discr, rhs);
@@ -1207,7 +1227,8 @@ impl<H: Host> Q<'_, H> {
         }
         let d = Syntax::ident(discr_var);
         let rest: Vec<Syntax> = discrs[1..].to_vec();
-        let body = match &head {
+        let body = match head.base() {
+            Head::At(..) => unreachable!("a base head"),
             Head::Unconditional(_) => self.compile(rest, yes)?,
             Head::Antiquot(ks, _) => {
                 let mut cond = self.cid("Bool.false");

@@ -2096,8 +2096,11 @@ impl<C: Core> Elab<C> {
                         let E::Lam(_, _, t, b) = me.m.st_ref().get(l) else { unreachable!("a lambda") };
                         Ok(me.m.st().lam(a, BI::Default, t, b))
                     };
-                    let p = motive(self, body)?;
-                    let q = motive(self, rb.expr)?;
+                    let ht = self.m.infer(h)?;
+                    let ht = self.m.instantiate_mvars(ht);
+                    let Some((_, lhs, rhs)) = self.match_eq(ht) else { return err("forall congruence: equality proof expected") };
+                    let p = motive(self, lhs)?;
+                    let q = motive(self, rhs)?;
                     let hl = self.m.mk_lambda(&[xv], h)?;
                     let u = self.m.get_level(d)?;
                     Ok(SRes { expr: e_new, proof: Some(self.mk_const_app("forall_congr", &[u], &[d, p, q, hl])) })
@@ -2345,7 +2348,7 @@ impl<C: Core> Elab<C> {
             LocalProof::ConstPre(c, i, inv) => {
                 let e = self.const_fresh_levels(c);
                 let ps = self.preprocess(e, inv)?;
-                ps[i as usize]
+                ps[i as usize].0
             }
             LocalProof::Eqn1(c) => self.simple_eq_thm(c)?,
         })
@@ -2387,24 +2390,28 @@ impl<C: Core> Elab<C> {
     /// Lean's `preprocess` of a simp lemma: the proofs of equations a proof `h` stands for, under
     /// its binders: an equation itself (reversed when `inv`), `p ↔ q` as `p = q`, `a ≠ b` and `¬p`
     /// as equations with `False`, a conjunction as its two parts, any other proposition `p` as
-    /// `p = True`.
-    pub(super) fn preprocess(&mut self, h: Expr, inv: bool) -> R<Vec<Expr>> {
+    /// `p = True`. Each proof is paired with the normalized statement used for the auxiliary lemma.
+    pub(super) fn preprocess(&mut self, h: Expr, inv: bool) -> R<Vec<(Expr, Expr)>> {
         let saved = self.m.lctx();
+        // At reducible transparency throughout (`withReducible` / `withSimpGlobalConfig`): `¬p` stays a negation,
+        // under binders too.
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
-            // At reducible transparency (`withSimpGlobalConfig`): `¬p` stays a negation.
-            let (xs, body) = self.m.with_transparency(T::Reducible, |m| m.forall_telescope_reducing(t));
+            let (xs, body) = self.m.forall_telescope_reducing(t);
             let hx = self.m.st().apps(h, &xs);
             let mut out = Vec::new();
             self.preprocess_go(hx, body, inv, &mut out)?;
-            out.into_iter().map(|p| self.m.mk_lambda(&xs, p)).collect::<R<Vec<_>>>()
+            out.into_iter().map(|(p, t)| Ok((self.m.mk_lambda(&xs, p)?, self.m.mk_forall(&xs, t)?))).collect::<R<Vec<_>>>()
         })();
+        self.m.set_transparency(t);
         self.m.set_lctx(saved);
         r
     }
 
-    fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, out: &mut Vec<Expr>) -> R<()> {
+    fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, out: &mut Vec<(Expr, Expr)>) -> R<()> {
         let t = self.m.whnf_r(t);
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             let saved = self.m.lctx();
@@ -2412,7 +2419,7 @@ impl<C: Core> Elab<C> {
             let ex = self.m.st().apps(e, &xs);
             let mut inner = Vec::new();
             let r = self.preprocess_go(ex, body, inv, &mut inner);
-            let r = r.and_then(|()| inner.into_iter().map(|p| self.m.mk_lambda(&xs, p)).collect::<R<Vec<_>>>());
+            let r = r.and_then(|()| inner.into_iter().map(|(p, t)| Ok((self.m.mk_lambda(&xs, p)?, self.m.mk_forall(&xs, t)?))).collect::<R<Vec<_>>>());
             self.m.set_lctx(saved);
             out.extend(r?);
             return Ok(());
@@ -2465,7 +2472,8 @@ impl<C: Core> Elab<C> {
                 self.mk_const_app("eq_true", &[], &[t, e])
             }
         };
-        out.push(p);
+        let ty = if name == "Eq" && !inv { t } else { self.m.infer(p)? };
+        out.push((p, ty));
         Ok(())
     }
 
@@ -3594,8 +3602,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(c, &us);
         let mut out = Vec::new();
-        for p in self.preprocess(val, inv)? {
-            let t = self.m.infer(p)?;
+        for (p, t) in self.preprocess(val, inv)? {
             let t = self.m.instantiate_mvars(t);
             out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged));
         }
@@ -3782,7 +3789,7 @@ impl<C: Core> Elab<C> {
 
     /// The theorems of the term `h` over the universe parameters `ps`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
-        for p in self.preprocess(h, inv)? {
+        for (p, _) in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
