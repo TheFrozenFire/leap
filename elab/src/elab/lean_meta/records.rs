@@ -201,6 +201,9 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, boo
     } else if has("ext") {
         let args = vec![name_at(v, "ext")?, keys_at(rt, v, "keys")?, nat_at(v, "priority")?, scope(v)?];
         call(rt, "Leap.extEntries", None, args, true)?
+    } else if has("coe") {
+        let args = vec![name_at(v, "coe")?, nat_at(v, "numArgs")?, nat_at(v, "coercee")?, A::O(str_of(field(v, "type")?)?), scope(v)?];
+        call(rt, "Leap.coeEntries", None, args, true)?
     } else if has("grindSymbolPrio") {
         call(rt, "Leap.grindSymbolPrioEntries", None, vec![name_at(v, "grindSymbolPrio")?, nat_at(v, "prio")?, scope(v)?], true)?
     } else if has("reducibility") {
