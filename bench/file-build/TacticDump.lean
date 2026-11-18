@@ -99,13 +99,15 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
         Json.mkObj [("name", nameJson name), ("private", key.isPrivate), ("defeq", key.defeq)])]
     for tree in info.trees.toArray do dump input h tree
     h.flush
-    let texts ← state.messages.toList.mapM (·.toString)
+    let messages := state.snapshotTasks.foldl (init := state.messages) fun messages task =>
+      task.task.get.getAll.foldl (init := messages) fun messages snap => messages ++ snap.diagnostics.msgLog
+    let texts ← messages.toList.mapM (·.toString)
     IO.FS.writeFile (out / "stock.messages") (String.intercalate "\n" texts)
   else
     if state.messages.hasErrors then
       let texts ← state.messages.toList.mapM (·.toString)
       throw <| IO.userError (String.intercalate "\n" texts)
-    modify fun s => { s with commandState.infoState.trees := {} }
+    modify fun s => { s with commandState.infoState.trees := {}, commandState.snapshotTasks := #[] }
     let scopeKinds := [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
       `Lean.Parser.Command.noncomputableSection, `Lean.Parser.Command.end,
       `Lean.Parser.Command.open, `Lean.Parser.Command.variable, `Lean.Parser.Command.universe,
