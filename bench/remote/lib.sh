@@ -1,0 +1,167 @@
+# Host-side functions of the Boat VM pool, sourced by remote-run and the remote validation. State lives in
+# $R = ~/code/leap-scratch/remote: pool.tsv (one line per VM: id, role), lock/ID (held for the length of a lease),
+# ssh/ID (the ssh_config of the VM's current machine), shared/ID (the signature of the shared data last synced to it)
+# and affinity/ (the VM a checkout last ran on).
+R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
+REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
+
+# A lease ends with the VM due to stop after this many seconds without the next lease.
+IDLE_TTL=600
+# The longest a leased VM runs before Boat stops it, should its lease never end.
+LEASE_HOURS=12
+
+# Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
+# loses its VM for want of compute.
+BUDGET_FLOOR=5
+
+say() { echo "remote: $*" >&2; }
+
+# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts).
+bo() {
+  local i r
+  for i in $(seq 20); do
+    if r=$(boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
+      printf '%s\n' "$r"
+      return 0
+    fi
+    sleep $((i * 3))
+  done
+  say "boat $* failed: $r"
+  return 1
+}
+
+# budget_left: dollars of the plan's included compute left this billing period.
+budget_left() { bo limits | jq '.subscriptionRemainingSeconds / .creditSecondsPerDollar | floor'; }
+
+budget_check() {
+  local left
+  left=$(budget_left)
+  [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of the plan's compute is left; no VM starts"; return 1; }
+}
+
+vm_state() { bo info "$1" | jq -r .sandbox.state; }
+
+# vm_up ID: resume VM ID if it is not running, push its auto-stop out for the lease, wait for its disk, write its
+# ssh_config, and run vm-setup.sh on it (perf counters, job environment).
+vm_up() {
+  local id=$1 state
+  for _ in $(seq 60); do
+    state=$(vm_state "$id")
+    case $state in
+      ready|idle|running) break ;;
+      stopped|archived) budget_check; boat resume "$id" --json > /dev/null 2>&1 || true ;;
+      *) sleep 3 ;;
+    esac
+  done
+  bo extend "$id" --hours "$LEASE_HOURS" > /dev/null
+  # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
+  # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
+  # machine and is hydrated at once).
+  vm_ssh_config "$id"
+  vm_ssh "$id" 'until [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ]; do sleep 5; done'
+  vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh"
+}
+
+# vm_ssh_config ID: an ssh_config for the VM's current machine. `boat ssh` authorizes ~/.ssh/ascii_box_ed25519 and
+# pins the machine's host key under ~/.ssh/ascii_sandbox_known_hosts; the config uses the file holding the key the
+# machine presents.
+vm_ssh_config() {
+  local id=$1 info endpoint host port key file
+  for _ in $(seq 10); do boat ssh "$id" true && break; sleep 5; done
+  info=$(bo info "$id")
+  endpoint=$(jq -r '.sandbox.sshEndpoint // empty' <<< "$info")
+  if [ -n "$endpoint" ]; then host=${endpoint%:*}; port=${endpoint##*:}; else host=$(jq -r .sandbox.ip <<< "$info"); port=22; fi
+  key=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
+  file=$(grep -lF "$key" "$HOME"/.ssh/ascii_sandbox_known_hosts/* | head -1)
+  [ -n "$key" ] && [ -n "$file" ] || { say "no pinned host key for $id"; return 1; }
+  cat > "$R/ssh/$id.tmp" <<EOF
+Host $id
+  HostName $host
+  Port $port
+  User user
+  IdentityFile $HOME/.ssh/ascii_box_ed25519
+  IdentitiesOnly yes
+  UserKnownHostsFile $file
+  HostKeyAlias $(awk '{print $1}' "$file")
+  BatchMode yes
+  ServerAliveInterval 30
+  ServerAliveCountMax 6
+  ControlMaster auto
+  ControlPath $R/ssh/%n.ctl
+  ControlPersist 300
+EOF
+  mv "$R/ssh/$id.tmp" "$R/ssh/$id"
+}
+
+vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+# vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
+vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
+
+# vm_release ID: the VM stops IDLE_TTL seconds from now unless another lease takes it first.
+vm_release() { bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"; }
+
+# pool ROLE: the VMs of ROLE, one per line.
+pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
+
+# lease ROLE KEY: take a VM of ROLE, preferring the one KEY used last, waiting while all are leased. Sets LEASED (the
+# VM's id) and keeps its lock on descriptor LEASE_FD until the process exits or vm_release + unlock.
+lease() {
+  local role=$1 key=$2 prev id
+  prev=$(cat "$R/affinity/$key" 2>/dev/null || true)
+  local ids
+  ids=$( { [ -n "$prev" ] && pool "$role" | grep -x "$prev"; pool "$role" | grep -vx "${prev:-^}"; } || true)
+  [ -n "$ids" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+  local waited=
+  while :; do
+    for id in $ids; do
+      exec {LEASE_FD}>> "$R/lock/$id"
+      if flock -n "$LEASE_FD"; then
+        LEASED=$id
+        echo "$id" > "$R/affinity/$key"
+        return 0
+      fi
+      exec {LEASE_FD}>&-
+    done
+    [ -n "$waited" ] || { say "all $role VMs are leased; waiting"; waited=1; }
+    sleep 10
+  done
+}
+
+# shared_signature: what the shared data's sync depends on: every file's path, size and modification time.
+shared_signature() {
+  (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n %l %M' --filter="merge $REMOTE_DIR/shared.filter" ./ /nonexistent/ 2>/dev/null) | sha256sum | cut -c1-16
+}
+
+# sync_shared ID: bring the VM's copy of the shared data up to the host's (a no-op when the signature it was last
+# synced at is current).
+sync_shared() {
+  local id=$1 sig
+  sig=$(shared_signature)
+  [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$sig" ] && return 0
+  say "syncing shared data to $id"
+  # One rsync per top-level directory, each on a connection of its own: one ssh connection carries ~40 MB/s.
+  local root pids=() ok=0
+  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
+    (cd "$HOME/code/leap-scratch" && rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner --no-group \
+      --filter="merge $REMOTE_DIR/shared.filter" "./$root" "$id:/home/agent/code/leap-scratch/") & pids+=($!)
+  done
+  for root in "${pids[@]}"; do wait "$root" || ok=1; done
+  [ $ok = 0 ] || return 1
+  echo "$sig" > "$R/shared/$id"
+}
+
+# sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
+# the host, when their manifest or top-level entries changed since the last sync. Files equal to another checkout's
+# copy on the VM are hard-linked from it instead of sent.
+sync_packages() {
+  local id=$1 project=$2 sig key other
+  sig=$( { cat "$project/lake-manifest.json"; find "$project/.lake/packages" -maxdepth 3 -printf '%p %T@\n' | sort; } | sha256sum | cut -c1-16)
+  key=$(echo "$project" | sha256sum | cut -c1-16)
+  [ "$(cat "$R/shared/$id-$key" 2>/dev/null)" = "$sig" ] && return 0
+  say "syncing $project/.lake/packages to $id"
+  other=$(vm_ssh "$id" "ls -d /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/packages 2>/dev/null | grep -vx '$project/.lake/packages' | head -1" || true)
+  vm_ssh "$id" "mkdir -p '$project/.lake'"
+  vm_rsync "$id" -aH --delete ${other:+--link-dest="$other/"} "$project/.lake/packages/" "$id:$project/.lake/packages/"
+  echo "$sig" > "$R/shared/$id-$key"
+}
