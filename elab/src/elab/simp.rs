@@ -2390,16 +2390,20 @@ impl<C: Core> Elab<C> {
     /// `p = True`.
     pub(super) fn preprocess(&mut self, h: Expr, inv: bool) -> R<Vec<Expr>> {
         let saved = self.m.lctx();
+        // At reducible transparency throughout (`withReducible` / `withSimpGlobalConfig`): `¬p` stays a negation,
+        // under binders too.
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
-            // At reducible transparency (`withSimpGlobalConfig`): `¬p` stays a negation.
-            let (xs, body) = self.m.with_transparency(T::Reducible, |m| m.forall_telescope_reducing(t));
+            let (xs, body) = self.m.forall_telescope_reducing(t);
             let hx = self.m.st().apps(h, &xs);
             let mut out = Vec::new();
             self.preprocess_go(hx, body, inv, &mut out)?;
             out.into_iter().map(|p| self.m.mk_lambda(&xs, p)).collect::<R<Vec<_>>>()
         })();
+        self.m.set_transparency(t);
         self.m.set_lctx(saved);
         r
     }
