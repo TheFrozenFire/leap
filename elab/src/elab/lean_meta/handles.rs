@@ -639,8 +639,8 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
             let n = h.elab().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => bx(j as usize),
-                (E::FVar(x), 0) => fvar_name(h, x),
-                (E::MVar(m), 0) => mvar_name(h, m),
+                (E::FVar(x), 0) => { let name = fvar_name(h, x); inc(name); name },
+                (E::MVar(m), 0) => { let name = mvar_name(h, m); inc(name); name },
                 (E::Sort(l), 0) => level(h, l),
                 (E::Const(c, _), 0) => lean_name(h, c),
                 (E::Const(_, us), 1) => levels(h, us),
@@ -668,7 +668,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
                 (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
                 (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
                 (LNode::Param(n), 0) => lean_name(h, n),
-                (LNode::MVar(m), 0) => lmvar_name(h, m),
+                (LNode::MVar(m), 0) => { let name = lmvar_name(h, m); inc(name); name },
                 (n, _) => return trap(format!("field {i} of level {n:?}")),
             })
         }
