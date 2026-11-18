@@ -871,7 +871,8 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.m.mdecl(m).kind == MKind::Natural {
-                return err("refine: the term has unassigned metavariables");
+                let ty = self.m.mdecl(m).ty;
+                return err(format!("refine: the term has unassigned metavariables: ?{m} : {}", self.show(ty)));
             }
             new.push(m);
         }
