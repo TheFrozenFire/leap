@@ -1939,6 +1939,28 @@ impl Nested {
         }
         Ok(restored)
     }
+    /// Fully infer each nested occurrence at the block's parameters, with
+    /// only the block's formers declared, so every occurrence is well typed
+    /// on its own and not only as part of the constructor type it came from.
+    fn check_occurrences(&self, input: &mut Input) -> Result<()> {
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            self.ps.clone(),
+        );
+        ck.en.locals = self.locals.clone();
+        ck.en.local_binders = self.local_binders.clone();
+        let mut result = Ok(());
+        for &(_, occurrence) in &self.mapping {
+            if let Err(error) = ck.infer(occurrence, true) {
+                result = Err(error);
+                break;
+            }
+        }
+        (input.t, input.checks) = ck.into_parts();
+        result
+    }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
@@ -2456,6 +2478,8 @@ fn generate_nested(
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    nested.check_occurrences(input)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
