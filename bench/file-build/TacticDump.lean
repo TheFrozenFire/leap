@@ -15,6 +15,9 @@ where
 partial def hasAtom (s : Syntax) (value : String) : Bool :=
   s.isAtom && s.getAtomVal == value || s.getArgs.any (hasAtom · value)
 
+partial def hasKind (s : Syntax) (kind : Name) : Bool :=
+  s.getKind == kind || s.getArgs.any (hasKind · kind)
+
 def localSyntax (s : Syntax) : Bool :=
   [`Lean.Parser.Command.macro_rules, `Lean.Parser.Command.macro, `Lean.Parser.Command.notation,
    `Lean.Parser.Command.mixfix, `Lean.Parser.Command.syntax, `Lean.Parser.Command.elab_rules,
@@ -43,6 +46,7 @@ def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) : IO Unit :
     let nodeDepth ← depth.get
     depth.modify (· - 1)
     let .ofTacticInfo t := info | return
+    let .node .. := t.stx | return
     let .original .. := t.stx.getHeadInfo | return
     let some range := t.stx.getRange? | return
     if range.start == range.stop then return
@@ -72,7 +76,7 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
   elabCommandAtFrontend cmd
   let state ← getCommandState
   let info := state.infoState.substituteLazy.get
-  let names := info.trees.toArray.flatMap declarations
+  let names := (info.trees.toArray.flatMap declarations).toList.eraseDups.toArray
   let some range := cmd.getRange? | throw <| IO.userError "command has no source range"
   let first := (input.fileMap.toPosition range.start).line
   let last := (input.fileMap.toPosition range.stop).line
@@ -106,8 +110,9 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
       `Lean.Parser.Command.noncomputableSection, `Lean.Parser.Command.end,
       `Lean.Parser.Command.open, `Lean.Parser.Command.variable, `Lean.Parser.Command.universe,
       `Lean.Parser.Command.set_option, `Lean.Parser.Command.include, `Lean.Parser.Command.omit,
-      `Lean.Parser.Command.attribute, `Lean.Parser.Command.public, `Lean.Parser.Command.meta]
-    let scopes := if scopeKinds.contains cmd.getKind || localSyntax cmd then
+      `Lean.Parser.Command.public, `Lean.Parser.Command.meta]
+    let scopes := if scopeKinds.contains cmd.getKind || localSyntax cmd ||
+      (cmd.getKind == `Lean.Parser.Command.attribute && (hasAtom cmd "local" || hasKind cmd `Lean.Parser.Command.eraseAttr)) then
       scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx]) else scopes
     loop input selector h out mod scopes
 
