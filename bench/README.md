@@ -22,3 +22,5 @@ Measurements:
 - [Term-mode elaboration](term-elab.md): 991 term-mode Mathlib declarations to elaborate on top of Mathlib's environment, checked by leap-kernel against the stock declarations; stock Lean takes 158.2 G instructions.
 - [Verification elaboration](verif-elab.md): 1,036 declarations, term-mode and tactic proofs, from CompPoly, CompStark and the Aeneas Lean library, elaborated against their projects' environments under the same gate; stock Lean takes 350.9 G instructions.
 - [File builds](file-build.md): the end-to-end milestone; our stack builds every module of CompPoly, CompStark and the Aeneas Lean library from source (own parser, every command, leap-kernel, own module outputs, no fallback to stock), measured by modules built, equivalence to stock and instructions against stock `lean`.
+
+Large runs (file builds, boards, the validation's suites, the kernel's proof builds) run on Boat VMs through [remote-run](remote/README.md), the remote counterpart of the host's `heavy-run`.
