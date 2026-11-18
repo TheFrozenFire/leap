@@ -18,7 +18,10 @@ lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"' EXIT
 vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
+shared_read_lock
 sync_shared "$id" >> "$out/vm.log" 2>&1
+echo "shared data generation $(shared_generation)" >> "$out/vm.log"
+shared_read_unlock
 vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
 vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && cargo build --release -q && cd lean-meta && lake build -q" > "$out/build.log" 2>&1 || exit 3
 vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"

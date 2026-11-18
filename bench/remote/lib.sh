@@ -12,8 +12,9 @@ IDLE_TTL=600
 LEASE_HOURS=12
 
 # Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute.
+# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
 BUDGET_FLOOR=15
+BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
@@ -42,16 +43,32 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# role_type ROLE: the VM size ROLE runs on. Workers' focused jobs fit 16 GB (`large`); `worker-xl` (REMOTE_TYPE=xlarge)
-# is for the ones that do not, and validation and the kernel session keep `xlarge`.
-role_type() { case $1 in worker) echo large ;; *) echo xlarge ;; esac; }
+# role_type ROLE: the VM size ROLE runs on: `large` (16 GB), which workers' focused jobs, the validation's parts and the
+# kernel session's builds fit; `worker-xl` (REMOTE_TYPE=xlarge) is for workers' jobs that do not.
+role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 
-# vm_up ID TYPE: resume VM ID if it is not running (as size TYPE), push its auto-stop out for the lease, wait for its disk, write its
+# seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
+# (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed and the regress suite's data (kernel-vm.sh itself
+# brings a VM up as `kernel-seed`).
+seed_paths() {
+  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 /home/agent/.cargo/bin/cargo
+  case $1 in
+    kernel-seed) ;;
+    kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
+      /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
+      /home/agent/bench/arena/_build/tests/mathlib.ndjson "${KERNEL_DATA[@]}" ;;
+    *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
+      /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+  esac
+}
+
+# vm_up ID ROLE: resume VM ID if it is not running (as ROLE's size), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
 # Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
 # whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
 vm_up() {
-  local id=$1 type=$2 info state health cur r
+  local id=$1 role=$2 type info state health cur r
+  type=$(role_type "$role")
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
     state=$(jq -r .sandbox.state <<< "$info")
@@ -87,10 +104,7 @@ vm_up() {
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
-  missing=$(vm_ssh "$id" 'for f in /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 \
-    /home/agent/.cargo/bin/cargo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl \
-    /home/agent/code/leap-scratch/verif-elab/corpus.jsonl /home/agent/code/leap-scratch/snap/mathlib \
-    /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean; do [ -e $f ] || echo $f; done') ||
+  missing=$(vm_ssh "$id" "for f in $(seed_paths "$role"); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
@@ -113,7 +127,7 @@ lease_up() {
   while :; do
     lease "$1" "$2" || return 1
     local status=0
-    vm_up "$LEASED" "$(role_type "$1")" || status=$?
+    vm_up "$LEASED" "$1" || status=$?
     [ "$status" != 0 ] || return 0
     exec {LEASE_FD}>&-
     if [ "$status" = 2 ]; then
@@ -347,4 +361,38 @@ requalify() {
       say "requalified $id ($role): its disk came up"
     )
   done < <(cat "$R/quarantine.tsv" 2>/dev/null)
+}
+
+# The shared data's generation: a number shared-write increments after each regeneration of the shared data, which it
+# runs under the exclusive lock $R/shared.lock. Readers take the lock shared: a job for its sync, a validation for its
+# whole run, so that nothing reads a regeneration's half-written state and one validation reads one generation.
+shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
+
+# shared_read_lock: take the shared data's lock shared (descriptor SHARED_FD), waiting while a regeneration runs or
+# waits to run (so readers cannot starve it). A no-op inside a regeneration (REMOTE_SHARED_WRITER) or under a reader
+# that holds the lock for its children (REMOTE_SHARED_HELD).
+shared_read_lock() {
+  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
+  local pid waited=
+  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
+    [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
+    sleep 10
+  done
+  exec {SHARED_FD}>> "$R/shared.lock"
+  flock -s "$SHARED_FD"
+}
+
+shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
+
+# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# once; removed when the compute left is above BUDGET_WARN again).
+budget_warn() {
+  local left
+  left=$(budget_left) || return 0
+  if [ "$left" -lt "$BUDGET_WARN" ]; then
+    [ -e "$R/budget-warning" ] && return 0
+    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+  else
+    rm -f "$R/budget-warning"
+  fi
 }
