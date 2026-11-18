@@ -23,6 +23,8 @@ mapfile -t vms < <(pool validate)
 [ ${#vms[@]} -ge ${#lanes[@]} ] || { say "need ${#lanes[@]} validate VMs, pool.tsv has ${#vms[@]}"; exit 1; }
 tree=/home/agent/validate/tree
 start=$(date +%s)
+# However the run ends, no validation VM is left running.
+trap 'rm -rf "${products:-}"; for id in "${vms[@]}"; do bo stop "$id" > /dev/null; done' EXIT
 
 # up ID: lease, resume and prepare one VM: SHA checked out at $tree, the shared data synced, OUT cleared.
 up() {
@@ -52,7 +54,6 @@ up "$builder"
 vm_ssh "$builder" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1
 echo "build: $(( ($(date +%s) - start) / 60 )) min" >> "$out/timing.txt"
 products=$(mktemp -d)
-trap 'rm -rf "$products"' EXIT
 vm_rsync "$builder" -a "$builder:$tree/elab/target/release/leap-elab" "$products/"
 vm_rsync "$builder" -a "$builder:$tree/elab/lean-meta/.lake" "$products/"
 
