@@ -194,7 +194,6 @@ impl<C: Core> Elab<C> {
             }
             let xs = me.elab_binders(binders)?;
             let t = me.elab_type(ty)?;
-            me.synthesize(Postpone::No)?;
             let t = me.m.instantiate_mvars(t);
             me.m.mk_forall(&xs, t)
         });

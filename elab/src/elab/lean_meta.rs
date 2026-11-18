@@ -118,6 +118,7 @@ pub struct HostFns {
     proposition_whnf: u32,
     constructor_prime: [u32; 4],
     unfold_queries: [u32; 2],
+    transform_visit: [u32; 3],
     discr_tree: [u32; 4],
     discr_keys: [u32; 5],
     never_extract: [u32; 2],
@@ -226,6 +227,8 @@ pub struct MetaHost<C: Core> {
     forward_depth: usize,
     /// The module's messages so far, as `line:column: severity: text`.
     module_messages: Vec<String>,
+    /// The options of the project and a source scope's options (`options::memoized`), owned.
+    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -335,6 +338,47 @@ pub(crate) struct Logged {
 #[derive(Clone, Default)]
 struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
+
+/// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
+/// counters remain live when its environment is restored.
+pub(in crate::elab) struct EnvironmentCheckpoint {
+    records: Records,
+    runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
+}
+
+pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoint {
+    let ptr = META.get();
+    let runtime = if ptr.is_null() { None } else {
+        let m = unsafe { &mut *(ptr as *mut Meta<C>) };
+        let core_env = m.rt.host.core_state.map(|cell| {
+            let env = unsafe { ctor_get(*cell_val(cell), 0) };
+            (cell, env::State::retain(env))
+        });
+        Some((env::checkpoint(&mut m.rt.host.exts), core_env))
+    };
+    EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
+}
+
+pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint) {
+    RECORDS.with(|r| r.replace(saved.records.clone()));
+    let ptr = META.get();
+    if ptr.is_null() { return; }
+    let m = unsafe { &mut *(ptr as *mut Meta<C>) };
+    env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some((_, Some((cell, env)))) = &saved.runtime
+        && m.rt.host.core_state == Some(*cell)
+    {
+        unsafe {
+            let old = *cell_val(*cell);
+            let state = if is_exclusive(old) { old } else { copy_ctor(old) };
+            if state != old { dec(old); }
+            dec(ctor_get(state, 0));
+            inc(env.0);
+            ctor_set(state, 0, env.0);
+            *cell_val(*cell) = state;
+        }
+    }
+}
 
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
@@ -632,6 +676,7 @@ impl<C: Core> Meta<C> {
             messages: Vec::new(),
             forward_depth: 0,
             module_messages: Vec::new(),
+            options_memo: FxHashMap::default(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -695,6 +740,7 @@ impl<C: Core> Meta<C> {
             assign: fun(&mut rt, "Lean.assignExp"),
             mk_local_decl: fun(&mut rt, "Lean.LocalContext.mkLocalDecl"),
             mk_let_decl: fun(&mut rt, "Lean.LocalContext.mkLetDecl"),
+            mk_aux_decl: fun(&mut rt, "Lean.LocalContext.mkAuxDecl"),
             lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
             mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
@@ -708,6 +754,7 @@ impl<C: Core> Meta<C> {
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
+            transform_visit: terms::transform::callbacks(&mut rt),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
             never_extract: ["Lean.neverExtractAttr", "Lean.TagAttribute.hasTag"].map(|n| fun(&mut rt, n)),
@@ -1592,7 +1639,11 @@ pub fn preload<C: Core>() {
 /// is discarding (the elaborator's `reset`, for each declaration a run or a file elaborates).
 pub fn forget_terms<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
-        m.rt.host.exts.forget_terms();
+        if file_build() {
+            m.rt.host.exts.forget_file_terms();
+        } else {
+            m.rt.host.exts.forget_terms();
+        }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();

@@ -311,6 +311,7 @@ impl Kinds {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Graph {
     pub nodes: Vec<P>,
+    #[serde(with = "info_cache")]
     infos: Vec<Option<Rc<PInfo>>>,
     /// The Lean functions parsers take as arguments.
     #[serde(skip)]
@@ -353,21 +354,20 @@ impl Graph {
         if let Some(i) = &self.infos[id as usize] {
             return i.clone();
         }
-        let i = Rc::new(self.compute_info(id));
+        let i = self.compute_info(id);
         self.infos[id as usize] = Some(i.clone());
         i
     }
-    fn compute_info(&mut self, id: Pid) -> PInfo {
+    fn compute_info(&mut self, id: Pid) -> Rc<PInfo> {
         let p = self.nodes[id as usize].clone();
         let same = |g: &mut Graph, q: Pid| (*g.info(q)).clone();
-        match p {
+        let info = match p {
             P::Hole(n) => panic!("parser info of {n:?} while it is being defined"),
-            P::Lean(_, _, i) => (*i).clone(),
+            P::Lean(_, _, i) | P::Mk(_, i) => return i,
             P::Pp(_) => PInfo::eps(),
-            P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => same(self, q),
+            P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => return self.info(q),
             P::Node(n, q) | P::TrailingNodeAux(n, q) => same(self, q).node(n),
-            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => same(self, q),
-            P::Mk(_, i) => (*i).clone(),
+            P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => return self.info(q),
             P::AndThen(a, b) | P::WithAntiquotSuffixSplice(_, a, b) => {
                 let (a, b) = (same(self, a), same(self, b));
                 PInfo { first: a.first.seq(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
@@ -398,6 +398,65 @@ impl Graph {
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
             P::FieldIdxFn => PInfo::atomic("fieldIdx"),
             P::WithoutInfo(_) | P::RawIdentNoAntiquot | P::ErrorAtSavedPos(..) | P::NotFollowedBy(..) | P::CheckColEq(_) | P::CheckColGt(_) | P::CheckLineEq(_) | P::CheckNoImmediateColon | P::Eoi | P::Category(..) | P::PushNone | P::CommentBody | P::Unsupported(_) | P::IfVerso(..) | P::TakeUntil(_) | P::TakeWhile(_) | P::Ch(..) | P::Raw(..) | P::FinishCommentBlock(..) | P::CheckStackTop(..) | P::InterpolatedStr(_) | P::ParserOfStack(..) => PInfo::unknown(),
+        };
+        Rc::new(info)
+    }
+}
+
+/// Preserve immutable parser-info sharing in the dependency cache.
+mod info_cache {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    pub fn serialize<S: serde::Serializer>(infos: &[Option<Rc<PInfo>>], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut ids = FxHashMap::default();
+        let mut values = Vec::new();
+        let slots: Vec<_> = infos.iter().map(|info| info.as_ref().map(|info| {
+            *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
+                let id = u32::try_from(values.len()).expect("parser info index");
+                values.push(&**info);
+                id
+            })
+        })).collect();
+        (values, slots).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Option<Rc<PInfo>>>, D::Error> {
+        let (values, slots): (Vec<Rc<PInfo>>, Vec<Option<u32>>) = Deserialize::deserialize(deserializer)?;
+        slots.into_iter().map(|slot| slot.map(|id| values.get(id as usize).cloned()
+            .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))).transpose()).collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn wrappers_share_info_after_cache_roundtrip() {
+            let mut graph = Graph::default();
+            let token = graph.add(P::SymbolNoAntiquot("token".into()));
+            let node = graph.add(P::Node(Name(7), token));
+            let mut wrapped = node;
+            for _ in 0..64 {
+                wrapped = graph.add(P::WithPosition(wrapped));
+                graph.info(wrapped);
+            }
+            let unread = graph.add(P::Alias(wrapped));
+            let info = graph.info(node);
+            assert!(Rc::ptr_eq(&info, &graph.info(wrapped)));
+            assert_eq!(info.tokens.as_slice(), &[Rc::<str>::from("token")]);
+            assert_eq!(info.kinds, vec![Name(7)]);
+            let inner = graph.info(token);
+            assert!(!Rc::ptr_eq(&inner, &info));
+            assert!(inner.kinds.is_empty());
+
+            let bytes = bincode::serialize(&graph).unwrap();
+            let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
+            let info = restored.info_cached(node);
+            assert!(Rc::ptr_eq(&info, &restored.info_cached(wrapped)));
+            assert!(Rc::ptr_eq(&info, &restored.info(unread)));
+            assert_eq!(info.kinds, vec![Name(7)]);
+            assert_eq!(bincode::serialize(&restored.info_cached(token)).unwrap(), bincode::serialize(&inner).unwrap());
         }
     }
 }

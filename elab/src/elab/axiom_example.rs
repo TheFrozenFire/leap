@@ -105,33 +105,45 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         self.decl_name = name;
         self.set_exporting(false);
-        let (entries, consts, env0) = (self.new_entries.len(), self.effects.consts.len(), self.m.env().len());
-        let adoptions = self.m.adoptions();
+        let entries = self.new_entries.len();
+        let effects = std::mem::take(&mut self.effects);
+        let realized = self.async_realized.clone();
+        let branch_realized = self.branch_realized.clone();
+        let simp_const_thms = self.simp_const_thms.clone();
+        let rec_eqn_infos = self.rec_eqn_infos.clone();
+        let realized_undo = self.realized_undo.len();
+        let lean_environment = super::lean_meta::environment_checkpoint::<C>();
+        let matchers = self.module_matchers.len();
+        let aux_lemmas = self.module_aux_lemmas.len();
+        let aux_restore = self.aux_restore.len();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        // An example's constants, metadata and native caches live in a discarded environment branch.
+        let env = self.m.realization_environment(false);
+        let inner = self.m.fork_realization(&env);
+        let parent = std::mem::replace(&mut self.m, inner);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
         let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
+        self.freeze_info_trees();
+        let inner = std::mem::replace(&mut self.m, parent);
+        self.m.restore_realization(inner);
+        super::lean_meta::restore_environment::<C>(&lean_environment);
         self.in_example = outer;
+        super::lean_meta::forget_terms::<C>();
         self.scope = scope;
         self.new_entries.truncate(entries);
-        self.effects.consts.truncate(consts);
+        self.effects = effects;
+        self.async_realized = realized;
+        self.branch_realized = branch_realized;
+        self.simp_const_thms = simp_const_thms;
+        self.rec_eqn_infos = rec_eqn_infos;
+        self.realized_undo.truncate(realized_undo);
+        self.module_matchers.truncate(matchers);
+        self.module_aux_lemmas.truncate(aux_lemmas);
+        self.aux_restore.truncate(aux_restore);
         self.aux_decls.clear();
-        // What it added to the environment goes with it, realizations of other constants and the realizations of
-        // other modules it adopted included: a later declaration realizes them again.
-        if let Some(a) = adoptions {
-            self.m.restore_adoptions(a);
-        }
-        let added: Vec<Name> = self.m.env().since(env0).iter().map(|c| c.name).collect();
-        for n in added {
-            if self.m.env().get_indexed(n).is_some_and(|(i, _)| i >= env0) {
-                self.m.forget_const(n).map_err(crate::meta::Ex::Error)?;
-                self.unregister_name_prefixes(n);
-                self.branch_realized.remove(&n);
-                self.async_realized.remove(&n);
-            }
-        }
         r.map(|_| ())
     }
 }

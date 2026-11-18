@@ -60,6 +60,7 @@ impl<C: Core> Elab<C> {
 
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
+        let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
@@ -75,6 +76,9 @@ impl<C: Core> Elab<C> {
             {
                 self.m.adopt_const(&c, Exported::Axiom);
             }
+        }
+        if old != (self.branch_realized.contains(&n), self.async_realized.contains(&n)) {
+            self.realized_undo.push((n, old.0, old.1));
         }
     }
 
@@ -98,7 +102,7 @@ impl<C: Core> Elab<C> {
     /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
-    fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
+    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
         }

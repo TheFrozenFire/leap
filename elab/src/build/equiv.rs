@@ -6,8 +6,11 @@
 //! scopes; such names compare up to one injective renaming per module,
 //! and one present on one side only does not count. A binder name with macro scopes, which no other declaration
 //! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
-//! fields, types, and values for all but theorems. The elaboration-data records (`TermElab.lean meta`) must be the
-//! same set under the same renaming, a record that mentions an auxiliary constant present on one side only left out.
+//! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
+//! theorem's proof is, their statements included. Stock's structurally identical copies of an auxiliary
+//! declaration may map to a single one of ours. The elaboration-data records (`TermElab.lean meta`) must be the same
+//! set under the same renaming, a record that mentions an auxiliary constant present on one side only, and the namespace
+//! record of a namespace only auxiliary constants are in, left out.
 //! A module is compatible when what importers read is: the exported constants in their export forms, the
 //! elaboration-data records and the parser entries.
 use crate::env::{Const, Kind, Store};
@@ -33,8 +36,11 @@ pub struct Report {
     pub renamed: Vec<(Name, Name)>,
     /// The auxiliary constants of stock's and of ours the renaming pairs with none of the other side's.
     pub one_sided: [Vec<Name>; 2],
-    /// The namespaces (canonical name arrays) of stock's and of ours only one-sided auxiliary constants are in.
-    pub one_sided_namespaces: [Vec<String>; 2],
+    /// The auxiliary theorems stock's and our definition bodies use (with those their statements use): free proofs.
+    pub free: [FxHashSet<Name>; 2],
+    /// The namespaces (canonical name arrays) of stock's and of ours only auxiliary constants are in: `addDecl`
+    /// registers them for auxiliary declarations, which compare free.
+    pub aux_namespaces: [Vec<String>; 2],
 }
 
 impl Report {
@@ -76,9 +82,15 @@ enum Undo {
 }
 
 /// The renaming from stock's names to ours, made as the comparison meets them: an auxiliary name may map to any one
-/// auxiliary name, every other name to itself, and no two names to the same.
+/// auxiliary name, every other name to itself, and no two names to the same, except stock's structurally identical
+/// copies of one auxiliary declaration, which may map to a single one of ours.
 struct Renaming<'a> {
     st: &'a Store,
+    /// Stock's constants by name.
+    stock: &'a FxHashMap<Name, &'a Const>,
+    /// The auxiliary theorems of stock's module and of ours that definition bodies use, and those their statements
+    /// use: proofs, free as a theorem's proof is, statements included.
+    aux_thms: &'a [FxHashSet<Name>; 2],
     map: FxHashMap<Name, Name>,
     inv: FxHashMap<Name, Name>,
     /// The renaming of the declaration being compared's binder names with macro scopes.
@@ -89,7 +101,7 @@ struct Renaming<'a> {
     trail: Vec<Undo>,
 }
 
-impl Renaming<'_> {
+impl<'a> Renaming<'a> {
     fn rollback(&mut self, to: usize) {
         while self.trail.len() > to {
             match self.trail.pop().expect("an entry") {
@@ -115,13 +127,40 @@ impl Renaming<'_> {
         if let Some(&m) = self.map.get(&a) {
             return m == b;
         }
-        if (a != b && !(auxiliary(&self.st.names, a) && auxiliary(&self.st.names, b))) || self.inv.contains_key(&b) {
+        if a != b && !(auxiliary(&self.st.names, a) && auxiliary(&self.st.names, b)) {
             return false;
+        }
+        if let Some(&other) = self.inv.get(&b) {
+            // Another of stock's names maps to `b` already: `a` may too when stock's two declarations are copies.
+            if !self.copies(other, a) {
+                return false;
+            }
+            self.map.insert(a, b);
+            self.trail.push(Undo::Map(a));
+            return true;
         }
         self.map.insert(a, b);
         self.inv.insert(b, a);
         self.trail.extend([Undo::Map(a), Undo::Inv(b)]);
         true
+    }
+    /// Whether stock's constants `a` and `b` are structurally identical, up to their own names and a renaming of
+    /// the auxiliary names they mention.
+    fn copies(&self, a: Name, b: Name) -> bool {
+        let (Some(x), Some(y)) = (self.stock.get(&a), self.stock.get(&b)) else { return false };
+        let mut r = Renaming::new(self.st, self.stock, self.aux_thms);
+        r.difference(x, y).is_none()
+    }
+    fn new(st: &'a Store, stock: &'a FxHashMap<Name, &'a Const>, aux_thms: &'a [FxHashSet<Name>; 2]) -> Self {
+        Renaming { st, stock, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() }
+    }
+    /// The auxiliary theorem `e` applies, if any.
+    fn aux_proof(&self, e: Expr, side: usize) -> Option<Name> {
+        let head = self.st.ex.app_head(e).0;
+        match self.st.ex.get(head) {
+            E::Const(n, _) if self.aux_thms[side].contains(&n) => Some(n),
+            _ => None,
+        }
     }
     /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
     fn binder(&mut self, a: Name, b: Name) -> bool {
@@ -164,6 +203,10 @@ impl Renaming<'_> {
                 continue;
             }
             self.trail.push(Undo::Seen(a, b));
+            // A proof by an auxiliary theorem a definition body uses is free, the theorem's statement included.
+            if self.aux_proof(a, 0).is_some() && self.aux_proof(b, 1).is_some() {
+                continue;
+            }
             let ex = &self.st.ex;
             let ok = match (ex.get(a), ex.get(b)) {
                 (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) => i == j,
@@ -282,18 +325,27 @@ impl Renaming<'_> {
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
-    let r = declarations(&st, &s, &o, &[]);
+    let r = declarations(&st, &s, &o);
     (st, r)
 }
 
-/// Structural comparison in a shared store, extending an established renaming of auxiliary names. An auxiliary
-/// constant one side has and the other does not is not a difference.
-pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)]) -> Report {
+/// Structural comparison in a shared store. An auxiliary constant one side has and the other does not is not a
+/// difference.
+pub fn declarations(st: &Store, s: &[Const], o: &[Const]) -> Report {
+    let free = [s, o].map(|cs| body_proofs(st, cs));
+    compare(st, s, o, &[], free)
+}
+
+/// [`declarations`] extending an established renaming of auxiliary names, with the proofs definition bodies use
+/// (`free`, stock's and ours) as found on the full constants (an export form drops bodies).
+fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free: [FxHashSet<Name>; 2]) -> Report {
     let mut r = Report::default();
     {
         let by_name: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
         let mut paired: FxHashSet<Name> = FxHashSet::default();
-        let mut rn = Renaming { st, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
+        let stock_by_name: FxHashMap<Name, &Const> = s.iter().map(|c| (c.name, c)).collect();
+        let aux_thms = free;
+        let mut rn = Renaming::new(st, &stock_by_name, &aux_thms);
         for &(a, b) in renamed {
             assert!(rn.name(a, b), "an injective hygienic renaming");
         }
@@ -302,6 +354,11 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
         loop {
             let before = pending.len();
             pending.retain(|c| {
+                // A proof a definition body uses compares free: neither paired nor a difference.
+                if aux_thms[0].contains(&c.name) {
+                    one_sided.push(c.name);
+                    return false;
+                }
                 let aux = auxiliary(&st.names, c.name);
                 let target = match rn.map.get(&c.name) {
                     Some(&m) => m,
@@ -342,19 +399,54 @@ pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name
         r.extra = o.iter().filter(|c| !paired.contains(&c.name) && !auxiliary(&st.names, c.name)).map(|c| c.name).collect();
         let ours_one_sided = o.iter().filter(|c| !paired.contains(&c.name) && auxiliary(&st.names, c.name)).map(|c| c.name).collect();
         r.one_sided = [one_sided, ours_one_sided];
-        r.one_sided_namespaces = [0, 1].map(|side| {
+        r.aux_namespaces = [0, 1].map(|side| {
             let cs = if side == 0 { s } else { o };
-            let lone: FxHashSet<Name> = r.one_sided[side].iter().copied().collect();
-            let others: FxHashSet<String> = cs.iter().filter(|c| !lone.contains(&c.name)).flat_map(|c| namespaces_of(&st.names, c.name)).collect();
-            let mut ns: Vec<String> = lone.iter().flat_map(|&n| namespaces_of(&st.names, n)).filter(|p| !others.contains(p)).collect();
+            let (aux, user): (Vec<&Const>, Vec<&Const>) = cs.iter().partition(|c| auxiliary(&st.names, c.name));
+            let others: FxHashSet<String> = user.iter().flat_map(|c| namespaces_of(&st.names, c.name)).collect();
+            let mut ns: Vec<String> = aux.iter().flat_map(|c| namespaces_of(&st.names, c.name)).filter(|p| !others.contains(p)).collect();
             ns.sort();
             ns.dedup();
             ns
         });
+        r.free = aux_thms.clone();
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
     }
     r
+}
+
+/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or an equation theorem's statement
+/// mentions, and those their statements mention, transitively.
+fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
+    let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, c)).collect();
+    let is_proof = |n: Name| by_name.get(&n).is_some_and(|c| matches!(c.kind, Kind::Thm { .. }) && auxiliary(&st.names, n));
+    let mut out = FxHashSet::default();
+    // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
+    let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
+    let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
+        Kind::Def { value, .. } | Kind::Opaque { value } => Some(*value),
+        Kind::Thm { .. } if equation(c.name) => Some(c.ty),
+        _ => None,
+    }).collect();
+    let mut seen = FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.ex.get(e) {
+            E::Const(n, _) => {
+                if is_proof(n) && out.insert(n) {
+                    todo.push(by_name[&n].ty);
+                }
+            }
+            E::App(f, a) => todo.extend([f, a]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+            E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+            E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `v` as JSON with each object's keys in order.
@@ -413,13 +505,13 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
-/// other's does not count, nor the namespace record of a namespace only such constants are in.
+/// other's does not count, nor the namespace record of a namespace only auxiliary constants are in.
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
         let json = |ns: &[Name]| -> FxHashSet<String> { ns.iter().map(|&n| canonical(&crate::run::name_json(names, n))).collect() };
         let one_sided = json(&r.one_sided[side]);
-        let namespaces: FxHashSet<&String> = r.one_sided_namespaces[side].iter().collect();
+        let namespaces: FxHashSet<&String> = r.aux_namespaces[side].iter().collect();
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).expect("a JSON record");
@@ -427,7 +519,8 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
                 continue;
             }
             let v = if side == 0 { to.apply(v) } else { v };
-            *m.entry(canonical(&v)).or_default() += 1;
+            // A set: stock's records of copies that map to one auxiliary declaration of ours become one.
+            m.insert(canonical(&v), 1);
         }
         m
     };
@@ -608,7 +701,7 @@ pub fn incompatibility(st: &Store, stock: &[Const], ours: &[Const], r: &Report, 
         Some(out)
     };
     let (Some(s), Some(o)) = (seen(stock, visibility[0]), seen(ours, visibility[1])) else { return Some("a constant of unknown export form".to_string()) };
-    let mut p = declarations(st, &s, &o, &r.renamed);
+    let mut p = compare(st, &s, &o, &r.renamed, r.free.clone());
     p.missing_records = r.missing_records.clone();
     p.extra_records = r.extra_records.clone();
     p.first_difference(&st.names).or_else(|| (!ordered_records(&st.names, parser[0], parser[1], r)).then(|| "parser entries differ".to_string()))

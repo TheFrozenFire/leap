@@ -4,7 +4,8 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Objects {
-    stable: FxHashMap<usize, (O, O)>,
+    /// Each key owns one reference to its input; the value owns the converted result.
+    stable: FxHashMap<usize, O>,
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: super::persistent::Persistent,
     generation: usize,
@@ -52,11 +53,11 @@ fn shell(o: O) -> O {
 
 impl Objects {
     fn clear_memo(&mut self) {
-        for (_, (input, output)) in self.stable.drain() {
+        for (input, output) in self.stable.drain() {
             if !is_scalar(output) && !output.is_null() && unsafe { (*output).rc } == 0 {
                 self.persistent.insert(output as usize);
             }
-            dec(input);
+            dec(input as O);
             dec(output);
         }
     }
@@ -88,7 +89,7 @@ impl Objects {
             inc(root);
             return Ok((root, true));
         }
-        if let Some(&(_, output)) = self.stable.get(&key) {
+        if let Some(&output) = self.stable.get(&key) {
             inc(output);
             return Ok((output, true));
         }
@@ -115,7 +116,7 @@ impl Objects {
                     if self.persistent.contains(key) {
                         continue;
                     }
-                    if let Some(&(_, output)) = self.stable.get(&key) {
+                    if let Some(&output) = self.stable.get(&key) {
                         inc(output);
                         values.insert(key, (output, true));
                         continue;
@@ -256,7 +257,7 @@ impl Objects {
                     self.persistent.insert(key);
                 } else if stable {
                     inc(o); inc(output);
-                    self.stable.insert(key, (o, output));
+                    self.stable.insert(key, output);
                 }
             }
             let (output, immutable) = value(root, &values);
@@ -278,7 +279,7 @@ mod tests {
         let output = mk_string("output");
         let mut objects = Objects::default();
         inc(input); inc(output);
-        objects.stable.insert(input as usize, (input, output));
+        objects.stable.insert(input as usize, output);
         objects.versions.insert(7);
         objects.clear_memo();
         assert_eq!(unsafe { (*input).rc }, 1);

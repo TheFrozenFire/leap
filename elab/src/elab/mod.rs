@@ -366,6 +366,8 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// Realization marks changed since the declaration began, for restoring failed branches.
+    pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -504,6 +506,7 @@ impl<C: Core> Elab<C> {
             branch_aux: Default::default(),
             async_realized: Default::default(),
             branch_realized: Default::default(),
+            realized_undo: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
@@ -552,6 +555,7 @@ impl<C: Core> Elab<C> {
         lean_meta::forget_terms::<C>();
         self.branch_aux.clear();
         self.branch_realized.clear();
+        self.realized_undo.clear();
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();
@@ -1827,27 +1831,41 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
         let e2 = m.st().head_beta(e2);
         return expand_coe_go(m, e2, depth + 1);
     }
+    // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
+    // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
             let f2 = expand_coe_go(m, f, depth + 1);
             let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1)).collect();
-            let r = m.st().apps(f2, &args2);
-            if f2 != f && matches!(m.st().get(f2), E::Lam(..)) { m.st().head_beta(r) } else { r }
+            m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().pi(x, bi, t2, b2)
+        }
+        E::Let(x, t, v, b, nd) => {
+            let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = m.st().head_beta(t2);
+            let v2 = expand_coe_go(m, v, depth + 1);
+            let b2 = expand_coe_go(m, b, depth + 1);
+            m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
             let x2 = expand_coe_go(m, x, depth + 1);
             m.st().mdata(kv, x2)
+        }
+        E::Proj(s, i, x) => {
+            let x2 = expand_coe_go(m, x, depth + 1);
+            m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,
     }

@@ -16,11 +16,15 @@ impl<C: Core> Elab<C> {
     /// `inductive_fixpoint`, `f.mutual_induct` of the first function of a clique of them; `f.fixpoint_induct` of a
     /// clique of `partial_fixpoint`s, `f.mutual_fixpoint_induct` of its first function. The name's function and
     /// whether the principle is the clique's.
-    pub(in crate::elab) fn reserved_fixpoint_induct_name(&self, name: Name) -> Option<(Name, bool)> {
+    pub(in crate::elab) fn reserved_fixpoint_induct_name(&mut self, name: Name) -> Option<(Name, bool)> {
         let names = &self.m.st_ref().names;
-        let s = names.last_str(name)?;
+        let s = names.last_str(name)?.to_string();
+        if !matches!(s.as_str(), "coinduct" | "induct" | "mutual_induct" | "fixpoint_induct" | "mutual_fixpoint_induct") {
+            return None;
+        }
         let p = names.prefix(name);
-        let info = self.pf_eqn_infos.get(&p)?;
+        let info = self.pf_eqn_info(p)?;
+        let s = s.as_str();
         let idx = info.decl_names.iter().position(|&d| d == p)?;
         match s {
             "coinduct" => (info.types[idx] == FixpointType::Coinductive).then_some((p, false)),
@@ -34,7 +38,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `deriveInduction` (not `strong`).
     pub(in crate::elab) fn derive_fixpoint_induction(&mut self, name: Name, mutual: bool) -> R<()> {
-        let Some(info) = self.pf_eqn_infos.get(&name).cloned() else {
+        let Some(info) = self.pf_eqn_info(name) else {
             return err(format!("{} is not defined by partial_fixpoint", self.m.st_ref().names.display(name)));
         };
         let idx = info.decl_names.iter().position(|&d| d == name).expect("a clique function");

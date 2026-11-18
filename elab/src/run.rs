@@ -80,11 +80,15 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         e.module_aux_lemmas = Vec::new();
         e.m.qlog_start(i);
         if opts.module_env { e.m.inst_trie.prepare_reads(); }
+        // The preamble is elaborated before the count starts, as stock's replay elaborates it before reading its
+        // counter (`TermElab.replayOne`).
+        let pre = e.process_preamble(&preamble);
+        if pre.is_ok() {
+            e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
+        }
         if profiling { profile_declaration(i, true); }
         let i0 = crate::instr::count();
-        let r = (|| {
-            let vars = e.process_preamble(&preamble)?;
-            e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
+        let r = pre.and_then(|vars| {
             if v["predefDev"].as_bool() == Some(true) {
                 e.predef_dev(&hidden)
             } else {
@@ -92,7 +96,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 e.command_aux_name_idx = 1;
                 e.with_command_aux_names(|e| e.elab_declaration(&decl, &vars))
             }
-        })();
+        });
         // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails;
         // they are the declaration's whether or not it failed otherwise (an abort's message is made of them).
         let r = match r {

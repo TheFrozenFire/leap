@@ -25,6 +25,10 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// A persistent environment checkpoint, independent of metavariable assignments.
+    fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Restore the environment; whether its constants, metadata or module views changed.
+    fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -62,6 +66,8 @@ pub trait Core: 'static {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Register the structural pre-definition from which unfolding equations are stated.
+    fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
     /// Drop constant `n` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
     /// lookup finds it and a constant of its name may be added again. An error when the kernel has declared it.
     fn forget_const(&mut self, n: Name) -> Result<(), String>;
@@ -70,10 +76,7 @@ pub trait Core: 'static {
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
     /// `WF.eqnInfoExt`).
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
-    /// The modules' adoptions of other modules' realizations, `None` without modules.
-    fn adoptions(&self) -> Option<crate::modules::Adoptions>;
-    /// Back to the adoptions [`Core::adoptions`] gave.
-    fn restore_adoptions(&mut self, a: crate::modules::Adoptions);
+
     /// `Meta::adopt_stand_in_realization`.
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
@@ -345,6 +348,8 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -359,6 +364,7 @@ impl Core for Meta {
         &self.info
     }
     fn info_mut(&mut self) -> &mut Info {
+        self.environment_generation += 1;
         &mut self.info
     }
     fn k(&self) -> &Known {
@@ -407,6 +413,15 @@ impl Core for Meta {
     fn truncate_aux(&mut self, len: usize) {
         self.aux.truncate(len);
     }
+    fn register_structural_eqn(&mut self, name: Name, mut info: crate::env::StructuralEqnInfo) {
+        info.ty = self.instantiate_mvars(info.ty);
+        info.value = self.instantiate_mvars(info.value);
+        info.ty = self.st.persist(info.ty).expect("persistent structural type");
+        info.value = self.st.persist(info.value).expect("persistent structural value");
+        info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
+        self.env.structural.insert(name, info);
+        self.environment_generation += 1;
+    }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
@@ -428,14 +443,7 @@ impl Core for Meta {
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]> {
         self.wf_eqn_info(n).map(|i| i.decl_names.as_slice())
     }
-    fn adoptions(&self) -> Option<crate::modules::Adoptions> {
-        self.modules.as_ref().map(|m| m.adoptions())
-    }
-    fn restore_adoptions(&mut self, a: crate::modules::Adoptions) {
-        if let Some(m) = self.modules.as_mut() {
-            m.restore_adoptions(a);
-        }
-    }
+
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
