@@ -181,7 +181,7 @@ pub struct Exts {
     /// Immutable imported-module descriptors shared by headers with the same effective import flags.
     imported_modules: FxHashMap<(Name, u8), O>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
-    build_data: FxHashMap<(u32, bool), O>,
+    build_data: FxHashMap<(u32, bool), State>,
     /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
     extra_owners: FxHashMap<NameKey, usize>,
     /// The IR declarations of each build module (its exported `declMapExt` entries), by name.
@@ -476,7 +476,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let exts = rt.host.exts.version_object(0);
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
-    let header = header(rt, module)?;
+    let header = header(rt, module)?.into_object();
     // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
     let ir_exts = unsafe { alloc_external(K_IR_EXTS, 0) };
     let kenv = mk(0, &[consts, diag, unsafe { alloc_external(realize::K_MODULES, 0) }, exts, ir_exts, header], 1);
@@ -522,7 +522,7 @@ enum Src {
 /// positions are the `ModuleIdx`s Lean code sees. Extension states are shared across a build underneath; what an
 /// index reaches is translated here.
 pub(super) struct Imported {
-    header: O,
+    header: State,
     /// Each module, and whether its data is imported (else only its IR).
     srcs: Vec<(Src, bool)>,
     image_pos: FxHashMap<usize, usize>,
@@ -543,11 +543,11 @@ fn imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<&Imported> {
     Ok(&rt.host.exts.headers[&module.0])
 }
 
-/// The `EnvironmentHeader` of module `module`'s environment (persistent): its imports, and as `modules` and
+/// The owned `EnvironmentHeader` of module `module`'s environment: its imports, and as `modules` and
 /// `moduleData` the modules Lean's import loads for it (`importModulesCore`), the main data of each. Without modules,
 /// every image is loaded entirely.
-fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
-    Ok(imported(rt, module)?.header)
+fn header<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    Ok(imported(rt, module)?.header.clone())
 }
 
 fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
@@ -617,7 +617,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     rt.host.im.modules[i].ir.root
                 }
             }
-            Src::Build(n) => build_module_data(rt, n, import_all)?,
+            Src::Build(n) => build_module_data(rt, n, import_all)?.into_object(),
         });
     }
     let main = lean_name(&mut rt.host, module);
@@ -630,16 +630,15 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         *(ctor_scalar(h, 7, 0) as *mut u32) = 1;
         *ctor_scalar(h, 7, 4) = is_module as u8;
     }
-    mark_persistent(h);
     let srcs = mods.iter().map(|m| (m.0, m.6)).collect();
-    Ok(Imported { header: h, srcs, image_pos, by_native_module })
+    Ok(Imported { header: State(h), srcs, image_pos, by_native_module })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
-/// entries it exports to extensions without records (persistent).
-fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O> {
-    if let Some(&d) = rt.host.exts.build_data.get(&(m.0, private)) {
-        return Ok(d);
+/// entries it exports to extensions without records, owned by the cache and its importing headers.
+fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<State> {
+    if let Some(d) = rt.host.exts.build_data.get(&(m.0, private)) {
+        return Ok(d.clone());
     }
     let (is_module, imports) = rt.host.elab().m.module_imports(m).expect("a build module's imports");
     let imports: Vec<O> = imports.iter().map(|&(i, public, all, meta)| {
@@ -668,8 +667,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O>
     // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
     let d = mk(0, &[arr(&imports), arr(&names), arr(&consts), arr(&[]), arr(&entries)], 1);
     unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
-    mark_persistent(d);
-    rt.host.exts.build_data.insert((m.0, private), d);
+    let d = State(d);
+    rt.host.exts.build_data.insert((m.0, private), d.clone());
     Ok(d)
 }
 
@@ -2170,6 +2169,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // immutable snapshot imports, whose declaration-time contexts and realization results stay shared.
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
     rt.host.exts.envs.clear();
+    if super::file_build() { rt.host.exts.headers.clear(); }
     rt.host.exts.module_constant_map = None;
     rt.host.exts.ordered_entries.clear();
     // Frozen realization environments and returned states own their references. Lookup tables for an
@@ -2184,6 +2184,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     forget_states(rt);
     rt.host.exts.forget_project_imports();
     rt.host.exts.forget_terms();
+    if super::file_build() { rt.host.hs.collect_lasting(); }
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -2804,7 +2805,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
         let i = imported(rt, module)?;
-        (i.header, i.srcs.clone())
+        (i.header.0, i.srcs.clone())
     };
     if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
         return Ok(());

@@ -136,10 +136,9 @@ impl Objects {
                                     let id = if kind == K_EXPR { st.persist(Expr(slot.id)).expect("a realization's closed term").0 }
                                         else { st.lv.persist(Level(slot.id)).expect("a realization's closed level").0 };
                                     let lasting = rt.host.hs.new_slot(true, id, slot.tag as usize);
-                                    mark_persistent(o);
+                                    inc(o);
                                     *((o as *mut u8).add(16) as *mut usize) = lasting;
-                                    if kind == K_EXPR { rt.host.hs.lasting.insert(id, o); }
-                                    else { rt.host.hs.lasting_lv.insert(id, o); }
+                                    rt.host.hs.cache_lasting(kind, id, lasting, o);
                                     inc(o); values.insert(key, (o, true)); continue;
                                 }
                                 let t = case_tag(rt, o)?;
@@ -301,6 +300,19 @@ mod tests {
             let rt = &mut layer.rt;
             let mut objects = Objects::default();
             unsafe {
+                let term = rt.host.elab().m.st().nat_lit(19);
+                let local = expr(&mut rt.host, term);
+                let saved = objects.copy(rt, local).unwrap();
+                let id = rt.host.hs.slot(external_data(saved)).id;
+                objects.end_declaration();
+                rt.host.hs.end_declaration();
+                dec(local);
+                rt.host.hs.collect_lasting();
+                assert_eq!(to_expr(&mut rt.host, saved).unwrap(), Expr(id));
+                dec(saved);
+                rt.host.hs.collect_lasting();
+                assert!(!rt.host.hs.lasting.contains_key(&id));
+
                 let immutable = alloc_ctor(0, 1, 0);
                 ctor_set(immutable, 0, mk_string("immutable imported state"));
                 let converted = objects.copy(rt, immutable).unwrap();

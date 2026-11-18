@@ -8,7 +8,7 @@
 //! when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
 //! uses the same computed-field functions as the constructors, on the handle's fields.
 //!
-//! Handles of persistent store terms live with the environment. Declaration-local handles are reference counted;
+//! Handles of persistent store terms are cached while referenced by Lean values. Declaration-local handles are reference counted;
 //! the cache owns one reference and releases unused handles and their projected fields during the declaration.
 //! Handles still referenced when the declaration ends are marked dead, so that a stale use traps.
 use super::MetaHost;
@@ -72,6 +72,9 @@ pub struct Handles {
     conv_reclaimed: usize,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
+    /// Each lasting slot owns its handle; the id maps borrow it, including when two handles persist to one id.
+    lasting_objects: Vec<O>,
+    free_lasting_slots: Vec<usize>,
     local_slots: Vec<Slot>,
     /// Reusable slots, whose cached handle has no references outside its table.
     free_slots: Vec<usize>,
@@ -113,7 +116,8 @@ impl Handles {
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
-            "lastingSlots": self.slots.len(), "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
+            "lastingSlots": self.slots.len(), "freeLastingSlots": self.free_lasting_slots.len(),
+            "localSlots": self.local_slots.len(), "freeSlots": self.free_slots.len(),
             "converted": self.conv_held.len(), "reclaimedConversions": self.conv_reclaimed,
             "durable": self.durable.len(), "localDurable": self.local_durable.len(),
             "fvarNames": self.fvar_name.len(), "mvarNames": self.mvar_name.len(), "levelNames": self.lmvar_name.len()})
@@ -262,14 +266,58 @@ impl Handles {
         }
         self.until_collection -= 1;
     }
+    /// Saved Lean values own their handles independently of the cache. Release unread projected fields
+    /// when a module ends, following newly unreferenced children without revisiting retained graphs.
+    pub(super) fn collect_lasting(&mut self) {
+        let _meter = super::meters::enter(super::meters::Kind::Terms);
+        let mut todo: Vec<_> = self.lasting_objects.iter().enumerate()
+            .filter_map(|(i, &o)| (!o.is_null() && unsafe { (*o).rc == 1 }).then_some(i)).collect();
+        while let Some(i) = todo.pop() {
+            let o = self.lasting_objects[i];
+            if o.is_null() || unsafe { (*o).rc != 1 } { continue; }
+            let id = self.slots[i].id;
+            let map = if unsafe { external_kind(o) } == K_EXPR { &mut self.lasting } else { &mut self.lasting_lv };
+            if map.get(&id) == Some(&o) { map.remove(&id); }
+            self.lasting_objects[i] = std::ptr::null_mut();
+            let fields = std::mem::take(&mut self.slots[i].fields);
+            self.free_lasting_slots.push(i);
+            for field in fields {
+                if field == 0 { continue; }
+                let mut children_to_release = vec![field as O];
+                while let Some(child) = children_to_release.pop() {
+                    if child.is_null() || is_scalar(child) { continue; }
+                    unsafe {
+                        if tag(child) == EXTERNAL && matches!(external_kind(child), K_EXPR | K_LEVEL) {
+                            let slot = external_data(child);
+                            if slot & LOCAL == 0 { todo.push(slot); }
+                        } else if (*child).rc == 1 {
+                            children(child, &mut children_to_release);
+                        }
+                    }
+                }
+                dec(field as O);
+            }
+            dec(o);
+        }
+    }
+    fn cache_lasting(&mut self, kind: usize, id: u32, slot: usize, object: O) {
+        self.lasting_objects[slot] = object;
+        if kind == K_EXPR { self.lasting.insert(id, object); } else { self.lasting_lv.insert(id, object); }
+    }
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
     fn new_slot(&mut self, lasting: bool, id: u32, tag: usize) -> usize {
         let s = Slot { id, tag: tag as u8, data: None, fields: [0; 4] };
         if lasting {
-            self.slots.push(s);
-            self.slots.len() - 1
+            if let Some(i) = self.free_lasting_slots.pop() {
+                self.slots[i] = s;
+                i
+            } else {
+                self.slots.push(s);
+                self.lasting_objects.push(std::ptr::null_mut());
+                self.slots.len() - 1
+            }
         } else {
             if let Some(i) = self.free_slots.pop() {
                 self.local_slots[i] = s;
@@ -364,9 +412,9 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
                 st.lv.persist(Level(id)).expect("the persistent segment is full").0
             };
             let slot = h.hs.new_slot(true, id, t as usize);
-            mark_persistent(o);
+            inc(o);
             *((o as *mut u8).add(16) as *mut usize) = slot;
-            if k == K_EXPR { h.hs.lasting.insert(id, o) } else { h.hs.lasting_lv.insert(id, o) };
+            h.hs.cache_lasting(k, id, slot, o);
         }
     }
     Ok(())
@@ -390,8 +438,7 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> O {
     let t = expr_tag(h.elab().m.st_ref().get(e));
     let d = h.hs.new_slot(lasting, e.0, t);
     let o = unsafe { alloc_external(K_EXPR, d) };
-    if lasting { mark_persistent(o); }
-    if lasting { h.hs.lasting.insert(e.0, o) } else { h.hs.local.insert(e.0, o) };
+    if lasting { h.hs.cache_lasting(K_EXPR, e.0, d, o); } else { h.hs.local.insert(e.0, o); }
     inc(o);
     o
 }
@@ -408,8 +455,7 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
     let t = level_tag(h.elab().m.st_ref().lv.get(l));
     let d = h.hs.new_slot(lasting, l.0, t);
     let o = unsafe { alloc_external(K_LEVEL, d) };
-    if lasting { mark_persistent(o); }
-    if lasting { h.hs.lasting_lv.insert(l.0, o) } else { h.hs.local_lv.insert(l.0, o) };
+    if lasting { h.hs.cache_lasting(K_LEVEL, l.0, d, o); } else { h.hs.local_lv.insert(l.0, o); }
     inc(o);
     o
 }
@@ -553,7 +599,6 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d:
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
         // The slot owns its field; projections borrow it, as they do a Lean constructor's field.
-        if d & LOCAL == 0 { mark_persistent(r); }
         h.hs.slot(d).fields[i] = r as usize;
     }
     Ok(r)
@@ -1054,6 +1099,88 @@ mod tests {
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
+    }
+
+    fn lasting(h: &mut Handles, kind: usize, id: u32) -> O {
+        let slot = h.new_slot(true, id, 0);
+        let o = unsafe { alloc_external(kind, slot) };
+        h.cache_lasting(kind, id, slot, o);
+        inc(o);
+        o
+    }
+
+    #[test]
+    fn lasting_collection_preserves_saved_fields_and_reuses_expired_slots() {
+        let mut h = Handles::default();
+        let parent = lasting(&mut h, K_EXPR, 1);
+        let child = lasting(&mut h, K_EXPR, 2);
+        inc(child); inc(child);
+        let slot = unsafe { external_data(parent) };
+        h.slot(slot).fields[..2].copy_from_slice(&[child as usize, child as usize]);
+        dec(parent);
+        h.collect_lasting();
+        assert!(!h.lasting.contains_key(&1));
+        assert_eq!(h.lasting[&2], child);
+        assert_eq!(unsafe { (*child).rc }, 2);
+        let next = lasting(&mut h, K_EXPR, 3);
+        assert_eq!(unsafe { external_data(next) }, slot);
+        dec(next); dec(child);
+        h.collect_lasting();
+        assert!(h.lasting.is_empty());
+        assert_eq!(h.free_lasting_slots.len(), 2);
+    }
+
+    #[test]
+    fn lasting_collection_keeps_fields_while_their_parent_is_saved() {
+        let mut h = Handles::default();
+        let parent = lasting(&mut h, K_EXPR, 1);
+        let child = lasting(&mut h, K_EXPR, 2);
+        h.slot(unsafe { external_data(parent) }).fields[0] = child as usize;
+        h.collect_lasting();
+        assert_eq!(h.lasting[&1], parent);
+        assert_eq!(h.lasting[&2], child);
+        dec(parent);
+        h.collect_lasting();
+        assert!(h.lasting.is_empty());
+        assert_eq!(h.free_lasting_slots.len(), 2);
+    }
+
+    #[test]
+    fn lasting_collection_keeps_distinct_handles_of_the_same_persisted_term() {
+        let mut h = Handles::default();
+        let first = lasting(&mut h, K_EXPR, 1);
+        let second = lasting(&mut h, K_EXPR, 1);
+        let first_slot = unsafe { external_data(first) };
+        h.slot(first_slot).fields[0] = bx(7) as usize;
+        h.collect_lasting();
+        assert_eq!(h.slot(first_slot).fields[0], bx(7) as usize);
+        assert_eq!(h.lasting[&1], second);
+        dec(first);
+        h.collect_lasting();
+        assert_eq!(h.lasting[&1], second);
+        assert_eq!(unsafe { (*second).rc }, 2);
+        dec(second);
+        h.collect_lasting();
+        assert!(h.lasting.is_empty());
+        assert_eq!(h.free_lasting_slots.len(), 2);
+    }
+
+    #[test]
+    fn lasting_collection_releases_levels_reached_through_owned_lists() {
+        let mut h = Handles::default();
+        let parent = lasting(&mut h, K_EXPR, 1);
+        let level = lasting(&mut h, K_LEVEL, 1);
+        let list = unsafe {
+            let list = alloc_ctor(1, 2, 0);
+            ctor_set(list, 0, level); ctor_set(list, 1, bx(0));
+            list
+        };
+        h.slot(unsafe { external_data(parent) }).fields[0] = list as usize;
+        dec(parent);
+        h.collect_lasting();
+        assert!(h.lasting.is_empty());
+        assert!(h.lasting_lv.is_empty());
+        assert_eq!(h.free_lasting_slots.len(), 2);
     }
 
     #[test]
