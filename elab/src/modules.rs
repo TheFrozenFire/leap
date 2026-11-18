@@ -368,9 +368,37 @@ mod tests {
                 for &i in info.inst_index.values() {
                     assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
                 }
+                let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
+                assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
                 assert_eq!(info.inst_index.contains_key(&private), m != b);
                 assert!(info.inst_index.contains_key(&public));
             }
+        }
+        // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
+        let mut project = Info::default();
+        let mut built_records = Vec::new();
+        for (m, v) in records.iter().filter(|(m, _)| *m == ALWAYS) {
+            project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+            built_records.push((*m, v.clone()));
+        }
+        project.cache_views(&cache);
+        project.plan_views(&modules, a..=c);
+        for m in a..=c {
+            for (source, v) in records.iter().filter(|(source, _)| *source == m) {
+                project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source);
+                built_records.push((*source, v.clone()));
+            }
+            project.prepare_instance_priorities();
+            modules.current = Some(m);
+            let visible = modules.visible(m);
+            project.module_view(&st.names, &modules, &visible);
+            let mut replay = Info::default();
+            for (source, v) in &built_records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source); }
+            replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
+            assert_eq!(project.aliases, replay.aliases);
+            assert_eq!(project.inst_index, replay.inst_index);
+            let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
+            assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
         }
         // A replacement is appended after its importer: record order still decides equal-name overrides.
         let replacement = modules.stand_in(a);

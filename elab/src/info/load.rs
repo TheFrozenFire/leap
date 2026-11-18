@@ -696,7 +696,7 @@ mod lifetime_tests {
         let mut live = View::default();
         live.aliases.insert(Name(1), vec![Name(3)]);
         let mut views = Views {
-            layers: vec![View::default(), expired, live],
+            layers: vec![Some(View::default()), Some(expired), Some(live)],
             bases: FxHashMap::from_iter([(37, 1), (41, 2)]),
             readers: FxHashMap::from_iter([(10, 1), (11, 2)]),
             last_reader: FxHashMap::from_iter([(37, 1), (41, 2)]),
@@ -706,8 +706,8 @@ mod lifetime_tests {
         assert_eq!(views.bases.len(), 2);
         views.advance(11);
         assert!(!views.bases.contains_key(&37));
-        assert!(views.layers[1].aliases.is_empty());
-        assert_eq!(views.layers[views.bases[&41]].aliases[&Name(1)], vec![Name(3)]);
+        assert!(views.layers[1].is_none());
+        assert_eq!(views.layers[views.bases[&41]].as_ref().unwrap().aliases[&Name(1)], vec![Name(3)]);
         assert_eq!(saved[&Name(1)], vec![Name(2)]);
     }
 }

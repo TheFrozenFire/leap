@@ -753,6 +753,7 @@ struct View {
     eqns: SharedMap<Name, Vec<Name>>,
     view_prio: SharedMap<u32, u32>,
     trie: crate::meta::discr::Trie,
+    /// First trie slots only for names with multiple visible registrations.
     first: SharedMap<Name, u32>,
 }
 
@@ -763,13 +764,22 @@ struct Views {
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
-    layers: Vec<View>,
+    layers: Vec<Option<View>>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
     checkpoints: FxHashSet<u64>,
     readers: FxHashMap<u32, usize>,
     last_reader: FxHashMap<u64, usize>,
+    /// Planned visibility and dependency prefixes, in build order.
+    planned: Vec<(crate::modules::ModuleSet, u64)>,
+    /// Original module IDs: a replacement of the same name has the same future importers.
+    planned_modules: FxHashMap<Name, u32>,
+    /// Resident project layers by import-prefix fingerprint.
+    project_prefixes: FxHashMap<usize, u64>,
+    project_sources: Vec<(u32, usize, usize)>,
+    project_paths: Vec<u64>,
+    project_last: FxHashMap<u64, usize>,
     reader: usize,
     disk: Option<std::path::PathBuf>,
     disk_keys: FxHashSet<u64>,
@@ -777,15 +787,49 @@ struct Views {
 
 impl Views {
     /// Saved environments own their visible maps; dependency checkpoints belong to their remaining build readers.
-    fn advance(&mut self, module: u32) {
-        let Some(&reader) = self.readers.get(&module) else { return };
-        if reader <= self.reader { return; }
+    fn advance(&mut self, module: u32) -> bool {
+        let Some(&reader) = self.readers.get(&module) else { return false };
+        if reader <= self.reader { return false; }
         self.reader = reader;
         self.bases.retain(|key, layer| {
             if self.last_reader.get(key).is_some_and(|&last| last >= reader) { return true; }
-            self.layers[*layer] = View::default();
+            self.layers[*layer] = None;
             false
         });
+        true
+    }
+
+    /// Extend the import plan with the project entries available so far, then retire unread prefixes.
+    fn advance_project(&mut self, modules: &crate::modules::Modules, sources: &[u32]) {
+        if self.project_prefixes.is_empty() { return; }
+        let reader = self.reader;
+        let sources: Vec<_> = sources[self.base_sources..].iter().filter_map(|&source| {
+            let (added, instances) = self.sources.get(&source)?;
+            (modules.index(modules.name(source)) == Some(source)).then_some((source, added.len(), instances.len()))
+        }).collect();
+        let appended = if sources.starts_with(&self.project_sources) { self.project_sources.len() } else {
+            self.project_paths = self.planned.iter().map(|(_, base)| *base).collect();
+            self.project_last.clear();
+            0
+        };
+        for &(source, added, instances) in &sources[appended..] {
+            let name = modules.name(source);
+            let Some(&original) = self.planned_modules.get(&name) else { continue };
+            for (index, (visible, _)) in self.planned.iter().enumerate().skip(reader - 1) {
+                if !visible.contains(original) { continue; }
+                let private = modules.sees_entry(visible, original, || true);
+                let prefix = project_prefix(self.project_paths[index], name, private, added, instances);
+                self.project_paths[index] = prefix;
+                self.project_last.entry(prefix).and_modify(|last| *last = (*last).max(index + 1)).or_insert(index + 1);
+            }
+        }
+        self.project_sources = sources;
+        self.project_prefixes.retain(|layer, prefix| {
+            if self.project_last.get(prefix).is_some_and(|&last| last >= reader) { return true; }
+            self.layers[*layer] = None;
+            false
+        });
+        self.prefixes.retain(|_, layer| self.project_prefixes.contains_key(layer));
     }
 
     fn index(&mut self, info: &Info) {
@@ -810,6 +854,13 @@ impl Views {
         self.added = info.added.len();
         self.instances = info.instances.len();
     }
+}
+
+fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instances: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = rustc_hash::FxHasher::default();
+    (parent, module, private, added, instances).hash(&mut hash);
+    hash.finish()
 }
 
 impl Info {
@@ -894,9 +945,11 @@ impl Info {
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
-        if let Some(module) = modules.current { views.advance(module); }
+        if let Some(module) = modules.current && views.advance(module) {
+            views.advance_project(modules, &self.source_order);
+        }
         if views.layers.is_empty() {
-            views.layers.push(View::default());
+            views.layers.push(Some(View::default()));
         }
         let sources = self.source_order.clone();
         let split = views.base_sources.min(sources.len());
@@ -923,7 +976,7 @@ impl Info {
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.imported = views.red.clone();
             layer = views.layers.len();
-            views.layers.push(view);
+            views.layers.push(Some(view));
             views.bases.insert(key, layer);
             prefix = count;
         }
@@ -931,20 +984,20 @@ impl Info {
         for (i, &(_, key)) in dependencies.iter().enumerate().skip(prefix) {
             let count = i + 1;
             if count != dependencies.len() && !count.is_power_of_two() && !views.checkpoints.contains(&key) { continue; }
-            self.restore_view(&views.layers[layer]);
-            let mut instances = views.layers[layer].first.clone();
+            self.restore_view(views.layers[layer].as_ref().expect("live import view"));
+            let mut instances = views.layers[layer].as_ref().expect("live import view").first.clone();
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = &views.sources[&m];
                 if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
                 self.apply_view_source(names, modules, visible, &mut instances, m, added, imported, views.disk.is_some());
             }
             layer = views.layers.len();
-            views.layers.push(self.capture_view(instances));
+            views.layers.push(Some(self.capture_view(instances)));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
-                    let mut saved = views.layers[layer].clone();
+                    let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
                     saved.red.imported.clear();
                     let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
@@ -952,8 +1005,8 @@ impl Info {
                 }
             }
         }
-        let layer = self.extend_view(names, modules, visible, &mut views, layer, &sources[split..]);
-        self.restore_view(&views.layers[layer]);
+        let layer = self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
+        self.restore_view(views.layers[layer].as_ref().expect("live import view"));
         self.views = views;
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
@@ -963,6 +1016,12 @@ impl Info {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         let mut children = FxHashMap::default();
+        let targets: Vec<_> = targets.into_iter().collect();
+        views.planned_modules = targets.iter().map(|&m| (modules.name(m), m)).collect();
+        views.planned.clear();
+        views.project_sources.clear();
+        views.project_paths.clear();
+        views.project_last.clear();
         for (index, target) in targets.into_iter().enumerate() {
             let reader = index + 1;
             views.readers.insert(target, reader);
@@ -980,6 +1039,8 @@ impl Info {
                 previous = key;
             }
             views.checkpoints.insert(previous);
+            views.planned.push((visible, hash.finish()));
+            views.project_paths.push(hash.finish());
         }
         self.views = views;
     }
@@ -997,23 +1058,25 @@ impl Info {
         self.views.disk = Some(disk);
     }
     fn extend_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet,
-        views: &mut Views, mut layer: usize, sources: &[u32]) -> usize {
+        views: &mut Views, mut layer: usize, mut prefix: u64, sources: &[u32]) -> usize {
         for &m in sources {
             let Some((added, instances)) = views.sources.get(&m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
+            if !views.planned.is_empty() { prefix = project_prefix(prefix, modules.name(m), private, added.len(), instances.len()); }
             let key = (layer, m, private, added.len(), instances.len());
             if let Some(&next) = views.prefixes.get(&key) {
                 layer = next;
                 continue;
             }
-            self.restore_view(&views.layers[layer]);
-            let mut first = views.layers[layer].first.clone();
+            self.restore_view(views.layers[layer].as_ref().expect("live import view"));
+            let mut first = views.layers[layer].as_ref().expect("live import view").first.clone();
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
             self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
             layer = views.layers.len();
-            views.layers.push(self.capture_view(first));
+            views.layers.push(Some(self.capture_view(first)));
             views.prefixes.insert(key, layer);
+            if !views.planned.is_empty() { views.project_prefixes.insert(layer, prefix); }
         }
         layer
     }
@@ -1035,11 +1098,14 @@ impl Info {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
             let n = e.name;
-            if !first.contains_key(&n) {
-                first.insert(n, i as u32);
-                self.inst_trie.insert(&self.inst_keys[i], i as u32);
-            }
-            self.set_instance_priority(first[&n], self.inst_prio[i]);
+            let slot = match self.inst_index.get(&n) {
+                Some(&previous) => *first.entry(n).or_insert(previous),
+                None => {
+                    self.inst_trie.insert(&self.inst_keys[i], i as u32);
+                    i as u32
+                }
+            };
+            self.set_instance_priority(slot, self.inst_prio[i]);
             self.inst_index.insert(n, i as u32);
         }
     }
