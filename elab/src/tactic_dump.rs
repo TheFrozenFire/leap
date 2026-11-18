@@ -1,6 +1,6 @@
 //! Source tactic snapshots for the divergence probe. Render at the native InfoTree recording point, while each
 //! side's metavariable assignments are still those of the step, rather than at declaration reset.
-use crate::{core::Core, elab::Elab, syntax::{Info, Syntax}};
+use crate::{core::Core, elab::Elab, syntax::{Info, Node, Syntax}};
 use std::{cell::RefCell, io::Write, path::Path};
 
 struct Recorder {
@@ -36,8 +36,23 @@ pub fn options<C: Core>(e: &mut Elab<C>) {
 
 pub fn done(pos: u32) -> bool { RECORDER.with(|r| r.borrow().as_ref().is_some_and(|r| pos >= r.end)) }
 
+/// Lean's source range, which parser nodes inherit from their first and last tokens.
+fn span(stx: &Syntax) -> Option<(u32, u32)> {
+    fn head(s: &Syntax) -> Option<Info> {
+        if s.1 != Info::None { Some(s.1) } else { s.args().iter().find_map(head) }
+    }
+    fn tail(s: &Syntax) -> Option<Info> {
+        if s.1 != Info::None { Some(s.1) } else { s.args().iter().rev().find_map(tail) }
+    }
+    match (head(stx)?, tail(stx)?) {
+        (Info::Orig { pos, .. }, Info::Orig { end, .. }) => Some((pos, end)),
+        _ => None,
+    }
+}
+
 pub fn selected(stx: &Syntax) -> bool {
-    let Info::Orig { pos, end, .. } = stx.1 else { return false };
+    if !matches!(&*stx.0, Node::Node(..)) { return false }
+    let Some((pos, end)) = span(stx) else { return false };
     RECORDER.with(|r| r.borrow().as_ref().is_some_and(|r| pos >= r.start && end <= r.end && pos < end))
 }
 
@@ -65,7 +80,7 @@ pub fn goals<C: Core>(e: &mut Elab<C>, goals: &[u32]) -> String {
 
 pub fn record<C: Core>(e: &Elab<C>, info: &crate::elab::info_tree::Info, before: String, after: String, error: Option<String>) {
     let crate::elab::info_tree::Info::Tactic { stx, goals_before, goals_after, .. } = info else { unreachable!() };
-    let Info::Orig { pos, end, .. } = stx.1 else { unreachable!() };
+    let (pos, end) = span(stx).expect("selected source tactic range");
     RECORDER.with(|r| {
         let mut r = r.borrow_mut();
         let r = r.as_mut().expect("selected tactic recorder");

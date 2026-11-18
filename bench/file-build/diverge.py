@@ -45,7 +45,7 @@ def normalized(row):
     def rename(match):
         return names.setdefault(match[0], f'?goal{len(names)}')
     text = row['before'] + '\0' + row['after']
-    pattern = r'"(?:\\.|[^"\\])*"|(?P<space>\s+)|(?P<mvar>\?(?:m[._]?\d+|_uniq\.\d+|_leap_info_mvar(?:\.\d+)+))|.'
+    pattern = r'"(?:\\.|[^"\\])*"|(?P<space>\s+)|(?P<mvar>\?(?:m[._]?\d+|_uniq\.\d+|_leap_(?:info_)?mvar(?:\.\d+)+))|.'
     return ''.join(' ' if token.lastgroup == 'space' else rename(token) if token.lastgroup == 'mvar'
                    else token[0] for token in re.finditer(pattern, text, re.DOTALL)).strip()
 
@@ -167,6 +167,15 @@ def prepare_environment(out, project, module, source, envdir, env):
     return command, checkout, modules, metadata
 
 
+def cleanup_prefix_cache(native):
+    # A prefix export has a unique input directory, so its dependency snapshot cannot serve another probe.
+    link = native / 'deps/snap'
+    if link.is_symlink():
+        project = link.resolve().parent
+        if project.parent == SCRATCH / 'build-cache' and project.name.startswith('environment-'):
+            shutil.rmtree(project)
+
+
 def run(args):
     project = PROJECTS[args.project]
     source = project / (args.module.replace('.', '/') + '.lean')
@@ -236,6 +245,7 @@ def run(args):
         text += '\n\n' + '\n\n'.join(messages)
     (out / 'report.txt').write_text(text + '\n')
     # Retain the diagnostic artifacts; the content-addressed shared snapshot has its own retention policy.
+    cleanup_prefix_cache(native)
     shutil.rmtree(native / 'deps', ignore_errors=True)
     print(summary)
     if result.returncode:
@@ -265,6 +275,7 @@ def main():
         return 2
     finally:
         if args.created_output:
+            cleanup_prefix_cache(args.out / 'native')
             for path in ['environment', 'prefix', 'source', 'native/deps']:
                 shutil.rmtree(args.out / path, ignore_errors=True)
 

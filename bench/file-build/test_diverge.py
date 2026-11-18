@@ -67,6 +67,11 @@ class ComparisonTests(unittest.TestCase):
         b['before'] = '\n⊢   "a  b ?m.2"   = "x"'
         self.assertEqual(normalized(a), normalized(b))
 
+    def test_native_metavariable_ids_are_alpha_renamed(self):
+        a = node(before='⊢ ?m.4 = ?m.4', after='⊢ ?m.4 = ?m.8')
+        b = node(before='⊢ ?_leap_mvar.125 = ?_leap_mvar.125', after='⊢ ?_leap_mvar.125 = ?_leap_mvar.311')
+        self.assertEqual(normalized(a), normalized(b))
+
     def test_metavariable_renaming_preserves_aliases_across_states(self):
         a = node(before='⊢ ?m.2 = ?m.2', after='⊢ ?m.2 = ?m.3')
         b = node(before='⊢ ?m912 = ?m912', after='⊢ ?m912 = ?m913')
