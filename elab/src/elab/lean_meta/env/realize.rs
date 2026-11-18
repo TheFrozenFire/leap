@@ -24,7 +24,13 @@ pub(super) struct Scopes {
     /// view and name: the constant (retained) or none. A context does not change once frozen; its answers go when its
     /// slot expires.
     lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
+    /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
+    /// epoch, exporting view, query, extension, name and the query's other input: the answer, and whether it is a
+    /// Lean object (retained).
+    queries: FxHashMap<QueryKey, (u64, bool)>,
 }
+
+pub(super) type QueryKey = (usize, usize, bool, u8, usize, u32, u64);
 
 struct NativeOptions {
     source: O,
@@ -213,6 +219,11 @@ impl Scopes {
                     if let Some(o) = *v { dec(o); }
                     false
                 });
+                self.queries.retain(|k, &mut (v, object)| {
+                    if k.0 != id { return true; }
+                    if object { dec(v as O); }
+                    false
+                });
             }
             for id in expired {
                 debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
@@ -236,6 +247,16 @@ impl Scopes {
     pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
         if let Some(o) = value { inc(o); }
         if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
+    }
+    /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
+    pub(super) fn query(&self, key: QueryKey) -> Option<u64> {
+        self.queries.get(&key).map(|&(v, _)| v)
+    }
+    /// Keep a frozen context's query answer (`value` retained when it is a Lean object).
+    pub(super) fn keep_query(&mut self, key: QueryKey, value: u64, object: bool) {
+        let object = object && !is_scalar(value as O);
+        if object { inc(value as O); }
+        if let Some((old, true)) = self.queries.insert(key, (value, object)) { dec(old as O); }
     }
     pub(super) fn root(&self, id: usize) -> Root {
         Root { id, context: Some(self.context(id)), retired: self.retired.clone() }

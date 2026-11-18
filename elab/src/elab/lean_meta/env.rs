@@ -2750,8 +2750,27 @@ fn original_declaration_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.call_ir(f, a)
 }
 
+/// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
+/// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
+/// context's elaborator again; `object` says whether the answer is an owned Lean object.
+fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+    let id = realize::scope(env);
+    if id == 0 || rt.host.exts.realizations.active() == id {
+        return realize::with_environment(rt, env, f);
+    }
+    let n = native_name(&mut rt.host, name).0;
+    let key = (id, env_epoch(env), exporting(env), kind, ext as usize, n, extra);
+    if let Some(v) = rt.host.exts.realizations.query(key) {
+        if object && !is_scalar(v as O) { inc(v as O); }
+        return Ok(v);
+    }
+    let v = realize::with_environment(rt, env, f)?;
+    rt.host.exts.realizations.keep_query(key, v, object);
+    Ok(v)
+}
+
 fn map_declaration_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    realize::with_environment(rt, a[2] as O, |rt| map_declaration_find_active(rt, a))
+    kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], true, |rt| map_declaration_find_active(rt, a))
 }
 
 fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2767,7 +2786,7 @@ fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
 }
 
 fn map_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    realize::with_environment(rt, a[2] as O, |rt| map_declaration_contains_active(rt, a))
+    kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, false, |rt| map_declaration_contains_active(rt, a))
 }
 
 fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2778,7 +2797,7 @@ fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
 }
 
 fn tag_declaration_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    realize::with_environment(rt, a[1] as O, |rt| tag_declaration_contains_active(rt, a))
+    kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, false, |rt| tag_declaration_contains_active(rt, a))
 }
 
 fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2792,7 +2811,7 @@ fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
 /// `TagAttribute.hasTag`: imported tags are sorted names; local tags use the extension's state.
 fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    realize::with_environment(rt, a[1] as O, |rt| {
+    kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, false, |rt| {
         let ext = unsafe { ctor_get(a[0] as O, 1) };
         match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
             Some(found) => Ok(found.is_some() as u64),
@@ -2805,7 +2824,7 @@ fn attribute_has_tag<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args = &a[a.len() - 4..];
     let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
-    realize::with_environment(rt, env, |rt| {
+    kept_query(rt, env, 4, ext, name, preserve_order as u64, true, |rt| {
         let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
         match declaration_entry(rt, ext, env, name, 0, keys)? {
             Some(Some(entry)) => {
