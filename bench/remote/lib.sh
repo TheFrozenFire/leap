@@ -192,3 +192,16 @@ mkdir -p "$target"
 ln -sfn "$target" "$tree/elab/target"
 SH
 }
+
+# reap: every running VM of the pool that no lease holds gets the idle stop, whatever ended its last lease without
+# releasing it.
+reap() {
+  local id
+  for id in $(awk '{print $1}' "$R/pool.tsv"); do
+    (
+      exec 9>> "$R/lock/$id"
+      flock -n 9 || exit 0
+      case $(vm_state "$id") in ready|idle|running) vm_release "$id" ;; esac
+    )
+  done
+}
