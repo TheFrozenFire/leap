@@ -919,6 +919,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 && !redeclared(old, d, 6)
                 && !retyped(rt, j, old, d, &moved)?
             {
+                // The same metavariable: Lean code may have changed its user name (`setTag`) or kind.
+                let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
+                let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
+                let m = &mut rt.host.elab().m;
+                let md = m.mdecl(j);
+                if (md.user_name, md.kind) != (user_name, kind) {
+                    let (ty, lctx, depth) = (md.ty, md.lctx, md.depth);
+                    m.redeclare_mvar(j, ty, lctx, kind, depth, user_name);
+                }
                 continue;
             }
             // Declared in place: a metavariable Lean's terms mentioned before its declaration reached the engine, one
