@@ -1145,7 +1145,7 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
-        let key = (f, n, self.m.transparency());
+        let key = (f, n, self.m.transparency().max(T::Default));
         if let Some(r) = self.simp_param_deps.get(&key) {
             return r.clone();
         }
@@ -1155,6 +1155,8 @@ impl<C: Core> Elab<C> {
     }
     fn param_deps_core(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
         let saved = self.m.lctx();
+        let transparency = self.m.transparency();
+        self.m.set_transparency(transparency.max(T::Default));
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
             let mut t = ft;
@@ -1186,7 +1188,8 @@ impl<C: Core> Elab<C> {
                     self.mentions(d, xj)
                 }).collect();
                 let xe = self.m.push_local(x, d, None, bi, false);
-                out.push(ParamDeps { inst: bi == BI::Inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
+                let inst = bi != BI::Default && self.m.is_class(d).is_some();
+                out.push(ParamDeps { inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
                 t = self.m.st().instantiate1(b, xe);
@@ -1201,6 +1204,7 @@ impl<C: Core> Elab<C> {
             Some(out)
         })();
         self.m.set_lctx(saved);
+        self.m.set_transparency(transparency);
         r.unwrap_or_default()
     }
 
@@ -1246,7 +1250,8 @@ impl<C: Core> Elab<C> {
     fn simp_app(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         let (f, args) = self.m.st_ref().app_args(e);
         let infos = self.param_deps(f, args.len());
-        let kinds = Self::congr_kinds(&infos);
+        let full = self.param_deps(f, usize::MAX);
+        let kinds = Self::congr_kinds(&full);
         if !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return self.simp_app_auto(ctx, e, &args, &infos, &kinds);
         }

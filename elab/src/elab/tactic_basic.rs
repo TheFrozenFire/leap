@@ -9,6 +9,14 @@ use crate::meta::{MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
+/// Lean's `Elab.Tactic.GuardExpr.MatchKind`.
+#[derive(Clone, Copy)]
+enum GuardKind {
+    Syntactic,
+    DefEq(T),
+    Alpha,
+}
+
 impl<C: Core> Elab<C> {
     fn ident_list(&mut self, stx: &Syntax) -> Vec<Name> {
         stx.args().iter().map(|a| {
@@ -223,6 +231,188 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `findTag?`: the goal whose tag is `tag`, else one it is a suffix of, else one it is a prefix of.
+    /// Lean's `evalMatch`: the term `match` of `mkAuxiliaryMatchTerm` (one alternative per pattern group; a `_`
+    /// right side a hole tagged `parent.match_i` when there are several alternatives, the parent tag otherwise; a
+    /// tactic block a fresh `?rhs`) through `refine no_implicit_lambda% …`, then `case rhs => tac` for each tactic
+    /// block in order.
+    pub(super) fn tac_match(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let parent = self.m.mdecl(g).user_name;
+        let alts: Vec<Syntax> = stx.arg(5).arg(0).args().to_vec();
+        let (hole_k, synth_k, alt_k) = (self.k.hole, self.k.synthetic_hole, self.k.match_alt);
+        let mut new_alts = Vec::new();
+        let mut cases = Vec::new();
+        let mut next = 1;
+        for alt in &alts {
+            let rhs = alt.arg(3);
+            for group in alt.arg(1).args().iter().step_by(2) {
+                let new_rhs = if rhs.kind() == synth_k {
+                    rhs.clone()
+                } else if rhs.kind() == hole_k {
+                    let tag = if alts.len() > 1 { self.m.st().names.str(parent, &format!("match_{next}")) } else { parent };
+                    next += 1;
+                    Syntax::node(synth_k, vec![Syntax::atom("?"), Syntax::ident(tag)])
+                } else {
+                    let name = self.macro_scoped("rhs");
+                    cases.push((name, rhs.clone()));
+                    Syntax::node(synth_k, vec![Syntax::atom("?"), Syntax::ident(name)])
+                };
+                let mut args = alt.args().to_vec();
+                args[1] = Syntax::node(Name::ANON, vec![group.clone()]);
+                args[3] = new_rhs;
+                new_alts.push(Syntax::node(alt_k, args));
+            }
+        }
+        let mut args = stx.args().to_vec();
+        args[5] = Syntax::node(self.k.match_alts, vec![Syntax::node(Name::ANON, new_alts)]);
+        let term = Syntax::node(self.k.match_, args);
+        let term = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term]);
+        let refine = Syntax::node(self.k.tactic_refine, vec![Syntax::atom("refine"), term]);
+        self.eval_tactic(&refine, goals)?;
+        let (case_arg, binder_ident) = (self.m.st().names.of("Lean.Parser.Tactic.caseArg"), self.m.st().names.of("Lean.binderIdent"));
+        for (name, tac) in cases {
+            let arg = Syntax::node(case_arg, vec![Syntax::node(binder_ident, vec![Syntax::ident(name)]), Syntax::node(Name::ANON, vec![])]);
+            let case = Syntax::node(self.k.tactic_case, vec![Syntax::atom("case"), Syntax::node(Name::ANON, vec![arg]), Syntax::atom("=>"), tac]);
+            self.tac_case(&case, goals, true)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `repeat' tac` (`Meta.repeat'Core` with `evalTacticAtRaw`): `tac` on each goal under `observing?`,
+    /// a success's goals visited before the rest, a failure's goal kept; at most 100000 runs; the goals left
+    /// that are not assigned.
+    pub(super) fn tac_repeat_prime(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let tac = stx.arg(1);
+        let mut n: u32 = 100_000;
+        let mut acc: Vec<u32> = Vec::new();
+        let mut stk: Vec<std::collections::VecDeque<u32>> = vec![goals.iter().copied().collect()];
+        while let Some(top) = stk.last_mut() {
+            let Some(g) = top.pop_front() else {
+                stk.pop();
+                continue;
+            };
+            if self.m.is_assigned(g) {
+                continue;
+            }
+            if n == 0 {
+                acc.push(g);
+                for list in stk.drain(..).rev() {
+                    acc.extend(list);
+                }
+                break;
+            }
+            n -= 1;
+            let mut gs = vec![g];
+            match self.backtracking(&mut gs, |me, gs| me.eval_tactic(&tac, gs)) {
+                Ok(()) => stk.push(gs.into_iter().collect()),
+                Err(_) => acc.push(g),
+            }
+        }
+        acc.retain(|&g| !self.m.is_assigned(g));
+        *goals = acc;
+        Ok(())
+    }
+
+    /// Lean's `MatchKind` of a `guard_*` relation (`equal`, `colon`, `colonEq`): the plain token is
+    /// definitional equality at reducible transparency, `~` at default transparency, `ₛ` syntactic equality,
+    /// `ₐ` alpha-equivalence.
+    fn guard_match_kind(tok: &Syntax) -> R<GuardKind> {
+        fn atom(s: &Syntax) -> Option<&str> {
+            s.atom_val().or_else(|| s.args().iter().find_map(atom))
+        }
+        let t = atom(tok).unwrap_or("").trim();
+        Ok(if t.ends_with('~') {
+            GuardKind::DefEq(T::Default)
+        } else if t.ends_with('ₛ') {
+            GuardKind::Syntactic
+        } else if t.ends_with('ₐ') {
+            GuardKind::Alpha
+        } else if matches!(t, "=" | ":" | ":=") {
+            GuardKind::DefEq(T::Reducible)
+        } else {
+            return err(format!("unsupported guard relation `{t}`"));
+        })
+    }
+
+    /// `MatchKind.isEq`.
+    fn guard_is_eq(&mut self, kind: GuardKind, a: Expr, b: Expr) -> bool {
+        match kind {
+            GuardKind::Syntactic => {
+                let strip = |me: &Self, mut e: Expr| {
+                    while let E::MData(_, x) = me.m.st_ref().get(e) {
+                        e = x;
+                    }
+                    e
+                };
+                let (a, b) = (strip(self, a), strip(self, b));
+                self.alpha_eq(a, b)
+            }
+            GuardKind::Alpha => self.alpha_eq(a, b),
+            // `withoutModifyingState <| withTransparency red <| isDefEqGuarded a b`.
+            GuardKind::DefEq(t) => {
+                let s = self.m.save();
+                let ok = self.m.with_transparency(t, |m| m.is_def_eq(a, b)).unwrap_or(false);
+                self.m.restore(s);
+                ok
+            }
+        }
+    }
+
+    /// Lean's `Tactic.elabTerm`: the term elaborated against `expected`, pending metavariables synthesized
+    /// without postponing, instantiated.
+    fn guard_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let e = self.with_synthesize(|el| el.elab_term(stx, expected, true, true))?;
+        Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// Lean's `guard_target r` (`evalGuardTarget`): the main target against `r`, elaborated at the target's type.
+    pub(super) fn tac_guard_target(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.goal_type(g);
+        let tt = self.m.infer(t)?;
+        let r = self.guard_elab(&stx.arg(2), Some(tt))?;
+        let kind = Self::guard_match_kind(&stx.arg(1))?;
+        if !self.guard_is_eq(kind, r, t) {
+            return err(format!("The main goal is\n  {}\nbut was expected to be\n  {}", self.show(t), self.show(r)));
+        }
+        Ok(())
+    }
+
+    /// Lean's `guard_hyp h : ty := val` (`evalGuardHyp`).
+    pub(super) fn tac_guard_hyp(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        self.goal_type(g);
+        let h = stx.arg(1);
+        let hname = h.ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+        let x = self.elab_term(&h, None, true, true)?;
+        let E::FVar(x) = self.m.st_ref().get(x) else { return err(format!("Hypothesis `{hname}` not found")) };
+        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).val);
+        let ty_part = stx.arg(2);
+        if ty_part.nargs() == 2 {
+            let kind = Self::guard_match_kind(&ty_part.arg(0))?;
+            let e = self.guard_elab(&ty_part.arg(1), None)?;
+            let hty = self.m.instantiate_mvars(ty);
+            if !self.guard_is_eq(kind, e, hty) {
+                return err(format!("Hypothesis `{hname}` has type\n  {}\nbut was expected to have type\n  {}", self.show(hty), self.show(e)));
+            }
+        }
+        let val_part = stx.arg(3);
+        match (val, val_part.nargs() == 2) {
+            (None, true) => return err(format!("`{hname}` is not a let binding")),
+            (Some(_), false) => return err(format!("`{hname}` is a let binding")),
+            (Some(hval), true) => {
+                let kind = Self::guard_match_kind(&val_part.arg(0))?;
+                let e = self.guard_elab(&val_part.arg(1), Some(ty))?;
+                let hval = self.m.instantiate_mvars(hval);
+                if !self.guard_is_eq(kind, e, hval) {
+                    return err(format!("Hypothesis `{hname}` has value\n  {}\nbut was expected to have value\n  {}", self.show(hval), self.show(e)));
+                }
+            }
+            (None, false) => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
         let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
         let tp = self.m.st().names.parts(tag);

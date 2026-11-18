@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation yet and fewer than two
-# are running, validates it with lane.sh (from a temporary worktree at the head, as systemd user unit
+# watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation yet and none is
+# running, validates it with lane.sh (from a temporary worktree at the head, as systemd user unit
 # validate-lane-SHORT) into ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every ten minutes it gives the pool's
 # running VMs that no lease holds the idle stop (lib.sh's reap). Runs as the user service validate-watch.
 main() {
@@ -14,9 +14,10 @@ main() {
     short=${head:0:9}
     # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).
     running=$(systemctl --user list-units --state=active --plain --no-legend 'validate-*' | grep -cE '^validate-(lane-)?[0-9a-f]+\.service' || true)
-    if ! grep -qxF "$head" "$v"/*/revision 2>/dev/null && [ "$running" -lt 2 ]; then
+    if ! grep -qxF "$head" "$v"/*/revision 2>/dev/null && [ "$running" -lt 1 ]; then
       out=$v/$(date +%m%d-%H%M)-$short
-      systemd-run --user --unit="validate-lane-$short" --collect -E PATH="$PATH" -E HOME="$HOME" bash -c '
+      # A lane that runs past two hours is stopped (its VMs then get the idle stop from reap).
+      systemd-run --user --unit="validate-lane-$short" --collect -p RuntimeMaxSec=7200 -E PATH="$PATH" -E HOME="$HOME" bash -c '
         wt=$(mktemp -d /tmp/lane.XXXXXX)
         git -C "$1" worktree add -q --detach "$wt" "$2"
         "$wt/bench/remote/lane.sh" "$2" "$3"

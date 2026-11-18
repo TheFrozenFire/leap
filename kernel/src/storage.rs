@@ -7,7 +7,7 @@
 //! Maps compare complete keys after probing and overlays shadow base entries,
 //! including deletions. Hashes affect lookup speed, never key equality.
 //!
-//! Packed-page decoding and cache initialization form the opaque checking-path
+//! Packed-page decoding and mapped index backing form the opaque checking-path
 //! boundary for Aeneas: `packed::Pages<T>` denotes a fixed sequence and `get(i)`
 //! returns its ith value. Base selection, overlay reads and table probing are
 //! translated. Whole-map enumeration is an opaque trusted-producer operation.
@@ -237,6 +237,7 @@ pub fn table(hashes: &[u32]) -> Vec<u64> {
 enum Lookup {
     Hash(Arc<Vec<u64>>),
     Dense(Arc<Vec<u32>>),
+    MappedHash(packed::HashSlots),
 }
 pub struct FlatMap<K, V> {
     entries: Base<(K, V)>,
@@ -330,25 +331,18 @@ impl<K: Hash + Eq + StableHash + Clone, V: Clone> Map<K, V> {
 }
 impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     pub fn from_flat(entries: Base<(K, V)>, slots: Arc<Vec<u64>>) -> Self {
-        let len = entries.len();
-        Self {
-            flat: Some(Arc::new(FlatMap {
-                entries,
-                lookup: Lookup::Hash(slots),
-            })),
-            local: FxHashMap::default(),
-            removed: FxHashSet::default(),
-            len,
-            undo: None,
-        }
+        Self::from_lookup(entries, Lookup::Hash(slots))
     }
     pub fn from_dense(entries: Base<(K, V)>, index: Arc<Vec<u32>>) -> Self {
+        Self::from_lookup(entries, Lookup::Dense(index))
+    }
+    pub(crate) fn from_mapped_hash(entries: Base<(K, V)>, slots: packed::HashSlots) -> Self {
+        Self::from_lookup(entries, Lookup::MappedHash(slots))
+    }
+    fn from_lookup(entries: Base<(K, V)>, lookup: Lookup) -> Self {
         let len = entries.len();
         Self {
-            flat: Some(Arc::new(FlatMap {
-                entries,
-                lookup: Lookup::Dense(index),
-            })),
+            flat: Some(Arc::new(FlatMap { entries, lookup })),
             local: FxHashMap::default(),
             removed: FxHashSet::default(),
             len,
@@ -363,6 +357,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             + self.flat.as_ref().map_or(0, |f| match &f.lookup {
                 Lookup::Hash(s) => s.len(),
                 Lookup::Dense(s) => s.len(),
+                Lookup::MappedHash(s) => s.as_slice().len(),
             })
     }
     #[inline(always)]
@@ -385,7 +380,8 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     {
         let flat = self.flat.as_ref()?;
         let slots = match &flat.lookup {
-            Lookup::Hash(slots) => slots,
+            Lookup::Hash(slots) => slots.as_slice(),
+            Lookup::MappedHash(slots) => slots.as_slice(),
             Lookup::Dense(index) => {
                 let id = *index.get(key.dense_id()?)?;
                 if id == 0 {
