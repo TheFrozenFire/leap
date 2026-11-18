@@ -54,6 +54,8 @@ lane() {
   echo "$id up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
+    # -Ctarget-cpu=native: the build's processor shapes the binary's instructions.
+    echo "build $(vm_ssh "$id" "sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1")" >> "$out/cpus.txt"
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
@@ -76,7 +78,9 @@ lane() {
         t=$(date +%s)
         status=0
         vm_ssh_for 2700 "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || status=$?
-        echo "$part on $id: $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
+        echo "$part on $id ($cpu): $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        echo "$part $cpu" >> "$out/cpus.txt"
         [ "$status" != 124 ] || say "validation part $part timed out on $id"
       ) &
     done
