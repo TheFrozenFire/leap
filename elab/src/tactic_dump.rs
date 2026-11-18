@@ -51,6 +51,7 @@ fn span(stx: &Syntax) -> Option<(u32, u32)> {
 }
 
 pub fn selected(stx: &Syntax) -> bool {
+    if !enabled() { return false }
     if !matches!(&*stx.0, Node::Node(..)) { return false }
     let Some((pos, end)) = span(stx) else { return false };
     RECORDER.with(|r| r.borrow().as_ref().is_some_and(|r| pos >= r.start && end <= r.end && pos < end))

@@ -84,6 +84,27 @@ def detail(row):
     return '\n\n'.join(lines)
 
 
+def declaration_differences(binary, envdir, module, command, native, env):
+    """Compare the selected declarations under the module contract, including hygienic-name sharing."""
+    diagnostic = native / 'command.bin'
+    if not diagnostic.is_file():
+        return []
+    names = (envdir / 'modules/modules.txt').read_text().splitlines()
+    stock = envdir / f'modules/{names.index(module)}.bin'
+    result = subprocess.run([str(binary), 'equiv', str(stock), str(diagnostic)], env=env,
+                            text=True, capture_output=True, check=True)
+    differences = []
+    for name in command['declarations']:
+        for line in result.stdout.splitlines():
+            if line.startswith(f'differs {name}: '):
+                field = line.removeprefix(f'differs {name}: ')
+                selector = name + ('@type' if field == 'type' else '')
+                detail = subprocess.run([str(binary), 'equiv-show', str(stock), str(diagnostic), selector, '12'],
+                                        env=env, text=True, capture_output=True, check=True).stdout
+                differences.append({'name': name, 'field': field, 'detail': detail})
+    return differences
+
+
 def mask_source(raw, ranges):
     """Preserve UTF-8 byte offsets and line numbers while removing commands supplied by the prefix import."""
     prepared = bytearray(10 if byte == 10 else 32 for byte in raw)
@@ -217,21 +238,22 @@ def run(args):
     stock = read_rows(out / 'stock.jsonl')
     ours = read_rows(native / 'tactics.jsonl')
     rows, first = compare(stock, ours)
+    declarations = declaration_differences(binary, envdir, args.module, command, native, env)
     complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
-    elif not rows:
-        summary = 'No tactic states recorded in the selected command.'
+    elif declarations:
+        summary = '\n\n'.join(f'Declaration divergence: {d["name"]} ({d["field"]})\n{d["detail"]}' for d in declarations)
     elif not complete:
         summary = 'No goal divergence in the recorded steps; native elaboration stopped before completing the declaration.'
     elif gaps:
         summary = 'No goal divergence in aligned steps; recording gaps prevent a complete comparison.'
     else:
-        summary = 'All recorded tactic states agree.'
+        summary = 'The selected declarations and all recorded tactic states agree.'
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
-              'firstDifference': first, 'steps': rows}
+              'firstDifference': first, 'declarationDifferences': declarations, 'steps': rows}
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
     for label, path in [('stock', out / 'stock.messages'), ('native', native / f'{args.module}.messages')]:
@@ -254,7 +276,7 @@ def run(args):
     if status and not complete:
         print('Native stopped:', status[-1].get('reason', status[-1]['status']).splitlines()[0])
     print(f'{len(rows)} source steps; {gaps} recording gaps. Report: {out}/report.txt')
-    return 1 if first or not complete or gaps or not rows else 0
+    return 1 if first or declarations or not complete or gaps else 0
 
 
 def main():
