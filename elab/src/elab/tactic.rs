@@ -1160,7 +1160,7 @@ impl<C: Core> Elab<C> {
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
     /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
-    fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
         if args.nargs() == 0 {
             let g = self.main_goal(goals)?;
             goals[0] = self.intro1(g, None)?;
@@ -1175,7 +1175,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `evalIntro.evalArg`/`introStep`: an identifier or `_`, optionally type-ascribed as
     /// `(h : T)`, the type definitionally equal to the binder's, which the hypothesis then takes;
     /// `rfl` substitutes the introduced equation; any other term a pattern.
-    pub(super) fn intro_arg(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+    fn intro_arg(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
         let (h, ty) = if t.kind() == self.k.type_ascription { (t.arg(1), t.arg(3).args().first().cloned()) } else { (t.clone(), None) };
         let underscore = self.m.n("_");
         let name = match h.ident_name() {
