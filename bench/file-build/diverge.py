@@ -64,6 +64,21 @@ def compare(stock, native):
     return rows, first
 
 
+def term_normalized(row):
+    names = {}
+    pattern = r'"(?:\\.|[^"\\])*"|(?P<hyg>[^\s()\[\]{}:;,=→]+\._hyg\.\d+)|(?P<sort>Sort\([^()]*\))'
+    def clean(value):
+        return re.sub(pattern, lambda m: names.setdefault(m[0], f'hyg{len(names)}') if m.lastgroup == 'hyg'
+                      else 'Sort' if m.lastgroup == 'sort' else m[0], value or '')
+    return normalized({'before': clean(row.get('expected')), 'after': clean(row['value']) + '\0' + clean(row.get('binderType'))})
+
+
+def term_differences(stock, native):
+    stock, native = steps(stock), steps(native)
+    return [{'stock': stock[key], 'native': native[key]} for key in sorted(stock.keys() & native.keys(), key=lambda k: (k[1], -k[0], k[2]))
+            if term_normalized(stock[key]) != term_normalized(native[key])]
+
+
 def render_step(row):
     step = row['stock'] or row['native']
     lines = [f"L{step['line']} {step['tactic'].strip()} [{row['status']}]"]
@@ -88,7 +103,7 @@ def declaration_differences(binary, envdir, module, command, native, env):
     """Compare the selected declarations under the module contract, including hygienic-name sharing."""
     diagnostic = native / 'command.bin'
     if not diagnostic.is_file():
-        return []
+        raise RuntimeError(f'probe did not save command terms: {diagnostic}')
     names = (envdir / 'modules/modules.txt').read_text().splitlines()
     stock = envdir / f'modules/{names.index(module)}.bin'
     result = subprocess.run([str(binary), 'equiv', str(stock), str(diagnostic)], env=env,
@@ -238,8 +253,9 @@ def run(args):
     stock = read_rows(out / 'stock.jsonl')
     ours = read_rows(native / 'tactics.jsonl')
     rows, first = compare(stock, ours)
-    declarations = declaration_differences(binary, envdir, args.module, command, native, env)
     complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
+    declarations = declaration_differences(binary, envdir, args.module, command, native, env) if complete else []
+    terms = term_differences(read_rows(out / 'stock-terms.jsonl'), read_rows(native / 'terms.jsonl'))
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
@@ -253,7 +269,7 @@ def run(args):
         summary = 'The selected declarations and all recorded tactic states agree.'
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
-              'firstDifference': first, 'declarationDifferences': declarations, 'steps': rows}
+              'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'steps': rows}
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
     for label, path in [('stock', out / 'stock.messages'), ('native', native / f'{args.module}.messages')]:
@@ -266,6 +282,14 @@ def run(args):
         text += f'\n\nNative process exited {result.returncode}; see native.log.'
     if messages:
         text += '\n\n' + '\n\n'.join(messages)
+    for row in terms[:20]:
+        node = row['stock']
+        text += f'\n\nTerm checkpoint L{node["line"]}: {node["source"]}\n'
+        for side in ['stock', 'native']:
+            r = row[side]
+            text += f'{side} expected: {r["expected"]}\n{side} value: {r["value"]}\n'
+            if r.get('binderType'):
+                text += f'{side} binder type: {r["binderType"]}\n'
     (out / 'report.txt').write_text(text + '\n')
     # Retain the diagnostic artifacts; the content-addressed shared snapshot has its own retention policy.
     cleanup_prefix_cache(native)
@@ -280,7 +304,7 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Find the first printed tactic-goal divergence on identical stock imports. Runs through diverge.sh on a Boat VM.')
+    parser = argparse.ArgumentParser(description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
     parser.add_argument('project', choices=PROJECTS)
     parser.add_argument('module')
     parser.add_argument('selector', help='declaration name (full or suffix), or source line')

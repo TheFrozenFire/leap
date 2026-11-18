@@ -61,6 +61,52 @@ def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth 
       ("before", before), ("after", after),
       ("goalsBefore", t.goalsBefore.length), ("goalsAfter", t.goalsAfter.length)])
 
+/-- A structural expression view: direct assignments expanded, beta-redexes and hygienic names retained. -/
+partial def rawTerm (mctx : MetavarContext) (lctx : LocalContext) (e : Expr) (fuel : Nat := 12) : String :=
+  if fuel == 0 then "…" else
+  let child := fun e => rawTerm mctx lctx e (fuel - 1)
+  match e with
+  | .bvar i => s!"#{i}"
+  | .fvar x => ((lctx.find? x).map (·.userName.toString)).getD x.name.toString
+  | .mvar x => match mctx.getExprAssignmentCore? x with
+    | some value => rawTerm mctx lctx value fuel
+    | none => "?" ++ x.name.toString
+  | .sort _ => "Sort"
+  | .const n _ => n.toString
+  | .app .. => "(" ++ rawTerm mctx lctx e.getAppFn fuel ++
+      String.join (e.getAppArgs.toList.map fun a => " " ++ child a) ++ ")"
+  | .lam n t b _ => s!"(fun {n} : {child t} => {child b})"
+  | .forallE n t b bi =>
+    let tag := match bi with | .default => "" | .implicit => "{}" | .strictImplicit => "⦃⦄" | .instImplicit => "[]"
+    s!"({tag}({n}) : {child t}) → {child b}"
+  | .letE n _ value body _ => s!"(let {n} := {child value}; {child body})"
+  | .lit (.natVal n) => toString n
+  | .lit (.strVal str) => (Json.str str).compress
+  | .proj _ i value => s!"{child value}.{i+1}"
+  | .mdata _ value => rawTerm mctx lctx value fuel
+
+def dumpTerms (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth := 0) : IO Unit := do
+  let depth ← IO.mkRef baseDepth
+  tree.visitM' (preNode := fun _ _ _ => do depth.modify (· + 1); return true)
+    (postNode := fun ctx info _ => do
+    let nodeDepth ← depth.get
+    depth.modify (· - 1)
+    let .ofTermInfo t := info | return
+    let .original .. := t.stx.getHeadInfo | return
+    let some range := t.stx.getRange? | return
+    if range.start == range.stop then return
+    let raw := fun e => rawTerm ctx.mctx t.lctx e 12
+    let ty := if t.isBinder then
+      match t.expr with
+      | .fvar x => (t.lctx.find? x).map fun d => raw d.type
+      | _ => none
+      else none
+    h.putStrLn <| Json.compress <| Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
+      ("line", (input.fileMap.toPosition range.start).line), ("kind", t.stx.getKind.toString),
+      ("depth", nodeDepth), ("source", range.start.extract input.input range.stop),
+      ("binder", toJson t.isBinder), ("expected", toJson (t.expectedType?.map raw)), ("value", raw t.expr), ("binderType", toJson ty)])
+
 /-- TacticInfo contexts saved before a speculative tactic's state can be restored. -/
 structure Observer where
   trees : IO.Ref (Array (Nat × InfoTree))
@@ -81,20 +127,23 @@ def watched (o : Observer) (decl : Name) (f : Tactic.Tactic) : Tactic.Tactic := 
     o.trees.modify (·.push (depth, .context (.commandCtx ctx) (.node info {})))
     o.depth.set depth
 
-unsafe def instrument (o : Observer) (env : Environment) : IO Environment := do
-  let attr := Tactic.tacticElabAttribute
+unsafe def instrumentAttribute {α : Type} (attr : KeyedDeclsAttribute α) (originalsRef : IO.Ref (NameMap α))
+    (wrap : Name → α → α) (env : Environment) : IO Environment := do
   let state := attr.ext.getState env
   let mut table := {}
-  let mut originals ← o.originals.get
+  let mut originals ← originalsRef.get
   for (key, entries) in state.table.toList do
     let mut wrapped := []
     for entry in entries do
       let original := (originals.find? entry.declName).getD entry.value
       originals := originals.insert entry.declName original
-      wrapped := wrapped ++ [{ entry with value := watched o entry.declName original }]
+      wrapped := wrapped ++ [{ entry with value := wrap entry.declName original }]
     table := table.insert key wrapped
-  o.originals.set originals
+  originalsRef.set originals
   return attr.ext.modifyState env fun s => { s with table }
+
+unsafe def instrument (o : Observer) (env : Environment) : IO Environment := do
+  instrumentAttribute Tactic.tacticElabAttribute o.originals (watched o) env
 
 unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     (out : System.FilePath) (mod : Name) (scopes : Array Json) (observer : Observer) : FrontendM Unit := do
@@ -140,6 +189,9 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     for tree in info.trees.toArray do dump input h tree
     for (depth, tree) in ← observer.trees.get do dump input h tree depth
     h.flush
+    let terms ← IO.FS.Handle.mk (out / "stock-terms.jsonl") .write
+    for tree in info.trees.toArray do dumpTerms input terms tree
+    terms.flush
     let messages := state.snapshotTasks.foldl (init := state.messages) fun messages task =>
       task.task.get.getAll.foldl (init := messages) fun messages snap => messages ++ snap.diagnostics.msgLog
     let texts ← messages.toList.mapM (·.toString)
