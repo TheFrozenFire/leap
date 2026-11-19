@@ -171,6 +171,9 @@ pub trait Core: 'static {
     fn num_mvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
+    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
+    /// since (`Meta::assigned_since`).
+    fn assigned_since(&self, s: &Self::Saved) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -614,6 +617,9 @@ impl Core for Meta {
     }
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
+    }
+    fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
+        Meta::assigned_since(self, s)
     }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
