@@ -687,7 +687,16 @@ impl<C: Core> Elab<C> {
         }
         let structure = ds[0].kind() == self.k.structure;
         let class = structure && ds[0].arg(0).has_atom("class");
-        self.add_constructions(&types, exported)?;
+        let hidden_ctors = block.iter().any(|c| {
+            matches!(c.kind, crate::env::Kind::Ctor { induct, .. } if induct == name)
+                && self.m.st_ref().names.is_private(c.name)
+        });
+        let constructions_export = if self.module_file && hidden_ctors && exported == crate::modules::Exported::AsIs {
+            crate::modules::Exported::Axiom
+        } else {
+            exported
+        };
+        self.add_constructions(&types, constructions_export, exported)?;
         if coinductive {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
@@ -695,8 +704,8 @@ impl<C: Core> Elab<C> {
             self.add_structure(name, class, exported)?;
         }
         if !class {
-            self.add_size_of_instances(name, exported)?;
-            self.add_ind_pred_below(name, exported)?;
+            self.add_size_of_instances(name, constructions_export, exported)?;
+            self.add_ind_pred_below(name, constructions_export)?;
             for &t in &types {
                 self.add_injective_theorems(t)?;
             }
@@ -748,7 +757,9 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
-        let exported = if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
+        let exported = if self.module_file && self.m.st_ref().names.is_private(n) {
+            crate::modules::Exported::Absent
+        } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
             crate::modules::Exported::Axiom
         } else {
             exported
@@ -782,9 +793,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAuxConstructions` for the inductive types `types` of a block: for each, `casesOn`, `recOn`,
     /// `ctorIdx`, `ctorElimType`, `ctorElim` and the constructors' `elim`, `noConfusion` and `below`, with their
     /// records; then each one's `brecOn`.
-    pub(super) fn add_constructions(&mut self, types: &[Name], exported: crate::modules::Exported) -> R<()> {
+    pub(super) fn add_constructions(
+        &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
+    ) -> R<()> {
         for &ind in types {
-            self.add_type_constructions(ind, exported)?;
+            self.add_type_constructions(ind, exported, index_export)?;
             self.add_belows(ind, exported)?;
         }
         for &ind in types {
@@ -794,14 +807,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
-    fn add_type_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+    fn add_type_constructions(
+        &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
+    ) -> R<()> {
         let c = self.mk_cases_on(ind)?;
         self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
         let c = self.mk_rec_on(ind)?;
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
         if let Some(c) = self.mk_ctor_idx(ind)? {
             let n = c.name;
-            self.add_derived(c, exported, &["protected"])?;
+            self.add_derived(c, index_export, &["protected"])?;
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }

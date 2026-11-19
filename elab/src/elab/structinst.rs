@@ -133,6 +133,9 @@ impl<C: Core> Elab<C> {
         };
         for s in &src_stx {
             let e = self.elab(s, None)?;
+            let ty = self.m.infer(e)?;
+            let ty = self.m.whnf(ty);
+            self.try_postpone_if_mvar(ty)?;
             srcs.push(e);
         }
         let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
