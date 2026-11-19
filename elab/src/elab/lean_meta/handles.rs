@@ -80,7 +80,6 @@ pub struct Handles {
     durable: persistent::Persistent,
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
-    image_generation: usize,
     images: ImageRanges,
     /// Recent applications of two engine terms. Results borrow their canonical handle from the
     /// local or lasting table. Clear these rows before removing or replacing those handles.
@@ -156,6 +155,10 @@ struct Application {
 }
 
 impl Handles {
+    pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
+        self.images.insert_export(region.begin, region.size);
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
@@ -454,14 +457,10 @@ fn level_tag(n: LNode) -> usize {
 /// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
+    if root == previous || is_scalar(root) || root.is_null() { return Ok(()); }
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
-    if h.hs.image_generation != h.im.generation {
-        h.hs.images.reset(h.im.modules.iter().flat_map(|module| {
-            std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
-        }).map(|r| (r.begin, r.begin + r.size)));
-        h.hs.image_generation = h.im.generation;
-    }
+    h.hs.images.update(&h.im);
     let mut todo = vec![(root, previous)];
     let (mut fields, mut prior) = (Vec::new(), Vec::new());
     while let Some((o, previous)) = todo.pop() {

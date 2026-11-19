@@ -110,10 +110,7 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
-        }
+        self.publish_pending_entries();
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
@@ -141,11 +138,16 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
             r?;
         }
+        self.publish_pending_entries();
+        Ok(())
+    }
+
+    /// Publish native metadata for constants the command has committed.
+    fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        Ok(())
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
@@ -502,6 +504,7 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         self.implicit_defeq(c, name)?;
+        self.publish_pending_entries();
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
@@ -1219,6 +1222,9 @@ impl<C: Core> Elab<C> {
                     let before = me.aux_decls.len();
                     me.apply_attr(decl, &a)?;
                     me.commit_aux_since(before)?;
+                    if me.decl_attrs {
+                        me.publish_pending_entries();
+                    }
                 }
             }
             Ok(())

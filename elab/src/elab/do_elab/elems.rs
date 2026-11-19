@@ -128,8 +128,12 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoExpr`: `e >>= dec`.
     fn elab_do_expr(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let term = stx.arg(0);
+        if let Some(arg) = self.match_do_forward(&term) {
+            return self.elab_do_forward(ctx, dec, arg);
+        }
         let ma = self.monad_app(ctx, dec.ty);
-        let e = self.elab_ensuring(&stx.arg(0), Some(ma))?;
+        let e = self.elab_ensuring(&term, Some(ma))?;
         self.mk_bind_unless_pure(ctx, dec, e)
     }
 

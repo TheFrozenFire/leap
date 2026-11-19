@@ -99,7 +99,14 @@ impl<C: Core> Elab<C> {
         if k == kk.do_return {
             return Ok(ControlInfo { returns_early: true, ..ControlInfo::empty() });
         }
-        if k == kk.do_expr || k == kk.do_let || k == kk.do_have || k == kk.do_let_rec || k == kk.do_skip || k == kk.do_dbg_trace || k == kk.do_assert || k == kk.do_debug_assert {
+        if k == kk.do_expr {
+            if let Some(arg) = self.match_do_forward(&stx.arg(0)) {
+                let info = self.control_info_seq(&arg.body)?;
+                return Ok(ControlInfo { no_fallthrough: false, num_regular_exits: 1, ..info });
+            }
+            return Ok(ControlInfo::pure());
+        }
+        if k == kk.do_let || k == kk.do_have || k == kk.do_let_rec || k == kk.do_skip || k == kk.do_dbg_trace || k == kk.do_assert || k == kk.do_debug_assert {
             return Ok(ControlInfo::pure());
         }
         if k == kk.do_nested {

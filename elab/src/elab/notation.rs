@@ -89,7 +89,10 @@ impl<C: Core> Elab<C> {
                 return self.elab_app_stx(stx, expected);
             }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
-                return self.elab_term(&stx.arg(1), expected, true, false);
+                let term = stx.arg(1);
+                // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
+                let term = if term.kind() == kk.paren { term.arg(1) } else { term };
+                return self.elab_term(&term, expected, true, false);
             }
             return self.elab_atom(stx, expected);
         }
@@ -242,6 +245,9 @@ impl<C: Core> Elab<C> {
         if k == kk.borrowed {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
             return Ok(self.m.st().mark_borrowed(e));
+        }
+        if k == kk.do_forward {
+            return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
             let saved = self.scope.clone();
