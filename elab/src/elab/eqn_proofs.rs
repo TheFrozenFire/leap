@@ -595,7 +595,11 @@ impl<C: Core> Elab<C> {
     /// by cases (`prove_by_cases`).
     pub(in crate::elab) fn structural_unfold_proof(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let saved = self.m.lctx();
+        let exporting = self.replace_exporting(false);
+        let zeta = self.m.enter_zeta_delta(true, Default::default());
         let r = self.structural_unfold_proof_core(c, ty);
+        self.m.exit_zeta_delta(zeta);
+        self.set_exporting(exporting);
         self.m.set_lctx(saved);
         r
     }
