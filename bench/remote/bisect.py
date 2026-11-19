@@ -11,7 +11,7 @@ commits since the merge base, until the culprits are commits that are not merges
 their own. Writes OUT/culprits.txt (each culprit commit with the branch it landed from and its items, then the items
 that passed at OUT's revision in a focused run and so were not bisected) and prints one line per culprit. Probe
 outputs go to OUT/bisect/."""
-import subprocess, sys
+import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,6 +34,74 @@ items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l an
 prev = (s / 'validate' / (out / 'previous').read_text().strip() / 'revision').read_text().strip()
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
+# No round starts after this; the ranges still open are reported unresolved.
+deadline = time.time() + 90 * 60
+
+
+def lines_of(p):
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def normal(reason):
+    """A failure reason without the names and numbers that vary between items failing the same way."""
+    return re.sub(r'\s+', ' ', re.sub(r'[{(\[].*|_private\S*|\S*[.]\S+|\d+|«[^»]*»|`[^`]*`', '', str(reason))).strip()[:80]
+
+
+def signatures(items):
+    """Each item's failure signature at OUT's revision, or None for a module built on a stand-in (it fails through the
+    modules it stands on, whose items have signatures of their own)."""
+    sig, files, gates = {}, {}, {}
+    for item in items:
+        kind, rest = item.split(' ', 1)
+        if kind in ('built', 'compatible'):
+            p, m = rest.split(' ', 1)
+            if p not in files:
+                files[p] = {r['module']: r for r in lines_of(out / 'files' / p / 'status.jsonl')}
+            r = files[p].get(m)
+            if r and r.get('onStandIns'):
+                sig[item] = None
+            else:
+                sig[item] = ('files', p, r and r['status'], normal(r and (r.get('reason') or r.get('firstDifference'))))
+        elif kind in ('term', 'verification'):
+            p, name = ('term', rest) if kind == 'term' else rest.split(' ', 1)
+            if p not in gates:
+                dirs = [out / 'term'] if kind == 'term' else [out / 'verification' / x / p for x in ('term', 'tac')]
+                gates[p] = {r['name']: r for d in dirs for r in lines_of(d / 'gate.jsonl')}
+            r = gates[p].get(name, {})
+            sig[item] = (kind, p, r.get('stage'), normal(r.get('reason')))
+        else:
+            sig[item] = (kind, rest)
+    return sig
+
+
+def passing_again():
+    """A validation of a later revision, beside OUT, whose passes include every item: the bisection is moot."""
+    for d in out.parent.iterdir():
+        r = d / 'revision'
+        if d == out or not (d / 'passes.txt').exists() or not r.exists():
+            continue
+        rev = r.read_text().strip()
+        if rev != head and subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, rev]).returncode == 0:
+            ok = set((d / 'passes.txt').read_text().splitlines())
+            if all(i in ok for i in reps):
+                return d.name
+    return None
+
+
+# One item per failure signature is bisected; the others with its signature go with its culprit, and items on stand-ins
+# go with the culprits of the modules they stand on.
+sig = signatures(items)
+behind = sorted(i for i in items if sig[i] is None)
+reps, same = [], {}
+for i in items:
+    if sig[i] is None:
+        continue
+    first = next((r for r in reps if sig[r] == sig[i]), None)
+    if first is None:
+        reps.append(i)
+    else:
+        same.setdefault(first, []).append(i)
+stopped = None
 
 
 def spec(group):
@@ -86,8 +154,15 @@ def run_round(jobs):
 def search(chain, group):
     """The culprits in chain (first-parent commits; group passes before chain[0] and fails at chain[-1]): each commit
     whose items fail there and pass at its first parent, with those items."""
+    global stopped
     ranges = [(-1, len(chain) - 1, sorted(group))]
     while any(hi - lo > 1 for lo, hi, _ in ranges):
+        if time.time() > deadline:
+            stopped = 'its 90 minutes ran out'
+        elif (newer := passing_again()):
+            stopped = f'{newer} shows the items passing again'
+        if stopped:
+            break
         done = [r for r in ranges if r[1] - r[0] <= 1]
         open_ = [r for r in ranges if r[1] - r[0] > 1]
         results = run_round([(chain[(lo + hi) // 2], g) for lo, hi, g in open_])
@@ -105,7 +180,10 @@ def search(chain, group):
                 ranges.append((mid, hi, ok))
     found = {}
     for lo, hi, g in ranges:
-        found.setdefault(chain[hi], []).extend(g)
+        if hi - lo > 1:
+            unresolved.append((chain[lo] if lo >= 0 else None, chain[hi], g))
+        else:
+            found.setdefault(chain[hi], []).extend(g)
     return found
 
 
@@ -152,13 +230,15 @@ def branch(c):
     return 'main'
 
 
-culprits, unreproduced, broken, via, own_merge = {}, [], set(), {}, set()
-if len(commits) == 1:
-    culprits[commits[0]] = items
-elif commits:
+culprits, unreproduced, broken, via, own_merge, unresolved = {}, [], set(), {}, set(), []
+if (newer := passing_again()):
+    stopped = f'{newer} shows the items passing again'
+elif len(commits) == 1:
+    culprits[commits[0]] = reps
+elif commits and reps:
     # The items fail at OUT's revision in a focused run too; the others are not bisected.
-    failing, _ = run_round([(commits[-1], items)])[commits[-1]]
-    unreproduced = sorted(set(items) - failing)
+    failing, _ = run_round([(commits[-1], reps)])[commits[-1]]
+    unreproduced = sorted(set(reps) - failing)
     if failing:
         culprits = search(commits, failing)
 resolved = {}
@@ -180,14 +260,24 @@ for c in sorted(culprits, key=lambda c: order.index(c) if c in order else -1):
         parents = git('log', '-1', '--format=%P', c).split()
         note += f' (merge of {" and ".join(p[:12] for p in parents)}, which pass on their own)'
     lines.append(f'{c[:12]} {subject[:100]}{note}')
-    lines += [f'  {i}' for i in sorted(set(culprits[c]))]
+    for i in sorted(set(culprits[c])):
+        lines.append(f'  {i}')
+        if same.get(i):
+            lines.append(f'    and {len(same[i])} more failing the same way: {", ".join(same[i][:5])}{" …" if len(same[i]) > 5 else ""}')
     print(f'culprit {c[:12]} for {len(set(culprits[c]))} newly failing items in {out.name}: {subject[:100]}{note}')
+for lo, hi, g in unresolved:
+    lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]} (the bisection stopped):')
+    lines += [f'  {i}' for i in g]
+if stopped:
+    lines.append(f'the bisection stopped early: {stopped}')
+    print(f'the bisection of {out.name} stopped early: {stopped}')
+if behind:
+    lines.append(f'{len(behind)} items on stand-ins, behind the failures above (not bisected)')
 if unreproduced:
     lines.append(f'passing at {head[:12]} in a focused run, not bisected:')
     lines += [f'  {i}' for i in unreproduced]
     print(f'{len(unreproduced)} newly failing items of {out.name} pass in a focused run')
 # The probes read the shared data of their generation; a regeneration since the validation can account for a change.
-import os, re
 validated = re.search(r'^shared data generation (\S+)', (out / 'timing.txt').read_text(), re.M)
 probed = os.environ.get('REMOTE_SHARED_GENERATION')
 if validated and probed and validated.group(1) != probed:

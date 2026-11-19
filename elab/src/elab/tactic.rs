@@ -2321,7 +2321,7 @@ impl<C: Core> Elab<C> {
             }
         }
         // `assertAfter` reverts the suffix, retaining ordinary lets even when unused, then introduces it again.
-        let (reverted, ng) = self.revert(g, &all[at + 1..], true)?;
+        let (reverted, ng) = self.revert_clearing_aux(g, &all[at + 1..], true)?;
         let ng = self.assert_hyp(ng, xname, t_new, hv)?;
         let (_, ng) = self.intro_n(ng, 1, &[], false, true)?;
         let (_, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
