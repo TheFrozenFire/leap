@@ -226,15 +226,17 @@ EOF
 
 # lease_heartbeat ID: while the calling process lives, push VM ID's auto-stop out to the lease's length every five
 # minutes, so that no stray lifetime (a 10-minute idle stop, a lifetime Boat resets) stops a leased VM. vm_release ends
-# it first.
+# it first. The loop is not the caller's child, so that the caller's `wait` does not wait for it.
 lease_heartbeat() {
   local id=$1 owner=$BASHPID
-  (
-    exec {LEASE_FD}>&-
-    [ -z "${SHARED_FD:-}" ] || exec {SHARED_FD}>&-
-    while sleep 300 && kill -0 "$owner" 2>/dev/null; do bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || true; done
-  ) > /dev/null 2>&1 &
-  LEASE_HEARTBEAT=$!
+  LEASE_HEARTBEAT=$(
+    (
+      exec {LEASE_FD}>&-
+      [ -z "${SHARED_FD:-}" ] || exec {SHARED_FD}>&-
+      while sleep 300 && kill -0 "$owner" 2>/dev/null; do bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || true; done
+    ) > /dev/null 2>&1 < /dev/null &
+    echo $!
+  )
 }
 
 # host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
