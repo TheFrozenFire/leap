@@ -911,7 +911,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `refineCore` without natural holes: new goals are the synthetic holes left.
-    fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;

@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
                 ref_: d.clone(),
                 kind: DeclKind::Def,
                 lparams: lparams.clone(),
-                modifiers: Modifiers { meta: mods.has_atom("meta") || self.scope.meta, noncomputable: mods.has_atom("noncomputable"), unsafe_: false, partial: false, attrs: type_attrs },
+                modifiers: Modifiers { meta: mods.has_atom("meta") || self.scope.meta, noncomputable: mods.has_atom("noncomputable"), unsafe_: false, partial: false, nonrec: false, attrs: type_attrs },
                 name: users[i],
                 binders: d.clone(),
                 num_section_vars: 0,
@@ -424,12 +424,10 @@ impl<C: Core> Elab<C> {
         let name = self.m.st().names.str(users[i], "casesOn");
         self.add_opaque_def(name, ck.lparams.clone(), ty, v, exported)?;
         // `@[cases_eliminator, elab_as_elim]`.
-        let nj = crate::run::name_json(&self.m.st_ref().names, name);
-        let tj = crate::run::name_json(&self.m.st_ref().names, users[i]);
-        let rec = serde_json::json!({ "customEliminator": nj, "induction": false, "typeNames": [tj], "scope": null });
+        let rec = crate::record::Record::CustomEliminator { name, induction: false, type_names: vec![users[i]], scope: None };
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
-        let rec = serde_json::json!({ "elabAsElim": nj });
+        let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, name);
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
         Ok(())

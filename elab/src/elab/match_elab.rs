@@ -1172,6 +1172,7 @@ impl<C: Core> Elab<C> {
         let mut pats = Vec::new();
         for p in ps2 {
             let p = self.unpack_apply(&s, &ms, p);
+            let p = self.m.st().replace(p, &mut Self::reduce_pattern_binder_type);
             pats.push(self.dep_to_pattern(p)?);
         }
         let mt = self.unpack_apply(&s, &ms, match_type);
@@ -1183,6 +1184,25 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok((decls, pats, mt))
+    }
+
+    /// `savePatternInfo` rebuilds each lambda and forall using `mkBinding`, which head-beta reduces its domain.
+    fn reduce_pattern_binder_type(st: &mut crate::env::Store, e: Expr, _: u32) -> Option<Expr> {
+        let kind = st.get(e);
+        let (name, bi, ty, body) = match kind {
+            E::Lam(name, bi, ty, body) | E::Pi(name, bi, ty, body) => (name, bi, ty, body),
+            _ => return None,
+        };
+        if !matches!(st.get(ty), E::App(..)) || !matches!(st.get(st.app_fn(ty)), E::Lam(..)) {
+            return None;
+        }
+        let ty = st.replace(ty, &mut Self::reduce_pattern_binder_type);
+        let ty = st.head_beta(ty);
+        let body = st.replace(body, &mut Self::reduce_pattern_binder_type);
+        Some(match kind {
+            E::Pi(..) => st.pi(name, bi, ty, body),
+            _ => st.lam(name, bi, ty, body),
+        })
     }
 
     /// `e` with its metavariables instantiated and the pattern variables, free variables (`s`) and metavariables

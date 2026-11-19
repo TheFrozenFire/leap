@@ -29,9 +29,8 @@ impl<C: Core> Elab<C> {
         if kind == AttrKind::Local {
             return err("local grind attribute not supported yet");
         }
-        let names = &self.m.st_ref().names;
-        let (attr, declj) = (serde_json::json!([ext]), crate::run::name_json(names, decl));
-        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
+        let set = self.m.st().names.str(Name::ANON, ext);
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let decl_kind = self.m.find(decl).map(|c| c.kind.clone()).ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let only_grind = |what: &str| if ext == "grind" { Ok(()) } else { err(format!("{what} must be set using the default `[grind]` attribute")) };
         let rec = match toks.as_slice() {
@@ -44,20 +43,21 @@ impl<C: Core> Elab<C> {
                 if eager && is_rec {
                     return err(format!("invalid `[grind cases eager]`, `{}` is not a non-recursive inductive datatype or an alias for one", self.m.st_ref().names.display(decl)));
                 }
-                serde_json::json!({ "grind": attr, "cases": declj, "eager": eager, "scope": scope })
+                crate::record::Record::GrindCases { set, cases: decl, eager, scope }
             }
             ["ext"] => {
                 // `validateExtAttr`: an `[ext]` theorem or a structure.
-                let ext_thm = self.new_entries.iter().any(|r| r.get("ext") == Some(&declj)) || self.m.info().ext_theorems.iter().any(|e| e.name == decl);
+                let ext_thm = self.new_entries.iter().any(|r| matches!(r, crate::record::Record::Ext { name, .. } if *name == decl)) || self.m.info().ext_theorems.iter().any(|e| e.name == decl);
                 if !ext_thm && !self.m.info().structures.contains_key(&decl) {
                     return err(format!("invalid `[grind ext]`, `{}` is neither tagged with `[ext]` nor is a structure", self.m.st_ref().names.display(decl)));
                 }
-                serde_json::json!({ "grind": attr, "ext": declj, "scope": scope })
+                crate::record::Record::GrindExt { set, ext: decl, scope }
             }
-            ["funCC"] => serde_json::json!({ "grind": attr, "funCC": declj, "scope": scope }),
+            ["funCC"] => crate::record::Record::GrindFunCC { set, fun_cc: decl, scope },
             ["inj"] => {
                 let f = self.injective_fn(decl)?;
-                serde_json::json!({ "grind": attr, "inj": declj, "proof": declj, "symbols": [{ "const": crate::run::name_json(&self.m.st_ref().names, f) }], "levelParams": [], "scope": scope })
+                let symbols = vec![serde_json::json!({ "const": crate::record::name_json(&self.m.st_ref().names, f) })];
+                crate::record::Record::GrindInj { set, inj: decl, proof: decl, symbols, level_params: Vec::new(), scope }
             }
             ["symbol", prio @ ..] => {
                 only_grind("symbol priorities")?;
@@ -69,7 +69,7 @@ impl<C: Core> Elab<C> {
                     "high" => 10000,
                     s => s.parse().map_err(|_| Ex::Error("priority expected".into()))?,
                 };
-                serde_json::json!({ "grindSymbolPrio": declj, "prio": p, "scope": scope })
+                crate::record::Record::GrindSymbolPrio { name: decl, prio: p, scope }
             }
             ["norm", rest @ ..] => {
                 only_grind("normalizer")?;

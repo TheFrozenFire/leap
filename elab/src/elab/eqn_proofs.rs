@@ -17,13 +17,18 @@ impl<C: Core> Elab<C> {
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
+        self.add_realized_const_with_reservation(for_const, c, false)
+    }
+
+    /// Add a realization whose name may also be reserved by a Lean predicate.
+    pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
         self.note_realized(c.name);
         if !self.in_file {
             self.add_realized(c);
             return Ok(());
         }
         let name = c.name;
-        let exported = self.realized_export(for_const, &c);
+        let exported = self.realized_export(for_const, &c, lean_reserved);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
         let value = c.value();
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
@@ -103,7 +108,7 @@ impl<C: Core> Elab<C> {
     /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
-    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
+    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const, lean_reserved: bool) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
         }
@@ -111,7 +116,7 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
                 s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             );
-        let reserved = self.reserved_name(c.name).is_some()
+        let reserved = lean_reserved || self.reserved_name(c.name).is_some()
             || self.wf_fun_ind_name(c.name)
             || (congr && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
@@ -369,8 +374,9 @@ impl<C: Core> Elab<C> {
 
     /// `WF.mkUnfoldProof`'s single pass of `simp` with the `matcherPushArg` simproc: every matcher application whose
     /// first extra argument is `fun y _ => f y` (`MatcherApp.addArg` made it) rewritten by the matcher's arg pusher to
-    /// the matcher with that argument in its alternatives, top down. `e` rewritten and the proof of `e = e'`, `None`
-    /// when nothing is rewritten; `let`s on the way are unfolded (`zeta`).
+    /// the matcher with that argument in its alternatives, top down, the congruence theorems of the heads it continues
+    /// into realized as `simp` realizes them (`congrConsts`). `e` rewritten and the proof of `e = e'`, `None` when
+    /// nothing is rewritten; `let`s on the way are unfolded (`zeta`).
     pub(in crate::elab) fn push_matcher_args(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
         let e = self.m.st().head_beta(e);
         if let Some((r, h)) = self.push_matcher_arg_step(e)? {
@@ -382,6 +388,8 @@ impl<C: Core> Elab<C> {
         match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
+                // `congrDefault`'s `mkCongrSimp?` on the head, as `simp` asks for it at an application it continues into.
+                self.realize_congr_simp(f)?;
                 let mut cur = f;
                 let mut cur_new = f;
                 let mut proof: Option<Expr> = None;
@@ -512,7 +520,7 @@ impl<C: Core> Elab<C> {
         Ok(Some((rhs, proof)))
     }
 
-    fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+    pub(in crate::elab) fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("Eq.trans", &[u], &[t, a, b, c, h1, h2]))

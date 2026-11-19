@@ -1262,9 +1262,20 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let el = unsafe { &*rt.host.elab };
         el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
     };
-    let mut fresh: Vec<u32> = if scanned { Vec::new() }
-        else { rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect() };
+    // The open metavariables assigned since the version: from the engine's trail while it only grew since, else by
+    // looking at each.
+    let since = if scanned { None } else {
+        let el = unsafe { &*rt.host.elab };
+        rt.host.sync.versions[top].saved.as_ref().and_then(|s| el.m.assigned_since(s))
+    };
+    let mut fresh: Vec<u32> = if scanned { Vec::new() } else if let Some(ids) = since {
+        let open = &rt.host.sync.versions[top].open;
+        ids.into_iter().filter(|i| open.contains(i)).filter(|&i| assigned_now(rt, i)).collect()
+    } else {
+        rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect()
+    };
     fresh.sort_unstable();
+    fresh.dedup();
     let mut levels_new = {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
         rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())

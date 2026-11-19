@@ -337,11 +337,10 @@ pub struct Meta<C: Core> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct RecordKey { count: usize, revision: usize }
-/// A record the log keeps: the native elaborator's (`serde_json`) form, and the id its Lean entries are cached by
-/// (`env::record_entries`).
+/// A record the log keeps, and the id its Lean entries are cached by (`env::record_entries`).
 pub(crate) struct Logged {
     pub id: u64,
-    pub record: serde_json::Value,
+    pub record: crate::record::Record,
 }
 #[derive(Clone, Default)]
 struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
@@ -425,9 +424,10 @@ thread_local! {
 
 /// Note a record of the current module's: a `[term_elab]` entry's syntax kind, whose elaborators run before the
 /// builtin one.
-pub fn note_record(v: &serde_json::Value) {
-    if let Some(k) = v.get("termElab").and_then(|k| k.as_array()) {
-        let kind = k.iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
+pub fn note_record(names: &crate::name::Names, r: &crate::record::Record) {
+    if let crate::record::Record::TermElab { name, .. } = r {
+        let k = crate::record::name_json(names, *name);
+        let kind = k.as_array().expect("a name").iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
         if TERM_ELAB_KINDS.with(|t| t.borrow_mut().insert(kind)) {
             TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         }
@@ -444,20 +444,20 @@ struct LeanRecord {
 /// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
 /// failed): the entries it holds of extensions (`records::native`) enter the module's states (`env::catch_up`) and
 /// its export.
-pub fn log_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
+pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record) {
     if file_build() {
-        push_record(module(), v);
+        push_record(module(), r);
     }
 }
 
-/// Log record `v` of `module`; its id.
-fn push_record(module: String, v: &serde_json::Value) -> u64 {
+/// Log record `rec` of `module`; its id.
+fn push_record(module: String, rec: &crate::record::Record) -> u64 {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.entry(module).or_default();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        log.entries.push_back(std::rc::Rc::new(Logged { id: revision as u64, record: v.clone() }));
+        log.entries.push_back(std::rc::Rc::new(Logged { id: revision as u64, record: rec.clone() }));
         log.key = RecordKey { count: log.entries.len(), revision };
         revision as u64
     })
@@ -1144,10 +1144,10 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        // The engine's local context, which Lean code running in the command does not leave changed. A command's
-        // Lean code starts from the empty local context (`runTermElabM` makes its own), and from the engine's
-        // metavariable state as the frame's first version, which the engine returns to.
+        // A command starts in an empty local context. If it does not run a native declaration that
+        // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
+        let generation = rt.host.elab().reset_generation;
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
@@ -1162,8 +1162,10 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        state::restore_version(rt, 0);
-        rt.host.elab().m.set_lctx(lctx);
+        if rt.host.elab().reset_generation == generation {
+            state::restore_version(rt, 0);
+            rt.host.elab().m.set_lctx(lctx);
+        }
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
@@ -1179,8 +1181,8 @@ impl<C: Core> Meta<C> {
                 e.unregister_name_prefixes(n);
                 // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
                 // that had them.
-                let j = crate::run::name_json(&e.m.st_ref().names, n);
-                e.effects.entries.retain(|r| !r.as_object().is_some_and(|o| o.values().any(|v| *v == j)));
+                let names = &e.m.st_ref().names;
+                e.effects.entries.retain(|r| !r.mentions(names, n));
             }
             Ok(())
         };
@@ -2203,14 +2205,12 @@ impl<C: Core> Elab<C> {
     /// a namespace as the native elaborator registers its own.
     fn take_records(&mut self, recs: Vec<LeanRecord>) -> R<()> {
         for r in recs {
-            let v: serde_json::Value = serde_json::from_str(&r.record).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {}: {e}", r.record).into()))?;
-            match v.get("namespace") {
-                Some(n) => {
-                    let n = crate::info::name(&mut self.m.st().names, n);
-                    self.register_namespace(n)?;
-                }
-                None => {
-                    if let Some(id) = self.take_lean_record(v, &r.entries) {
+            let rec = crate::record::Record::from_json(&mut self.m.st().names, &crate::json::J::parse(&r.record))
+                .map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {}: {e}", r.record).into()))?;
+            match rec {
+                crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
+                rec => {
+                    if let Some(id) = self.take_lean_record(rec, &r.entries) {
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
                         env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
@@ -2220,17 +2220,17 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Take up record `v` of Lean code with its `RecordEntry`s `entries`: in force natively, and logged for the module
+    /// Take up record `r` of Lean code with its `RecordEntry`s `entries`: in force natively, and logged for the module
     /// states of the extensions that take the module's records (`env::catch_up`) when it has entries of them, whose
     /// log id it gives (the caller caches the entries by it); any other entry is in Lean's extension state already
     /// (`run_lean_command` carries it).
-    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, v: serde_json::Value, entries: &frame::Owned) -> Option<u64> {
+    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &frame::Owned) -> Option<u64> {
         let id = (file_build() && unsafe { array_size(entries.0) } > 0)
-            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &v));
-        self.m.add_held_entry(&v);
+            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r));
+        self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
         if !self.in_example {
-            self.effects.entries.push(v);
+            self.effects.entries.push(r);
         }
         id
     }
@@ -2572,6 +2572,17 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let fs = meta.imported(Table::Terms, &kind);
+        let fs = if fs.is_empty() {
+            let builtin = match kind.as_str() {
+                // Evaluate the path as Lean code before reading it relative to the source.
+                "Lean.includeStr" => Some("Lean.Elab.Term.elabIncludeStr"),
+                "Lean.Parser.Term.precheckedQuot" => Some("Lean.Elab.Term.Quotation.elabPrecheckedQuot"),
+                _ => None,
+            };
+            builtin.and_then(|name| meta.rt.find_str(name)).into_iter().collect()
+        } else {
+            fs
+        };
         let out = if fs.is_empty() {
             None
         } else if let Some(e) = &meta.rt.host.exts.module_error {

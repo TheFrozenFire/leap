@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap;
 pub struct Module {
     pub name: O,
     pub ir: Region,
+    pub ir_sig: Option<Region>,
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     pub olean: Option<[Region; 3]>,
     pub path: PathBuf,
@@ -24,6 +25,7 @@ pub struct Images {
     /// Changes when another immutable object region is mapped.
     pub generation: usize,
     entries: Option<ImageEntries>,
+    pub registration_cache: Option<(PathBuf, blake3::Hash)>,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -39,7 +41,7 @@ fn rel_path(n: O) -> PathBuf {
 
 impl Images {
     pub fn new(search: Vec<PathBuf>) -> Self {
-        Images { search, modules: Vec::new(), generation: 1, entries: None }
+        Images { search, modules: Vec::new(), generation: 1, entries: None, registration_cache: None }
     }
 
     pub fn imported(search: Vec<PathBuf>, roots: &[O]) -> Result<Self, region::Error> {
@@ -103,28 +105,29 @@ impl Images {
     /// Load the IR of `roots` and everything they import, in import order (dependencies first).
     pub fn load(&mut self, roots: &[O]) -> Result<(), region::Error> {
         self.entries = None;
+        self.registration_cache = None;
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        let mut stack: Vec<(O, Option<(Region, PathBuf)>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
+        let mut stack: Vec<(O, Option<(Region, Option<Region>, PathBuf)>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let key = name_string(n);
             if img.is_none() && !seen.insert(key.clone()) {
                 continue;
             }
-            let (ir, path) = match img {
+            let (ir, ir_sig, path) = match img {
                 Some(x) => x,
                 None => {
                     let Some(path) = self.locate(n) else {
                         return Err(region::Error::Format(format!("module {key} not found")));
                     };
                     // A module of the module system has its IR in `.ir`; others in their only `.olean`.
-                    let ir = if path.with_extension("ir").exists() {
+                    let (ir, ir_sig) = if path.with_extension("ir").exists() {
                         let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                        region::read(&path.with_extension("ir"), &[sig])?
+                        (region::read(&path.with_extension("ir"), &[sig])?, Some(sig))
                     } else {
-                        region::read(&path.with_extension("olean"), &[])?
+                        (region::read(&path.with_extension("olean"), &[])?, None)
                     };
-                    (ir, path)
+                    (ir, ir_sig, path)
                 }
             };
             let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
@@ -134,14 +137,14 @@ impl Images {
                 let m = unsafe { ctor_get(array_get(imports, i), 0) };
                 i += 1;
                 if !seen.contains(&name_string(m)) {
-                    stack.push((n, Some((ir, path.clone())), i));
+                    stack.push((n, Some((ir, ir_sig, path.clone())), i));
                     stack.push((m, None, 0));
                     pushed = true;
                     break;
                 }
             }
             if !pushed {
-                self.modules.push(Module { name: n, ir, olean: None, path });
+                self.modules.push(Module { name: n, ir, ir_sig, olean: None, path });
                 self.generation += 1;
             }
         }

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # deps-part.sh OUT PART: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout (its
-# working directory): bench/file-build/dependencies.py's build of PART (small: the eight packages below Mathlib;
-# mathlib: the Mathlib modules the three projects import; mathlib-all: all of Mathlib) in a directory of its own on the
-# slot, of which OUT/PART gets the log, summary.json, the build's status.jsonl, each package's packages/P/status.jsonl
+# working directory): bench/file-build/dependencies.py's build of PART (core: Lean's Init and Std; small: the eight
+# packages below Mathlib; mathlib: the Mathlib modules the three projects import; mathlib-all: all of Mathlib) in a
+# directory of its own on the slot, of which OUT/PART gets the log, summary.json, the build's status.jsonl, each package's packages/P/status.jsonl
 # and the plan's expected-modules.txt and owners.json. Exits with dependencies.py's status.
 set -uo pipefail
 out=$1 part=$2
 case $part in
+  core) args=(core) ;;
   small) args=(small) ;;
   mathlib) args=(mathlib) ;;
   mathlib-all) args=(mathlib Mathlib) ;;

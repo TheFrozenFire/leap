@@ -132,23 +132,31 @@ pub struct DeclHead {
 /// A declaration signature decoded on first use. Imported declarations stay in their image;
 /// generated declarations retain their source object while the interpreter can call them.
 pub struct Head {
-    source: O,
+    // Bit zero distinguishes immutable image sources and the already-decoded signature (the scalar zero).
+    source: std::num::NonZeroUsize,
     decoded: std::cell::OnceCell<Box<DeclHead>>,
 }
 
 impl Head {
     pub unsafe fn new(source: O) -> Self {
         inc(source);
-        Self { source, decoded: Default::default() }
+        Self { source: std::num::NonZeroUsize::new(source as usize).unwrap(), decoded: Default::default() }
+    }
+
+    /// A validated address in a compacted image, which owns the declaration for the process lifetime.
+    pub(crate) unsafe fn from_image(source: O) -> Self {
+        debug_assert!(!source.is_null() && !is_scalar(source));
+        Self { source: std::num::NonZeroUsize::new(source as usize | 1).unwrap(), decoded: Default::default() }
     }
 
     pub fn is_extern(&self) -> bool {
-        self.decoded.get().map_or_else(|| unsafe { tag(self.source) != 0 }, |h| h.ext.is_some())
+        self.decoded.get().map_or_else(|| unsafe { tag(self.source()) != 0 }, |h| h.ext.is_some())
     }
 
     /// The declaration object the signature is decoded from (the box of 0 for one given decoded).
     pub fn source(&self) -> O {
-        self.source
+        let address = self.source.get();
+        if address == 1 { bx(0) } else { (address & !1) as O }
     }
 
     pub fn extern_symbols(&self) -> Option<&[String]> {
@@ -158,14 +166,14 @@ impl Head {
 
 impl From<DeclHead> for Head {
     fn from(head: DeclHead) -> Self {
-        Self { source: bx(0), decoded: std::cell::OnceCell::from(Box::new(head)) }
+        Self { source: std::num::NonZeroUsize::MIN, decoded: std::cell::OnceCell::from(Box::new(head)) }
     }
 }
 
 impl std::ops::Deref for Head {
     type Target = DeclHead;
     fn deref(&self) -> &DeclHead {
-        self.decoded.get_or_init(|| Box::new(unsafe { decode_head(self.source) }))
+        self.decoded.get_or_init(|| Box::new(unsafe { decode_head(self.source()) }))
     }
 }
 
@@ -177,7 +185,9 @@ impl std::ops::DerefMut for Head {
 }
 
 impl Drop for Head {
-    fn drop(&mut self) { dec(self.source); }
+    fn drop(&mut self) {
+        if self.source.get() & 1 == 0 { dec(self.source()); }
+    }
 }
 
 pub fn nat(o: O) -> u32 {

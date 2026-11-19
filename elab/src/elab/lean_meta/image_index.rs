@@ -85,6 +85,7 @@ fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Imag
 fn populate(images: &mut Images, path: &Path) -> Result<(), lean_rt::region::Error> {
     let regions: Vec<_> = (0..images.modules.len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
     let key = key(images, &regions);
+    images.registration_cache = Some((path.with_file_name("ir-functions.bin"), key));
     if let Ok(raw) = std::fs::read(path)
         && let Some(indices) = decode(&raw, key, &regions)
     {

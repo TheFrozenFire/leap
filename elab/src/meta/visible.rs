@@ -65,7 +65,7 @@ impl Meta {
         if self.find(n).is_none() {
             return false;
         }
-        let Some((i, _)) = self.env.get_indexed(n) else { return !self.st.names.is_private(n) };
+        let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
         self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
@@ -181,22 +181,25 @@ impl Meta {
     /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
     /// built on instances dropped.
-    pub fn add_entry(&mut self, v: &serde_json::Value) {
+    pub fn add_entry(&mut self, r: &crate::record::Record) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), v);
-        self.add_held_entry(v);
+        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r);
+        self.add_held_entry(r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
-    pub fn add_held_entry(&mut self, v: &serde_json::Value) {
+    pub fn add_held_entry(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::note_record(v);
-        // The scope's local instances are the last instances; the environment's go before them.
-        let local = self.local_insts.clone();
-        self.set_local_instances(&[]);
+        crate::elab::lean_meta::note_record(&self.st.names, r);
+        // The scope's local instances are the last instances; an instance of the environment goes before them.
+        let local = matches!(r, crate::record::Record::Instance { .. }).then(|| {
+            let local = self.local.applied.clone();
+            self.set_local_instances(&[]);
+            local
+        });
         let first = self.info.instances.len();
-        if self.info.add_record(&mut self.st.names, &crate::json::J::parse(&v.to_string()), module) {
+        if self.info.add_record(&mut self.st.names, r, module) {
             for i in first..self.info.instances.len() {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.
@@ -213,7 +216,9 @@ impl Meta {
             self.xcache.clear_answers();
             self.xcands.clear();
         }
-        self.set_local_instances(&local);
+        if let Some(local) = local {
+            self.set_local_instances(&local);
+        }
     }
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.

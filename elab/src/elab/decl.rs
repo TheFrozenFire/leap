@@ -113,16 +113,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// How the definitions of an `addDecl` of `n` mutual definitions export `name`: a single one as `aux_export`
-    /// gives, several as they are (`addDeclCore` has no export rule for them), a private one not at all.
+    /// `addDeclCore` exports single definitions through its ordinary rules and
+    /// mutual definitions unchanged through its synchronous path.
     pub(crate) fn clique_export(&self, name: Name, kind: AuxKind, n: usize) -> crate::modules::Exported {
-        use crate::modules::Exported;
-        if n == 1 || !self.module_file {
+        if n == 1 {
             self.aux_export(name, kind)
-        } else if self.m.st_ref().names.is_private(name) {
-            Exported::Absent
         } else {
-            Exported::AsIs
+            crate::modules::Exported::AsIs
         }
     }
 
@@ -663,14 +660,14 @@ impl<C: Core> Elab<C> {
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.has_atom("unsafe"),
             partial: mods.has_atom("partial"),
+            nonrec: mods.has_atom("nonrec"),
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        let n = crate::run::name_json(&self.m.st_ref().names, self.decl_name);
         if modifiers.meta || self.scope.meta {
             self.mark_meta(self.decl_name);
         } else if modifiers.noncomputable {
-            self.new_entries.push(serde_json::json!({ "noncomputable": n }));
+            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, self.decl_name));
         }
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
@@ -888,7 +885,7 @@ impl<C: Core> Elab<C> {
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
             let recursive = self.mentions_ident(val, short) || !termination.is_none();
-            let f = (short != Name::ANON && recursive).then(|| self.m.push_local_raw(short, t, None, BI::Default));
+            let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
             if let Some(f) = f {
                 let id = self.m.fvar_id(f);
                 self.aux_rec_decls.push((id, self.decl_name));
@@ -1077,7 +1074,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `markMeta`: `n` is a `meta` declaration from now on (the compiler sees it), recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
         if self.marked_meta.insert(n) {
-            let rec = serde_json::json!({ "meta": crate::run::name_json(&self.m.st_ref().names, n) });
+            let rec = crate::record::Record::Tag(crate::record::Tag::Meta, n);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }

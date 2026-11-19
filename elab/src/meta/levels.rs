@@ -131,7 +131,7 @@ impl Meta {
             }
             _ => {
                 // univApprox: `u =?= max u ?m` and `max u₁ u₂ =?= max u₁ ?w`.
-                if let LNode::Max(v1, v2) = self.st.lv.get(v) {
+                if self.cfg.univ_approx && let LNode::Max(v1, v2) = self.st.lv.get(v) {
                     for (vp, mv) in [(v1, v2), (v2, v1)] {
                         if let LNode::MVar(m) = self.st.lv.get(mv)
                             && self.is_lassignable(m)

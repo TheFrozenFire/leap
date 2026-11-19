@@ -215,6 +215,11 @@ impl<'a, 'b> Reader<'a, 'b> {
 }
 
 impl Record {
+    /// The record whose JSON form is the `serde_json` value `v`.
+    pub fn from_value(names: &mut Names, v: &Value) -> R<Record> {
+        Record::from_json(names, &J::parse(&v.to_string()))
+    }
+
     /// The record whose JSON form is `v`.
     pub fn from_json(names: &mut Names, v: &J) -> R<Record> {
         let kind = v.as_object().and_then(|o| o.first()).map(|(k, _)| *k).ok_or_else(|| format!("a record {v}"))?;
@@ -338,6 +343,12 @@ impl Record {
             }
             k => return Err(format!("a record of an unknown kind `{k}`: {v}")),
         })
+    }
+
+    /// Whether one of the record's own fields (not a nested part) is the name `n`: a record of `n`'s.
+    pub fn mentions(&self, names: &Names, n: Name) -> bool {
+        let j = name_json(names, n);
+        matches!(self.to_json(names), Value::Object(o) if o.values().any(|v| *v == j))
     }
 
     /// The record's JSON form, as stock writes it.

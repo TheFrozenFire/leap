@@ -1,7 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
 use crate::core::Core;
 use super::{Elab, SynthKind};
-use super::app::LVal;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{MKind, R, err};
@@ -37,6 +36,7 @@ struct Top {
     name: Name,
     ty: Expr,
     order: Vec<Name>,
+    use_defaults: bool,
 }
 
 impl<C: Core> Elab<C> {
@@ -133,6 +133,9 @@ impl<C: Core> Elab<C> {
         };
         for s in &src_stx {
             let e = self.elab(s, None)?;
+            let ty = self.m.infer(e)?;
+            let ty = self.m.whnf(ty);
+            self.try_postpone_if_mvar(ty)?;
             srcs.push(e);
         }
         let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
@@ -274,18 +277,21 @@ impl<C: Core> Elab<C> {
         let (us, params, wt) = self.ctor_header(sname, sty)?;
         let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
         fields = fields_expanded;
-        // `addParentInstanceFields`: missing fields from instances of parent classes.
-        for (n, e) in self.parent_instance_fields(sname, wt, &fields, srcs, use_inhabited)? {
-            fields.push(Field { name: n, val: FieldVal::Inferred(e) });
+        // Patterns bind omitted fields instead of taking defaults or filling them from instances.
+        let use_defaults = !self.in_pattern || use_inhabited;
+        if use_defaults {
+            for (n, e) in self.parent_instance_fields(sname, wt, &fields, srcs, use_inhabited)? {
+                fields.push(Field { name: n, val: FieldVal::Inferred(e) });
+            }
         }
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
             let order = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
-            let top = Top { name: sname, ty: wt, order };
+            let top = Top { name: sname, ty: wt, order, use_defaults };
             let e = self.build_struct(&top, sname, &us, &params, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
-            self.resolve_defaults(sname, &us, &params, &values, &holes, use_inhabited, ellipsis)?;
+            self.resolve_defaults(&top, &us, &params, &values, &holes, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let structs = self.m.info().structures.get(&sname).map(|si| si.resolution_order.clone()).unwrap_or_default();
@@ -749,6 +755,7 @@ impl<C: Core> Elab<C> {
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
                     Some(self.ensure_has_type(Some(d), v)?)
                 } else if !wanted
+                    && top.use_defaults
                     && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
                     && !self.flat_fields(parent).into_iter().any(|f| self.sources_provide(srcs, f))
                     && let Some(v) = self.parent_instance(d)?
@@ -779,10 +786,10 @@ impl<C: Core> Elab<C> {
                 }
             } else if let Some(v) = self.field_from_sources(srcs, fname)? {
                 self.ensure_has_type(Some(d), v)?
-            } else if fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
+            } else if top.use_defaults && fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
                 let d = self.normalize_field_type(d, top, lifted)?;
                 self.mk_inst_mvar(d)?
-            } else if let Some(tac) = self.auto_param_tactic(raw) {
+            } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
@@ -817,8 +824,8 @@ impl<C: Core> Elab<C> {
         for &s in srcs {
             let Some(sn) = self.source_struct(s) else { continue };
             if self.struct_has_field(sn, f) {
-                let v = self.elab_app_lvals_pub(s, vec![LVal::Field(f, Vec::new())])?;
-                return Ok(Some(v));
+                // A source supplies the projection itself, including any field binders.
+                return self.mk_projection(s, f).map(Some);
             }
         }
         Ok(None)
@@ -826,7 +833,7 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: Name, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
+    fn resolve_defaults(&mut self, top: &Top, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
         let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
         loop {
             let mut progress = false;
@@ -837,7 +844,7 @@ impl<C: Core> Elab<C> {
                     progress = true;
                     continue;
                 }
-                let mut v = self.default_value(top, us, params, f, values, holes)?;
+                let mut v = if top.use_defaults { self.default_value(top.name, us, params, f, values, holes)? } else { None };
                 // `getFieldDefaultValueUsingInhabited`.
                 if v.is_none() && use_inhabited {
                     let t = self.m.mdecl(m).ty;
@@ -990,20 +997,13 @@ impl<C: Core> Elab<C> {
         )))
     }
 
-    /// Lean's `expandStructInstField` for `x binders* (: T)? decl`: the value `fun binders* => ((v : T))`, `v` the
-    /// definition's term or the equations' `match`.
+    /// Lean's `expandStructInstField`: ascribe the body, apply its visibility, then add the field binders.
     fn expand_struct_inst_field(&mut self, rest: &Syntax) -> R<Syntax> {
         let decl = rest.arg(2);
-        let mut val = if decl.kind() == self.k.struct_inst_field_def {
-            if decl.arg(1).nargs() > 0 {
-                return err("private structure instance fields are not supported");
-            }
-            decl.arg(2)
+        let (private, mut val) = if decl.kind() == self.k.struct_inst_field_def {
+            (decl.arg(1).nargs() > 0, decl.arg(2))
         } else if decl.kind() == self.k.struct_inst_field_eqns {
-            if decl.arg(0).nargs() > 0 {
-                return err("private structure instance fields are not supported");
-            }
-            self.expand_match_alts_into_match(&decl.arg(1), false)
+            (decl.arg(0).nargs() > 0, self.expand_match_alts_into_match(&decl.arg(1), false))
         } else {
             return err(format!("unsupported structure instance field {}", self.m.st_ref().names.display(decl.kind())));
         };
@@ -1015,6 +1015,9 @@ impl<C: Core> Elab<C> {
                 self.k.type_ascription,
                 vec![Syntax::atom("("), val, Syntax::atom(":"), null(self, vec![t]), Syntax::atom(")")],
             );
+        }
+        if private {
+            val = Syntax::node(self.k.private_decl, vec![Syntax::atom("private_decl%"), val]);
         }
         let binders = rest.arg(0);
         if binders.nargs() > 0 {
@@ -1031,7 +1034,7 @@ impl<C: Core> Elab<C> {
 impl<C: Core> Elab<C> {
     /// Lean's `etaStructReduce` (`finalize`'s constructor compaction): every `S.mk params x.1 … x.n` in `e`, `n > 0`
     /// and `S` among `structs`, replaced by `x`, inside out (`Meta.transform`'s `post`).
-    fn eta_struct_reduce(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
+    pub(super) fn eta_struct_reduce(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let saved = self.m.lctx();
         let r = self.eta_struct_reduce_go(e, structs);

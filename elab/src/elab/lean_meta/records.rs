@@ -5,6 +5,8 @@
 use super::{env::est_value, MetaHost};
 use crate::core::Core;
 use lean_rt::{interp::{R, Rt, Trap}, obj::*};
+use crate::name::Name;
+use crate::record::{NoConfusionShape, Record, Tag};
 use serde_json::Value;
 
 type H<C> = MetaHost<C>;
@@ -36,15 +38,9 @@ fn trap<T>(msg: String) -> R<T> {
     Err(Trap(msg))
 }
 
-fn field<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
-    v.get(k).ok_or_else(|| Trap(format!("a record without `{k}`: {v}")))
-}
-
-/// A name as records give it: its components, strings and numbers; anonymous for `null`.
-fn name(v: &Value) -> R<O> {
-    let Some(parts) = v.as_array() else {
-        return if v.is_null() { Ok(bx(0)) } else { trap(format!("a record's name {v}")) };
-    };
+/// A name of a record's JSON part (grind's symbols): its components, strings and numbers.
+fn value_name(v: &Value) -> R<O> {
+    let Some(parts) = v.as_array() else { return trap(format!("a record's name {v}")) };
     let mut n = bx(0);
     for p in parts {
         n = match p {
@@ -56,51 +52,38 @@ fn name(v: &Value) -> R<O> {
     Ok(n)
 }
 
-fn name_at(v: &Value, k: &str) -> R<A> {
-    name(field(v, k)?).map(A::O)
+fn nm<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> A {
+    A::O(super::syntax::lean_name(&mut rt.host, n))
 }
 
-/// The optional name at `k`: anonymous when absent or `null`.
-fn opt_name_at(v: &Value, k: &str) -> R<O> {
-    v.get(k).map_or(Ok(bx(0)), name)
+/// An optional name: anonymous for none (a global scope, a missing proof).
+fn opt<C: Core>(rt: &mut Rt<H<C>>, n: Option<Name>) -> A {
+    n.map_or(A::O(bx(0)), |n| nm(rt, n))
 }
 
-fn u64_of(v: &Value) -> R<u64> {
-    v.as_u64().ok_or_else(|| Trap(format!("a record's number {v}")))
+fn opt_obj<C: Core>(rt: &mut Rt<H<C>>, n: Option<Name>) -> O {
+    n.map_or(bx(0), |n| super::syntax::lean_name(&mut rt.host, n))
 }
 
-fn nat_at(v: &Value, k: &str) -> R<A> {
-    Ok(A::O(lean_rt::prims::num::mk_nat_u64(u64_of(field(v, k)?)?)))
+fn names<C: Core>(rt: &mut Rt<H<C>>, ns: &[Name]) -> A {
+    let xs: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+    A::O(lean_rt::prims::array::mk_array(&xs))
 }
 
-fn bool_of(v: &Value) -> R<bool> {
-    v.as_bool().ok_or_else(|| Trap(format!("a record's flag {v}")))
+fn objs(xs: Vec<O>) -> A {
+    A::O(lean_rt::prims::array::mk_array(&xs))
 }
 
-fn bool_at(v: &Value, k: &str) -> R<A> {
-    bool_of(field(v, k)?).map(A::B)
+fn nat(x: u32) -> A {
+    A::O(lean_rt::prims::num::mk_nat_u64(x as u64))
 }
 
-fn items<'a>(v: &'a Value, k: &str) -> R<&'a [Value]> {
-    field(v, k)?.as_array().map(Vec::as_slice).ok_or_else(|| Trap(format!("a record's `{k}` is not an array: {v}")))
+fn nats(xs: &[u32]) -> A {
+    A::O(nat_array(xs.iter().copied()))
 }
 
-/// The array of the objects `f` makes of the items at `k`.
-fn array_at(v: &Value, k: &str, f: impl Fn(&Value) -> R<O>) -> R<A> {
-    let xs = items(v, k)?.iter().map(&f).collect::<R<Vec<O>>>()?;
-    Ok(A::O(lean_rt::prims::array::mk_array(&xs)))
-}
-
-fn nat_of(v: &Value) -> R<O> {
-    Ok(lean_rt::prims::num::mk_nat_u64(u64_of(v)?))
-}
-
-fn bool_obj(v: &Value) -> R<O> {
-    Ok(bx(bool_of(v)? as usize))
-}
-
-fn str_of(v: &Value) -> R<O> {
-    v.as_str().map(mk_string).ok_or_else(|| Trap(format!("a record's string {v}")))
+fn strings(xs: &[String]) -> A {
+    objs(xs.iter().map(|s| mk_string(s)).collect())
 }
 
 /// A name `Name.toString` renders (with `«»` escapes), as the native elaborator's key strings give it.
@@ -130,8 +113,7 @@ fn display_name(s: &str) -> O {
 }
 
 /// A discrimination tree key of the native elaborator's (`key_string`), as `Leap.mkKey` makes it.
-fn key<C: Core>(rt: &mut Rt<H<C>>, v: &Value) -> R<O> {
-    let Some(s) = v.as_str() else { return trap(format!("a record's key {v}")) };
+fn key<C: Core>(rt: &mut Rt<H<C>>, s: &str) -> R<O> {
     let nat = |t: &str| t.parse::<u64>().map(lean_rt::prims::num::mk_nat_u64).map_err(|_| Trap(format!("a key's number {s}")));
     let (kind, n, a, b) = match s {
         "*" => (1, bx(0), bx(0), bx(0)),
@@ -154,148 +136,147 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, v: &Value) -> R<O> {
     call(rt, "Leap.mkKey", None, vec![A::O(bx(kind)), A::O(n), A::O(a), A::O(b), A::O(mk_string(""))], false)
 }
 
-fn keys_at<C: Core>(rt: &mut Rt<H<C>>, v: &Value, k: &str) -> R<A> {
-    let xs = items(v, k)?.iter().map(|x| key(rt, x)).collect::<R<Vec<O>>>()?;
-    Ok(A::O(lean_rt::prims::array::mk_array(&xs)))
+fn keys<C: Core>(rt: &mut Rt<H<C>>, ks: &[String]) -> R<A> {
+    let xs = ks.iter().map(|k| key(rt, k)).collect::<R<Vec<O>>>()?;
+    Ok(objs(xs))
 }
 
-fn scope(v: &Value) -> R<A> {
-    v.get("scope").map_or(Ok(bx(0)), name).map(A::O)
-}
-
-/// The `RecordEntry`s (an owned array) of native record `v`, made in `env` (borrowed), and whether they are final:
-/// those of a declaration `env` does not have yet are made again once it does.
 /// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
-const TAGS: [&str; 12] = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq", "protected", "namespace",
-    "elabAsElim", "matchPattern", "elabWithoutExpectedType"];
+const TAGS: [Tag; 12] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
+    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType];
 
-pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, bool)> {
-    let has = |k: &str| v.get(k).is_some();
-    let env_dependent = has("reducibility") || has("congrKinds") || has("funIndInfo") || has("instance");
-    let out = if let Some(set) = v.get("simp") {
-        let set = A::O(name(set)?);
-        if has("unfold") {
-            call(rt, "Leap.simpUnfoldEntries", None, vec![set, name_at(v, "unfold")?, A::B(false), A::O(lean_rt::prims::array::mk_array(&[])), scope(v)?], true)?
-        } else if has("unfoldThms") {
-            call(rt, "Leap.simpUnfoldEntries", None, vec![set, name_at(v, "unfoldThms")?, A::B(true), array_at(v, "thms", name)?, scope(v)?], true)?
-        } else {
-            let args = vec![set, name_at(v, "thm")?, name_at(v, "proof")?, array_at(v, "levelParams", name)?, keys_at(rt, v, "keys")?,
-                nat_at(v, "priority")?, bool_at(v, "post")?, bool_at(v, "perm")?, bool_at(v, "inv")?, bool_at(v, "rfl")?, scope(v)?];
+/// The `RecordEntry`s (an owned array) of native record `r`, made in `env` (borrowed), and whether they are final:
+/// those of a declaration `env` does not have yet are made again once it does.
+pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bool)> {
+    let env_dependent = matches!(r, Record::Reducibility { .. } | Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Instance { .. });
+    let empty = || objs(Vec::new());
+    let out = match r {
+        Record::SimpUnfold { set, unfold, scope } => {
+            let args = vec![nm(rt, *set), nm(rt, *unfold), A::B(false), empty(), opt(rt, *scope)];
+            call(rt, "Leap.simpUnfoldEntries", None, args, true)?
+        }
+        Record::SimpUnfoldThms { set, unfold, thms, scope } => {
+            let args = vec![nm(rt, *set), nm(rt, *unfold), A::B(true), names(rt, thms), opt(rt, *scope)];
+            call(rt, "Leap.simpUnfoldEntries", None, args, true)?
+        }
+        Record::SimpThm { set, thm, proof, level_params, inv, keys: ks, priority, post, perm, rfl, scope } => {
+            let args = vec![nm(rt, *set), opt(rt, *thm), opt(rt, *proof), names(rt, level_params), keys(rt, ks)?,
+                nat(*priority), A::B(*post), A::B(*perm), A::B(*inv), A::B(*rfl), opt(rt, *scope)];
             call(rt, "Leap.simpThmEntries", Some(env), args, true)?
         }
-    } else if let Some(attr) = v.get("grind") {
-        let attr = A::O(name(attr)?);
-        let empty = || A::O(lean_rt::prims::array::mk_array(&[]));
-        let (kind, decl, eager, proof, symbols, levels) = if has("cases") {
-            (0, name_at(v, "cases")?, bool_at(v, "eager")?, A::O(bx(0)), empty(), empty())
-        } else if has("ext") {
-            (1, name_at(v, "ext")?, A::B(false), A::O(bx(0)), empty(), empty())
-        } else if has("funCC") {
-            (2, name_at(v, "funCC")?, A::B(false), A::O(bx(0)), empty(), empty())
-        } else if has("inj") {
-            let symbols = array_at(v, "symbols", |s| name(field(s, "const")?))?;
-            (3, name_at(v, "inj")?, A::B(false), name_at(v, "proof")?, symbols, array_at(v, "levelParams", name)?)
-        } else {
-            return trap(format!("a grind record the native elaborator does not make: {v}"));
-        };
-        let args = vec![attr, A::O(bx(kind)), decl, eager, proof, symbols, levels, scope(v)?];
-        call(rt, "Leap.grindEntries", Some(env), args, true)?
-    } else if has("simproc") {
-        return trap(format!("a simproc record the native elaborator does not make: {v}"));
-    } else if has("ext") {
-        let args = vec![name_at(v, "ext")?, keys_at(rt, v, "keys")?, nat_at(v, "priority")?, scope(v)?];
-        call(rt, "Leap.extEntries", None, args, true)?
-    } else if has("coe") {
-        let args = vec![name_at(v, "coe")?, nat_at(v, "numArgs")?, nat_at(v, "coercee")?, A::O(str_of(field(v, "type")?)?), scope(v)?];
-        call(rt, "Leap.coeEntries", None, args, true)?
-    } else if has("grindSymbolPrio") {
-        call(rt, "Leap.grindSymbolPrioEntries", None, vec![name_at(v, "grindSymbolPrio")?, nat_at(v, "prio")?, scope(v)?], true)?
-    } else if has("reducibility") {
-        let args = vec![name_at(v, "reducibility")?, A::O(str_of(field(v, "status")?)?), scope(v)?];
-        call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
-    } else if let Some(kind) = TAGS.iter().position(|&k| has(k)) {
-        call(rt, "Leap.tagEntries", None, vec![A::O(bx(kind)), name_at(v, TAGS[kind])?], true)?
-    } else if has("customEliminator") {
-        let args = vec![name_at(v, "customEliminator")?, bool_at(v, "induction")?, array_at(v, "typeNames", name)?, scope(v)?];
-        call(rt, "Leap.customEliminatorEntries", None, args, true)?
-    } else if has("unificationHint") {
-        let args = vec![name_at(v, "unificationHint")?, keys_at(rt, v, "keys")?, scope(v)?];
-        call(rt, "Leap.unificationHintEntries", None, args, true)?
-    } else if has("instance") {
-        let args = vec![name_at(v, "instance")?, keys_at(rt, v, "keys")?, nat_at(v, "priority")?, array_at(v, "synthOrder", nat_of)?, scope(v)?];
-        call(rt, "Leap.instanceEntries", Some(env), args, true)?
-    } else if has("noConfusion") {
-        let per_ctor = has("fields");
-        let (fields, lhs, rhs) = if per_ctor {
-            (nat_at(v, "fields")?, A::O(bx(0)), A::O(bx(0)))
-        } else {
-            (A::O(bx(0)), nat_at(v, "lhs")?, nat_at(v, "rhs")?)
-        };
-        let args = vec![name_at(v, "noConfusion")?, nat_at(v, "arity")?, A::B(per_ctor), fields, lhs, rhs];
-        call(rt, "Leap.noConfusionEntries", None, args, true)?
-    } else if has("sparseCasesOn") {
-        let args = vec![name_at(v, "sparseCasesOn")?, name_at(v, "indName")?, nat_at(v, "majorPos")?, nat_at(v, "arity")?, array_at(v, "ctors", name)?];
-        call(rt, "Leap.sparseCasesOnEntries", None, args, true)?
-    } else if has("congrKinds") {
-        call(rt, "Leap.congrKindsEntries", Some(env), vec![name_at(v, "congrKinds")?, array_at(v, "kinds", str_of)?], true)?
-    } else if has("funIndInfo") {
-        let args = vec![name_at(v, "funIndInfo")?, name_at(v, "funName")?, array_at(v, "levelMask", bool_obj)?, array_at(v, "params", str_of)?];
-        call(rt, "Leap.funIndInfoEntries", Some(env), args, true)?
-    } else if has("structure") {
-        let fields = || items(v, "fields");
-        let of_fields = |f: &dyn Fn(&Value) -> R<O>| -> R<A> {
-            let xs = fields()?.iter().map(f).collect::<R<Vec<O>>>()?;
-            Ok(A::O(lean_rt::prims::array::mk_array(&xs)))
-        };
-        let args = vec![name_at(v, "structure")?, array_at(v, "fieldNames", name)?,
-            of_fields(&|f| name(field(f, "name")?))?, of_fields(&|f| name(field(f, "projFn")?))?,
-            of_fields(&|f| opt_name_at(f, "subobject"))?, of_fields(&|f| str_of(field(f, "binderInfo")?))?,
-            of_fields(&|f| opt_name_at(f, "autoParam"))?,
-            array_at(v, "parents", |p| name(field(p, "structName")?))?, array_at(v, "parents", |p| bool_obj(field(p, "subobject")?))?,
-            array_at(v, "parents", |p| name(field(p, "projFn")?))?];
-        call(rt, "Leap.structureEntries", Some(env), args, true)?
-    } else if has("matcher") {
-        let info = matcher_info_of_record(rt, v)?;
-        call(rt, "Leap.matcherEntries", None, vec![name_at(v, "matcher")?, A::O(info)], true)?
-    } else if has("class") && has("outParams") {
-        let args = vec![name_at(v, "class")?, array_at(v, "outParams", nat_of)?, array_at(v, "outLevelParams", nat_of)?];
-        call(rt, "Leap.classEntries", None, args, true)?
-    } else if has("projection") {
-        let args = vec![name_at(v, "projection")?, name_at(v, "ctor")?, nat_at(v, "nparams")?, nat_at(v, "i")?, bool_at(v, "fromClass")?];
-        call(rt, "Leap.projectionEntries", None, args, true)?
-    } else {
-        lean_rt::prims::array::mk_array(&[])
+        Record::GrindCases { set, cases, eager, scope } => grind(rt, env, *set, 0, *cases, *eager, bx(0), Vec::new(), &[], *scope)?,
+        Record::GrindExt { set, ext, scope } => grind(rt, env, *set, 1, *ext, false, bx(0), Vec::new(), &[], *scope)?,
+        Record::GrindFunCC { set, fun_cc, scope } => grind(rt, env, *set, 2, *fun_cc, false, bx(0), Vec::new(), &[], *scope)?,
+        Record::GrindInj { set, inj, proof, symbols, level_params, scope } => {
+            let symbols = symbols.iter().map(|s| value_name(s.get("const").ok_or_else(|| Trap(format!("a grind symbol {s}")))?)).collect::<R<Vec<O>>>()?;
+            let proof = super::syntax::lean_name(&mut rt.host, *proof);
+            grind(rt, env, *set, 3, *inj, false, proof, symbols, level_params, *scope)?
+        }
+        Record::GrindEmatch { .. } => return trap(format!("a grind record the native elaborator does not make: {r:?}")),
+        Record::Simproc { .. } => return trap(format!("a simproc record the native elaborator does not make: {r:?}")),
+        Record::Ext { name, priority, keys: ks, scope } => {
+            let args = vec![nm(rt, *name), keys(rt, ks)?, nat(*priority), opt(rt, *scope)];
+            call(rt, "Leap.extEntries", None, args, true)?
+        }
+        Record::Coe { name, ty, num_args, coercee, scope } => {
+            let args = vec![nm(rt, *name), nat(*num_args), nat(*coercee), A::O(mk_string(ty)), opt(rt, *scope)];
+            call(rt, "Leap.coeEntries", None, args, true)?
+        }
+        Record::GrindSymbolPrio { name, prio, scope } => {
+            let args = vec![nm(rt, *name), nat(*prio), opt(rt, *scope)];
+            call(rt, "Leap.grindSymbolPrioEntries", None, args, true)?
+        }
+        Record::Reducibility { name, status, scope } => {
+            let args = vec![nm(rt, *name), A::O(mk_string(status)), opt(rt, *scope)];
+            call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
+        }
+        Record::Tag(tag, name) => match TAGS.iter().position(|t| t == tag) {
+            Some(kind) => {
+                let args = vec![A::O(bx(kind)), nm(rt, *name)];
+                call(rt, "Leap.tagEntries", None, args, true)?
+            }
+            None => lean_rt::prims::array::mk_array(&[]),
+        },
+        Record::CustomEliminator { name, induction, type_names, scope } => {
+            let args = vec![nm(rt, *name), A::B(*induction), names(rt, type_names), opt(rt, *scope)];
+            call(rt, "Leap.customEliminatorEntries", None, args, true)?
+        }
+        Record::UnificationHint { name, scope, keys: ks } => {
+            let args = vec![nm(rt, *name), keys(rt, ks)?, opt(rt, *scope)];
+            call(rt, "Leap.unificationHintEntries", None, args, true)?
+        }
+        Record::Instance { name, priority, synth_order, scope, keys: ks, .. } => {
+            let args = vec![nm(rt, *name), keys(rt, ks)?, nat(*priority), nats(synth_order), opt(rt, *scope)];
+            call(rt, "Leap.instanceEntries", Some(env), args, true)?
+        }
+        Record::NoConfusion { name, arity, shape } => {
+            let (per_ctor, fields, lhs, rhs) = match shape {
+                NoConfusionShape::Fields(f) => (true, nat(*f), A::O(bx(0)), A::O(bx(0))),
+                NoConfusionShape::Sides { lhs, rhs } => (false, A::O(bx(0)), nat(*lhs), nat(*rhs)),
+            };
+            let args = vec![nm(rt, *name), nat(*arity), A::B(per_ctor), fields, lhs, rhs];
+            call(rt, "Leap.noConfusionEntries", None, args, true)?
+        }
+        Record::SparseCasesOn { name, ind_name, major_pos, arity, ctors } => {
+            let args = vec![nm(rt, *name), nm(rt, *ind_name), nat(*major_pos), nat(*arity), names(rt, ctors)];
+            call(rt, "Leap.sparseCasesOnEntries", None, args, true)?
+        }
+        Record::CongrKinds { name, kinds } => {
+            let args = vec![nm(rt, *name), strings(kinds)];
+            call(rt, "Leap.congrKindsEntries", Some(env), args, true)?
+        }
+        Record::FunIndInfo { name, fun_name, level_mask, params } => {
+            let mask = objs(level_mask.iter().map(|&b| bx(b as usize)).collect());
+            let args = vec![nm(rt, *name), nm(rt, *fun_name), mask, strings(params)];
+            call(rt, "Leap.funIndInfoEntries", Some(env), args, true)?
+        }
+        Record::Structure { name, field_names, fields, parents, .. } => {
+            let field_objs = |rt: &mut Rt<H<C>>, f: &dyn Fn(&crate::record::Field) -> Option<Name>| -> A {
+                objs(fields.iter().map(|x| opt_obj(rt, f(x))).collect())
+            };
+            let args = vec![nm(rt, *name), names(rt, field_names),
+                field_objs(rt, &|f| Some(f.name)), field_objs(rt, &|f| Some(f.proj_fn)), field_objs(rt, &|f| f.subobject),
+                objs(fields.iter().map(|f| mk_string(&f.binder_info)).collect()), field_objs(rt, &|f| f.auto_param),
+                names(rt, &parents.iter().map(|p| p.struct_name).collect::<Vec<_>>()),
+                objs(parents.iter().map(|p| bx(p.subobject as usize)).collect()),
+                names(rt, &parents.iter().map(|p| p.proj_fn).collect::<Vec<_>>())];
+            call(rt, "Leap.structureEntries", Some(env), args, true)?
+        }
+        Record::Matcher { name, num_params, num_discrs, alt_infos, u_elim_pos, discr_infos, overlaps, .. } => {
+            let mi = crate::info::MatcherInfo {
+                num_params: *num_params,
+                num_discrs: *num_discrs,
+                alt_num_params: Vec::new(),
+                alt_infos: alt_infos.iter().map(|a| crate::info::AltInfo { num_fields: a.num_fields, num_overlaps: a.num_overlaps, has_unit_thunk: a.has_unit_thunk }).collect(),
+                uelim_pos: *u_elim_pos,
+                discr_hnames: discr_infos.clone(),
+                overlaps: overlaps.clone(),
+            };
+            let info = matcher_info(rt, &mi)?;
+            let args = vec![nm(rt, *name), A::O(info)];
+            call(rt, "Leap.matcherEntries", None, args, true)?
+        }
+        Record::Class { name, out_params, out_level_params } => {
+            let args = vec![nm(rt, *name), nats(out_params), nats(out_level_params)];
+            call(rt, "Leap.classEntries", None, args, true)?
+        }
+        Record::Projection { name, ctor, nparams, i, from_class } => {
+            let args = vec![nm(rt, *name), nm(rt, *ctor), nat(*nparams), nat(*i), A::B(*from_class)];
+            call(rt, "Leap.projectionEntries", None, args, true)?
+        }
+        Record::DefaultInstance { .. } | Record::Congr { .. } | Record::StructuralRec { .. } | Record::Refl { .. }
+        | Record::PartialFixpointMonotone { .. } | Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
+        | Record::Alias { .. } | Record::Eqns { .. } | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
     };
     let made = unsafe { array_size(out) } > 0;
     Ok((out, made || !env_dependent))
 }
 
-/// The `MatcherInfo` of a `matcher` record.
-fn matcher_info_of_record<C: Core>(rt: &mut Rt<H<C>>, v: &Value) -> R<O> {
-    let alts = items(v, "altInfos")?;
-    let num = |a: &Value, k: &str| field(a, k).and_then(u64_of).map(|n| n as u32);
-    let mi = crate::info::MatcherInfo {
-        num_params: num(v, "numParams")?,
-        num_discrs: num(v, "numDiscrs")?,
-        alt_num_params: Vec::new(),
-        alt_infos: alts.iter().map(|a| Ok(crate::info::AltInfo {
-            num_fields: num(a, "numFields")?,
-            num_overlaps: num(a, "numOverlaps")?,
-            has_unit_thunk: bool_of(field(a, "hasUnitThunk")?)?,
-        })).collect::<R<_>>()?,
-        uelim_pos: match v.get("uElimPos") {
-            None | Some(Value::Null) => None,
-            Some(p) => Some(u64_of(p)? as u32),
-        },
-        discr_hnames: Vec::new(),
-        overlaps: items(v, "overlaps")?.iter().map(|o| {
-            let pair = o.as_array().filter(|p| p.len() == 2).ok_or_else(|| Trap(format!("an overlap entry {o}")))?;
-            let js = pair[1].as_array().ok_or_else(|| Trap(format!("an overlap entry {o}")))?;
-            Ok((u64_of(&pair[0])? as u32, js.iter().map(|j| u64_of(j).map(|j| j as u32)).collect::<R<_>>()?))
-        }).collect::<R<_>>()?,
-    };
-    let hnames = items(v, "discrInfos")?.iter().map(|d| opt_name_at(d, "hName")).collect::<R<Vec<O>>>()?;
-    matcher_info_with(rt, &mi, lean_rt::prims::array::mk_array(&hnames))
+/// `Leap.grindEntries` of attribute `set` for declaration `decl` of the kind numbered `kind`.
+#[allow(clippy::too_many_arguments)]
+fn grind<C: Core>(rt: &mut Rt<H<C>>, env: O, set: Name, kind: usize, decl: Name, eager: bool, proof: O, symbols: Vec<O>, levels: &[Name], scope: Option<Name>) -> R<O> {
+    let args = vec![nm(rt, set), A::O(bx(kind)), nm(rt, decl), A::B(eager), A::O(proof), objs(symbols), names(rt, levels), opt(rt, scope)];
+    call(rt, "Leap.grindEntries", Some(env), args, true)
 }
 
 /// Lean's `MatcherInfo` of the native one (`Leap.matcherInfo`).
@@ -356,18 +337,19 @@ mod tests {
                 (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
                 (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
                 (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
-                (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"name": ["x"], "projFn": ["RecordTest", "S", "x"],
-                    "subobject": null, "binderInfo": "default"}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
+                (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"autoParam": null, "binderInfo": "default", "default": null,
+                    "name": ["x"], "projFn": ["RecordTest", "S", "x"], "subobject": null}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
                     "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
                 (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
                     "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
                     "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
                 (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
                 (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
-                (json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000}), 0),
             ];
+            let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.host.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
             for (v, count) in cases {
-                let (es, made) = native(rt, env, &v).unwrap();
+                let r = record(rt, &v);
+                let (es, made) = native(rt, env, &r).unwrap();
                 assert!(made, "{v}");
                 assert_eq!(unsafe { array_size(es) }, count, "{v}");
                 for k in 0..count {
@@ -379,15 +361,17 @@ mod tests {
             // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
             for v in [json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}),
                 json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
-                json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]})] {
-                let (es, made) = native(rt, env, &v).unwrap();
+                json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
+                json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
+                let r = record(rt, &v);
+                let (es, made) = native(rt, env, &r).unwrap();
                 assert!(!made && unsafe { array_size(es) } == 0, "{v}");
                 dec(es);
             }
             let to_string = rt.find_str("Leap.keyToString").unwrap();
             for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
                 "lit:18446744073709551616"] {
-                let key = key(rt, &json!(k)).unwrap();
+                let key = key(rt, k).unwrap();
                 let s = rt.call(to_string, &[key as u64]).unwrap() as O;
                 assert_eq!(unsafe { str_ref(s) }, k);
                 dec(s);

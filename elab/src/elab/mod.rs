@@ -195,6 +195,8 @@ pub struct AttrCtx {
 }
 
 pub struct Elab<C: Core> {
+    /// The lifetime of native term and local-context indices, advanced by `reset`.
+    reset_generation: u64,
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
@@ -205,12 +207,13 @@ pub struct Elab<C: Core> {
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
     /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
-    pub new_entries: Vec<serde_json::Value>,
+    pub new_entries: Vec<crate::record::Record>,
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub struct_subobjects: Vec<(Name, Name)>,
+    struct_parents: Vec<inductive::StructureParent>,
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
@@ -224,6 +227,8 @@ pub struct Elab<C: Core> {
     /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
     /// keyed by field name, each entry `(param_index, new_bi)`.
     pub struct_param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
+    /// The fields of the structure being elaborated declared `private`.
+    struct_private: Vec<Name>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -458,6 +463,7 @@ impl<C: Core> Elab<C> {
     /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
     pub fn with_kinds(m: C, k: Kinds) -> Self {
         Elab {
+            reset_generation: 0,
             m,
             k,
             scope: Scope::default(),
@@ -468,11 +474,13 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             struct_subobjects: Vec::new(),
+            struct_parents: Vec::new(),
             struct_defaults: Vec::new(),
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
             struct_param_overrides: Vec::new(),
+            struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,
@@ -577,6 +585,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.m.reset();
+        self.reset_generation += 1;
         // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
         self.m.st().ex.release_unused_pages();
         // A file's declaration elaborates with its scope's options.

@@ -28,6 +28,9 @@ struct InjShape {
 impl<C: Core> Elab<C> {
     /// `mkInjectiveTheorems` for the inductive type `t`.
     pub(super) fn add_injective_theorems(&mut self, t: Name) -> R<()> {
+        if !self.m.opts().gen_injectivity {
+            return Ok(());
+        }
         let prop_intro = self.m.n("Eq.propIntro");
         if !self.m.opts().gen_injectivity || self.m.find(prop_intro).is_none() {
             return Ok(());

@@ -2,7 +2,9 @@
 //! `@[export]` implementations, and `[init]` declarations bound to their initializers.
 use crate::images::Images;
 use crate::interp::{Host, Rt};
-use crate::name::{NameKey, name_string};
+use crate::name::name_string;
+mod directory;
+pub(crate) use directory::FunctionIndex;
 use crate::obj::*;
 use crate::region;
 use rustc_hash::FxHashMap;
@@ -28,6 +30,10 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
+    let cache = directory::Cache::new(&rt, &im);
+    if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
+        return Ok((rt, im));
+    }
     for m in &im.modules {
         if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
             for i in 0..unsafe { array_size(ds) } {
@@ -47,7 +53,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         };
         for s in syms {
             if let Some(&imp) = exports.get(&s)
-                && let Some(i) = rt.by_name.get(&NameKey(imp)).copied()
+                && let Some(i) = rt.find(imp)
             {
                 rt.export(f as u32, i);
             }
@@ -64,5 +70,6 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
             }
         }
     }
+    if let Some(cache) = cache { cache.save(&rt, &im)?; }
     Ok((rt, im))
 }

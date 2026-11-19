@@ -13,8 +13,8 @@ use std::path::Path;
 /// The modules a declaration sees, with private access and public re-export reachability tracked separately.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ModuleSet {
-    data: crate::shared::Shared<Vec<u64>>,
-    private: crate::shared::Shared<Vec<u64>>,
+    /// Two bits per module: whether its data and its private part are visible.
+    access: crate::shared::Shared<Vec<u64>>,
     /// Modules reached entirely through public imports, including the current module.
     exported: crate::shared::Shared<Vec<u64>>,
 }
@@ -84,11 +84,12 @@ mod tests {
         let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
         let current = m.st.names.of("Current");
         modules.add_module(current, &[(dependency, true, false, false)], true);
-        for (i, c) in m.env.since(0).iter().enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
+        for (i, c) in m.env.since(0).enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
         m.info.classes.insert(class, Default::default());
         let record = serde_json::json!({"instance": ["global"], "class": ["Class"], "priority": 1000,
             "synthOrder": [], "scope": null, "keys": ["const:Class:0"]});
-        m.info.add_record(&mut m.st.names, &crate::json::J::parse(&record.to_string()), dependency);
+        let r = crate::record::Record::from_value(&mut m.st.names, &record).expect("a record");
+        m.info.add_record(&mut m.st.names, &r, dependency);
         m.modules = Some(modules);
         m.enter_module(current);
         m.set_scope(&[], &[(local, 1000)], &[]);
@@ -180,7 +181,7 @@ mod tests {
             assert_eq!(restored.constants(m).collect::<Vec<_>>(), indices);
             let view = restored.visible(m);
             assert_eq!(original.exported_form(m, 0), restored.exported_form(m, 0));
-            let actual = restored.as_seen(&view, 0, &env.since(0)[0]);
+            let actual = restored.as_seen(&view, 0, env.at(0));
             match m {
                 0 | 1 | 3 => assert!(matches!(actual.unwrap().kind, Kind::Thm { .. })),
                 2 => assert!(matches!(actual.unwrap().kind, Kind::Axiom)),
@@ -189,10 +190,10 @@ mod tests {
         }
         let mut branch = restored.clone();
         branch.reserve_constants(4);
-        branch.push_const(1, 4, &env.since(0)[0], Exported::AsIs);
+        branch.push_const(1, 4, env.at(0), Exported::AsIs);
         let mut sibling = restored.clone();
-        sibling.push_const(2, 4, &env.since(0)[0], Exported::Absent);
-        branch.adopt(2, 4, &env.since(0)[0], Exported::AsIs);
+        sibling.push_const(2, 4, env.at(0), Exported::Absent);
+        branch.adopt(2, 4, env.at(0), Exported::AsIs);
         assert_eq!(restored.constants(1).collect::<Vec<_>>(), Vec::<usize>::new());
         assert_eq!(branch.constants(0).collect::<Vec<_>>(), vec![0]);
         assert_eq!(branch.constants(1).collect::<Vec<_>>(), vec![4]);
@@ -220,7 +221,7 @@ mod tests {
         let saved = modules.clone();
         let saved_view = saved.visible(importer);
         let shared_view = saved_view.clone();
-        assert_eq!(saved_view.data.as_ptr(), shared_view.data.as_ptr());
+        assert_eq!(saved_view.access.as_ptr(), shared_view.access.as_ptr());
         let mut without_source = shared_view;
         without_source.remove(source);
         assert!(saved_view.contains(source));
@@ -319,6 +320,27 @@ mod tests {
     }
 
     #[test]
+    fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+            names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default() };
+        for m in 0..96 { modules.add_module(Name(m + 1), &[], true); }
+        let imports = [(31, true, false, false), (32, false, true, false), (64, true, true, false)];
+        let root = modules.add_module(Name(97), &imports, true);
+        let next = modules.add_module(Name(98), &imports, true);
+        let mut view = modules.visible(root);
+        for m in 0..=next {
+            assert_eq!(view.contains(m), [31, 32, 64, root].contains(&m));
+            assert_eq!(view.private(m), [32, 64, root].contains(&m));
+            assert_eq!(view.exports(m), [31, 64, root].contains(&m));
+        }
+        view.remove(root);
+        let mut later = modules.visible(next);
+        later.remove(next);
+        assert_eq!(view, later);
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
@@ -338,24 +360,24 @@ mod tests {
         let mut info = Info::default();
         let mut records = vec![
             (ALWAYS, serde_json::json!({"namespace": ["Builtin"]})),
-            (ALWAYS, serde_json::json!({"reducibility": ["red"], "status": "implicitReducible"})),
+            (ALWAYS, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "implicitReducible"})),
             (a, serde_json::json!({"alias": ["x"], "target": ["a"]})),
-            (a, serde_json::json!({"reducibility": ["red"], "status": "reducible"})),
+            (a, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "reducible"})),
             (a, serde_json::json!({"instance": ["_private", "A", 0, "inst"], "class": ["Cls"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (a, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 900, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
-            (b, serde_json::json!({"reducibility": ["red"], "status": "irreducible"})),
+            (b, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "irreducible"})),
             (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
         ];
         for (i, m) in pads.into_iter().enumerate() {
             records.push((m, serde_json::json!({"alias": ["x"], "target": [format!("pad{i}")]})));
         }
-        for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+        for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
         let cache = std::env::temp_dir().join(format!("leap-view-layers-{}", std::process::id()));
         for run in 0..3 {
             if run > 0 {
                 info = Info::default();
-                for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+                for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
             }
             info.prepare_instance_priorities();
             if run > 0 { info.cache_views(&cache); }
@@ -365,7 +387,7 @@ mod tests {
                 let visible = modules.visible(m);
                 info.module_view(&st.names, &modules, &visible);
                 let mut replay = Info::default();
-                for (m, v) in &records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+                for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *m); }
                 replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
                 assert_eq!(info.aliases, replay.aliases);
                 assert_eq!(info.inst_index, replay.inst_index);
@@ -386,14 +408,16 @@ mod tests {
         let mut project = Info::default();
         let mut built_records = Vec::new();
         for (m, v) in records.iter().filter(|(m, _)| *m == ALWAYS) {
-            project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+            let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+            project.add_record(&mut st.names, &r, *m);
             built_records.push((*m, v.clone()));
         }
         project.cache_views(&cache);
         project.plan_views(&modules, a..=c);
         for m in a..=c {
             for (source, v) in records.iter().filter(|(source, _)| *source == m) {
-                project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source);
+                let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+                project.add_record(&mut st.names, &r, *source);
                 built_records.push((*source, v.clone()));
             }
             project.prepare_instance_priorities();
@@ -401,7 +425,7 @@ mod tests {
             let visible = modules.visible(m);
             project.module_view(&st.names, &modules, &visible);
             let mut replay = Info::default();
-            for (source, v) in &built_records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source); }
+            for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
             assert_eq!(project.inst_index, replay.inst_index);
@@ -412,7 +436,8 @@ mod tests {
         let replacement = modules.stand_in(a);
         records.push((replacement, serde_json::json!({"alias": ["x"], "target": ["replacement"]})));
         let (m, v) = records.last().unwrap();
-        info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+        let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+        info.add_record(&mut st.names, &r, *m);
         let visible = modules.visible(b);
         info.module_view(&st.names, &modules, &visible);
         let x = st.names.of("x");
@@ -526,19 +551,29 @@ fn set(s: &mut [u64], m: u32) {
 
 impl ModuleSet {
     pub(crate) fn remove(&mut self, m: u32) {
-        for bits in [&mut self.data, &mut self.private, &mut self.exported] {
-            if let Some(word) = bits.get_mut(m as usize / 64) { *word &= !(1 << (m % 64)); }
+        for (bits, index, mask) in [
+            (&mut self.access, m as usize / 32, 3 << (2 * (m % 32))),
+            (&mut self.exported, m as usize / 64, 1 << (m % 64)),
+        ] {
+            if let Some(word) = bits.get_mut(index) {
+                *word &= !mask;
+                while bits.last() == Some(&0) { bits.pop(); }
+            }
         }
+    }
+    #[inline]
+    fn access(&self, m: u32) -> u64 {
+        self.access.get(m as usize / 32).map_or(0, |w| (w >> (2 * (m % 32))) & 3)
     }
     /// Whether the declaration sees module `m`'s data.
     #[inline]
     pub fn contains(&self, m: u32) -> bool {
-        has(&self.data, m)
+        self.access(m) != 0
     }
     /// Whether the declaration sees module `m`'s private part.
     #[inline]
     pub fn private(&self, m: u32) -> bool {
-        has(&self.private, m)
+        self.access(m) & 2 != 0
     }
     /// Whether a public import path reaches `m`, including this closure's root.
     #[inline]
@@ -785,7 +820,7 @@ impl Modules {
             for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
-                    let Some((i, c)) = env.get_indexed(n) else { continue };
+                    let Some(i) = env.index_of(n) else { continue };
                     if of_const.get(i) == Some(&(k as u32)) {
                         form[i] = f;
                     } else if let Some(a) = adopted.get_mut(&(i as u32)).and_then(|a| a.iter_mut().find(|(m, _)| *m == k as u32)) {
@@ -795,7 +830,7 @@ impl Modules {
                     }
                     if f == Exported::Axiom {
                         if LAZY_AXIOMS { deferred_axioms.insert(i as u32); }
-                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() }); }
+                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..env.at(i).clone() }); }
                     }
                 }
             }
@@ -1039,7 +1074,8 @@ impl Modules {
     /// entry only at the private level, which takes `m`'s private part.
     #[inline]
     pub fn sees_entry(&self, v: &ModuleSet, m: u32, private_only: impl FnOnce() -> bool) -> bool {
-        v.contains(m) && (v.private(m) || !self.is_module[m as usize] || !private_only())
+        let access = v.access(m);
+        access != 0 && (access & 2 != 0 || !self.is_module[m as usize] || !private_only())
     }
     /// Whether the constant has its original form in the current public environment. An independently
     /// realizing owner can expose it; private imports and `import all` do not re-export their declarations.
@@ -1076,12 +1112,16 @@ impl Modules {
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
-        let mut seen = if v.contains(m) { self.seen_through(v, m, self.form[i], i, c) } else { None };
+        let seen = self.seen_through(v, m, || self.form[i], i, c);
         if seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
             return seen;
         }
+        self.seen_with_adopters(v, i, c, seen)
+    }
+
+    fn seen_with_adopters<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const, mut seen: Option<&'a Const>) -> Option<&'a Const> {
         for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
-            if v.contains(a) && let Some(k) = self.seen_through(v, a, f, i, c) {
+            if let Some(k) = self.seen_through(v, a, || f, i, c) {
                 // An independent realization can make a declaration visible when its first owner hides it, or
                 // retain its theorem form where another import has an axiom view (Lean's `subsumesInfo`).
                 if !matches!(k.kind, Kind::Axiom) {
@@ -1093,12 +1133,15 @@ impl Modules {
         seen
     }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it through module `m`, which exports it as `form`.
-    fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
-        if !self.is_module[m as usize] || v.private(m) {
-            return Some(c);
+    fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: impl FnOnce() -> Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
+        match v.access(m) {
+            0 => return None,
+            3 => return Some(c),
+            _ => {}
         }
-        match form {
+        match form() {
             Exported::AsIs => Some(c),
+            _ if !self.is_module[m as usize] => Some(c),
             Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
             Exported::Absent => None,
         }
@@ -1111,15 +1154,19 @@ impl Modules {
     fn import_closure(&self, m: u32, all: bool, exported: bool) -> ModuleSet {
         let key = (m, all, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
-        let n = self.imports.len().div_ceil(64);
-        let mut s = ModuleSet { data: vec![0; n].into(), private: vec![0; n].into(), exported: vec![0; n].into() };
-        set(&mut s.data, m);
-        if all { set(&mut s.private, m); }
-        if exported { set(&mut s.exported, m); }
+        let mut access = vec![0; m as usize / 32 + 1];
+        access[m as usize / 32] = (if all { 3 } else { 1 }) << (2 * (m % 32));
+        let mut public = Vec::new();
+        if exported {
+            public.resize(m as usize / 64 + 1, 0);
+            set(&mut public, m);
+        }
+        let mut s = ModuleSet { access: access.into(), exported: public.into() };
         for i in &self.imports[m as usize] {
             if !i.public && !all { continue; }
             let child = self.import_closure(i.module, all && i.all, exported && i.public);
-            for (dest, src) in [(&mut s.data, &child.data), (&mut s.private, &child.private), (&mut s.exported, &child.exported)] {
+            for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
+                if dest.len() < src.len() { dest.resize(src.len(), 0); }
                 for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
             }
         }

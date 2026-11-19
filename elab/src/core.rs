@@ -87,9 +87,9 @@ pub trait Core: 'static {
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
-    fn add_entry(&mut self, e: &serde_json::Value);
+    fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
-    fn add_held_entry(&mut self, e: &serde_json::Value);
+    fn add_held_entry(&mut self, r: &crate::record::Record);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -98,7 +98,7 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -171,6 +171,9 @@ pub trait Core: 'static {
     fn num_mvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
+    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
+    /// since (`Meta::assigned_since`).
+    fn assigned_since(&self, s: &Self::Saved) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -454,11 +457,11 @@ impl Core for Meta {
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
-    fn add_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_entry(self, e)
+    fn add_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_entry(self, r)
     }
-    fn add_held_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_held_entry(self, e)
+    fn add_held_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_held_entry(self, r)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
@@ -466,7 +469,7 @@ impl Core for Meta {
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
         for r in records {
@@ -615,6 +618,9 @@ impl Core for Meta {
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
     }
+    fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
+        Meta::assigned_since(self, s)
+    }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
     }
@@ -673,7 +679,7 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        Meta::process_postponed(self, may_postpone)
+        self.process_postponed_cfg(may_postpone)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -964,7 +970,7 @@ impl Core for Meta {
         modules.constants(m)
             .take_while(|&i| i < self.env.len().min(self.environment_limit))
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
-            .map(|i| self.env.since(i)[0].name)
+            .map(|i| self.env.name_at(i))
             .collect()
     }
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)> {
@@ -986,7 +992,7 @@ impl Core for Meta {
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;
-        let (i, _) = self.env.get_indexed(n)?;
+        let i = self.env.index_of(n)?;
         let m = modules.of_const(i);
         (Some(m) != modules.current).then(|| modules.name(m))
     }

@@ -440,6 +440,8 @@ enum SnapEntry {
 pub struct Saved {
     trail: usize,
     postponed: Vec<Postponed>,
+    /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
+    undo: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -799,9 +801,11 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
-        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
-            self.environment_generation += 1;
+        // The scope in force already, its local instances in the index: its caches stay valid.
+        if self.active_ns == active && self.local_insts == local && self.erased_insts == erased && self.local.applied == local {
+            return;
         }
+        self.environment_generation += 1;
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();
@@ -868,26 +872,23 @@ impl Meta {
         let Some(h) = self.hidden else { return false };
         let added = &self.hidden_added;
         let names = &self.st.names;
-        let depth = names.num_parts(h);
+        // Every component is interned after its prefix. Most imported names predate the target.
+        if n.0 < h.0 || !names.is_prefix_of(h, n) {
+            return added.contains(&n);
+        }
         let mut cur = n;
-        let mut first = None;
-        let mut internal = false;
-        while names.num_parts(cur) > depth {
-            let p = names.part(cur);
-            internal |= match p {
-                crate::name::Part::Str(s) => names.sym_str(s).starts_with('_'),
-                crate::name::Part::Num(_) => true,
-            };
-            first = Some(p);
-            cur = names.prefix(cur);
+        while cur != h {
+            let parent = names.prefix(cur);
+            match names.part(cur) {
+                crate::name::Part::Num(_) => return true,
+                crate::name::Part::Str(s) => {
+                    let s = names.sym_str(s);
+                    if s.starts_with('_') || (parent == h && is_aux_component(s)) { return true; }
+                }
+            }
+            cur = parent;
         }
-        if cur != h {
-            return !added.is_empty() && added.contains(&n);
-        }
-        match first {
-            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)) || added.contains(&n),
-            _ => true,
-        }
+        n == h || added.contains(&n)
     }
 
     // Local context.
@@ -1269,7 +1270,16 @@ impl Meta {
         d == self.depth || (self.allow_level_assign && d <= self.depth)
     }
     pub fn save(&self) -> Saved {
-        Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
+        Saved { trail: self.trail.len(), postponed: self.postponed.clone(), undo: self.undo_epoch }
+    }
+    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
+    /// since; `None` otherwise.
+    pub fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
+        if s.undo != self.undo_epoch || self.trail.len() < s.trail { return None; }
+        Some(self.trail[s.trail..].iter().filter_map(|u| match *u {
+            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
+            _ => None,
+        }).collect())
     }
     pub fn restore(&mut self, s: Saved) {
         if let Some((_, mark, _)) = &self.snap_mark
@@ -1376,7 +1386,7 @@ impl Meta {
             cur = s.parent.as_deref();
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, postponed: base.postponed.clone() });
+        self.restore(Saved { trail, postponed: base.postponed.clone(), undo: base.undo });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {

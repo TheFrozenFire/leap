@@ -16,6 +16,7 @@
 //! compatible with stock's (`equiv::compatible`), and the user instructions of each stage.
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
+use super::recovery::{self, Phase, Recovery};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -67,6 +68,7 @@ impl Stages {
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>) {
     let startup = crate::instr::count_with_workers();
+    let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out);
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
@@ -229,34 +231,48 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
-        let s = match blocker {
-            Some(j) => Status::Blocked { by: layout.names[j].clone() },
-            None => {
-                let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
-                // Messages Lean code logged outside a module's commands are not the module's.
-                drop(crate::elab::lean_meta::take_module_messages());
-                let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
-                // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
-                let msgs = crate::elab::lean_meta::take_module_messages();
-                if !msgs.is_empty() {
-                    std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
-                }
-                s
+        let failure = recovery.failure(m);
+        let s = if let Some(j) = blocker {
+            Status::Blocked { by: layout.names[j].clone() }
+        } else if let Some(failure) = failure {
+            let reason = failure.build.clone().unwrap_or_else(|| format!("installing stock stand-in: {}",
+                failure.stand_in.as_deref().expect("a recorded panic")));
+            Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
+        } else {
+            recovery.enter(m, Phase::Build);
+            let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
+            // Messages Lean code logged outside a module's commands are not the module's.
+            drop(crate::elab::lean_meta::take_module_messages());
+            let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
+            // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
+            let msgs = crate::elab::lean_meta::take_module_messages();
+            if !msgs.is_empty() {
+                std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
+            s
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
-            let i0 = crate::instr::count_with_workers();
-            if let Some(kernel) = &mut cx.e.m.kernel {
-                kernel.rollback_module().expect("rollback the kernel module transaction");
-            }
-            stages.check += crate::instr::count_with_workers() - i0;
-            let parse = cx.stock_parse.remove(m).unwrap_or_default();
-            let visibility = cx.visibility[layout.stock[k]].clone();
-            let i0 = crate::instr::count_with_workers();
-            let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
-            stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
+            let r = if let Some(reason) = failure.and_then(|f| f.stand_in.as_deref()) {
+                Err(format!("panic installing stock stand-in: {reason}"))
+            } else {
+                let i0 = crate::instr::count_with_workers();
+                if let Some(kernel) = &mut cx.e.m.kernel {
+                    kernel.rollback_module().expect("rollback the kernel module transaction");
+                }
+                stages.check += crate::instr::count_with_workers() - i0;
+                recovery.enter(m, Phase::StandIn);
+                let i0 = crate::instr::count_with_workers();
+                if failure.is_some() {
+                    enter_module(&mut cx, m);
+                }
+                let parse = cx.stock_parse.remove(m).unwrap_or_default();
+                let visibility = cx.visibility[layout.stock[k]].clone();
+                let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
+                stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
+                r
+            };
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
@@ -270,6 +286,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
+        recovery.leave();
+        if recovery.replaying() && !matches!(s, Status::Built { .. }) {
+            recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
+        }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference } => {
@@ -421,14 +441,7 @@ struct Cx {
     out: std::path::PathBuf,
 }
 
-/// Build module `m` of the project: its header, then each command parsed with the parser state the commands
-/// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
-    use crate::elab::command::ParserEffect;
-    use crate::parse::module::Frontend;
-    use crate::parse::parsers::Src;
-    let i0 = crate::instr::raw();
-    let text = std::fs::read_to_string(super::layout::source(project, m));
+fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -436,6 +449,22 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
     // Theorems made of constants under one module's entries.
     cx.e.simp_const_thms.clear();
+    name
+}
+
+/// Build module `m` of the project: its header, then each command parsed with the parser state the commands
+/// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
+    use crate::elab::command::ParserEffect;
+    use crate::parse::module::Frontend;
+    use crate::parse::parsers::Src;
+    let i0 = crate::instr::raw();
+    // Package graphs map module names to their source files with symlinks. Lean's file path also
+    // supplies the base directory for `include_str` and other source-relative reads.
+    let file = super::layout::source(project, m);
+    let file = file.canonicalize().unwrap_or(file);
+    let text = std::fs::read_to_string(&file);
+    let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     let text = match text {
         Ok(t) => t,
@@ -461,7 +490,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
-    let file = super::layout::source(project, m);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
@@ -507,14 +535,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // A deriving handler's command in its handler's scope (`meta`, visibility); any other command keeps the scope
-            // it leaves (`meta section`).
+            // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = if let Some(h) = hscope {
-                let saved = (e.scope.meta, e.scope.public);
+                let saved = (e.scope.ns, e.scope.meta, e.scope.public);
+                e.scope.ns = h.namespace;
                 e.scope.meta |= h.meta;
                 e.scope.public = h.public;
                 let r = e.elab_command(&stx);
-                (e.scope.meta, e.scope.public) = saved;
+                (e.scope.ns, e.scope.meta, e.scope.public) = saved;
                 r
             } else {
                 e.elab_command(&stx)
@@ -569,16 +597,20 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
-                if rec.get("reducibility").is_some() && rec.get("scope") == Some(&serde_json::Value::Null) {
+                use crate::record::{Record, Tag};
+                if let Record::Reducibility { name, status, scope: None } = &rec {
+                    let key = crate::run::name_json(&e.m.st.names, *name);
                     entries.retain(|e: &serde_json::Value| {
-                        !(e.get("reducibility") == rec.get("reducibility") && e.get("scope") == Some(&serde_json::Value::Null))
+                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
                     });
-                    if rec.get("status").and_then(|s| s.as_str()) != Some("semireducible") {
-                        entries.push(rec);
+                    if status != "semireducible" {
+                        entries.push(rec.to_json(&e.m.st.names));
                     }
                     continue;
                 }
-                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "backwardDefeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
+                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+                let rec = rec.to_json(&e.m.st.names);
                 if !keyed || keyed_entries.insert(rec.to_string()) {
                     entries.push(rec);
                 }
@@ -680,7 +712,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
     crate::elab::lean_meta::drop_records(m);
     let meta = &mut cx.e.m;
-    let partial: Vec<crate::name::Name> = meta.env.since(start).iter().map(|c| c.name).collect();
+    let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
     for n in partial {
         meta.env.forget(n);
     }
@@ -728,7 +760,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     meta.entries_changed();
-    let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
+    let added: Vec<crate::env::Const> = meta.env.since(first).cloned().collect();
     let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
     let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {
@@ -740,7 +772,8 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
     for l in records.lines().filter(|l| !l.is_empty()) {
-        meta.add_held_entry(&serde_json::from_str(l).expect("a JSON record"));
+        let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
+        meta.add_held_entry(&r);
     }
     crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
     cx.export.add(m.to_string(), parse);

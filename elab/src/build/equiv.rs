@@ -471,27 +471,45 @@ fn canonical(v: &serde_json::Value) -> String {
     serde_json::to_string(&Canonical(v)).expect("a JSON value")
 }
 
-/// Name arrays have only string and natural-number components. Other arrays cannot be name keys.
-struct RecordRenaming(FxHashMap<Vec<serde_json::Value>, serde_json::Value>);
+/// Names in records appear as component arrays and as the heads of discrimination-tree keys.
+struct RecordRenaming {
+    names: FxHashMap<Vec<serde_json::Value>, serde_json::Value>,
+    heads: FxHashMap<String, String>,
+}
 
 impl RecordRenaming {
     fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
-        Self(pairs.iter().map(|&(a, b)| {
+        let arrays = pairs.iter().map(|&(a, b)| {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
-        }).collect())
+        }).collect();
+        let heads = pairs.iter().map(|&(a, b)| (names.display(a), names.display(b))).collect();
+        Self { names: arrays, heads }
     }
 
     fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
-        if self.0.is_empty() { return v; }
+        if self.names.is_empty() { return v; }
         match v {
             Value::Array(a) => {
                 if a.iter().all(|v| v.is_string() || v.as_u64().is_some())
-                    && let Some(n) = self.0.get(&a) { return n.clone(); }
+                    && let Some(n) = self.names.get(&a) { return n.clone(); }
                 Value::Array(a.into_iter().map(|x| self.apply(x)).collect())
             }
-            Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, self.apply(x))).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, mut x)| {
+                if k == "keys" && let Some(keys) = x.as_array_mut() {
+                    for key in keys {
+                        if let Some((head, arity)) = key.as_str().and_then(|s| s.strip_prefix("const:")).and_then(|s| s.rsplit_once(':'))
+                            && let Some(renamed) = self.heads.get(head)
+                        {
+                            *key = Value::String(format!("const:{renamed}:{arity}"));
+                        }
+                    }
+                } else {
+                    x = self.apply(x);
+                }
+                (k, x)
+            }).collect()),
             v => v,
         }
     }
@@ -541,7 +559,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     // records equal but for such names match, the pairing one-to-one and apart from the constants' renaming.
     missing.sort();
     extra.sort();
-    let taken: FxHashSet<String> = to.0.values().map(canonical).collect();
+    let taken: FxHashSet<String> = to.names.values().map(canonical).collect();
     let mut pairs: FxHashMap<String, String> = FxHashMap::default();
     let mut back: FxHashMap<String, String> = FxHashMap::default();
     let mut used = vec![false; extra.len()];
@@ -637,7 +655,7 @@ pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value
     use crate::modules::Exported;
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
-        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.get_indexed(c.name)?.0));
+        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.index_of(c.name)?));
         let n = crate::run::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
@@ -783,7 +801,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
         Ok(k) => st.names.num(n, k), Err(_) => st.names.str(n, p),
     });
     let (sn, on) = (parse(&mut st, sn), parse(&mut st, on));
-    let stock_by_name:FxHashMap<Name,&Const>=reference.since(0).iter().chain(s.iter()).map(|c|(c.name,c)).collect();
+    let stock_by_name:FxHashMap<Name,&Const>=reference.since(0).chain(s.iter()).map(|c|(c.name,c)).collect();
     let ours_by_name:FxHashMap<Name,&Const>=o.iter().map(|c|(c.name,c)).collect();
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
