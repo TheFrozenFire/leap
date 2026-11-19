@@ -1226,7 +1226,7 @@ impl Drop for Found {
     }
 }
 
-fn exporting(env: O) -> bool {
+pub(super) fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
 
