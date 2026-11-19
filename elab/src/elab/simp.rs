@@ -1184,6 +1184,13 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(transparency.max(T::Default));
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
+            // Lean's `getClassSubobjectMask?`: class constructor subobjects are eligible for congruence.
+            let class_ctor = self.m.st_ref().const_name(f).and_then(|ctor| match self.m.const_kind(ctor) {
+                Some(crate::env::Kind::Ctor { induct, nparams, .. }) if self.m.info().classes.contains_key(induct) => {
+                    Some((*induct, *nparams as usize))
+                }
+                _ => None,
+            });
             let mut t = ft;
             let mut xs: Vec<Expr> = Vec::new();
             let mut doms = Vec::new();
@@ -1214,7 +1221,11 @@ impl<C: Core> Elab<C> {
                 }).collect();
                 let xe = self.m.push_local(x, d, None, bi, false);
                 let inst = bi != BI::Default && self.m.is_class(d).is_some();
-                out.push(ParamDeps { inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
+                let subobject = class_ctor.is_some_and(|(induct, nparams)| {
+                    xs.len() >= nparams && self.m.info().structures.get(&induct)
+                        .and_then(|info| info.field(x)).is_some_and(|field| field.subobject.is_some())
+                });
+                out.push(ParamDeps { inst, subobject, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
                 t = self.m.st().instantiate1(b, xe);
@@ -1248,7 +1259,7 @@ impl<C: Core> Elab<C> {
                 Kind::Fixed
             } else if p.is_prop {
                 Kind::Cast
-            } else if p.inst {
+            } else if p.inst && !p.subobject {
                 if p.is_dec && p.back.iter().any(|&j| kinds[j] == Kind::Eq) { Kind::Subsingleton } else { Kind::Fixed }
             } else {
                 Kind::Eq
@@ -4694,6 +4705,7 @@ enum HypResult {
 #[derive(Clone, Default, Debug)]
 pub struct ParamDeps {
     pub(super) inst: bool,
+    subobject: bool,
     explicit: bool,
     pub(super) fwd: bool,
     res_dep: bool,

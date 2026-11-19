@@ -90,6 +90,8 @@ pub trait Core: 'static {
     fn add_entry(&mut self, e: &serde_json::Value);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, e: &serde_json::Value);
+    /// `add_held_entry` of the typed record `r`.
+    fn add_held_record(&mut self, r: &crate::record::Record);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -462,6 +464,9 @@ impl Core for Meta {
     }
     fn add_held_entry(&mut self, e: &serde_json::Value) {
         Meta::add_held_entry(self, e)
+    }
+    fn add_held_record(&mut self, r: &crate::record::Record) {
+        Meta::add_held_record(self, r)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)

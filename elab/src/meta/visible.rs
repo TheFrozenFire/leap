@@ -182,21 +182,30 @@ impl Meta {
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
     /// built on instances dropped.
     pub fn add_entry(&mut self, v: &serde_json::Value) {
+        let r = self.record_of(v);
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), v);
-        self.add_held_entry(v);
+        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), &r);
+        self.add_held_record(&r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
     pub fn add_held_entry(&mut self, v: &serde_json::Value) {
+        let r = self.record_of(v);
+        self.add_held_record(&r);
+    }
+    fn record_of(&mut self, v: &serde_json::Value) -> crate::record::Record {
+        crate::record::Record::from_value(&mut self.st.names, v).unwrap_or_else(|e| panic!("a record: {e}"))
+    }
+    /// `add_held_entry` of the typed record `r`.
+    pub fn add_held_record(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::note_record(v);
+        crate::elab::lean_meta::note_record(&self.st.names, r);
         // The scope's local instances are the last instances; the environment's go before them.
         let local = self.local_insts.clone();
         self.set_local_instances(&[]);
         let first = self.info.instances.len();
-        if self.info.add_record(&mut self.st.names, &crate::json::J::parse(&v.to_string()), module) {
+        if self.info.add_record(&mut self.st.names, r, module) {
             for i in first..self.info.instances.len() {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.

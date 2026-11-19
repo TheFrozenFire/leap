@@ -112,6 +112,8 @@ impl<C: Core> Elab<C> {
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
         // is not exposed (a generated `meta def` outside an `@[expose] meta section`).
         self.decl_name = decl;
+        // Generated syntax definitions are meta, including auxiliary code emitted while elaborating their bodies.
+        self.mark_meta(decl);
         self.aux_name_base = decl;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();

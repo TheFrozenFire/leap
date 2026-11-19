@@ -180,9 +180,9 @@ impl Info {
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
     /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
     /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
-    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> bool {
+    pub fn add_record(&mut self, names: &mut Names, r: &Record, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
-        self.record(names, v, module);
+        self.apply_record(names, r, module);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(a);

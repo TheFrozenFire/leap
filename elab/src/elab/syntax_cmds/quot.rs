@@ -183,6 +183,10 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
+                // Eager prechecking reads the original quotation syntax before expanding it.
+                if kind == "Lean.Parser.Term.precheckedQuot" {
+                    return Ok(stx.to_syntax());
+                }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
                     return self.stx_quot_expand(stx);
                 }

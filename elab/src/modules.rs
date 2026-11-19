@@ -88,7 +88,8 @@ mod tests {
         m.info.classes.insert(class, Default::default());
         let record = serde_json::json!({"instance": ["global"], "class": ["Class"], "priority": 1000,
             "synthOrder": [], "scope": null, "keys": ["const:Class:0"]});
-        m.info.add_record(&mut m.st.names, &crate::json::J::parse(&record.to_string()), dependency);
+        let r = crate::record::Record::from_value(&mut m.st.names, &record).expect("a record");
+        m.info.add_record(&mut m.st.names, &r, dependency);
         m.modules = Some(modules);
         m.enter_module(current);
         m.set_scope(&[], &[(local, 1000)], &[]);
@@ -371,12 +372,12 @@ mod tests {
         for (i, m) in pads.into_iter().enumerate() {
             records.push((m, serde_json::json!({"alias": ["x"], "target": [format!("pad{i}")]})));
         }
-        for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+        for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
         let cache = std::env::temp_dir().join(format!("leap-view-layers-{}", std::process::id()));
         for run in 0..3 {
             if run > 0 {
                 info = Info::default();
-                for (m, v) in &records { info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+                for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
             }
             info.prepare_instance_priorities();
             if run > 0 { info.cache_views(&cache); }
@@ -386,7 +387,7 @@ mod tests {
                 let visible = modules.visible(m);
                 info.module_view(&st.names, &modules, &visible);
                 let mut replay = Info::default();
-                for (m, v) in &records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m); }
+                for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *m); }
                 replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
                 assert_eq!(info.aliases, replay.aliases);
                 assert_eq!(info.inst_index, replay.inst_index);
@@ -407,14 +408,16 @@ mod tests {
         let mut project = Info::default();
         let mut built_records = Vec::new();
         for (m, v) in records.iter().filter(|(m, _)| *m == ALWAYS) {
-            project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+            let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+            project.add_record(&mut st.names, &r, *m);
             built_records.push((*m, v.clone()));
         }
         project.cache_views(&cache);
         project.plan_views(&modules, a..=c);
         for m in a..=c {
             for (source, v) in records.iter().filter(|(source, _)| *source == m) {
-                project.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source);
+                let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+                project.add_record(&mut st.names, &r, *source);
                 built_records.push((*source, v.clone()));
             }
             project.prepare_instance_priorities();
@@ -422,7 +425,7 @@ mod tests {
             let visible = modules.visible(m);
             project.module_view(&st.names, &modules, &visible);
             let mut replay = Info::default();
-            for (source, v) in &built_records { replay.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *source); }
+            for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
             assert_eq!(project.inst_index, replay.inst_index);
@@ -433,7 +436,8 @@ mod tests {
         let replacement = modules.stand_in(a);
         records.push((replacement, serde_json::json!({"alias": ["x"], "target": ["replacement"]})));
         let (m, v) = records.last().unwrap();
-        info.add_record(&mut st.names, &crate::json::J::parse(&v.to_string()), *m);
+        let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
+        info.add_record(&mut st.names, &r, *m);
         let visible = modules.visible(b);
         info.module_view(&st.names, &modules, &visible);
         let x = st.names.of("x");
