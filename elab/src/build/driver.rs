@@ -507,7 +507,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
-            let reason = format!("parser {} is not supported", e.m.st.names.display(*d));
+            let mut reason = format!("parser {} is not supported", e.m.st.names.display(*d));
+            if let Some((_, cause)) = cx.ps.failures.iter().rev().find(|(decl, _)| decl == d) {
+                reason.push_str(&format!(": {cause}"));
+            }
             return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason };
         }
         if fe.file.recovering {
