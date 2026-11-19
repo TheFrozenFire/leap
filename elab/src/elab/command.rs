@@ -1531,7 +1531,7 @@ impl<C: Core> Elab<C> {
         let prop = self.m.st().sort(LevelStore::ZERO);
         let lctx = self.m.lctx();
         let build = (|| -> R<Vec<Const>> {
-            let arrow = |st: &mut crate::env::Store, a, b| st.pi(Name::ANON, BI::Default, a, b);
+            let arrow = |st: &mut crate::env::Store, a, b| st.pi(a_n, BI::Default, a, b);
             // `Quot.{u} {α : Sort u} (r : α → α → Prop) : Sort u`
             let alpha = self.m.push_local(alpha_n, sort_u, None, BI::Implicit, false);
             let r_ty = {
