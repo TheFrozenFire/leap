@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from dependencies import PACKAGES
+from dependencies import CORE_PACKAGES, PACKAGES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -21,6 +21,7 @@ LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly',
             'compstark': SCRATCH / 'projects/CompStark',
             'aeneas': SCRATCH / 'aeneas-lib/backends/lean',
+            **CORE_PACKAGES,
             **{('mathlib-source' if p == 'mathlib' else p): root for p, root in PACKAGES.items()}}
 
 
