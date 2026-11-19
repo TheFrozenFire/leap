@@ -14,7 +14,8 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
 # The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
-# parts take minutes, the file builds 7 to 30 minutes, rc-check (its own build and short file builds) RCMIN minutes, one at a time on a 16 GB VM; the build gives up after 40
+# parts take minutes, the file builds 7 to 30 minutes, rc-check (its own build and short file builds) 15
+# to 25 minutes, one at a time on a 16 GB VM; the build gives up after 40
 # minutes, a part after 45, and say so. A part that ends incomplete (run_part, part_incomplete: an exit status other than
 # 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
 # listed in OUT/incomplete.txt, and its partial results never reach OUT.
