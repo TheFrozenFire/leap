@@ -3530,14 +3530,9 @@ impl<C: Core> Elab<C> {
         for it in items {
             let k = it.kind();
             if k == k_star {
-                for x in self.m.ctx_fvars(self.m.lctx()) {
-                    // `getPropHyps`: not an implementation detail (the auxiliary declaration a recursive call uses).
-                    if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
-                        continue;
-                    }
-                    let d = self.m.fdecl(x);
-                    let (ty, name) = (d.ty, d.name);
-                    if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
+                for x in self.local_hyps() {
+                    let ty = self.m.fdecl(x).ty;
+                    if self.m.is_prop(ty) {
                         let h = self.m.st().fvar(x);
                         self.add_hyp_thm(&mut ctx, h, false, false)?;
                     }
@@ -4383,8 +4378,7 @@ impl<C: Core> Elab<C> {
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
         let target = self.goal_type(g);
-        let lctx = self.m.lctx();
-        let xs = self.m.ctx_fvars(lctx);
+        let xs = self.local_hyps();
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
@@ -4393,7 +4387,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
             };
-            if !self.m.is_prop(ty) || ctx.erased.contains(&name) {
+            if ctx.erased.contains(&name) || !self.m.is_prop(ty) {
                 continue;
             }
             let h = self.m.st().fvar(x);
