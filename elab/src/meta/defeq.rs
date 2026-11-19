@@ -2468,6 +2468,20 @@ mod tests {
     }
 
     #[test]
+    fn checking_rejects_a_let_whose_value_has_another_type() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let bound = m.st.bvar(0);
+        let invalid = m.st.mk(E::Let(Name::ANON, prop, prop, bound, false));
+        let nested = m.st.lam(Name::ANON, BI::Default, prop, invalid);
+        let context = m.lctx;
+        for term in [invalid, nested] {
+            assert!(m.check(term).is_err());
+            assert_eq!(m.lctx, context);
+        }
+    }
+
+    #[test]
     fn delta_keeps_the_shared_dependency_folded() {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
         let nat = m.st.cnst(m.k.nat, &[]);
