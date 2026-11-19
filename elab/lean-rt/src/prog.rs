@@ -11,7 +11,7 @@ use crate::obj::*;
 pub const NONE: u32 = u32::MAX;
 
 /// A scalar type's width: what `sproj`, `sset`, `box` and `unbox` read, write or allocate.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
 pub enum Sc {
     U8,
@@ -41,7 +41,7 @@ pub fn sc(t: &Ty) -> Sc {
 /// A primitive that runs inline in its common case, with the result and the reference counting of lean-rt's primitive
 /// there: `Nat` operations on small numbers, fixed-width unsigned operations (of `bits` bits), `mixHash`, array reads
 /// and updates, `ST.Ref` reads. Each mirrors the primitive of its name in `prims/`, and changes with it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Bi {
     NatAdd,
     NatSub,
@@ -131,6 +131,15 @@ impl Bi {
             Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
             _ => None,
         }
+    }
+}
+
+impl Bi {
+    /// Whether the form also runs in place of the host's replacement of its function: it mirrors the replacement's
+    /// branch for plain Lean objects, and leaves external objects to the replacement. The interpreter and native code
+    /// run exactly these forms for replaced functions.
+    pub fn for_host(self) -> bool {
+        matches!(self, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp)
     }
 }
 
@@ -364,7 +373,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
 }
 
 /// An operation. `x` is the variable defined or updated, `a` the start of an argument list of `n` in [`Prog::args`].
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub enum Op {
     /// A constructor with fields: `cidx`, object fields `size`, scalar area `scalar` bytes.
     Ctor { x: u32, cidx: u32, size: u32, scalar: u32, a: u32 },
