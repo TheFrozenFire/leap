@@ -182,36 +182,42 @@ impl Meta {
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }
             E::App(..) => {
-                let (f, args) = self.st.app_args(e);
+                let (f, mut args) = self.st.app_args(e);
                 match self.st.get(f) {
                     E::MVar(m) => {
-                        let args2: Vec<Expr> = args.iter().map(|&a| self.imv(a, cache)).collect();
+                        let mut changed = false;
+                        for arg in &mut args {
+                            let value = self.imv(*arg, cache);
+                            changed |= *arg != value;
+                            *arg = value;
+                        }
+                        let rebuild = |st: &mut crate::env::Store| if changed { st.apps(f, &args) } else { e };
                         if let Some(v) = self.assignment(m) {
                             let v2 = self.imv(v, cache);
                             if v2 != v {
                                 self.reassign_pub(m, v2);
                             }
                             // `betaRev (useZeta := true)`.
-                            let r = self.st.beta_zeta(v2, &args2);
+                            let r = self.st.beta_zeta(v2, &args);
                             // Beta may expose new assigned heads.
                             if self.st.ex.has_any_mvar(r) { self.imv(r, cache) } else { r }
                         } else if let Some(d) = self.dassign.get(&m).cloned() {
-                            if d.fvars.len() > args2.len() {
-                                self.st.apps(f, &args2)
+                            if d.fvars.len() > args.len() {
+                                rebuild(&mut self.st)
                             } else {
                                 let pm = self.st.mvar(d.pending);
                                 let pv = self.imv(pm, cache);
                                 if self.st.has_mvar(pv) {
-                                    self.st.apps(f, &args2)
+                                    rebuild(&mut self.st)
                                 } else {
                                     let ab = self.abstract_fvars_newer(pv, &d.fvars);
                                     let n = d.fvars.len();
-                                    let body = self.st.instantiate_rev(ab, &args2[..n]);
-                                    self.st.beta_zeta(body, &args2[n..])
+                                    let body = self.st.instantiate_rev(ab, &args[..n]);
+                                    self.st.beta_zeta(body, &args[n..])
                                 }
                             }
                         } else {
-                            self.st.apps(f, &args2)
+                            rebuild(&mut self.st)
                         }
                     }
                     // Lean's `instantiateMVars` beta-reduces only an application whose head was a metavariable.
