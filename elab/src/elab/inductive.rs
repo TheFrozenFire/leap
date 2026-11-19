@@ -803,7 +803,7 @@ impl<C: Core> Elab<C> {
                 let last = self.m.st_ref().names.last_str(pn).unwrap_or_default().to_string();
                 self.m.n(&format!("to{last}"))
             }
-            _ => p.arg(0).arg(0).args().iter().find_map(|a| a.ident_name())
+            _ => p.arg(0).arg(0).ident_name()
                 .ok_or_else(|| Ex::Error("parent projection name".into()))?,
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
