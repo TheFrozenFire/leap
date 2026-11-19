@@ -232,8 +232,7 @@ impl<C: Core> Elab<C> {
                     return err("constructor modifiers not supported yet");
                 }
                 let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
-                let id = self.m.st().names.erase_macro_scopes(id);
-                let cname = self.m.st().names.append(name, id);
+                let cname = self.m.st().names.append_scoped(name, id);
                 let csig = c.arg(4);
                 let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
                 let cspec = csig.arg(1);
@@ -462,10 +461,10 @@ impl<C: Core> Elab<C> {
                 return err("structure constructor modifiers not supported yet");
             }
             let id = ctor.arg(1).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st().names.erase_macro_scopes(id);
-            self.m.st().names.append(name, id)
+            self.m.st().names.append_scoped(name, id)
         } else {
-            self.m.st().names.str(name, "mk")
+            let mk = self.m.n("mk");
+            self.m.st().names.append_scoped(name, mk)
         };
         let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
         let lctx = self.m.lctx();
