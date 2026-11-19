@@ -1,0 +1,143 @@
+//! The locations of each extension's exported arrays in the immutable dependency images.
+use lean_rt::images::Images;
+use lean_rt::name::name_string;
+use lean_rt::obj::O;
+use lean_rt::region::Region;
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+thread_local! {
+    static SNAPSHOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+pub(super) fn set_snapshot(dir: &Path) {
+    SNAPSHOT.with(|p| *p.borrow_mut() = Some(dir.to_owned()));
+}
+
+/// An array may belong to an earlier part of the same compaction.
+#[derive(Serialize, Deserialize)]
+struct Location {
+    module: u32,
+    private: bool,
+    part: u8,
+    offset: u64,
+}
+
+impl Location {
+    fn new(module: usize, private: bool, parts: &[Region; 3], array: O) -> Option<Self> {
+        for (part, region) in parts.iter().enumerate() {
+            if let Some(offset) = (array as usize).checked_sub(region.begin)
+                && offset < region.size
+            {
+                return Some(Self { module: module.try_into().ok()?, private, part: part as u8, offset: offset as u64 });
+            }
+        }
+        None
+    }
+
+    fn array(&self, parts: &[Region; 3]) -> Option<O> {
+        let r = parts.get(self.part as usize)?;
+        let offset = usize::try_from(self.offset).ok()?;
+        // The first object follows the region header and root word. An array includes its two size words.
+        if offset < 96 || offset % 8 != 0 || offset.checked_add(24)? > r.size { return None; }
+        Some((r.begin + offset) as O)
+    }
+}
+
+type Directory = FxHashMap<String, Vec<Location>>;
+type PartIndices = [FxHashMap<String, O>; 2];
+
+fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
+    let mut h = blake3::Hasher::new();
+    h.update(env!("LEAP_BUILD_ID").as_bytes());
+    for (m, parts) in images.modules.iter().zip(regions) {
+        let name = name_string(m.name);
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(&m.ir.fingerprint);
+        h.update(&parts[2].fingerprint);
+    }
+    h.finalize()
+}
+
+fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Vec<PartIndices>> {
+    let (header, payload) = raw.split_at_checked(64)?;
+    if &header[..32] != key.as_bytes() || &header[32..] != blake3::hash(payload).as_bytes() { return None; }
+    let directory: Directory = bincode::deserialize(payload).ok()?;
+    let mut indices: Vec<PartIndices> = (0..regions.len()).map(|_| Default::default()).collect();
+    for (name, entries) in directory {
+        for loc in entries {
+            let i = loc.module as usize;
+            let array = loc.array(regions.get(i)?)?;
+            let part = &mut indices[i][usize::from(loc.private)];
+            if part.insert(name.clone(), array).is_some() { return None; }
+        }
+    }
+    Some(indices)
+}
+
+fn populate(images: &mut Images, path: &Path) -> Result<(), lean_rt::region::Error> {
+    let regions: Vec<_> = (0..images.modules.len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
+    let key = key(images, &regions);
+    if let Ok(raw) = std::fs::read(path)
+        && let Some(indices) = decode(&raw, key, &regions)
+    {
+        for (i, [public, private]) in indices.into_iter().enumerate() {
+            images.set_olean_entries(i, 0, public);
+            images.set_olean_entries(i, 2, private);
+        }
+        return Ok(());
+    }
+    let mut directory = Directory::default();
+    for (i, parts) in regions.iter().enumerate() {
+        for part in [0, 2] {
+            for (name, &array) in images.olean_entries(i, part)? {
+                let loc = Location::new(i, part == 2, parts, array)
+                    .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?;
+                directory.entry(name.clone()).or_default().push(loc);
+            }
+        }
+    }
+    let payload = bincode::serialize(&directory).expect("serialize imported entry index");
+    crate::env::replace_parts(path, &[key.as_bytes(), blake3::hash(&payload).as_bytes(), &payload])?;
+    Ok(())
+}
+
+pub(super) fn prepare(images: &mut Images) {
+    SNAPSHOT.with_borrow(|dir| {
+        if let Some(dir) = dir {
+            populate(images, &dir.join("olean-entries.bin")).expect("index imported Lean extension entries");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_relocates_arrays_from_earlier_parts_and_rejects_changed_inputs() {
+        let region = |begin| Region { base: 0, begin, size: 256, root: std::ptr::null_mut(), fingerprint: [0; 32] };
+        let old = [region(4096), region(8192), region(12288)];
+        let new = [region(16384), region(20480), region(24576)];
+        let loc = Location::new(0, true, &old, (old[0].begin + 128) as O).unwrap();
+        assert_eq!(loc.array(&new), Some((new[0].begin + 128) as O));
+        let key = blake3::hash(b"images");
+        let serialize = |offset| {
+            let loc = Location { offset, ..loc };
+            let entries = Directory::from_iter([("ext".into(), vec![loc])]);
+            let data = bincode::serialize(&entries).unwrap();
+            [key.as_bytes().as_slice(), blake3::hash(&data).as_bytes(), &data].concat()
+        };
+        let mut raw = serialize(128);
+        let indices = decode(&raw, key, &[new]).unwrap();
+        assert!(indices[0][0].is_empty());
+        assert_eq!(indices[0][1]["ext"] as usize, new[0].begin + 128);
+        assert!(decode(&raw, blake3::hash(b"replacement"), &[new]).is_none());
+        *raw.last_mut().unwrap() ^= 1;
+        assert!(decode(&raw, key, &[new]).is_none());
+        assert!(decode(&serialize(248), key, &[new]).is_none());
+    }
+}

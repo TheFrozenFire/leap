@@ -12,8 +12,7 @@ use rustc_hash::FxHashMap;
 fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> {
     let mut v = Vec::new();
     for i in 0..im.modules.len() {
-        let parts = im.olean(i)?;
-        if let Some(es) = Images::entries(parts[2].root, ext) {
+        if let Some(&es) = im.olean_entries(i, 2)?.get(ext) {
             for k in 0..unsafe { array_size(es) } {
                 let p = unsafe { array_get(es, k) };
                 v.push(unsafe { (ctor_get(p, 0), ctor_get(p, 1)) });
@@ -23,14 +22,12 @@ fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> 
     Ok(v)
 }
 
-/// Build the interpreter for `roots` and their imports. `setup` registers the host's overrides. The initializers
+/// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
 /// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
-pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
-    let mut im = Images::new(search);
-    im.load(roots)?;
     for m in &im.modules {
         if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
             for i in 0..unsafe { array_size(ds) } {

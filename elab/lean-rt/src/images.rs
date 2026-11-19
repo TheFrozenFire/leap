@@ -4,6 +4,7 @@ use crate::name::{Comp, components, name_string};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;
+use rustc_hash::FxHashMap;
 
 pub struct Module {
     pub name: O,
@@ -18,6 +19,8 @@ pub struct Images {
     pub modules: Vec<Module>,
     /// Changes when another immutable object region is mapped.
     pub generation: usize,
+    /// The first exported array of each extension name, by module and image part.
+    entries_by_part: FxHashMap<(usize, usize), FxHashMap<String, O>>,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -33,7 +36,38 @@ fn rel_path(n: O) -> PathBuf {
 
 impl Images {
     pub fn new(search: Vec<PathBuf>) -> Self {
-        Images { search, modules: Vec::new(), generation: 1 }
+        Images { search, modules: Vec::new(), generation: 1, entries_by_part: FxHashMap::default() }
+    }
+
+    pub fn imported(search: Vec<PathBuf>, roots: &[O]) -> Result<Self, region::Error> {
+        let mut images = Self::new(search);
+        images.load(roots)?;
+        Ok(images)
+    }
+
+    pub fn olean_entries(&mut self, module: usize, part: usize) -> Result<&FxHashMap<String, O>, region::Error> {
+        let key = (module, part);
+        if !self.entries_by_part.contains_key(&key) {
+            let root = self.olean(module)?[part].root;
+            let entries = unsafe { ctor_get(root, module_data::ENTRIES) };
+            self.entries_by_part.insert(key, Self::index_entries(entries));
+        }
+        Ok(&self.entries_by_part[&key])
+    }
+
+    pub fn index_entries(entries: O) -> FxHashMap<String, O> {
+        let mut index = FxHashMap::default();
+        for i in 0..unsafe { array_size(entries) } {
+            let pair = unsafe { array_get(entries, i) };
+            let name = name_string(unsafe { ctor_get(pair, 0) });
+            index.entry(name).or_insert_with(|| unsafe { ctor_get(pair, 1) });
+        }
+        index
+    }
+
+    /// Install borrowed arrays from this module's mapped images. The mappings own them for the process lifetime.
+    pub fn set_olean_entries(&mut self, module: usize, part: usize, entries: FxHashMap<String, O>) {
+        self.entries_by_part.insert((module, part), entries);
     }
 
     /// The path of module `n` without extension: where its `.olean` is.

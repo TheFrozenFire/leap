@@ -8,6 +8,7 @@ use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::env::{Hints, Kind};
 use crate::name::Name;
+use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
@@ -273,7 +274,6 @@ pub struct Exts {
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     dependency_entries: FxHashMap<(usize, usize), O>,
     class_extension: Option<O>,
-    image_entries: FxHashMap<(usize, usize), FxHashMap<String, O>>,
     image_entry_tables: FxHashMap<usize, ImageEntryTable>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
@@ -1467,13 +1467,8 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
 
 /// Extension names are decoded once for each image part. The images retain the borrowed entry arrays.
 fn image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, part: usize, name: &str) -> R<Option<O>> {
-    let key = (module, part);
-    if !rt.host.exts.image_entries.contains_key(&key) {
-        let parts = rt.host.im.olean(module).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let entries = unsafe { ctor_get(parts[part].root, lean_rt::region::module_data::ENTRIES) };
-        rt.host.exts.image_entries.insert(key, index_entries(entries));
-    }
-    Ok(rt.host.exts.image_entries[&key].get(name).copied())
+    let index = rt.host.im.olean_entries(module, part).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
+    Ok(index.get(name).copied())
 }
 
 fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize) -> ImageEntryTable {
@@ -1507,19 +1502,9 @@ fn visible_image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str, 
 fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
     let entries = rt.host.exts.ir_entries.entry(module).or_insert_with(|| {
         let root = rt.host.im.modules[module].ir.root;
-        index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
+        Images::index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
     });
     entries.get(name).copied()
-}
-
-fn index_entries(entries: O) -> FxHashMap<String, O> {
-    let mut index = FxHashMap::default();
-    for i in 0..unsafe { array_size(entries) } {
-        let pair = unsafe { array_get(entries, i) };
-        let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
-        index.entry(name).or_insert_with(|| unsafe { ctor_get(pair, 1) });
-    }
-    index
 }
 
 fn record_count(module: &str) -> usize {
@@ -2517,9 +2502,9 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> 
     // Its importers take its entries from what it exports; its records were the module's own while it elaborated.
     super::drop_records(module);
     forget_record_entries(rt);
-    let parts = [0, 1].map(|k| index_entries(unsafe { ctor_get(root, k) }));
+    let parts = [0, 1].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
-    rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(root, 2) }));
+    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(root, 2) }));
     if let Some(&decls) = rt.host.exts.module_ir_entries[module].get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
@@ -2556,14 +2541,14 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
     forget_record_entries(rt);
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
-    let entries = [parts[0], parts[2]].map(|r| index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
+    let entries = [parts[0], parts[2]].map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
     rt.host.exts.module_entries.insert(module.to_string(), entries);
     // A module outside the module system has its IR in its only `.olean`.
     let ir = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => parts[2].root,
     };
-    rt.host.exts.module_ir_entries.insert(module.to_string(), index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
+    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
     Ok(())
 }
 
@@ -3426,7 +3411,7 @@ mod import_tests {
         let make = |n, value| mk(0, &[lean_rt::images::mk_name(n), bx(value)], 0);
         let entries = lean_rt::prims::array::mk_array(&[make("A", 1), make("B", 2), make("A", 3)]);
         let root = mk(0, &[bx(0), bx(0), bx(0), bx(0), entries], 0);
-        let index = index_entries(entries);
+        let index = Images::index_entries(entries);
         for name in ["A", "B", "missing"] {
             assert_eq!(index.get(name).copied(), lean_rt::images::Images::entries(root, name));
         }
