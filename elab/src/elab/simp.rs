@@ -1441,7 +1441,29 @@ impl<C: Core> Elab<C> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
         let mut eq_proofs: FxHashMap<usize, Expr> = FxHashMap::default();
-        for (i, r) in changes {
+        let mut changes = changes.into_iter().peekable();
+        for i in 0..args.len() {
+            let r = if let Some((_, r)) = changes.next_if(|(index, _)| *index == i) {
+                r
+            } else if kinds[i] == Kind::Subsingleton && new_insts.is_none() {
+                // tryAutoCongrTheorem? checks every subsingleton instance against the RHS
+                // binder. An earlier proofless rewrite may have kept an instance at its
+                // original type, even when this pass only changes a later argument.
+                let d = self.simp_param_type(f, &cur, i)?;
+                let at = self.m.infer(cur[i])?;
+                if self.m.is_def_eq(at, d)? {
+                    continue;
+                }
+                let v = match self.m.synth_instance(d) {
+                    Ok(Some(v)) => v,
+                    Ok(None) | Err(crate::meta::Ex::Stuck) => return Ok(None),
+                    Err(e) => return Err(e),
+                };
+                let h = self.subsingleton_eq_at(d, cur[i], v)?;
+                SRes { expr: v, proof: Some(h) }
+            } else {
+                continue;
+            };
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
             // A dependent proof is cast along the rewrite; its type may not depend on another
             // dependent argument.
@@ -1776,6 +1798,13 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    fn subsingleton_eq_at(&mut self, ty: Expr, a: Expr, b: Expr) -> R<Expr> {
+        let u = self.m.get_level(ty)?;
+        let sub = self.mk_const_app("Subsingleton", &[u], &[ty]);
+        let Some(inst) = self.m.synth_instance(sub)? else { return err(format!("failed to synthesize {}", self.show(sub))) };
+        Ok(self.mk_const_app("Subsingleton.elim", &[u], &[ty, inst, a, b]))
+    }
+
     /// `f cur = f next` where `next` changes argument `i` (by `h : cur[i] = b`) and the `Decidable`
     /// instances and proofs `deps` that depend on it: `@Eq.ndrec _ a (fun x => ∀ ds, f cur = f cur[i := x, deps := ds])
     /// base b h next[deps]`, the base case equating the instances by `Subsingleton.elim` and the
@@ -1823,10 +1852,7 @@ impl<C: Core> Elab<C> {
                 // At the parameter's type, which the current instance has up to unfolding: a rewrite without a proof
                 // leaves the instance as it was (Lean's congruence theorems bind both instances at that type).
                 let d = self.m.infer(dv)?;
-                let u = self.m.get_level(d)?;
-                let sub = self.mk_const_app("Subsingleton", &[u], &[d]);
-                let Some(inst) = self.m.synth_instance(sub)? else { return err(format!("failed to synthesize {}", self.show(sub))) };
-                let el = self.mk_const_app("Subsingleton.elim", &[u], &[d, inst, a[k], dv]);
+                let el = self.subsingleton_eq_at(d, a[k], dv)?;
                 let step = self.mk_congr_arg(lam, el)?;
                 p = Some(match p {
                     None => step,
