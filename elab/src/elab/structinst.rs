@@ -355,10 +355,13 @@ impl<C: Core> Elab<C> {
         let d = self.m.instantiate_mvars(d);
         let lctx = self.m.lctx();
         let d = if self.m.st_ref().has_fvar(d) {
-            let ids: Vec<_> = self.m.ctx_fvars(lctx).into_iter().rev().filter(|&x| {
-                let d = self.m.fdecl(x);
-                d.impl_detail && d.val.is_some()
-            }).collect();
+            let mut ids = Vec::new();
+            let mut ctx = lctx;
+            while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+                let decl = self.m.fdecl(x);
+                if decl.impl_detail && decl.val.is_some() { ids.push(x); }
+                ctx = prev;
+            }
             let result = self.zeta_impl_details_in_props(d, &ids);
             self.m.set_lctx(lctx);
             result?
@@ -370,7 +373,7 @@ impl<C: Core> Elab<C> {
     /// `zetaDeltaImplDetailsInProps`. Visit the let declarations newest first so unfolding a value also
     /// unfolds any earlier implementation-detail locals it uses.
     fn zeta_impl_details_in_props(&mut self, e: Expr, ids: &[u32]) -> R<Expr> {
-        if ids.is_empty() || !self.fvars_of(e).iter().any(|x| ids.contains(x)) {
+        if !ids.iter().any(|&id| self.m.st().contains_fvar(e, id)) {
             return Ok(e);
         }
         if self.m.is_prop(e) {
