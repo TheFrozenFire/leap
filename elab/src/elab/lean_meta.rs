@@ -562,16 +562,18 @@ enum TermOut {
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<Entry>> {
     let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
-    for i in 0..im.modules.len() {
+    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
         let mut exported = rustc_hash::FxHashSet::default();
-        if let Some(&es) = im.olean_entries(i, 0).unwrap_or_else(|e| panic!("{e}")).get(ext) {
+        if !public.is_null() {
+            let es = public;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
                 exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
-        if let Some(&es) = im.olean_entries(i, 2).unwrap_or_else(|e| panic!("{e}")).get(ext) {
+        if !private.is_null() {
+            let es = private;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };

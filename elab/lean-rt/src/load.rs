@@ -11,8 +11,8 @@ use rustc_hash::FxHashMap;
 /// module's `.olean` (which holds those of the other parts too).
 fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> {
     let mut v = Vec::new();
-    for i in 0..im.modules.len() {
-        if let Some(&es) = im.olean_entries(i, 2)?.get(ext) {
+    for &(_, [_, es]) in im.extension_entries(ext)? {
+        if !es.is_null() {
             for k in 0..unsafe { array_size(es) } {
                 let p = unsafe { array_get(es, k) };
                 v.push(unsafe { (ctor_get(p, 0), ctor_get(p, 1)) });

@@ -48,7 +48,6 @@ impl Location {
 }
 
 type Directory = FxHashMap<Rc<str>, Vec<Location>>;
-type PartIndices = [ImageEntries; 2];
 
 fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
@@ -63,17 +62,21 @@ fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     h.finalize()
 }
 
-fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Vec<PartIndices>> {
+fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<ImageEntries> {
     let (header, payload) = raw.split_at_checked(64)?;
     if &header[..32] != key.as_bytes() || &header[32..] != blake3::hash(payload).as_bytes() { return None; }
     let directory: Directory = bincode::deserialize(payload).ok()?;
-    let mut indices: Vec<PartIndices> = (0..regions.len()).map(|_| Default::default()).collect();
+    let mut indices = ImageEntries::default();
     for (name, entries) in directory {
+        let rows = indices.entry(name).or_default();
         for loc in entries {
             let i = loc.module as usize;
             let array = loc.array(regions.get(i)?)?;
-            let part = &mut indices[i][usize::from(loc.private)];
-            if part.insert(name.clone(), array).is_some() { return None; }
+            if rows.last().is_some_and(|r| r.0 > i) { return None; }
+            if rows.last().is_none_or(|r| r.0 != i) { rows.push((i, [std::ptr::null_mut(); 2])); }
+            let slot = &mut rows.last_mut()?.1[usize::from(loc.private)];
+            if !slot.is_null() { return None; }
+            *slot = array;
         }
     }
     Some(indices)
@@ -85,19 +88,17 @@ fn populate(images: &mut Images, path: &Path) -> Result<(), lean_rt::region::Err
     if let Ok(raw) = std::fs::read(path)
         && let Some(indices) = decode(&raw, key, &regions)
     {
-        for (i, [public, private]) in indices.into_iter().enumerate() {
-            images.set_olean_entries(i, 0, public);
-            images.set_olean_entries(i, 2, private);
-        }
+        images.set_entry_directory(indices);
         return Ok(());
     }
     let mut directory = Directory::default();
-    for (i, parts) in regions.iter().enumerate() {
-        for part in [0, 2] {
-            for (name, &array) in images.olean_entries(i, part)? {
-                let loc = Location::new(i, part == 2, parts, array)
-                    .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?;
-                directory.entry(name.clone()).or_default().push(loc);
+    for (name, rows) in images.entry_directory()? {
+        let locations = directory.entry(name.clone()).or_default();
+        for &(i, arrays) in rows {
+            for (side, array) in arrays.into_iter().enumerate() {
+                if array.is_null() { continue; }
+                locations.push(Location::new(i, side == 1, &regions[i], array)
+                    .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?);
             }
         }
     }
@@ -134,8 +135,9 @@ mod tests {
         };
         let mut raw = serialize(128);
         let indices = decode(&raw, key, &[new]).unwrap();
-        assert!(indices[0][0].is_empty());
-        assert_eq!(indices[0][1]["ext"] as usize, new[0].begin + 128);
+        assert_eq!(indices["ext"][0].0, 0);
+        assert!(indices["ext"][0].1[0].is_null());
+        assert_eq!(indices["ext"][0].1[1] as usize, new[0].begin + 128);
         assert!(decode(&raw, blake3::hash(b"replacement"), &[new]).is_none());
         *raw.last_mut().unwrap() ^= 1;
         assert!(decode(&raw, key, &[new]).is_none());

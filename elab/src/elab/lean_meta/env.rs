@@ -18,7 +18,15 @@ use rustc_hash::FxHashMap;
 type H<C> = MetaHost<C>;
 
 /// Borrowed immutable image entries, by module and exported/private part. Null is unread, `bx(0)` absent.
-type ImageEntryTable = std::rc::Rc<[[std::cell::Cell<O>; 2]]>;
+#[derive(Clone)]
+struct ImageEntryTable(std::rc::Rc<[[O; 2]]>);
+
+impl ImageEntryTable {
+    fn get(&self, module: usize, private: bool) -> Option<O> {
+        let o = self.0[module][usize::from(private)];
+        (!o.is_null()).then_some(o)
+    }
+}
 
 #[path = "env/realize.rs"]
 mod realize;
@@ -1457,37 +1465,28 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
 }
 
-/// Extension names are decoded once for each image part. The images retain the borrowed entry arrays.
-fn image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, part: usize, name: &str) -> R<Option<O>> {
-    let index = rt.host.im.olean_entries(module, part).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
-    Ok(index.get(name).copied())
-}
-
-fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize) -> ImageEntryTable {
-    rt.host.exts.image_entry_tables.entry(extension).or_insert_with(|| {
-        (0..rt.host.im.modules.len()).map(|_| std::array::from_fn(|_| std::cell::Cell::new(std::ptr::null_mut())))
-            .collect::<Vec<_>>().into()
-    }).clone()
-}
-
-/// Index an immutable entry array once for all import views of its extension.
-fn cached_image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, private: bool, name: &str, table: &ImageEntryTable) -> R<Option<O>> {
-    let cell = &table[module][private as usize];
-    let mut entries = cell.get();
-    if entries.is_null() {
-        entries = image_entries(rt, module, if private { 2 } else { 0 }, name)?.unwrap_or(bx(0));
-        cell.set(entries);
+/// Build the indexed public/private views of an extension from its immutable sparse directory.
+fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize, name: &str) -> R<ImageEntryTable> {
+    let slot = rt.host.exts.image_entry_tables.entry(extension);
+    match slot {
+        std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
+        std::collections::hash_map::Entry::Vacant(e) => {
+            let mut table = vec![[std::ptr::null_mut(); 2]; rt.host.im.modules.len()];
+            for &(module, arrays) in rt.host.im.extension_entries(name).map_err(|e| lean_rt::interp::Trap(e.to_string()))? {
+                table[module] = arrays;
+            }
+            Ok(e.insert(ImageEntryTable(table.into())).clone())
+        }
     }
-    Ok((entries != bx(0)).then_some(entries))
 }
 
 /// An image's declarations at the level visible in the current environment.
-fn visible_image_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str, table: &ImageEntryTable) -> R<Option<O>> {
+fn visible_image_entries<C: Core>(rt: &Rt<H<C>>, module: usize, table: &ImageEntryTable) -> Option<O> {
     let private = match &rt.host.exts.visible {
         None => true,
-        Some(v) => match v.get(&module) { Some(&private) => private, None => return Ok(None) },
+        Some(v) => *v.get(&module)?,
     };
-    cached_image_entries(rt, module, private, name, table)
+    table.get(module, private)
 }
 
 /// An IR image's imported entries are immutable for the lifetime of the runtime.
@@ -2025,7 +2024,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         | "Lean.classExtension");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
-    let image_table = image_entry_table(rt, i);
+    let image_table = image_entry_table(rt, i, &name)?;
     // Scoped folds read their non-empty sources directly; arbitrary folds take the module-ordered table below.
     // Only declaration-map folds use an image-indexed table as addImportedFn's input.
     let imported = if scoped.is_none() && source_map {
@@ -2034,7 +2033,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         } else {
             let mut per_module = Vec::with_capacity(rt.host.im.modules.len());
             for m in 0..rt.host.im.modules.len() {
-                per_module.push(match visible_image_entries(rt, m, &name, &image_table)? {
+                per_module.push(match visible_image_entries(rt, m, &image_table) {
                     Some(es) => { inc(es); es },
                     None => empty_array_literal(),
                 });
@@ -2057,8 +2056,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let from_entries = exported && !module_arrays_empty;
     let mut st = if let Some(descr) = scoped {
         let target = if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer };
-        scoped_state(rt, p, descr, ctx, target, |rt, m, private| {
-            Ok(cached_image_entries(rt, m, private, &name, &image_table)?.unwrap_or_else(empty_array_literal))
+        scoped_state(rt, p, descr, ctx, target, |_, m, private| {
+            Ok(image_table.get(m, private).unwrap_or_else(empty_array_literal))
         })?
     } else if !source_map {
         // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
@@ -2066,7 +2065,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let key = (module.0, i);
         if !rt.host.exts.imported_states.contains_key(&key) {
             let add = unsafe { ctor_get(p, 2) };
-            let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| visible_image_entries(rt, m, &name, &image_table), &build)?;
+            let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
             for o in [add, ctx] { inc(o); }
             let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
             let mut st = est_value(rt, out, &format!("the state of {name}"))?;
@@ -2129,7 +2128,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let current = rt.host.elab().m.st_ref().names.display(module);
         if let Some(&m) = rt.host.exts.module_indices.get(&current) {
             rt.host.exts.replay_local.insert(i);
-            let entries = visible_image_entries(rt, m, &name, &image_table)?.unwrap_or_else(empty_array_literal);
+            let entries = visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal);
             let add = unsafe { ctor_get(p, 3) };
             for k in 0..unsafe { array_size(entries) } {
                 let entry = unsafe { array_get(entries, k) };
@@ -2160,7 +2159,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
-    let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| visible_image_entries(rt, m, &name, &image_table), &build)?;
+    let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
     Ok(mk(0, &[lean, st], 0))
 }
 
