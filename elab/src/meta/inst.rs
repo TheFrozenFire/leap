@@ -116,9 +116,8 @@ impl Meta {
             return Expr(v);
         }
         let mut cache = self.st.pool.take();
-        let r = self.imv(e, &mut cache);
+        let r = self.imv_uncached(e, &mut cache, slot);
         self.st.pool.give(cache);
-        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
         r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
@@ -136,6 +135,7 @@ impl Meta {
         self.caches.inst_levels.insert(us, (self.assign_epoch, r));
         r
     }
+    #[inline]
     fn imv(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
@@ -155,6 +155,13 @@ impl Meta {
             cache.put(e, 0, r);
             return r;
         }
+        let r = self.imv_uncached(e, cache, slot);
+        cache.put(e, 0, r);
+        r
+    }
+    /// Visit an expression with metavariables after its epoch caches miss. Only recursive
+    /// calls need the traversal-local cache, which starts empty at the root.
+    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache, slot: usize) -> Expr {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -258,7 +265,6 @@ impl Meta {
             }
             _ => e,
         };
-        cache.put(e, 0, r);
         self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
         self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);

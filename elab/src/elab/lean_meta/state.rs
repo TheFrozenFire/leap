@@ -286,12 +286,12 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             }
             (None, None) => {
                 let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id);
-                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, 0])?
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.impl_detail as u64])?
             },
             (Some(v), _) => {
                 let v = expr(&mut rt.host, v);
                 let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id);
-                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.impl_detail as u64])?
             }
         };
         inc(l);
@@ -545,7 +545,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
     let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(d, 4) })?) };
     let m = &mut rt.host.elab().m;
     let native = m.fdecl(x).clone();
-    let same = m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.impl_detail == impl_detail(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.hs.set_fvar_decl(x, d); }
     Ok(same)

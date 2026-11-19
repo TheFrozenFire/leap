@@ -5,7 +5,7 @@
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, Pid, Scope, Scoped, Tables};
 use super::eval::{Eval, Head, Memo, V};
-use super::state::{Entry, Export, name_in};
+use super::state::{Entry, Export, Import, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;
 use crate::expr::{E, Expr, Exprs};
@@ -606,7 +606,7 @@ impl Parsers {
 
     /// The scope a file importing `imports` starts from: the builtin state and the global entries of the
     /// modules it sees, in import order, with their scoped entries ready to activate.
-    pub fn scope(&mut self, src: &mut Src, export: &Export, imports: &[String]) -> Scope {
+    pub fn scope(&mut self, src: &mut Src, export: &Export, imports: &[Import]) -> Scope {
         let order = export.parser_sources(imports);
         let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
         let prefix: Vec<String> = order[..split].iter().map(|m| m.to_string()).collect();
