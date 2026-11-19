@@ -55,9 +55,12 @@ pub(crate) fn quot_context(names: &mut Names, module: Name) -> Name {
     }
 }
 
-/// Set the command's macro scope counter to `n` (what Lean code run in the meta layer leaves it at).
-pub(crate) fn set_next_scope(n: u64) {
-    QUOT.with(|q| q.borrow_mut().next = n);
+/// Account for scopes taken by Lean code in this quotation context.
+pub(crate) fn advance_next_scope(n: u64) {
+    QUOT.with(|q| {
+        let mut q = q.borrow_mut();
+        q.next = q.next.max(n);
+    });
 }
 
 /// The term syntax kinds Lean's builtin macros (`@[builtin_macro]`) expand, which `elabTermAux` tries before their
