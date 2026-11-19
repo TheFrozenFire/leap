@@ -813,6 +813,24 @@ impl Meta {
         self.st.lv.rewind();
     }
 
+    /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept (a declaration of a
+    /// command Lean code has the engine elaborate, whose caller holds terms of the engine's).
+    pub fn reset_settings(&mut self) {
+        self.checkpoint_tables.take();
+        self.opts = self.project_opts;
+        self.lctx = Ctx(0);
+        crate::shared::clear_vec(&mut self.postponed);
+        self.depth = 0;
+        self.allow_level_assign = false;
+        self.transparency = Transparency::Default;
+        self.cfg = defeq::Cfg::default();
+        self.zeta_delta = true;
+        self.zeta_delta_set.clear();
+        self.zeta_stash = [None, None];
+        self.zeta_tracked = None;
+        self.synth = synth::State::default();
+    }
+
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         // The scope in force already, its local instances in the index: its caches stay valid.
         if self.active_ns == active && self.local_insts == local && self.erased_insts == erased && self.local.applied == local {

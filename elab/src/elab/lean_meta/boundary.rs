@@ -1517,52 +1517,40 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
     let next = unbx(unsafe { ctor_get(*cell_val(s_ref), 4) });
     crate::elab::hygiene::advance_next_scope(next as u64);
+    // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
+    // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = std::mem::take(&mut rt.host.sync.versions);
-    rt.host.sync.depth = 0;
+    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
+    rt.host.sync.scanned_revision = None;
     let command = std::mem::replace(&mut rt.host.command, false);
-    let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
-    // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
-    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
-    let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
-    let outer_ns = std::mem::replace(&mut rt.host.elab().scope.ns, ns);
-    // And with the scope's visibility (`isPublic`), which names its declarations private or public.
-    let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
-    let public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
-    let outer_public = std::mem::replace(&mut rt.host.elab().scope.public, public);
+    let (outer_ns, outer_public) = (rt.host.elab().scope.ns, rt.host.elab().scope.public);
+    let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
+    let forward_depth = rt.host.forward_depth;
+    let messages0 = rt.host.messages.len();
     // The messages the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
-    rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
+    let begun = rt.call(f, &[bx(0) as u64, bx(0) as u64]).map(|_| ());
     rt.host.forward_depth += 1;
-    let messages0 = rt.host.messages.len();
-    let epoch0 = rt.host.exts.epoch;
-    // A refusal of the kernel's before this command is not its.
-    drop(rt.host.elab().m.take_kernel_report());
-    super::info::freeze_command_trees(rt, s_ref)?;
-    let trees0 = rt.host.elab().info.trees.len();
-    rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_nested_command(&stx))));
-    rt.host.elab().info_readers -= 1;
-    // A structured error's terms go to Lean before the engine's terms are discarded below.
-    let thrown = match &r {
-        Ok(Err(crate::meta::Ex::Error(m))) => throw_of(rt, m)?,
-        _ => None,
-    };
-    // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
-    let trees = rt.host.elab().info.trees.split_off(trees0);
-    let holes = std::mem::take(&mut rt.host.elab().info.assignment);
-    super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
-    // What the command added stays, whatever environment the Lean code around it ends with.
-    super::env::keep_constants_since(rt, epoch0);
+    let r = begun.and_then(|()| forwarded_command(rt, a, &stx));
+    rt.host.forward_depth = forward_depth;
     rt.host.elab().scope.ns = outer_ns;
     rt.host.elab().scope.public = outer_public;
     rt.host.command = command;
-    // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
-    // from the engine's state now, so that Lean code using a context from before traps.
-    for v in outer {
+    for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
     }
-    let m0 = state::initial(rt, &[])?;
-    dec(m0);
+    rt.host.sync.versions = outer;
+    rt.host.sync.depth = outer_depth;
+    rt.host.sync.scanned_revision = None;
+    // The parser entries of the command: also those of a command Lean code runs this one in.
+    let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
+    if forward_depth > 0 {
+        rt.host.forwarded_parser_entries.extend(entries);
+    } else {
+        for e in entries {
+            dec(e);
+        }
+    }
     unsafe {
         let mut st = *cell_val(s_ref);
         if !is_exclusive(st) {
@@ -1574,13 +1562,12 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         *cell_val(s_ref) = st;
     }
     let st = unsafe { *cell_val(s_ref) };
-    rt.host.forward_depth -= 1;
     let msgs = rt.host.messages.split_off(messages0.min(rt.host.messages.len()));
     let arr = lean_rt::prims::array::mk_array(&msgs);
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, arr as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
-    let r = r?;
+    let (r, thrown) = r?;
     // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
     match r {
         Ok(()) => ok(bx(0)),
@@ -1600,6 +1587,58 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         Err(e) => ex_error(rt, e),
     }
+}
+
+/// The command `stx` elaborated for the Lean caller of `elab_command` (its arguments `a`), in the namespace and
+/// visibility of the caller's innermost scope: its result and the structured error it raised, as Lean raises it.
+/// Its info trees and parser entries are the caller's.
+fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
+    let s_ref = a[2] as O;
+    let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
+    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
+    let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
+    rt.host.elab().scope.ns = ns;
+    // And with the scope's visibility (`isPublic`), which names its declarations private or public.
+    let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
+    rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
+    let epoch0 = rt.host.exts.epoch;
+    // A refusal of the kernel's before this command is not its.
+    drop(rt.host.elab().m.take_kernel_report());
+    super::info::freeze_command_trees(rt, s_ref)?;
+    let trees0 = rt.host.elab().info.trees.len();
+    rt.host.elab().info_readers += 1;
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_nested_command(stx))));
+    rt.host.elab().info_readers -= 1;
+    let r = r?;
+    let thrown = match &r {
+        Err(crate::meta::Ex::Error(m)) => throw_of(rt, m)?,
+        _ => None,
+    };
+    // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
+    let trees = rt.host.elab().info.trees.split_off(trees0);
+    let holes = std::mem::take(&mut rt.host.elab().info.assignment);
+    super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
+    // What the command added stays, whatever environment the Lean code around it ends with; Lean code's parser
+    // extension takes up the syntax it declared (`elabCommand` changes the command's environment).
+    super::env::keep_constants_since(rt, epoch0);
+    if !rt.host.forwarded_parser_entries.is_empty() {
+        let entries = rt.host.forwarded_parser_entries.clone();
+        for &e in &entries {
+            inc(e);
+        }
+        let arr = lean_rt::prims::array::mk_array(&entries);
+        let f = rt.host.fns.parser_entries_command;
+        let out = rt.call_borrowing(f, &[arr as u64, a[0], a[1], a[2], bx(0) as u64]);
+        dec(arr);
+        let out = out? as O;
+        let failed = unsafe { tag(out) } != 0;
+        dec(out);
+        if failed {
+            return trap("Leap.parserEntriesCommand failed in Lean code's command state");
+        }
+    }
+    Ok((r, thrown))
 }
 
 /// The scalar offset of `Term.Context.holesAsSyntheticOpaque` among the context's `Bool`s (`mayPostpone`, `errToSorry`,
