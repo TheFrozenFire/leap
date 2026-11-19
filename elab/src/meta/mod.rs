@@ -287,6 +287,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `genInjectivity`
+    pub gen_injectivity: bool,
 }
 
 impl Default for Opts {
@@ -306,6 +308,7 @@ impl Default for Opts {
             proofs_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            gen_injectivity: true,
         }
     }
 }
@@ -329,6 +332,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "genInjectivity" => self.gen_injectivity = on,
             _ => {}
         }
     }
@@ -777,9 +781,11 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
-        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
-            self.environment_generation += 1;
+        // The scope in force already, its local instances in the index: its caches stay valid.
+        if self.active_ns == active && self.local_insts == local && self.erased_insts == erased && self.local.applied == local {
+            return;
         }
+        self.environment_generation += 1;
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();
