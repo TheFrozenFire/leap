@@ -359,12 +359,18 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
 
 /// The constants of one module's export `bytes`, their terms made in `st`.
 pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
-    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    let (st, consts, _, _) = read_module_rec(st, 0, bytes);
+    (st, consts)
+}
+
+/// The constants and recursion equation metadata (`wf`, `structural`) of one module's export `bytes`.
+pub fn read_module_rec(st: Store, module: u32, bytes: &[u8]) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+    let mut b = Builder { st, module, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);
     }
-    (b.st, b.consts)
+    (b.st, b.consts, b.wf, b.structural)
 }
 
 /// A hash of a module's export, to tell whether it changed.
