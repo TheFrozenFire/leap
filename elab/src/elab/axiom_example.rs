@@ -35,7 +35,7 @@ impl<C: Core> Elab<C> {
         self.level_names = saved_univs;
         self.scope = scope;
         let (lparams, ty) = r?;
-        let unsafe_ = mods.has_atom("unsafe");
+        let unsafe_ = mods.arg(5).nargs() > 0;
         let export = if self.module_file && private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
         self.m.add_const(crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ }, export);
         self.register_name_prefixes(name)?;
