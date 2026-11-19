@@ -4388,7 +4388,7 @@ impl<C: Core> Elab<C> {
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
-        for &x in &xs {
+        for x in self.local_hyps() {
             let (ty, name) = {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
