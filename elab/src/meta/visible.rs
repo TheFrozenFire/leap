@@ -192,9 +192,12 @@ impl Meta {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(&self.st.names, r);
-        // The scope's local instances are the last instances; the environment's go before them.
-        let local = self.local_insts.clone();
-        self.set_local_instances(&[]);
+        // The scope's local instances are the last instances; an instance of the environment goes before them.
+        let local = matches!(r, crate::record::Record::Instance { .. }).then(|| {
+            let local = self.local.applied.clone();
+            self.set_local_instances(&[]);
+            local
+        });
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             for i in first..self.info.instances.len() {
@@ -213,7 +216,9 @@ impl Meta {
             self.xcache.clear_answers();
             self.xcands.clear();
         }
-        self.set_local_instances(&local);
+        if let Some(local) = local {
+            self.set_local_instances(&local);
+        }
     }
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
