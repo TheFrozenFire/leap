@@ -234,6 +234,7 @@ pub struct Exts {
     module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
+    pub(super) imported_paths: Option<super::simp::trie::ImportedPaths>,
     dependency_layer: usize,
     layers_ready: bool,
     /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
@@ -2221,6 +2222,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     ensure_import_layers(rt);
     forget_states(rt);
     rt.host.exts.forget_project_imports();
+    if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
     if super::file_build() { rt.host.hs.collect_lasting(); }
 }

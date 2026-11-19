@@ -120,20 +120,64 @@ unsafe fn join(cell: O, a: O, b: O) -> O {
     }
 }
 
-fn create(keys: O, value: O, i: usize) -> O {
+/// Single-value trie paths for immutable imported entries. A saved path is shared by the
+/// discrimination trees of independent import folds. All updates retain Lean's copy-on-write behaviour.
+#[derive(Default)]
+pub(in crate::elab::lean_meta) struct ImportedPaths {
+    roots: rustc_hash::FxHashMap<(usize, usize), (usize, super::super::env::State)>,
+}
+
+impl ImportedPaths {
+    pub(in crate::elab::lean_meta) fn release_unused(&mut self) {
+        self.roots.retain(|_, (_, root)| !unsafe { is_exclusive(root.0) });
+    }
+
+    fn create(&mut self, keys: O, value: O, start: usize) -> O {
+        let end = unsafe { array_size(keys) };
+        let start = start.min(end);
+        let (first, root) = self.roots.entry((keys as usize, value as usize)).or_insert_with(|| {
+            (end, super::super::env::State(leaf(value)))
+        });
+        if start < *first {
+            inc(root.0);
+            *root = super::super::env::State(prepend(keys, start, *first, root.0));
+            *first = start;
+        }
+        let mut child = root.0;
+        for _ in *first..start {
+            // A cached path contains exactly one child at each level before the value.
+            unsafe { child = ctor_get(array_get(ctor_get(child, 1), 0), 1); }
+        }
+        inc(child);
+        child
+    }
+}
+
+fn leaf(value: O) -> O {
+    inc(value);
+    unsafe { join(bx(0), lean_rt::prims::array::mk_array(&[value]), empty_array_literal()) }
+}
+
+/// Wrap an owned trie in the keys at `start..end` as Lean's `DiscrTree.createNodes` does.
+fn prepend(keys: O, start: usize, end: usize, mut child: O) -> O {
     unsafe {
-        let empty = empty_array_literal();
-        if i < array_size(keys) {
+        for i in (start..end).rev() {
             let key = array_get(keys, i);
             inc(key);
-            let child = create(keys, value, i + 1);
             let pair = join(bx(0), key, child);
-            join(bx(0), empty, lean_rt::prims::array::mk_array(&[pair]))
-        } else {
-            inc(value);
-            join(bx(0), lean_rt::prims::array::mk_array(&[value]), empty)
+            child = join(bx(0), empty_array_literal(), lean_rt::prims::array::mk_array(&[pair]));
         }
     }
+    child
+}
+
+fn create<C: Core>(rt: &mut Rt<H<C>>, keys: O, value: O, start: usize) -> O {
+    if let Some(paths) = &mut rt.host.exts.imported_paths
+        && unsafe { is_persistent(keys) && (is_scalar(value) || is_persistent(value)) }
+    {
+        return paths.create(keys, value, start);
+    }
+    prepend(keys, start, unsafe { array_size(keys) }, leaf(value))
 }
 
 fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, node: O) -> R<O> {
@@ -184,7 +228,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, nod
                 let child = insert::<C, V>(rt, keys, value, i + 1, child)?;
                 *array_data(children).add(j) = join(pair_cell, key, child);
             } else {
-                let pair = join(bx(0), key, create(keys, value, i + 1));
+                let pair = join(bx(0), key, create(rt, keys, value, i + 1));
                 let n = array_size(children);
                 let data = array_data(children);
                 std::ptr::copy(data.add(lo), data.add(lo + 1), n - lo);
@@ -249,6 +293,31 @@ mod tests {
                 same(ctor_get(a, 1), ctor_get(b, 1));
             }
         }
+    }
+
+    #[test]
+    fn imported_singleton_paths_share_suffixes_and_release_their_last_root() {
+        use super::super::super::env::State;
+        let keys = State(lean_rt::prims::array::mk_array(&[bx(1), bx(5), bx(0)]));
+        let mut paths = ImportedPaths::default();
+        let suffix = State(paths.create(keys.0, bx(7), 2));
+        let whole = State(paths.create(keys.0, bx(7), 0));
+        let leaf = State(paths.create(keys.0, bx(7), 3));
+        let separate = State(paths.create(keys.0, bx(8), 0));
+        unsafe {
+            let only_child = |node| ctor_get(array_get(ctor_get(node, 1), 0), 1);
+            assert_eq!(only_child(only_child(whole.0)), suffix.0);
+            assert_eq!(only_child(suffix.0), leaf.0);
+            assert_eq!(array_get(ctor_get(leaf.0, 0), 0), bx(7));
+            assert_ne!(separate.0, whole.0);
+        }
+        drop(separate);
+        paths.release_unused();
+        assert_eq!(paths.roots.len(), 1);
+        drop(whole);
+        paths.release_unused();
+        assert!(paths.roots.is_empty());
+        unsafe { assert_eq!(ctor_get(leaf.0, 1), empty_array_literal()); }
     }
 
     #[test]
