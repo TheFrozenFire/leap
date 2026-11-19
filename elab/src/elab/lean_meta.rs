@@ -133,8 +133,8 @@ pub struct HostFns {
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
-/// also recorded, as stock's records hold them: the `[term_elab]` table.
-const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute"];
+/// also recorded, as stock's records hold them: the `[term_elab]` and `[macro]` tables.
+const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute", "Lean.Elab.macroAttribute"];
 /// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
 /// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
 /// lemmas `@[simps]` generated.
