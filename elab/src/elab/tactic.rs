@@ -589,8 +589,13 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_first {
             let alts: Vec<Syntax> = stx.arg(1).args().iter().map(|a| a.arg(1)).collect();
             let mut last = err("first: no alternatives");
-            for alt in alts {
-                last = self.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs));
+            let n = alts.len();
+            for (i, alt) in alts.into_iter().enumerate() {
+                last = if i + 1 < n {
+                    self.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs)))
+                } else {
+                    self.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs))
+                };
                 if last.is_ok() {
                     break;
                 }
@@ -598,7 +603,7 @@ impl<C: Core> Elab<C> {
             return last;
         }
         if k == kk.tactic_try {
-            let _ = self.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs));
+            let _ = self.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)));
             return Ok(());
         }
         if k == kk.tactic_all_goals {
@@ -612,7 +617,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let mut gs = vec![g];
-                if self.backtracking(&mut gs, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_ok() {
+                if self.discarding(|me| me.backtracking(&mut gs, |me, gs| me.eval_tactic(&stx.arg(1), gs))).is_ok() {
                     any = true;
                 }
                 out.extend(gs);
@@ -779,6 +784,14 @@ impl<C: Core> Elab<C> {
 
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
     /// `saveState`/`restore` around a `try`).
+    /// Run `f`, whose failure's message the caller drops (`discarding_errors`).
+    pub(super) fn discarding<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.discarding_errors += 1;
+        let r = f(self);
+        self.discarding_errors -= 1;
+        r
+    }
+
     pub(super) fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
         let s = self.save_elab();
         let saved_goals = goals.clone();
@@ -1133,7 +1146,7 @@ impl<C: Core> Elab<C> {
             for mv in todo {
                 let ty = self.m.infer(mv)?;
                 let result = self.m.synth_instance(ty).and_then(|v| {
-                    v.ok_or_else(|| Ex::Error(format!("{tactic}: failed to synthesize {}", self.show(ty))))
+                    v.ok_or_else(|| Ex::Error(format!("{tactic}: failed to synthesize {}", self.show(ty)).into()))
                 });
                 match result {
                     Ok(v) => {

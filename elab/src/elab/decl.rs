@@ -319,7 +319,7 @@ impl<C: Core> Elab<C> {
                 "low" => Ok(100),
                 "mid" => Ok(500),
                 "high" => Ok(10000),
-                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}"))),
+                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}").into())),
             };
         }
         let args = stx.args();

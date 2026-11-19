@@ -1600,7 +1600,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         return Ok(());
     }
     e.lean_meta_resume_inits().map_err(|x| match x {
-        crate::meta::Ex::Error(m) => m,
+        crate::meta::Ex::Error(m) => m.into_text(),
         x => format!("{x:?}"),
     })?;
     let meta = Meta::<C>::get().expect("the meta layer");
@@ -2077,7 +2077,7 @@ impl<C: Core> Elab<C> {
                     dec(inp);
                     match meta.core_run(core, kind, |meta| meta.expand_one(f, l)) {
                         Ok(Some(e)) => {
-                            let s = parser::decode_stx(&mut meta.rt.host, e).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")));
+                            let s = parser::decode_stx(&mut meta.rt.host, e).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()));
                             dec(e);
                             Some(s?)
                         }
@@ -2132,7 +2132,7 @@ impl<C: Core> Elab<C> {
     /// a namespace as the native elaborator registers its own.
     fn take_records(&mut self, recs: Vec<LeanRecord>) -> R<()> {
         for r in recs {
-            let v: serde_json::Value = serde_json::from_str(&r.record).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {}: {e}", r.record)))?;
+            let v: serde_json::Value = serde_json::from_str(&r.record).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {}: {e}", r.record).into()))?;
             match v.get("namespace") {
                 Some(n) => {
                     let n = crate::info::name(&mut self.m.st().names, n);
@@ -2141,7 +2141,7 @@ impl<C: Core> Elab<C> {
                 None => {
                     if let Some(id) = self.take_lean_record(v, &r.entries) {
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
-                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")))?;
+                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
                 }
             }
@@ -2177,17 +2177,20 @@ impl<C: Core> Elab<C> {
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
     /// meta layer renders; the first goal's type without it.
     pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
+        if self.discarding_errors > 0 {
+            return crate::meta::Ex::Error("unsolved goals".into());
+        }
         let Some(meta) = Meta::<C>::get() else {
             let ty = self.m.mdecl(goals[0]).ty;
             let ty = self.m.instantiate_mvars(ty);
-            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)));
+            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)).into());
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
         meta.rt.host.elab = saved;
         match r {
-            Ok(s) | Err(s) => crate::meta::Ex::Error(s),
+            Ok(s) | Err(s) => crate::meta::Ex::Error(s.into()),
         }
     }
 
@@ -2415,7 +2418,7 @@ impl<C: Core> Elab<C> {
         Some(match self.core_macro(stx)? {
             Ok(Some(x)) => Some(Ok(x)),
             Ok(None) => None,
-            Err(crate::meta::Ex::Error(m)) => Some(Err(m)),
+            Err(crate::meta::Ex::Error(m)) => Some(Err(m.into_text())),
             Err(_) => Some(Err("core macro".into())),
         })
     }
@@ -2725,13 +2728,13 @@ impl<C: Core> Elab<C> {
                         out = Some(err(msg));
                         break;
                     }
-                    first.get_or_insert(crate::meta::Ex::Error(msg));
+                    first.get_or_insert(crate::meta::Ex::Error(msg.into()));
                 }
             }
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.m.set_transparency(transparency);
-        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}"))))));
+        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into())))));
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {

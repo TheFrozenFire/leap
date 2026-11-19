@@ -581,7 +581,7 @@ impl<C: Core> Elab<C> {
             let indices = self.match_collect_deps(&[index], &exprs)?;
             match self.update_match_type(&indices, match_type) {
                 Ok(t) => match_type = t,
-                Err(_) => return throw(self, first, crate::meta::Ex::Error(String::new())),
+                Err(_) => return throw(self, first, crate::meta::Ex::Error(String::new().into())),
             }
             let mut wildcards = Vec::new();
             for &ix in &indices {

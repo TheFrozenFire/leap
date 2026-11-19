@@ -1201,9 +1201,9 @@ impl crate::meta::Meta {
                     return err("kernel check: pending declaration has free or meta variables");
                 }
             }
-            kernel.check(&self.st, &pending).map_err(Ex::Error)?;
+            kernel.check(&self.st, &pending).map_err(Ex::error)?;
             self.kernel_pending.clear();
-            kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::Error)?;
+            kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::error)?;
             Ok(ty)
         })();
         self.kernel = Some(kernel);
