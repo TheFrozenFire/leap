@@ -121,7 +121,7 @@ impl<C: Core> Elab<C> {
             if reuse {
                 let (base_class, field) = self.field_origin(class, names[i])?;
                 if base_class != class
-                    && let Some(base_ty) = self.parent_struct_type(class, base_class, expected)?
+                    && let Some(base_ty) = self.parent_struct_type(class, base_class, expected, |_, _, ty| Ok(ty))?
                 {
                     let saved = self.m.save();
                     let reused = match self.m.synth_instance(base_ty) {
@@ -324,8 +324,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `WrapInstance.getParentStructType?`: the type of ancestor `parent` of an instance of `ty` (structure `s`),
-    /// through the projections of `getPathToBaseStructure?`; `None` when that type depends on the instance.
-    pub(super) fn parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr) -> R<Option<Expr>> {
+    /// through the projections of `getPathToBaseStructure?`. A structure instance can resolve a dependency on
+    /// `self` using its inferred fields. Return `None` if the parent type still depends on the instance.
+    pub(super) fn parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr,
+        reduce_self: impl FnOnce(&mut Self, Expr, Expr) -> R<Expr>) -> R<Option<Expr>> {
         let Some(path) = self.path_to_base_pub(parent, s) else { return Ok(None) };
         let lctx = self.m.lctx();
         let self_n = self.m.n("self");
@@ -344,10 +346,11 @@ impl<C: Core> Elab<C> {
             }
             let pt = self.m.infer(e)?;
             let pt = self.m.whnf(pt);
-            if self.fvars_of(pt).contains(&xid) {
-                return Ok(None);
+            if !self.m.st().contains_fvar(pt, xid) {
+                return Ok(Some(pt));
             }
-            Ok(Some(pt))
+            let pt = reduce_self(self, x, pt)?;
+            Ok((!self.m.st().contains_fvar(pt, xid)).then_some(pt))
         })();
         self.m.set_lctx(lctx);
         r
