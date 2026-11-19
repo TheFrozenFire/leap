@@ -1330,6 +1330,10 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
       out := out.push (record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
+  if changed.contains macroAttribute.ext.ext.name then
+    for e in newEntries macroAttribute.ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (record [("macro", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
   if changed.contains reducibilityExtraExt.ext.name then
     for entry in newEntries reducibilityExtraExt env₀ env do
       let (scope, (n, status)) := scopeOf entry

@@ -81,7 +81,35 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         p
     }).collect();
     let section = lean_rt::prims::array::mk_array(&section);
-    // `Scope.varDecls` and `varUIds`: the scope's section variables, which Lean's `runTermElabM` elaborates.
+    let var_arrays = section_variables(rt).map(|a| a as u64);
+    let e = rt.host.elab();
+    let flags = [e.may_postpone, true, e.heed_elab_as_elim, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public];
+    let env = super::env::environment(rt, module_n)?;
+    let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
+        opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        config_key, decl_name as u64, levels as u64, section as u64];
+    args.extend(var_arrays);
+    args.extend(flags.iter().map(|&b| b as u64));
+    Ok(rt.call(f, &args)? as O)
+}
+
+/// What a section variable's Lean values are made from: its names, binder kind and its binder type's syntax, the
+/// same tree (held, so that its identity stays its own).
+pub(super) type VarKey = (crate::name::Name, crate::name::Name, crate::expr::BI, bool, crate::syntax::Syntax);
+
+fn same_var(a: &VarKey, b: &VarKey) -> bool {
+    (a.0, a.1, a.2, a.3, a.4.1) == (b.0, b.1, b.2, b.3, b.4.1) && std::rc::Rc::ptr_eq(&a.4.0, &b.4.0)
+}
+
+/// `Scope.varDecls` and `varUIds` (names, binder types, binder kinds, unique names), owned: the scope's section
+/// variables, which Lean's `runTermElabM` elaborates. Frames of one scope share them.
+fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 4] {
+    let keys: Vec<VarKey> = rt.host.elab().scope.vars.iter()
+        .map(|v| (v.name, v.uid, v.bi, v.anonymous, v.ty.clone())).collect();
+    if let Some((k, arrays)) = &rt.host.section_vars && k.len() == keys.len() && k.iter().zip(&keys).all(|(a, b)| same_var(a, b)) {
+        for &a in arrays { inc(a); }
+        return *arrays;
+    }
     let vars = rt.host.elab().scope.vars.clone();
     let mut var_arrays: [Vec<O>; 4] = Default::default();
     for v in &vars {
@@ -96,16 +124,12 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         var_arrays[2].push(bx(bi * 2 + v.anonymous as usize));
         var_arrays[3].push(syntax::lean_name(&mut rt.host, v.uid));
     }
-    let var_arrays = var_arrays.map(|a| lean_rt::prims::array::mk_array(&a) as u64);
-    let e = rt.host.elab();
-    let flags = [e.may_postpone, true, e.heed_elab_as_elim, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public];
-    let env = super::env::environment(rt, module_n)?;
-    let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
-        config_key, decl_name as u64, levels as u64, section as u64];
-    args.extend(var_arrays);
-    args.extend(flags.iter().map(|&b| b as u64));
-    Ok(rt.call(f, &args)? as O)
+    let arrays = var_arrays.map(|a| lean_rt::prims::array::mk_array(&a));
+    for &a in &arrays { inc(a); }
+    if let Some((_, old)) = rt.host.section_vars.replace((keys, arrays)) {
+        for o in old { dec(o); }
+    }
+    arrays
 }
 
 /// What a run threw, as `Leap.exceptionInfo` classifies it.
