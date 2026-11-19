@@ -23,37 +23,11 @@ impl<C: Core> Elab<C> {
         (self.m.st().names.str(tag, "isTrue"), self.m.st().names.str(tag, "isFalse"))
     }
 
-    /// `findIfToSplit?`: the condition of the first `ite`/`dite` in pre-order with a closed
-    /// condition, an `if` in that condition first.
     pub(super) fn find_ite_cond(&mut self, e: Expr) -> Option<Expr> {
-        let mut stack = vec![e];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(e) = stack.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            let (f, args) = self.m.st_ref().app_args(e);
-            if let Some(c) = self.m.st_ref().const_name(f)
-                && (c == self.m.k().ite || c == self.m.k().dite)
-                && args.len() == 5
-                && self.m.st_ref().ex.lbr(args[1]) == 0
-            {
-                return Some(self.find_ite_cond(args[1]).unwrap_or(args[1]));
-            }
-            match self.m.st_ref().get(e) {
-                E::App(..) => {
-                    for &a in args.iter().rev() {
-                        stack.push(a);
-                    }
-                    stack.push(f);
-                }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([b, t]),
-                E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
-                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                _ => {}
-            }
+        match self.find_split_kind(e, false)? {
+            Split::If(c) => Some(c),
+            Split::Match(_) => unreachable!(),
         }
-        None
     }
 
     /// `split (at h)?`.
@@ -140,56 +114,58 @@ impl<C: Core> Elab<C> {
         None
     }
 
-    /// Lean's `findSplit?` for `if`s and matches: the first candidate in pre-order whose
-    /// condition (discriminants) has no loose bound variables, an `if` in an `if`'s condition first.
+    /// Lean's `findSplit?` prefers a split inside the condition of a candidate conditional.
     pub(super) fn find_split(&mut self, e: Expr) -> Option<Split> {
-        let mut found = None;
-        self.find_split_go(e, &mut found, &mut rustc_hash::FxHashSet::default());
-        match found {
-            Some(Split::If(c)) => Some(match self.find_split(c) {
-                Some(Split::If(c2)) => Split::If(c2),
-                _ => Split::If(c),
-            }),
-            r => r,
+        self.find_split_kind(e, true)
+    }
+
+    fn find_split_kind(&mut self, e: Expr, matchers: bool) -> Option<Split> {
+        let e = self.m.instantiate_mvars(e);
+        match self.split_candidate(e, matchers, &mut Default::default())? {
+            Split::If(c) => self.find_split_kind(c, matchers).or(Some(Split::If(c))),
+            found => Some(found),
         }
     }
-    fn find_split_go(&mut self, e: Expr, found: &mut Option<Split>, seen: &mut rustc_hash::FxHashSet<Expr>) {
-        if found.is_some() || !seen.insert(e) {
-            return;
+
+    fn split_candidate(&mut self, e: Expr, matchers: bool, seen: &mut rustc_hash::FxHashSet<Expr>) -> Option<Split> {
+        if !seen.insert(e) {
+            return None;
         }
         let (f, args) = self.m.st_ref().app_args(e);
         if let Some(c) = self.m.st_ref().const_name(f) {
-            let n = self.m.st_ref().names.display(c);
-            if (n == "ite" || n == "dite") && args.len() == 5 && self.m.st_ref().ex.lbr(args[1]) == 0 {
-                *found = Some(Split::If(args[1]));
-                return;
+            if (c == self.m.k().ite || c == self.m.k().dite) && args.len() >= 5 && self.m.st_ref().ex.lbr(args[1]) == 0 {
+                return Some(Split::If(args[1]));
             }
-            if let Some(mi) = self.m.info().matchers.get(&c) {
-                let np = mi.num_params as usize + 1;
-                let nd = mi.num_discrs as usize;
-                if args.len() >= np + nd + mi.alt_num_params.len() && args[np..np + nd].iter().all(|&d| self.m.st_ref().ex.lbr(d) == 0) {
-                    *found = Some(Split::Match(e));
-                    return;
+            if matchers && let Some(mi) = self.m.info().matchers.get(&c) {
+                let start = mi.num_params as usize + 1;
+                let end = start + mi.num_discrs as usize;
+                let arity = end + mi.alt_num_params.len();
+                if args.len() >= arity && args[start..end].iter().all(|&d| self.m.st_ref().ex.lbr(d) == 0) {
+                    return Some(Split::Match(self.m.st().apps(f, &args[..arity])));
                 }
             }
         }
+        if self.m.st_ref().ex.lbr(e) == 0 && self.m.is_proof(e) {
+            return None;
+        }
+        let mut visit = |me: &mut Self, x| me.split_candidate(x, matchers, seen);
         match self.m.st_ref().get(e) {
-            // `Expr.find?`: the function's partial applications too (an `if` applied to further arguments).
-            E::App(f, a) => {
-                self.find_split_go(f, found, seen);
-                self.find_split_go(a, found, seen);
+            E::App(..) => {
+                // FindSplitImpl.visitApp? searches explicit, non-proof arguments before the head.
+                let info = (self.m.st_ref().ex.lbr(f) == 0).then(|| self.m.fun_info(f, args.len()));
+                for (i, arg) in args.into_iter().enumerate() {
+                    if info.as_ref().and_then(|ps| ps.get(i)).is_some_and(|p| !p.bi.is_explicit() || p.is_prop) {
+                        continue;
+                    }
+                    if let Some(found) = visit(self, arg) {
+                        return Some(found);
+                    }
+                }
+                visit(self, f)
             }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                self.find_split_go(t, found, seen);
-                self.find_split_go(b, found, seen);
-            }
-            E::Let(_, t, v, b, _) => {
-                self.find_split_go(t, found, seen);
-                self.find_split_go(v, found, seen);
-                self.find_split_go(b, found, seen);
-            }
-            E::Proj(_, _, x) | E::MData(_, x) => self.find_split_go(x, found, seen),
-            _ => {}
+            E::Pi(_, _, t, b) | E::Let(_, _, t, b, _) => visit(self, t).or_else(|| visit(self, b)),
+            E::Lam(_, _, _, b) | E::Proj(_, _, b) | E::MData(_, b) => visit(self, b),
+            _ => None,
         }
     }
 

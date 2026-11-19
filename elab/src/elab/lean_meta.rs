@@ -1218,6 +1218,7 @@ impl<C: Core> Meta<C> {
                 e.m.forget_const(n)?;
                 e.effects.consts.retain(|c| c.name != n);
                 e.aux_decls.retain(|a| a.name != n);
+                e.module_aux_lemmas.retain(|a| a.name != n);
                 e.unregister_name_prefixes(n);
                 // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
                 // that had them.

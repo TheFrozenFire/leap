@@ -36,24 +36,20 @@ impl<C: Core> Elab<C> {
         let Some((lparams, ty)) = self.m.find(c).map(|k| (k.lparams.clone(), k.ty)) else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(c)));
         };
-        self.m.enter_depth();
-        // `mkFun`: the constant at new universe metavariables.
-        let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
-        self.app_builder_fresh += us.len() as u64;
-        let f = self.m.st().cnst(c, &us);
-        let t = self.m.st().instantiate_lparams(ty, &lparams, &us);
-        let r = self.mk_app_m_args(f, t, xs);
-        self.m.exit_depth();
-        r
+        self.with_new_mctx_depth(|me| {
+            // `mkFun`: the constant at new universe metavariables.
+            let us: Vec<Level> = lparams.iter().map(|_| me.m.new_lmvar()).collect();
+            me.app_builder_fresh += us.len() as u64;
+            let f = me.m.st().cnst(c, &us);
+            let t = me.m.st().instantiate_lparams(ty, &lparams, &us);
+            me.mk_app_m_args(f, t, xs)
+        })
     }
 
     /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.
     pub(in crate::elab) fn mk_app_m_term_built(&mut self, f: Expr, xs: &[Expr]) -> R<Built> {
         let t = self.m.infer(f)?;
-        self.m.enter_depth();
-        let r = self.mk_app_m_args(f, t, xs);
-        self.m.exit_depth();
-        r
+        self.with_new_mctx_depth(|me| me.mk_app_m_args(f, t, xs))
     }
 
     /// `mkAppMArgs`: the binders of `f`'s type `t` taken in order until every explicit argument is placed.
