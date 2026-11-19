@@ -133,7 +133,10 @@ lease_up() {
     lease "$1" "$2" || return 1
     local status=0
     vm_up "$LEASED" "$1" || status=$?
-    [ "$status" != 0 ] || return 0
+    if [ "$status" = 0 ]; then
+      lease_heartbeat "$LEASED"
+      return 0
+    fi
     exec {LEASE_FD}>&-
     if [ "$status" = 2 ]; then
       say "waiting two minutes for Boat capacity"
@@ -178,7 +181,39 @@ EOF
   mv "$R/ssh/$id.tmp" "$R/ssh/$id"
 }
 
-vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+# lease_heartbeat ID: while the calling process lives, push VM ID's auto-stop out to the lease's length every five
+# minutes, so that no stray lifetime (a 10-minute idle stop, a lifetime Boat resets) stops a leased VM. vm_release ends
+# it first.
+lease_heartbeat() {
+  local id=$1 owner=$BASHPID
+  (
+    exec {LEASE_FD}>&-
+    [ -z "${SHARED_FD:-}" ] || exec {SHARED_FD}>&-
+    while sleep 300 && kill -0 "$owner" 2>/dev/null; do bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || true; done
+  ) > /dev/null 2>&1 &
+  LEASE_HEARTBEAT=$!
+}
+
+# host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
+host_key_changed() { grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; }
+
+# vm_ssh ID ARGS...: ssh to VM ID; when its host key changed (a resume onto another machine), the ssh_config is derived
+# again and the command retried once.
+vm_ssh() {
+  local id=$1 err status=0
+  shift
+  err=$(mktemp)
+  ssh -F "$R/ssh/$id" "$id" "$@" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" = 255 ] && host_key_changed "$err"; then
+    say "$id is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$id" || return 255
+    ssh -F "$R/ssh/$id" "$id" "$@"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
 # vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
 # loudly instead of holding its lane.
@@ -190,10 +225,26 @@ vm_ssh_for() {
   return "$status"
 }
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
-vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
+vm_rsync() {
+  local err status=0
+  err=$(mktemp)
+  rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" != 0 ] && host_key_changed "$err"; then
+    say "$1 is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$1" || return 255
+    rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
 # vm_release ID: the VM stops IDLE_TTL seconds from now unless another lease takes it first.
-vm_release() { bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"; }
+vm_release() {
+  [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
+  bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"
+}
 
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
