@@ -3499,13 +3499,7 @@ impl<C: Core> Elab<C> {
             let k = it.kind();
             if k == k_star {
                 for x in self.m.ctx_fvars(self.m.lctx()) {
-                    // `getPropHyps`: not an implementation detail (the auxiliary declaration a recursive call uses).
-                    if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
-                        continue;
-                    }
-                    let d = self.m.fdecl(x);
-                    let (ty, name) = (d.ty, d.name);
-                    if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
+                    if self.is_prop_hyp(x) {
                         let h = self.m.st().fvar(x);
                         self.add_hyp_thm(&mut ctx, h, false, false)?;
                     }
@@ -4329,6 +4323,12 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
+    /// The hypotheses returned by Lean's `getPropHyps` exclude recursive references and other implementation details.
+    fn is_prop_hyp(&mut self, x: u32) -> bool {
+        let d = self.m.fdecl(x);
+        !d.impl_detail && !self.aux_rec_decls.iter().any(|&(id, _)| id == x) && self.m.is_prop(d.ty)
+    }
+
     /// `simp_all [args]` (Lean's `SimpAll.main`): every propositional hypothesis is a simp theorem;
     /// each hypothesis no other declaration or the target depends on is simplified by the others
     /// until nothing changes, then the target. The changed hypotheses (and those after the first
@@ -4361,7 +4361,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
             };
-            if !self.m.is_prop(ty) || ctx.erased.contains(&name) {
+            if ctx.erased.contains(&name) || !self.is_prop_hyp(x) {
                 continue;
             }
             let h = self.m.st().fvar(x);
