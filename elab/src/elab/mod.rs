@@ -848,14 +848,8 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                let saved = self.m.lctx();
-                self.m.set_lctx(lctx);
-                let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-                // `runTactic`: the block's info, one node for the `by` itself, is the hole's.
-                let r = self.with_info_hole(id, |me| me.with_by_info(id, &stx, |me| me.run_tactic(id, &stx.arg(1))));
-                self.decl_name = saved_name;
-                self.m.set_lctx(saved);
-                r.map(|()| true)
+                self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
                 let saved_lctx = self.m.lctx();
@@ -933,6 +927,29 @@ impl<C: Core> Elab<C> {
             let Some(i) = self.first_using_default(&ms)? else { return Ok(false) };
             ms.remove(i);
         }
+    }
+
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name) -> R<()> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
+        let r = self.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, &stx.arg(1))));
+        self.decl_name = saved_name;
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
+    fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
+        for id in self.m.collect_mvars(e) {
+            if let Some(SynthKind::Tactic { stx, lctx, decl_name, .. }) = self.synth.get(&id).cloned() {
+                if !self.m.is_assigned(id) {
+                    self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                }
+                self.synth.remove(&id);
+            }
+        }
+        Ok(())
     }
 
     /// The first of `ms` a default instance solves (Lean's `synthesizeSomeUsingDefault?`).
