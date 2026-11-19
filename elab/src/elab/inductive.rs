@@ -1648,7 +1648,8 @@ impl<C: Core> Elab<C> {
     fn loose_in_explicit_domain(&self, e: Expr, i: u32) -> bool {
         let st = self.m.st_ref();
         match st.get(e) {
-            E::Pi(_, bi, d, b) => (bi == BI::Default && st.has_loose_bvar(d, i)) || self.loose_in_explicit_domain(b, i + 1),
+            E::Pi(_, bi, d, b) => (st.has_loose_bvar(d, i) && (bi == BI::Default || self.loose_in_explicit_domain(b, 0)))
+                || self.loose_in_explicit_domain(b, i + 1),
             _ => st.has_loose_bvar(e, i),
         }
     }
