@@ -40,6 +40,28 @@ fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) ->
     Ok(groups)
 }
 
+/// Each syntax kind expands to a separate command. Its handlers must be compiled
+/// and registered before later groups elaborate quotations of that kind.
+fn elab_rule_groups<H: Host>(
+    h: &mut H, groups: Vec<(Name, Vec<Stx>)>, out: &mut Out,
+    mut elaborate: impl FnMut(&mut H, Name, Vec<Stx>, &mut Out) -> R<()>,
+) -> R<()> {
+    let several = groups.len() > 1;
+    let mut errors = Vec::new();
+    for (kind, alts) in groups {
+        let r = elaborate(h, kind, alts, out);
+        if several {
+            if let Err(e) = r.and_then(|()| h.finish_syntax(out)) {
+                errors.push(e);
+            }
+        } else {
+            r?;
+        }
+    }
+    out.errors.extend(errors);
+    Ok(())
+}
+
 /// `elabAuxDef`'s name: `_aux_<module>___<suggestions>_<i>` in the current namespace, the first index
 /// without a conflict; private when `private`.
 pub fn aux_def_name<H: Host>(h: &mut H, suggestions: &[Name], private: bool) -> Name {
@@ -124,44 +146,38 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         return Err("macro_rules (kind := k) | x => rhs".into());
     }
     let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
-    // Several kinds make a command each, whose error is logged.
-    let several = groups.len() > 1;
-    for (k, alts) in groups {
-        let r = (|| {
-            // `elabMacroRulesAux`.
-            for a in &alts {
-                let ak = alt_kind(h, a)?;
-                if !check_rule_kind(h, ak, k) {
-                    return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
+    elab_rule_groups(h, groups, out, |h, k, alts, out| {
+        // `elabMacroRulesAux`.
+        for a in &alts {
+            let ak = alt_kind(h, a)?;
+            if !check_rule_kind(h, ak, k) {
+                return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
+            }
+        }
+        let mut q = Q::new(&mut *h);
+        let mut compiled = Vec::new();
+        // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
+        let mut pure = Some(Vec::new());
+        for alt in &alts {
+            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+            let rhs_stx = arg(alt, 3);
+            pure = match (pure, pats.as_slice()) {
+                (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
+                    v.push((p.clone(), q.quot_content_pub(&rhs_stx)));
+                    Some(v)
                 }
-            }
-            let mut q = Q::new(&mut *h);
-            let mut compiled = Vec::new();
-            // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
-            let mut pure = Some(Vec::new());
-            for alt in &alts {
-                let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-                let rhs_stx = arg(alt, 3);
-                pure = match (pure, pats.as_slice()) {
-                    (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
-                        v.push((p.clone(), q.quot_content_pub(&rhs_stx)));
-                        Some(v)
-                    }
-                    _ => None,
-                };
-                let rhs = q.conv(&rhs_stx)?;
-                compiled.push((pats, rhs));
-            }
-            let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
-            if let Some(alts) = pure {
-                native(h, kind, k, &alts, out);
-            }
-            out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
-            Ok(())
-        })();
-        if several { out.log(r) } else { r? }
-    }
-    Ok(())
+                _ => None,
+            };
+            let rhs = q.conv(&rhs_stx)?;
+            compiled.push((pats, rhs));
+        }
+        let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
+        if let Some(alts) = pure {
+            native(h, kind, k, &alts, out);
+        }
+        out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
+        Ok(())
+    })
 }
 
 /// `elabMacroRulesAux`: the macro of kind `k` whose alternatives are `alts`,
@@ -219,27 +235,21 @@ pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let cat = opt_ident(h, arg(stx, 5));
     let expty = opt_ident(h, arg(stx, 6));
     let groups = kind_groups(h, &arg(stx, 4), alts, "elab_rules")?;
-    // Several kinds make a command each, whose error is logged.
-    let several = groups.len() > 1;
-    for (k, alts) in groups {
-        let r = (|| {
-            for a in &alts {
-                let ak = alt_kind(h, a)?;
-                if !check_rule_kind(h, ak, k) {
-                    return Err(format!("invalid elab_rules alternative, unexpected syntax node kind `{}`", h.st_ref().names.display(ak)));
-                }
+    elab_rule_groups(h, groups, out, |h, k, alts, out| {
+        for a in &alts {
+            let ak = alt_kind(h, a)?;
+            if !check_rule_kind(h, ak, k) {
+                return Err(format!("invalid elab_rules alternative, unexpected syntax node kind `{}`", h.st_ref().names.display(ak)));
             }
-            let mut q = Q::new(&mut *h);
-            let mut compiled = Vec::new();
-            for alt in &alts {
-                let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-                compiled.push((pats, q.conv(&arg(alt, 3))?));
-            }
-            elab_aux(h, kind, &arg(stx, 2), k, cat, expty, compiled, &arg(stx, 0), &arg(stx, 1), out)
-        })();
-        if several { out.log(r) } else { r? }
-    }
-    Ok(())
+        }
+        let mut q = Q::new(&mut *h);
+        let mut compiled = Vec::new();
+        for alt in &alts {
+            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+            compiled.push((pats, q.conv(&arg(alt, 3))?));
+        }
+        elab_aux(h, kind, &arg(stx, 2), k, cat, expty, compiled, &arg(stx, 0), &arg(stx, 1), out)
+    })
 }
 
 /// `elabElabRulesAux` on the compiled alternatives `alts` of kind `k`: `aux_def elabRules k : ty := value` with the
