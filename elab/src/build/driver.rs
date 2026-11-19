@@ -306,6 +306,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
     status.flush().expect("write status");
+    crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
