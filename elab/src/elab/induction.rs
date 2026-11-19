@@ -598,6 +598,23 @@ impl<C: Core> Elab<C> {
                 for alt in chosen {
                     let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
                     let mut gs = vec![g];
+                    if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
+                        // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+                        let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+                        let r = self.tac_refine(&rhs, &mut gs);
+                        self.holes_as_synthetic_opaque = saved;
+                        r?;
+                        for &new in &gs {
+                            let d = self.m.mdecl(new);
+                            if d.user_name.is_anon() {
+                                let tag = self.m.mdecl(g).user_name;
+                                let d = d.clone();
+                                self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                            }
+                        }
+                        out.extend(gs);
+                        continue;
+                    }
                     self.eval_tactic(&rhs, &mut gs)?;
                     gs.retain(|&g| !self.m.is_assigned(g));
                     if let Some(&g) = gs.first() {
