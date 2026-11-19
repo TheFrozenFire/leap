@@ -23,11 +23,8 @@ impl<C: Core> Elab<C> {
         let m = if modifier.nargs() > 0 { self.text(&modifier.arg(0)) } else { String::new() };
         let toks: Vec<&str> = m.split_whitespace().collect();
         let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["inj"] | ["symbol", ..] | ["norm", ..] | ["unfold"]);
-        if !simple || toks.as_slice() == ["inj"] && !self.injective_of_constant(decl) {
+        if kind == AttrKind::Local || !simple || toks.as_slice() == ["inj"] && !self.injective_of_constant(decl) {
             return self.lean_meta_grind_attribute(decl, inst, name);
-        }
-        if kind == AttrKind::Local {
-            return err("local grind attribute not supported yet");
         }
         let set = self.m.st().names.str(Name::ANON, ext);
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);

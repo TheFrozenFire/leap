@@ -1263,10 +1263,11 @@ impl<C: Core> Meta<C> {
             // the entries it exports), and so does one without a persistent part; except one whose module states take
             // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
             // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
-            let carried = if file_build() {
+            let mut replayed = Vec::new();
+            let mut carried = if file_build() {
                 let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
                 for c in &taken {
-                    if !env::decoded(rt, &c.0).map_err(tr)? { idxs.push(c.2); }
+                    if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
                 }
                 idxs.extend(env::changed_plain_extensions(rt, env0, env1).map_err(tr)?);
                 idxs
@@ -1286,9 +1287,19 @@ impl<C: Core> Meta<C> {
             inc(env1);
             let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
                 names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
+            let arr = ctor_get(out, 0);
+            // A local attribute changes the scoped state without producing a persistent entry. No
+            // record will replay that change. Keep the state until the corresponding scope pops.
+            for i in 0..array_size(arr) {
+                let entries = ctor_get(array_get(arr, i), 1);
+                for j in 0..array_size(entries) {
+                    let ext = name_string(ctor_get(array_get(entries, j), 0));
+                    replayed.retain(|(name, _)| *name != ext);
+                }
+            }
+            carried.extend(replayed.into_iter().map(|(_, idx)| idx));
             env::carry(rt, env1, &carried).map_err(tr)?;
             dec(r);
-            let arr = ctor_get(out, 0);
             let recs = (0..array_size(arr)).map(|i| {
                 let pair = array_get(arr, i);
                 let entries = ctor_get(pair, 1);
