@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from dependencies import CORE_PACKAGES, PACKAGES
+from dependencies import CORE_PACKAGES, CORE_ROOT, PACKAGES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -324,7 +324,8 @@ def prepare_environment(out, project, module, source, envdir, parser_export, env
             subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'],
                            cwd=ROOT / 'bench/term-elab/export', env=env, stdout=log,
                            stderr=subprocess.STDOUT, check=True)
-        bootstrap = ['Lean'] if envdir == out / 'stock-inputs' else []
+        # Lean itself imports core targets. Only their parser reads the full bootstrap.
+        bootstrap = ['Lean'] if envdir == out / 'stock-inputs' and project != CORE_ROOT else []
         modules = out / 'environment/modules'
         metadata = out / 'environment/meta'
         subprocess.run([str(exporter), f'--modules={modules}', *bootstrap, prefix, '--', prefix],
@@ -412,13 +413,16 @@ def run(args):
         else:
             envdir = out / 'stock-inputs'
             envdir.mkdir()
-            env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
+            core = args.project in CORE_PACKAGES
+            env['LEAN_PATH'] = (str(LEAN.parent.parent / 'lib/lean') if core else
+                                (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip())
             exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
             with (out / 'stock-inputs.log').open('w') as log:
                 subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'], cwd=ROOT / 'bench/term-elab/export',
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
-                subprocess.run([str(LEAN.parent / 'lake'), 'build', '+' + args.module + ':olean'],
-                               cwd=PROJECTS['comppoly'], env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+                if not core:
+                    subprocess.run([str(LEAN.parent / 'lake'), 'build', '+' + args.module + ':olean'],
+                                   cwd=PROJECTS['comppoly'], env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
                 subprocess.run([str(exporter), f'--modules={envdir / "modules"}', 'Lean', args.module], cwd=project,
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
                 subprocess.run([str(LEAN), '--run', str(ROOT / 'bench/term-elab/TermElab.lean'),
@@ -437,10 +441,11 @@ def run(args):
         command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, parser_export, env)
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
         native = out / 'native'
+        parser_args = ['--parser-bootstrap', str(envdir / 'modules')] if args.project in CORE_PACKAGES else []
         with (out / 'native.log').open('w') as log:
             result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(modules),
                                      str(metadata), str(out / 'environment/parse.jsonl'),
-                                     str(native), args.module, str(command['start']), str(command['end']), *args.trace],
+                                     str(native), args.module, str(command['start']), str(command['end']), *parser_args, *args.trace],
                                     cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
         if not (native / 'tactics.jsonl').is_file():
             raise RuntimeError(f'binary does not support tactic-dump; see {out}/native.log')

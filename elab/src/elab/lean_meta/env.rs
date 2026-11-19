@@ -253,6 +253,8 @@ pub struct Exts {
     pub(super) imported_paths: Option<super::simp::trie::ImportedPaths>,
     dependency_layer: usize,
     layers_ready: bool,
+    /// A saved imported environment retains its main module's identity after removing its local data.
+    main_module: Option<ModuleId>,
     /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
     /// each one's private part is visible.
     order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
@@ -1615,7 +1617,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
             (rt.host.exts.dependency_layer, rt.host.exts.entries_layer);
         return;
     }
-    let current = current_module(rt);
+    let current = rt.host.exts.main_module;
     let (mut dependency, mut entries) = (0, 0);
     for (module, private) in rt.host.exts.order.clone().iter().copied() {
         let ls = &mut rt.host.exts.imports;
@@ -1647,15 +1649,10 @@ fn imported_module_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<O> {
     imported_project(rt).iter().map(|(m, private)| module_entries(rt, *m, *private, name)).collect()
 }
 
-/// The current module of the view: the last of its import order (`Modules::import_order`).
-fn current_module<C: Core>(rt: &Rt<H<C>>) -> Option<ModuleId> {
-    rt.host.exts.order.last().map(|p| p.0)
-}
-
 /// The build modules of the view the current module imports, in the view's order, with whether it sees their
 /// private parts.
 fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(ModuleId, bool)> {
-    let current = current_module(rt);
+    let current = rt.host.exts.main_module;
     rt.host.exts.project.iter().filter(|(m, _)| Some(m) != current.as_ref()).cloned().collect()
 }
 /// `false`: kernel diagnostics are off.
@@ -2301,6 +2298,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
     rt.host.exts.ir_states.clear();
+    rt.host.exts.main_module = compact_order.last().map(|&(m, _)| m);
     rt.host.exts.order = compact_order.into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
