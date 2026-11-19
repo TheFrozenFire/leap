@@ -357,7 +357,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub)? {
+            match self.unify_eq(g2, h[0], fsub, true)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -381,12 +381,61 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default())?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+    }
+
+    /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
+    /// simplify the strict inequality of their sizes and transport it along the equality.
+    fn acyclic(&mut self, g: u32, h: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        let (x, rhs, symm) = match (self.m.st_ref().get(lhs), self.m.st_ref().get(rhs)) {
+            (E::FVar(x), _) => (x, rhs, false),
+            (_, E::FVar(x)) => (x, lhs, true),
+            _ => return Ok(false),
+        };
+        if !self.m.st().contains_fvar(rhs, x) {
+            return Ok(false);
+        }
+        if self.constructor_app_of_lit(rhs).is_none() {
+            let reduced = self.m.whnf(rhs);
+            if self.constructor_app_of_lit(reduced).is_none() {
+                return Ok(false);
+            }
+        }
+        let lhs = self.m.st().fvar(x);
+        let a = self.mk_app_m("SizeOf.sizeOf", &[lhs])?;
+        let b = self.mk_app_m("SizeOf.sizeOf", &[rhs])?;
+        let lt = self.mk_app_m("LT.lt", &[a, b])?;
+        let hlt = self.new_goal_of(g, lt);
+        let simp = self.m.n("simp");
+        let cfg = super::simp::SimpCfg { arith: true, ..Default::default() };
+        let mut ctx = super::simp::SimpCtx::new(vec![simp], cfg);
+        ctx.simprocs = false;
+        ctx.user_congr = false;
+        self.add_set_unfolds(&mut ctx, simp);
+        for &n in &self.scope.erased_simp {
+            ctx.erased.insert(n);
+            ctx.unfold.remove(&n);
+        }
+        if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let h = self.m.st().fvar(h);
+        let rev = if symm { h } else { self.mk_eq_symm(h)? };
+        let E::App(size, _) = self.m.st_ref().get(a) else { unreachable!("sizeOf application") };
+        let eq = self.mk_congr_arg(size, rev)?;
+        let lt_self = self.mk_app_m("Nat.lt_of_lt_of_eq", &[hlt, eq])?;
+        let irrefl = self.mk_app_m("Nat.lt_irrefl", &[a])?;
+        let contra = self.m.st().app(irrefl, lt_self);
+        let u = self.m.get_level(target)?;
+        let proof = self.mk_const_app("False.elim", &[u], &[target, contra]);
+        self.m.assign(g, proof);
+        Ok(true)
     }
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let (hname, hty) = {
             let d = self.m.fdecl(h);
@@ -421,6 +470,13 @@ impl<C: Core> Elab<C> {
                         let g2 = me.clear(g, h)?;
                         Ok(Some((g2, fsub, 0)))
                     } else {
+                        if try_acyclic {
+                            let saved = me.save_elab();
+                            if matches!(me.acyclic(g, h, a, b), Ok(true)) {
+                                return Ok(None);
+                            }
+                            me.restore_elab(&saved);
+                        }
                         err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
                     }
                 }
