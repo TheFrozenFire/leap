@@ -2007,19 +2007,22 @@ impl<C: Core> Elab<C> {
             }
         }
         let private = self.m.st_ref().names.display(name).starts_with("_private.");
-        if !splitter && let Some(n) = self.find_module_matcher(&c, self.module_file && private)? {
+        let compile = self.m.opts().bootstrap_gen_matcher_code;
+        if !splitter && let Some(n) = self.find_module_matcher(&c, self.module_file && private, compile)? {
             return Ok((mk(self, n), false));
         }
         let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
-        let compile = self.m.opts().bootstrap_gen_matcher_code;
         if compile {
             self.set_inline(name, 0);
         }
-        if !splitter && compile {
+        if !splitter {
             self.module_matchers.push(name);
+            if !compile {
+                self.module_uncompiled_matchers.insert(name);
+            }
         }
         Ok((mk(self, name), true))
     }
@@ -2051,10 +2054,13 @@ impl<C: Core> Elab<C> {
     /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup), for a new matcher
     /// whose key is `private`. The environment's values carry no metadata (the export drops it), so the values are
     /// compared without it.
-    fn find_module_matcher(&mut self, c: &Closure, private: bool) -> R<Option<Name>> {
+    fn find_module_matcher(&mut self, c: &Closure, private: bool, compile: bool) -> R<Option<Name>> {
         let ours = self.m.st().strip_mdata(c.value);
         for n in self.module_matchers.clone() {
             if !self.m.info().matchers.contains_key(&n) {
+                continue;
+            }
+            if self.module_uncompiled_matchers.contains(&n) == compile {
                 continue;
             }
             // The cache is keyed on privacy in a `module` file: private contexts may reuse public matchers.

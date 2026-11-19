@@ -631,7 +631,9 @@ impl<'a, H: Host> Q<'a, H> {
                                 Some(x) => x,
                                 None => self.q_array(std::mem::take(&mut elems)),
                             };
-                            arr = Some(self.capp("Array.append", vec![built, part]));
+                            let append_c = self.n("Array.append");
+                            let append_name = if self.h.find(append_c).is_some() { "Array.append" } else { "Array.appendCore" };
+                            arr = Some(self.capp(append_name, vec![built, part]));
                             continue;
                         }
                     }
@@ -644,7 +646,9 @@ impl<'a, H: Host> Q<'a, H> {
                             Some(x) => x,
                             None => self.q_array(std::mem::take(&mut elems)),
                         };
-                        arr = Some(self.capp("Array.append", vec![built, part]));
+                        let append_c = self.n("Array.append");
+                        let append_name = if self.h.find(append_c).is_some() { "Array.append" } else { "Array.appendCore" };
+                        arr = Some(self.capp(append_name, vec![built, part]));
                         continue;
                     }
                     let q = self.quote_syntax(a)?;

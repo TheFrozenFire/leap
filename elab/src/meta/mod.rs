@@ -297,6 +297,8 @@ pub struct Opts {
     pub bootstrap_gen_matcher_code: bool,
     /// `backward.linearNoConfusionType`
     pub backward_linear_no_confusion_type: bool,
+    /// `simprocs`
+    pub simprocs: bool,
 }
 
 impl Default for Opts {
@@ -321,6 +323,7 @@ impl Default for Opts {
             gen_injectivity: true,
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
+            simprocs: true,
         }
     }
 }
@@ -349,6 +352,7 @@ impl Opts {
             "genInjectivity" => self.gen_injectivity = on,
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
+            "simprocs" => self.simprocs = on,
             _ => {}
         }
     }

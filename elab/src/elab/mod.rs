@@ -221,6 +221,9 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The fields of the structure being elaborated declared `protected`.
     pub struct_protected: Vec<Name>,
+    /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
+    /// keyed by field name, each entry `(param_index, new_bi)`.
+    pub struct_param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -342,6 +345,8 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<Name>,
+    /// Subset of `module_matchers` created with `bootstrap.genMatcherCode = false` (`MatcherKey.compile = false`).
+    pub module_uncompiled_matchers: rustc_hash::FxHashSet<Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -467,6 +472,7 @@ impl<C: Core> Elab<C> {
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
+            struct_param_overrides: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,
@@ -515,6 +521,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            module_uncompiled_matchers: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -1552,10 +1559,13 @@ impl<C: Core> Elab<C> {
     }
 
     fn coerce_simple(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        let coe_t = self.m.k().coe_t;
+        if self.m.find(coe_t).is_none() {
+            return Ok(None);
+        }
         let et = self.m.infer(e)?;
         let u = self.m.get_level(et)?;
         let v = self.m.get_level(expected)?;
-        let coe_t = self.m.k().coe_t;
         let c = self.m.st().cnst(coe_t, &[u, v]);
         let ty = self.m.st().apps(c, &[et, e, expected]);
         match self.m.synth_instance(ty)? {
@@ -1577,13 +1587,16 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn coerce_to_function(&mut self, e: Expr) -> R<Option<Expr>> {
+        let cf = self.m.k().coe_fun;
+        if self.m.find(cf).is_none() {
+            return Ok(None);
+        }
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
         let sv = self.m.st().sort(v);
         let arrow = self.m.st().pi(Name::ANON, BI::Default, a, sv);
         let g = self.m.new_mvar(arrow, MKind::Natural);
-        let cf = self.m.k().coe_fun;
         let c = self.m.st().cnst(cf, &[u, v]);
         let ty = self.m.st().apps(c, &[a, g]);
         let inst = match self.m.synth_instance(ty) {
@@ -1599,12 +1612,15 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn coerce_to_sort(&mut self, e: Expr) -> R<Option<Expr>> {
+        let cs = self.m.k().coe_sort;
+        if self.m.find(cs).is_none() {
+            return Ok(None);
+        }
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
         let sv = self.m.st().sort(v);
         let b = self.m.new_mvar(sv, MKind::Natural);
-        let cs = self.m.k().coe_sort;
         let c = self.m.st().cnst(cs, &[u, v]);
         let ty = self.m.st().apps(c, &[a, b]);
         let inst = match self.m.synth_instance(ty) {

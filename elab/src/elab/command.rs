@@ -265,6 +265,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
+        self.module_uncompiled_matchers.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
@@ -709,9 +710,14 @@ impl<C: Core> Elab<C> {
                 self.add_injective_theorems(t)?;
             }
         }
-        // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
-        // type checking, the deriving handlers, then the attributes applied after compilation.
-        for (&n, a) in names.iter().zip(&attrs) {
+        // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's `protected` modifier,
+        // attributes applied after type checking, the deriving handlers, then the attributes applied after compilation.
+        for (cmd, (&n, a)) in cmds.iter().zip(names.iter().zip(&attrs)) {
+            if cmd.arg(0).arg(3).has_atom("protected") {
+                let rec = serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, n) });
+                self.m.add_entry(&rec);
+                self.effects.entries.push(rec);
+            }
             self.decl_attrs = true;
             let applied = self.apply_decl_attrs_at(n, a, false);
             self.decl_attrs = false;
@@ -983,10 +989,15 @@ impl<C: Core> Elab<C> {
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
         // `resolveFieldDefaults`: a parent's field takes the inherited default of the ancestor first in the
-        // resolution order, `S.x._inherited_default`; the parents' fields come before the structure's own.
+        // resolution order, `S.x._inherited_default`, unless this structure overrides it; the parents' fields come
+        // before the structure's own.
+        let own_defaults: rustc_hash::FxHashSet<Name> = self.struct_defaults.iter().map(|&(f, _)| f).collect();
         let inherited = std::mem::take(&mut self.struct_inherited_defaults);
         let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
         for (field, from, value) in inherited {
+            if own_defaults.contains(&field) {
+                continue;
+            }
             let Some(i) = order.iter().position(|&n| n == from) else { continue };
             match resolved.iter_mut().find(|(f, _, _)| *f == field) {
                 Some(r) => {
@@ -1248,6 +1259,21 @@ impl<C: Core> Elab<C> {
             }
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
+            "deprecated_arg" => {
+                let attr = inst.arg(1);
+                let Some(old_arg) = attr.arg(1).ident_name() else {
+                    return err("deprecated_arg: old parameter name expected");
+                };
+                let new_arg = if attr.arg(2).nargs() > 0 { attr.arg(2).arg(0).ident_name() } else { None };
+                let names = &self.m.st_ref().names;
+                let rec = serde_json::json!({
+                    "deprecatedArg": crate::run::name_json(names, decl),
+                    "oldArg": crate::run::name_json(names, old_arg),
+                    "newArg": new_arg.map(|n| crate::run::name_json(names, n)),
+                });
+                self.new_entries.push(rec);
+                return Ok(());
+            }
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
@@ -1294,6 +1320,26 @@ impl<C: Core> Elab<C> {
             "partial_fixpoint_monotone" => return self.monotone_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
+            _ if !name.starts_with("builtin_") && name.ends_with("_parser") => {
+                let cat_str = &name[..name.len() - "_parser".len()];
+                let cat = self.m.n(cat_str);
+                if self.parser_view.as_ref().is_some_and(|v| v.scope.cats.contains_key(&cat)) {
+                    let kind = if inst.arg(0).has_atom("local") {
+                        crate::parse::module::Kind::Local
+                    } else if inst.arg(0).has_atom("scoped") {
+                        crate::parse::module::Kind::Scoped(self.scope.ns)
+                    } else {
+                        crate::parse::module::Kind::Global
+                    };
+                    let attr = inst.arg(1);
+                    let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+                    let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
+                    self.after_compile_parsers.push((entry.clone(), kind));
+                    self.effects.parser.push(ParserEffect::Register(entry, kind));
+                    return Ok(());
+                }
+                return self.other_attr(decl, inst, &name);
+            }
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {

@@ -77,6 +77,33 @@ fn contains<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+fn get_aliases<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let skip_protected = if BOXED { unbx(a[2] as O) != 0 } else { (a[2] & 1) != 0 };
+    let key = super::native_name(&mut rt.host, a[1] as O);
+    let targets: Vec<crate::name::Name> = {
+        let info = rt.host.elab().m.info();
+        match info.aliases.get(&key) {
+            Some(es) => es
+                .iter()
+                .copied()
+                .filter(|t| !skip_protected || !info.protected.contains(t))
+                .collect(),
+            None => Vec::new(),
+        }
+    };
+    let mut list = bx(0);
+    for t in targets.into_iter().rev() {
+        let head = super::super::syntax::lean_name(&mut rt.host, t);
+        let cell = unsafe { alloc_ctor(1, 2, 0) };
+        unsafe {
+            ctor_set(cell, 0, head);
+            ctor_set(cell, 1, list);
+        }
+        list = cell;
+    }
+    Ok(list as u64)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.isClass", class_query::<C, 0, false>, Own::Borrow);
     rt.over("Lean.isClass._boxed", class_query::<C, 0, true>, Own::Borrow);
@@ -84,6 +111,8 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.getOutLevelParamPositions?", class_query::<C, 2, false>, Own::Borrow);
     rt.over("Lean.hasOutParams", class_query::<C, 3, false>, Own::Borrow);
     rt.over("Lean.hasOutParams._boxed", class_query::<C, 3, true>, Own::Borrow);
+    rt.over("Lean.getAliases", get_aliases::<C, false>, Own::Borrow);
+    rt.over("Lean.getAliases._boxed", get_aliases::<C, true>, Own::Borrow);
     for suffix in ["", "._redArg"] {
         for name in FIND { rt.over(&format!("{name}{suffix}"), find, Own::Borrow); }
         rt.over(&format!("{CONTAINS}{suffix}"), contains::<C, false>, Own::Borrow);

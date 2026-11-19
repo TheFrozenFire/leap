@@ -3155,14 +3155,14 @@ impl<C: Core> Elab<C> {
                 let h = self.get_proof(rc)?;
                 let (alpha, inst, t, el) = (args[0], args[2], args[3], args[4]);
                 let (res, lemma) = if c == ite {
-                    if is_true { (t, "ite_cond_eq_true") } else { (el, "ite_cond_eq_false") }
+                    if is_true { (t, "ite_eq_left_of_eq_true") } else { (el, "ite_eq_right_of_eq_false") }
                 } else {
                     // `dite c t e` is `t h` or `e h`, with `h` from `of_eq_true`/`of_eq_false`.
                     let hp = if is_true { self.mk_const_app("of_eq_true", &[], &[cond, h]) } else { self.mk_const_app("of_eq_false", &[], &[cond, h]) };
                     let br = if is_true { t } else { el };
                     let r = self.m.st().app(br, hp);
                     let r = self.m.st().head_beta(r);
-                    (r, if is_true { "dite_cond_eq_true" } else { "dite_cond_eq_false" })
+                    (r, if is_true { "dite_eq_left_of_eq_true" } else { "dite_eq_right_of_eq_false" })
                 };
                 let proof = self.mk_const_app(lemma, &us, &[alpha, cond, inst, t, el, h]);
                 let r = args[5..].iter().try_fold(SRes { expr: res, proof: Some(proof) }, |r, &a| self.congr_fun_res(r, a))?;
@@ -3417,7 +3417,7 @@ impl<C: Core> Elab<C> {
     /// `simp_ctx` with the configuration `cfg`.
     fn simp_ctx_with(&mut self, cfg: SimpCfg, only: bool, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
-        ctx.simprocs = !only;
+        ctx.simprocs = !only && self.m.opts().simprocs;
         for set in ctx.sets.clone() {
             self.add_set_unfolds(&mut ctx, set);
         }
@@ -3564,7 +3564,7 @@ impl<C: Core> Elab<C> {
             self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
         }
         let _ = goal;
-        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+        self.lean_meta_simprocs(&mut ctx, only || !self.m.opts().simprocs, &lean_sets, &lean_listed)?;
         Ok(ctx)
     }
 
