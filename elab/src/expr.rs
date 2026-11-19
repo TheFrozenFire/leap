@@ -181,12 +181,16 @@ pub struct Info {
     pub data: u32,
 }
 
-impl Info {
+/// Flags and loose bound variable range used by expression traversals.
+#[derive(Clone, Copy)]
+pub struct Properties(u32);
+
+impl Properties {
     pub fn lbr(self) -> u32 {
-        self.data >> 8
+        self.0 >> 8
     }
     pub fn flags(self) -> u32 {
-        self.data & 0xff
+        self.0 & 0xff
     }
 }
 
@@ -267,6 +271,7 @@ impl LocalTable {
 pub struct Base<'a> {
     pub nodes: &'a [Node],
     pub info: &'a [Info],
+    pub properties: &'a [u16],
     /// Open-addressing index of `nodes` by hash, with fingerprints above `id + 1`, 0 empty.
     pub table: &'a [u32],
 }
@@ -455,6 +460,7 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
 pub struct Exprs {
     base_nodes: &'static [Node],
     base_info: &'static [Info],
+    base_properties: &'static [u16],
     base_table: &'static [u32],
     base_id_mask: u32,
     nodes: Slab<Node>,
@@ -483,10 +489,12 @@ pub struct Exprs {
 impl Exprs {
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
+        assert_eq!(base.nodes.len(), base.properties.len());
         let base_len = base.nodes.len() as u32;
         let mut e = Exprs {
             base_nodes: base.nodes,
             base_info: base.info,
+            base_properties: base.properties,
             base_table: base.table,
             base_id_mask: index_mask(base_len),
             nodes: Slab::new(),
@@ -521,12 +529,17 @@ impl Exprs {
         self.node(e).view()
     }
     #[inline(always)]
-    pub fn info(&self, e: Expr) -> Info {
+    pub fn properties(&self, e: Expr) -> Properties {
         if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_info`.
-            unsafe { *self.base_info.get_unchecked(e.0 as usize) }
+            let id = e.0 as usize;
+            // SAFETY: both slices have one entry per base node.
+            let short = unsafe { *self.base_properties.get_unchecked(id) };
+            if short == u16::MAX {
+                return Properties(unsafe { self.base_info.get_unchecked(id).data });
+            }
+            Properties(u32::from(short))
         } else {
-            *self.info.at((e.0 - self.base_len) as usize)
+            Properties(self.info.at((e.0 - self.base_len) as usize).data)
         }
     }
     /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered: a
@@ -610,11 +623,11 @@ impl Exprs {
     }
     #[inline]
     pub fn lbr(&self, e: Expr) -> u32 {
-        self.info(e).lbr()
+        self.properties(e).lbr()
     }
     #[inline]
     pub fn flags(&self, e: Expr) -> u32 {
-        self.info(e).flags()
+        self.properties(e).flags()
     }
     pub fn has_fvar(&self, e: Expr) -> bool {
         self.flags(e) & F_FVAR != 0
@@ -647,24 +660,24 @@ impl Exprs {
             E::Sort(l) => (0, lflags(lv.flags(l))),
             E::Const(_, us) => (0, lflags(lv.list_flags(us))),
             E::App(f, a) => {
-                let (x, y) = (self.info(f), self.info(a));
+                let (x, y) = (self.properties(f), self.properties(a));
                 (x.lbr().max(y.lbr()), x.flags() | y.flags())
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                let (x, y) = (self.info(t), self.info(b));
+                let (x, y) = (self.properties(t), self.properties(b));
                 (x.lbr().max(y.lbr().saturating_sub(1)), x.flags() | y.flags())
             }
             E::Let(_, t, v, b, _) => {
-                let (x, y, z) = (self.info(t), self.info(v), self.info(b));
+                let (x, y, z) = (self.properties(t), self.properties(v), self.properties(b));
                 (x.lbr().max(y.lbr()).max(z.lbr().saturating_sub(1)), x.flags() | y.flags() | z.flags() | F_LET)
             }
             E::Nat(_) | E::BigNat(_) | E::Str(_) => (0, 0),
             E::Proj(_, _, x) => {
-                let x = self.info(x);
+                let x = self.properties(x);
                 (x.lbr(), x.flags() | F_PROJ)
             }
             E::MData(_, x) => {
-                let x = self.info(x);
+                let x = self.properties(x);
                 (x.lbr(), x.flags() | F_MDATA)
             }
         };
@@ -970,7 +983,7 @@ mod tests {
             let encoded = encode_index(&raw, infos);
             assert_eq!(raw.len(), encoded.len());
             for (&s, &e) in raw.iter().zip(&encoded) { assert_eq!(s == 0, e == 0); }
-            let ex = Exprs::new(Base { nodes, info: infos, table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
+            let ex = Exprs::new(Base { nodes, info: infos, properties: Vec::leak(vec![0; infos.len()]), table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
             for (i, n) in nodes.iter().enumerate() {
                 assert_eq!(ex.base_find(n, infos[i].hash), Some(Expr(i as u32)));
                 assert_eq!(ex.base_find(&Node::of(E::Nat(i as u64 + nodes.len() as u64)), infos[i].hash), None);
@@ -992,7 +1005,7 @@ mod tests {
         let lv = LevelStore::new();
         let nodes = Box::leak(vec![Node::of(E::Nat(7)), Node::of(E::App(Expr(0), Expr(0)))].into_boxed_slice());
         let infos = Box::leak(vec![Info::default(); nodes.len()].into_boxed_slice());
-        let mut ex = Exprs::new(Base { nodes, info: infos, table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let mut ex = Exprs::new(Base { nodes, info: infos, properties: &[0, 0], table: &[] }, Vec::new(), Vec::new(), Vec::new());
         assert_eq!(ex.app_head(Expr(1)), (Expr(0), 1));
         let kept = ex.intern(&lv, Node::of(E::App(Expr(1), Expr(0))));
         assert_eq!(ex.app_head(kept), (Expr(0), 2));
