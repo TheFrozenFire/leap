@@ -309,6 +309,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
         self.file_namespaces.clear();
@@ -582,6 +583,9 @@ impl<C: Core> Elab<C> {
                 let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);
+            }
+            if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+                self.equation_views.enable(name, &self.m.info().red);
             }
             self.apply_decl_attrs_at(name, &attrs, true)
         })();
