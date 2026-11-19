@@ -5,6 +5,7 @@
 - *.preown
 - *.kernelbase*
 - *.gatesnap
+- /snap/*/term-index.bin
 - *heldout*
 - .lake/packages/mathlib/.lake/build/
 - .lake/packages/batteries/.lake/build/
