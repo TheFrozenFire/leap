@@ -3795,9 +3795,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether a constant's theorems shared under `found` may be used: the ones this declaration made (`current`),
-    /// which depend on the constant's type only, or ones `shared_readable` lets it read.
+    /// which depend on the constant's type only, or ones of another declaration that looked up no constant hidden
+    /// here. Their computation read no auxiliary declaration of the declaration that made them (it would not have
+    /// shared them), so one that declaration read later does not matter.
     fn const_thms_readable(&self, found: &crate::meta::Found, current: &Option<crate::meta::Found>) -> bool {
-        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable(found)
+        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable_without_aux(found)
     }
 
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
