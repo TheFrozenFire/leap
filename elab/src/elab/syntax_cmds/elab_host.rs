@@ -52,9 +52,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
                 Rc::make_mut(&mut self.view.scope).kinds.insert(*k);
             }
         }
-        self.e.apply_out(std::mem::take(out)).map_err(|e| match e {
+        self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
             crate::meta::Ex::Error(m) => m.to_string(),
-            _ => "parser declaration elaboration postponed or out of fuel".into(),
+            _ => "syntax command elaboration postponed or out of fuel".into(),
         })
     }
     fn namespace(&self) -> Name {

@@ -76,6 +76,10 @@ impl Drop for FieldValue {
 
 #[derive(Default)]
 pub struct Handles {
+    /// The universe metavariables of terms carried past their declaration (`make_lasting`): rigid levels of these
+    /// names natively, metavariables of these names to Lean code, as Lean's carry a metavariable no later context
+    /// declares.
+    retained_lmvars: rustc_hash::FxHashSet<crate::name::Name>,
     /// The objects `make_lasting` went through, whose handles are lasting.
     durable: persistent::Persistent,
     /// Transient objects visited by the current retention traversal.
@@ -191,6 +195,8 @@ impl Handles {
         crate::shared::clear_set(&mut self.local_durable);
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
             if unsafe { external_data(o) & LOCAL != 0 } {
+                // Its slot releases the fields below: native code asks the host, which reports the handle dead.
+                unsafe { retire_external_fields(o) };
                 unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
             }
             dec(o);
@@ -486,24 +492,113 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
                 continue;
             }
             let Slot { id, tag: t, .. } = h.hs.local_slots[d & !LOCAL];
-            let st = h.elab().m.st();
+            let mut retained = FxHashMap::default();
             let id = if k == K_EXPR {
                 let e = Expr(id);
-                if st.ex.has_fvar(e) || st.ex.has_any_mvar(e) {
+                let st = h.elab().m.st_ref();
+                if st.ex.has_fvar(e) || st.ex.has_mvar(e) {
                     return trap("a carried extension state holds a term of the declaration's local context");
                 }
-                st.persist(e).expect("the persistent segment is full").0
+                let e = if st.ex.has_lmvar(e) { retain_expr_lmvars(h, e, &mut retained, &mut FxHashMap::default()) } else { e };
+                h.elab().m.st().persist(e).expect("the persistent segment is full").0
             } else {
-                st.lv.persist(Level(id)).expect("the persistent segment is full").0
+                let l = retain_lmvars(h, Level(id), &mut retained);
+                h.elab().m.st().lv.persist(l).expect("the persistent segment is full").0
             };
             h.hs.applications = None;
             let slot = h.hs.new_slot(true, id, t as usize);
             inc(o);
+            // The old slot's fields go with it; the new one has none yet.
+            clear_external_fields(o);
             *((o as *mut u8).add(16) as *mut usize) = slot;
             h.hs.cache_lasting(k, id, slot, o);
         }
     }
     Ok(())
+}
+
+/// `l` with each universe metavariable a retained one (`Handles::retained_lmvars`), the same for the same
+/// metavariable (`retained`).
+fn retain_lmvars<C: Core>(h: &mut MetaHost<C>, l: Level, retained: &mut FxHashMap<u32, Level>) -> Level {
+    let lv = &h.elab().m.st_ref().lv;
+    if !lv.has_mvar(l) {
+        return l;
+    }
+    match lv.get(l) {
+        LNode::MVar(m) => {
+            if let Some(&r) = retained.get(&m) {
+                return r;
+            }
+            let k = h.hs.retained_lmvars.len() as u64;
+            let names = &mut h.elab().m.st().names;
+            let base = names.str(crate::name::Name::ANON, "_leap_retained_lmvar");
+            let n = names.num(base, k);
+            h.hs.retained_lmvars.insert(n);
+            let r = h.elab().m.st().lv.param(n);
+            retained.insert(m, r);
+            r
+        }
+        LNode::Succ(a) => {
+            let a = retain_lmvars(h, a, retained);
+            h.elab().m.st().lv.succ(a)
+        }
+        LNode::Max(a, b) | LNode::IMax(a, b) => {
+            let imax = matches!(lv.get(l), LNode::IMax(..));
+            let (a, b) = (retain_lmvars(h, a, retained), retain_lmvars(h, b, retained));
+            let lv = &mut h.elab().m.st().lv;
+            if imax { lv.imax_raw(a, b) } else { lv.max_raw(a, b) }
+        }
+        LNode::Zero | LNode::Param(_) => l,
+    }
+}
+
+/// `e` (without free variables or term metavariables) with its universe metavariables retained (`retain_lmvars`).
+fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHashMap<u32, Level>, memo: &mut FxHashMap<Expr, Expr>) -> Expr {
+    if !h.elab().m.st_ref().ex.has_lmvar(e) {
+        return e;
+    }
+    if let Some(&r) = memo.get(&e) {
+        return r;
+    }
+    let n = h.elab().m.st_ref().get(e);
+    let r = match n {
+        E::Sort(l) => {
+            let l = retain_lmvars(h, l, retained);
+            h.elab().m.st().sort(l)
+        }
+        E::Const(c, us) => {
+            let us: Vec<Level> = h.elab().m.st_ref().lv.list_get(us).to_vec();
+            let us: Vec<Level> = us.into_iter().map(|u| retain_lmvars(h, u, retained)).collect();
+            h.elab().m.st().cnst(c, &us)
+        }
+        E::App(f, a) => {
+            let (f, a) = (retain_expr_lmvars(h, f, retained, memo), retain_expr_lmvars(h, a, retained, memo));
+            h.elab().m.st().app(f, a)
+        }
+        E::Lam(x, bi, t, b) => {
+            let (t, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, b, retained, memo));
+            h.elab().m.st().lam(x, bi, t, b)
+        }
+        E::Pi(x, bi, t, b) => {
+            let (t, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, b, retained, memo));
+            h.elab().m.st().pi(x, bi, t, b)
+        }
+        E::Let(x, t, v, b, nd) => {
+            let (t, v, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, v, retained, memo), retain_expr_lmvars(h, b, retained, memo));
+            h.elab().m.st().mk(E::Let(x, t, v, b, nd))
+        }
+        E::MData(kv, y) => {
+            let y = retain_expr_lmvars(h, y, retained, memo);
+            h.elab().m.st().mk(E::MData(kv, y))
+        }
+        E::Proj(s2, i, y) => {
+            let y = retain_expr_lmvars(h, y, retained, memo);
+            h.elab().m.st().mk(E::Proj(s2, i, y))
+        }
+        _ => e,
+    };
+    memo.insert(e, r);
+    r
 }
 
 #[inline]
@@ -523,7 +618,7 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> O {
     if !lasting { h.hs.allocation(); }
     let t = expr_tag(h.elab().m.st_ref().get(e));
     let d = h.hs.new_slot(lasting, e.0, t);
-    let o = unsafe { alloc_external(K_EXPR, d) };
+    let o = unsafe { alloc_external_fields(K_EXPR, d, t) };
     if lasting { h.hs.cache_lasting(K_EXPR, e.0, d, o); } else { h.hs.local.insert(e.0, o); }
     inc(o);
     o
@@ -540,9 +635,12 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
         return o;
     }
     if !lasting { h.hs.allocation(); }
-    let t = level_tag(h.elab().m.st_ref().lv.get(l));
+    let t = match h.elab().m.st_ref().lv.get(l) {
+        LNode::Param(n) if h.hs.retained_lmvars.contains(&n) => level_tag(LNode::MVar(0)),
+        n => level_tag(n),
+    };
     let d = h.hs.new_slot(lasting, l.0, t);
-    let o = unsafe { alloc_external(K_LEVEL, d) };
+    let o = unsafe { alloc_external_fields(K_LEVEL, d, t) };
     if lasting { h.hs.cache_lasting(K_LEVEL, l.0, d, o); } else { h.hs.local_lv.insert(l.0, o); }
     inc(o);
     o
@@ -701,8 +799,10 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d:
     let id = h.hs.slot(d).id;
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
-        // The slot owns its field; projections borrow it, as they do a Lean constructor's field.
+        // The slot owns its field; projections borrow it, as they do a Lean constructor's field. The object carries a
+        // borrowed copy for native code, which the slot outlives or clears (`end_declaration`).
         h.hs.slot(d).fields[i] = r as usize;
+        unsafe { set_external_field(o, i, r) };
     }
     Ok(r)
 }
@@ -1176,8 +1276,12 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
             let n = native_name(h, f(0));
             h.elab().m.st().lv.param(n)
         }
-        5 => match h.hs.lmvar_of.get(&NameKey(f(0))) {
-            Some(&m) => h.elab().m.st().lv.mvar(m),
+        5 => match h.hs.lmvar_of.get(&NameKey(f(0))).copied() {
+            Some(m) => h.elab().m.st().lv.mvar(m),
+            None if !h.hs.retained_lmvars.is_empty() && { let n = native_name(h, f(0)); h.hs.retained_lmvars.contains(&n) } => {
+                let n = native_name(h, f(0));
+                h.elab().m.st().lv.param(n)
+            }
             None if h.hs.known_only => return trap(UNKNOWN),
             // One Lean code made since the engine last saw its metavariable context: undeclared until a sync declares it.
             None => {
@@ -1200,15 +1304,41 @@ mod tests {
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
         let i = h.new_slot(false, id, 0);
-        let o = unsafe { alloc_external(kind, i) };
+        let o = unsafe { alloc_external_fields(kind, i, 0) };
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
     }
 
+    /// The words an `EXTERNAL_FIELDS` handle carries: its tag plus one and its fields.
+    fn carried(o: O) -> [usize; 5] {
+        use lean_rt::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+        let w = |off: usize| unsafe { *((o as *mut u8).add(off) as *const usize) };
+        [w(EXTERNAL_TAG_OFFSET), w(EXTERNAL_FIELDS_OFFSET), w(EXTERNAL_FIELDS_OFFSET + 8), w(EXTERNAL_FIELDS_OFFSET + 16), w(EXTERNAL_FIELDS_OFFSET + 24)]
+    }
+
+    #[test]
+    fn a_local_handles_carried_fields_go_with_its_slot() {
+        let mut h = Handles::default();
+        let parent = local(&mut h, K_EXPR, 1);
+        let child = lasting(&mut h, K_EXPR, 2);
+        inc(child);
+        h.slot(unsafe { external_data(parent) }).fields[1] = child as usize;
+        unsafe { set_external_field(parent, 1, child) };
+        assert_eq!(carried(parent), [1, 0, child as usize, 0, 0]);
+        // The fields of a rebound handle are its old slot's: they go, its tag stays.
+        unsafe { clear_external_fields(child) };
+        assert_eq!(carried(child), [1, 0, 0, 0, 0]);
+        h.end_declaration();
+        assert_eq!(unsafe { external_kind(parent) }, K_DEAD);
+        assert_eq!(carried(parent), [0; 5]);
+        dec(parent);
+        dec(child);
+    }
+
     fn lasting(h: &mut Handles, kind: usize, id: u32) -> O {
         let slot = h.new_slot(true, id, 0);
-        let o = unsafe { alloc_external(kind, slot) };
+        let o = unsafe { alloc_external_fields(kind, slot, 0) };
         h.cache_lasting(kind, id, slot, o);
         inc(o);
         o

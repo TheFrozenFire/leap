@@ -179,6 +179,13 @@ pub struct FVarDecl {
     pub impl_detail: bool,
 }
 
+impl FVarDecl {
+    /// Lean's `LocalDecl.value?`: a nondependent `have` hides its value.
+    pub fn visible_value(&self) -> Option<Expr> {
+        if self.nondep { None } else { self.val }
+    }
+}
+
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
@@ -567,7 +574,7 @@ pub struct Meta {
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    /// Results of `infer` of terms with metavariables, valid in their epoch.
+    /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
     infer_memo: Box<[(u32, u32, u64)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
@@ -811,6 +818,24 @@ impl Meta {
         self.fvbound.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
+    }
+
+    /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept (a declaration of a
+    /// command Lean code has the engine elaborate, whose caller holds terms of the engine's).
+    pub fn reset_settings(&mut self) {
+        self.checkpoint_tables.take();
+        self.opts = self.project_opts;
+        self.lctx = Ctx(0);
+        crate::shared::clear_vec(&mut self.postponed);
+        self.depth = 0;
+        self.allow_level_assign = false;
+        self.transparency = Transparency::Default;
+        self.cfg = defeq::Cfg::default();
+        self.zeta_delta = true;
+        self.zeta_delta_set.clear();
+        self.zeta_stash = [None, None];
+        self.zeta_tracked = None;
+        self.synth = synth::State::default();
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {

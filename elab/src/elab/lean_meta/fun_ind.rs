@@ -4,7 +4,6 @@ use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::meta::{Ctx, Transparency};
-use lean_rt::images::mk_name;
 use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::prims::sys::io_ok;
@@ -24,9 +23,7 @@ fn get_fun_induct<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     };
     if !native {
         // Retain Lean's imported extension lookup and its reserved-name actions.
-        let f = rt.fun_id(mk_name("Lean.Meta.getFunInduct?"));
-        for &v in &a[2..5] { inc(v as O); }
-        return rt.call_ir(f, a);
+        return rt.fallback(a);
     }
     let unfolding = a[0] != 0;
     let suffix = match (cases, unfolding) {

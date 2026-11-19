@@ -10,7 +10,7 @@
 //! fixed-width and `Array` primitives; everything else is a call into the runtime.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{SLOT_WORDS, encode_name};
+use lean_rt::native::{SLOT_WORDS, encode_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::FxHashMap;
@@ -316,7 +316,8 @@ impl Fun<'_> {
         let line = self.out[..start].rfind('\n').map_or(0, |i| i + 1);
         self.out[line..start].to_string()
     }
-    /// `proj[i] o`, the host's for an external object.
+    /// `proj[i] o`, the host's for an external object: the field an `EXTERNAL_FIELDS` object carries, else the host's
+    /// answer.
     fn proj(&mut self, o: &str, i: u32) -> String {
         let tg = self.load("i8", o, 7);
         let c = self.t();
@@ -324,6 +325,24 @@ impl Fun<'_> {
         let (ext, own, done) = (self.l(), self.l(), self.l());
         self.line(&format!("br i1 {c}, label %{ext}, label %{own}, !prof !0"));
         self.begin(&ext);
+        let carried = if (i as usize) < EXTERNAL_FIELD_COUNT {
+            let (check, got, ask) = (self.l(), self.l(), self.l());
+            let other = self.load("i8", o, 6);
+            let f = self.t();
+            self.line(&format!("{f} = icmp eq i64 {other}, {EXTERNAL_FIELDS}"));
+            self.line(&format!("br i1 {f}, label %{check}, label %{ask}, !prof !2"));
+            self.begin(&check);
+            let w = self.load("i64", o, (EXTERNAL_FIELDS_OFFSET + 8 * i as usize) as u64);
+            let known = self.t();
+            self.line(&format!("{known} = icmp ne i64 {w}, 0"));
+            self.line(&format!("br i1 {known}, label %{got}, label %{ask}, !prof !2"));
+            self.begin(&got);
+            self.line(&format!("br label %{done}"));
+            self.begin(&ask);
+            Some((w, got))
+        } else {
+            None
+        };
         let f = self.rt_fn(EXT_PROJ);
         let ve = self.t();
         self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {i})"));
@@ -334,7 +353,14 @@ impl Fun<'_> {
         let vo = self.load("i64", o, 8 + 8 * i as u64);
         self.line(&format!("br label %{done}"));
         self.begin(&done);
-        self.phi((&ve, &ext_end), (&vo, &own))
+        match carried {
+            None => self.phi((&ve, &ext_end), (&vo, &own)),
+            Some((w, got)) => {
+                let r = self.t();
+                self.line(&format!("{r} = phi i64 [ {ve}, %{ext_end} ], [ {vo}, %{own} ], [ {w}, %{got} ]"));
+                r
+            }
+        }
     }
     /// The constructor tag of a value of an object type, the host's for an external object.
     fn obj_tag(&mut self, v: &str) -> String {
@@ -351,6 +377,22 @@ impl Fun<'_> {
         let ob_end = self.l();
         self.line(&format!("br i1 {c}, label %{ext}, label %{ob_end}, !prof !0"));
         self.begin(&ext);
+        // An `EXTERNAL_FIELDS` object carries its tag plus one, 0 when the host is to be asked.
+        let (check, got, ask) = (self.l(), self.l(), self.l());
+        let other = self.load("i8", v, 6);
+        let fc = self.t();
+        self.line(&format!("{fc} = icmp eq i64 {other}, {EXTERNAL_FIELDS}"));
+        self.line(&format!("br i1 {fc}, label %{check}, label %{ask}, !prof !2"));
+        self.begin(&check);
+        let w = self.load("i64", v, EXTERNAL_TAG_OFFSET as u64);
+        let known = self.t();
+        self.line(&format!("{known} = icmp ne i64 {w}, 0"));
+        self.line(&format!("br i1 {known}, label %{got}, label %{ask}, !prof !2"));
+        self.begin(&got);
+        let tc = self.t();
+        self.line(&format!("{tc} = sub i64 {w}, 1"));
+        self.line(&format!("br label %{done}"));
+        self.begin(&ask);
         let f = self.rt_fn(EXT_TAG);
         let te = self.t();
         self.line(&format!("{te} = call i64 {f}(ptr %ctx, i64 {v})"));
@@ -361,7 +403,7 @@ impl Fun<'_> {
         self.line(&format!("br label %{done}"));
         self.begin(&done);
         let r = self.t();
-        self.line(&format!("{r} = phi i64 [ {ts}, %{sc} ], [ {te}, %{ext_end} ], [ {tg}, %{ob_end} ]"));
+        self.line(&format!("{r} = phi i64 [ {ts}, %{sc} ], [ {te}, %{ext_end} ], [ {tg}, %{ob_end} ], [ {tc}, %{got} ]"));
         r
     }
     /// Raise a trap with message `msg` and return.
@@ -1221,6 +1263,7 @@ declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}
+!2 = !{!"branch_weights", i32 4000, i32 1}
 
 define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
   %s = and i64 %o, 1

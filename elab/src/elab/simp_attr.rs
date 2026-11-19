@@ -208,7 +208,8 @@ impl<C: Core> Elab<C> {
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
         if kind == AttrKind::Local {
-            self.scope.local_simp.push((set, decl, false));
+            let mark = self.m.info_mut().mark_local_simp(set, decl, false);
+            self.scope.local_simp.push(mark);
         }
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         if ignore {
@@ -247,6 +248,10 @@ impl<C: Core> Elab<C> {
     /// simp set record.
     pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
+        if kind == AttrKind::Local {
+            let mark = self.m.info_mut().mark_local_simp(set, decl, inv);
+            self.scope.local_simp.push(mark);
+        }
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
         let preprocess = inv || !self.concludes_with_eq(c.ty);
@@ -269,9 +274,6 @@ impl<C: Core> Elab<C> {
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
             let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
             self.add_simp_record(rec, kind);
-        }
-        if kind == AttrKind::Local {
-            self.scope.local_simp.push((set, decl, inv));
         }
         Ok(())
     }
@@ -352,7 +354,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `inferDefEqAttr`'s strict check: the equation's sides definitionally equal at implicit transparency.
-    fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
+    pub(in crate::elab) fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
         self.with_eq_sides(ty, |me, l, r| {
             let s = me.m.save();
             let ok = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false);

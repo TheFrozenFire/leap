@@ -22,7 +22,7 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 6;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -31,6 +31,15 @@ pub const INDEX_SYMBOL: &str = "leap_native_index";
 /// callee's function id plus one (0 while unresolved), a cached constant and whether it is cached or, for a call,
 /// whether its stub ran.
 pub const SLOT_WORDS: usize = 4;
+
+/// An external object's header `other` byte when it carries what the host knows of it as a constructor value
+/// (`obj::alloc_external_fields`): its tag plus one at byte `EXTERNAL_TAG_OFFSET` and up to `EXTERNAL_FIELD_COUNT`
+/// of its fields from byte `EXTERNAL_FIELDS_OFFSET`, each borrowed from the host, 0 where it knows none. Native code
+/// reads them without calling the host.
+pub const EXTERNAL_FIELDS: u8 = 2;
+pub const EXTERNAL_TAG_OFFSET: usize = 24;
+pub const EXTERNAL_FIELDS_OFFSET: usize = 32;
+pub const EXTERNAL_FIELD_COUNT: usize = 4;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;

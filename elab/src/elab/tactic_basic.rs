@@ -185,7 +185,7 @@ impl<C: Core> Elab<C> {
         let tail: Vec<u32> = fvars[first..].to_vec();
         // The reverted variables' names in the goal's context.
         let lctx0 = self.m.mdecl(g).lctx;
-        let (reverted, g2) = self.revert(g, &tail, true)?;
+        let (reverted, g2) = self.revert_clearing_aux(g, &tail, true)?;
         let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.local_name(lctx0, *x))).collect();
         let (_, g3) = self.intro_n(g2, reverted.len(), &new_names, false, true)?;
         Ok(g3)
@@ -793,7 +793,7 @@ impl<C: Core> Elab<C> {
         let Some(i) = fvars.iter().position(|&x| x == h) else { return err("replaceLocalDeclDefEq: unknown hypothesis") };
         // The reverted variables' names in the goal's context.
         let lctx0 = self.m.mdecl(g).lctx;
-        let (reverted, g2) = self.revert(g, &fvars[i..], true)?;
+        let (reverted, g2) = self.revert_clearing_aux(g, &fvars[i..], true)?;
         let gt = self.goal_type(g2);
         let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
         let nt = self.m.st().pi(n, bi, t, b);
