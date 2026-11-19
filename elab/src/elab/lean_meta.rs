@@ -233,6 +233,9 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
+    /// owned, with the variables they were made from (`frame::section_variables`).
+    section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -697,6 +700,7 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
