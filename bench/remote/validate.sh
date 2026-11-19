@@ -62,6 +62,13 @@ up() {
 lane() {
   local i=$1 parts id group part t vtype rerun tree partsh
   if [ $# -gt 1 ]; then parts=$2; else parts=${lanes[$1]}; fi
+  # Parts an earlier, stopped run of SHA completed are taken over (below); a lane with nothing left leases nothing,
+  # except lane 0 while another lane still needs its build.
+  local todo=
+  for part in ${parts//+/ }; do grep -qx "$part" "$out/complete.txt" 2>/dev/null || todo=1; done
+  if [ -z "$todo" ]; then
+    [ "$i" = 0 ] && grep -vqxF -f <(cat "$out/complete.txt"; echo) "$out/parts.txt" || { touch "$products/synced-$i"; return 0; }
+  fi
   # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
   if [ "$i" != 0 ]; then
     until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
@@ -70,7 +77,8 @@ lane() {
   fi
   # The shared data's lock is the main process's to release.
   shared_read_unlock
-  lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
+  # Validation's leases go ahead of workers' (every landing waits on it).
+  REMOTE_PRIORITY=1 lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   if is_host "$id"; then tree=$host/$id partsh=$repo/bench/validate-part.sh; else tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh; fi
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
@@ -117,6 +125,7 @@ lane() {
   [ -e "$products/built" ] || return 0
   for group in $parts; do
     for part in ${group//+/ }; do
+      ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
       (
         t=$(date +%s)
         oom=$(on "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
@@ -209,6 +218,24 @@ part_incomplete() {
       on "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
+
+# An earlier run of SHA beside OUT that was stopped before its board (no passes.txt) hands over the parts it completed.
+for prev in "$(dirname "$out")"/*; do
+  [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
+  for part in $(cat "$prev/complete.txt" 2>/dev/null); do
+    ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    for r in $(part_results "$part"); do
+      src=$prev${r#"$out"}
+      [ -e "$src" ] && mkdir -p "$(dirname "$r")" && cp -a "$src" "$(dirname "$r")/"
+    done
+    for l in term.log "verification-${part#verification-}.log" "files/${part#files-}.log" "part-$part.log"; do
+      [ ! -e "$prev/$l" ] || { mkdir -p "$(dirname "$out/$l")"; cp -a "$prev/$l" "$out/$l"; }
+    done
+    grep "^$part " "$prev/cpus.txt" >> "$out/cpus.txt" 2>/dev/null || true
+    echo "$part" >> "$out/complete.txt"
+    echo "$part: taken over from $(basename "$prev")" >> "$out/timing.txt"
+  done
+done
 
 pids=()
 for i in "${!lanes[@]}"; do

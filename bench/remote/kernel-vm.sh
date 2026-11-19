@@ -15,7 +15,10 @@ vm_up "$id" kernel-seed
 vm_ssh "$id" "cd /home/agent/code/leap-scratch && rm -rf projects aeneas-lib ml-check verif-elab term-elab kernel-deps snap parse pgo baseline-run env-cache build-cache validate-target"
 # Lake's cache entries are content-addressed: copy the ones the host finished writing (untouched for 10 minutes) and
 # never overwrite one the VM has.
-(cd "$HOME/.cache/rk-lake" && find . -type f -mmin +10 -print0) > "$R/rk-lake-files.$$"
+# Only the working set (the artifacts the host's kernel worktrees' builds name, rk-keep.py) and the output records.
+python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt"
+(cd "$HOME/.cache/rk-lake" && { find outputs -type f -mmin +10 -print0; find artifacts -type f -mmin +10 -printf '%f\n' |
+  awk -F. 'NR == FNR {k[$1]; next} $1 in k {printf "artifacts/%s\0", $0}' "$R/rk-keep.txt" -; }) > "$R/rk-lake-files.$$"
 vm_rsync "$id" -a --ignore-existing --from0 --files-from="$R/rk-lake-files.$$" "$HOME/.cache/rk-lake/" "$id:/home/agent/rk-lake/"
 rm -f "$R/rk-lake-files.$$"
 vm_ssh "$id" ". /home/agent/.remote-env && rustup toolchain install --profile minimal nightly-2026-09-17 --component rustc-dev,llvm-tools,rust-src,miri && mkdir -p /home/agent/code/aeneas-pp/charon /home/agent/bench/arena/_build/tests"
