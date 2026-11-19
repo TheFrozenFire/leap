@@ -142,7 +142,9 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     super::frame::take_macro_scope(state);
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let exporting = rt.host.elab().replace_exporting(env::exporting(env));
     let result = super::overlay::with(rt, env, |rt| Ok(with_inherited(rt, opts, |rt| f(rt.host.elab()))));
+    rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state = outer;

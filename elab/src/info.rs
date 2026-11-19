@@ -42,6 +42,10 @@ impl Clone for Reducibility {
 }
 
 impl Reducibility {
+    pub fn same_view(&self, other: &Self) -> bool {
+        self.entries.ptr_eq(&other.entries) && self.imported.ptr_eq(&other.imported)
+            && crate::shared::Shared::ptr_eq(&self.sources, &other.sources)
+    }
     fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 26) as usize }
     fn lookup(&self, n: Name) -> Red {
         let memo = &self.memo[Self::slot(n)];

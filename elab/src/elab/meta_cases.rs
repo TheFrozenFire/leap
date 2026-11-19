@@ -273,15 +273,11 @@ impl<C: Core> Elab<C> {
     /// The type of `x`, reduced until its head is the inductive type `ty` (Lean's `whnfUntil`).
     fn whnf_until(&mut self, t: Expr, ty: Name) -> Option<Expr> {
         let t = self.m.instantiate_mvars(t);
-        if self.head_const(t) == Some(ty) {
+        if self.m.st_ref().head_const(t) == Some(ty) {
             return Some(t);
         }
         let w = self.m.whnf(t);
-        (self.head_const(w) == Some(ty)).then_some(w)
-    }
-    fn head_const(&self, t: Expr) -> Option<Name> {
-        let (h, _) = self.m.st_ref().app_args(t);
-        self.m.st_ref().const_name(h)
+        (self.m.st_ref().head_const(w) == Some(ty)).then_some(w)
     }
 
     /// Lean's `MVarId.induction` with the recursor `rec`, the fields of each minor premise named by `names`
@@ -489,7 +485,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.whnf(ty);
         let (f, args) = self.m.st_ref().app_args(ty);
         let args = args.to_vec();
-        let Some(Kind::Induct { nparams, nindices, .. }) = self.head_const(ty).and_then(|c| self.m.const_kind(c)).cloned() else {
+        let Some(Kind::Induct { nparams, nindices, .. }) = self.m.st_ref().head_const(ty).and_then(|c| self.m.const_kind(c)).cloned() else {
             return err("generalizeIndices: inductive type expected");
         };
         let (nparams, nindices) = (nparams as usize, nindices as usize);
@@ -543,7 +539,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.whnf(ty);
         let args = self.m.st_ref().app_args(ty).1.to_vec();
         let nargs = args.len();
-        let Some(ind) = self.head_const(ty) else { return err("cases: not applicable to the given hypothesis") };
+        let Some(ind) = self.m.st_ref().head_const(ty) else { return err("cases: not applicable to the given hypothesis") };
         let Some(Kind::Induct { nparams, nindices, ctors, .. }) = self.m.const_kind(ind).cloned() else {
             return err("cases: not applicable to the given hypothesis");
         };
@@ -810,7 +806,7 @@ impl<C: Core> Elab<C> {
     /// constructor refutes `h`, every other constructor reduces `S` to the catch-all.
     pub(crate) fn sparse_cases_on_eq_decl(&mut self, s: Name) -> R<crate::env::Const> {
         let Some(si) = self.m.info().sparse_cases_on.get(&s).cloned() else { return err("not a sparse casesOn combinator") };
-        let Some(c) = self.m.env().get(s).cloned() else { return err("unknown sparse casesOn combinator") };
+        let Some(c) = self.m.find(s).cloned() else { return err("unknown sparse casesOn combinator") };
         let Some(Kind::Induct { nparams, nindices, ctors: all, .. }) = self.m.const_kind(si.ind).cloned() else {
             return err("sparse casesOn of a non-inductive type");
         };
@@ -1000,7 +996,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHasNotBitProof`: `Nat.ne_of_beq_eq_false lhs rhs rfl` for `Nat.hasNotBit mask e`, unfolded to
     /// `lhs ≠ rhs`.
-    fn mk_has_not_bit_proof(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
+    pub(super) fn mk_has_not_bit_proof(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
         let h = self.mk_has_not_bit(e, ns)?;
         let Some(u) = self.m.unfold_definition(h) else { return err("hasNotBit: cannot unfold") };
         let u = self.m.st().head_beta(u);

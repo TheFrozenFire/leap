@@ -354,7 +354,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `inferDefEqAttr`'s strict check: the equation's sides definitionally equal at implicit transparency.
-    fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
+    pub(in crate::elab) fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
         self.with_eq_sides(ty, |me, l, r| {
             let s = me.m.save();
             let ok = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false);
