@@ -113,7 +113,7 @@ pub enum UnfoldPre {
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
-    Match { matcher: Name, eqn: Name },
+    Match { matcher: Name, eqn: Name, arity: usize },
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -556,7 +556,7 @@ impl<C: Core> Elab<C> {
                     };
                     return Ok(Step::Done(SRes::same(r)));
                 }
-                UnfoldPre::Match { matcher, eqn } => {
+                UnfoldPre::Match { matcher, eqn, arity } => {
                     let f = self.m.st_ref().app_fn(e);
                     if self.m.st_ref().const_name(f) != Some(matcher) {
                         return Ok(Step::Continue(None));
@@ -567,9 +567,8 @@ impl<C: Core> Elab<C> {
                     }
                     let old = self.m.transparency();
                     self.m.set_transparency(T::Reducible);
-                    let rfl = self.m.info().defeq.contains(&eqn);
-                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
-                    let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+                    let extra = self.m.st_ref().app_args(e).1.len().saturating_sub(arity);
+                    let r = self.try_match_equation(ctx, e, eqn, extra);
                     self.m.set_transparency(old);
                     return Ok(match r? {
                         Some(r) => Step::Done(r),
@@ -638,13 +637,7 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let mut out = None;
         for eqn in eqns {
-            let rfl = self.m.info().defeq.contains(&eqn);
-            let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
-            let mut r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
-            if matches!(r, Ok(None)) && args.len() > arity {
-                r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, (args.len() - arity) as u32);
-            }
-            match r {
+            match self.try_match_equation(ctx, e, eqn, args.len() - arity) {
                 Ok(None) => {}
                 r => {
                     out = Some(r);
@@ -654,6 +647,17 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_transparency(old);
         out.transpose().map(Option::flatten)
+    }
+
+    /// `Simp.tryTheorem?` first matches the entire application, then the matcher without its trailing arguments.
+    fn try_match_equation(&mut self, ctx: &mut SimpCtx, e: Expr, eqn: Name, extra: usize) -> R<Option<SRes>> {
+        let proof = LocalProof::Const(eqn);
+        let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), proof);
+        let result = self.try_theorem(ctx, e, proof, false, rfl, 0)?;
+        if result.is_some() || extra == 0 {
+            return Ok(result);
+        }
+        self.try_theorem(ctx, e, proof, false, rfl, extra as u32)
     }
 
     /// `reduceRecMatcher?` at simp's transparency: a matcher or recursor application of `c` reduced, or an auxiliary
