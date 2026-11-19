@@ -359,13 +359,13 @@ mod tests {
         let mut info = Info::default();
         let mut records = vec![
             (ALWAYS, serde_json::json!({"namespace": ["Builtin"]})),
-            (ALWAYS, serde_json::json!({"reducibility": ["red"], "status": "implicitReducible"})),
+            (ALWAYS, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "implicitReducible"})),
             (a, serde_json::json!({"alias": ["x"], "target": ["a"]})),
-            (a, serde_json::json!({"reducibility": ["red"], "status": "reducible"})),
+            (a, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "reducible"})),
             (a, serde_json::json!({"instance": ["_private", "A", 0, "inst"], "class": ["Cls"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (a, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 900, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
-            (b, serde_json::json!({"reducibility": ["red"], "status": "irreducible"})),
+            (b, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "irreducible"})),
             (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
         ];
         for (i, m) in pads.into_iter().enumerate() {
