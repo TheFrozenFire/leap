@@ -712,8 +712,15 @@ pub struct Engine<'a> {
     s: Store,
     params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
-    pub locals: Vec<(Expr, Option<Expr>)>,
+    /// Initialized before checking and only extended while checking.
+    locals: Vec<(Expr, Option<Expr>)>,
     pub(crate) local_binders: Vec<(u32, Expr)>,
+    /// Full inferences without loose binders, keyed by universe root and term.
+    local_infer: Table<V>,
+    /// Evaluations under the same local-context prefix and universe root.
+    local_eval: Table<V>,
+    /// The values already assigned to this engine's term-level locals.
+    local_values: Vec<Option<V>>,
     scope: u32,
     known: Known,
     /// The schema verdict for this engine's environment and terms.
@@ -1146,6 +1153,9 @@ impl<'a> Engine<'a> {
             params,
             locals: Vec::new(),
             local_binders: Vec::new(),
+            local_infer: Table::default(),
+            local_eval: Table::default(),
+            local_values: Vec::new(),
             scope,
             known: Known::new(env),
             string_expansion_supported: None,
@@ -1156,6 +1166,22 @@ impl<'a> Engine<'a> {
             exhausted: false,
             aborted: false,
         }
+    }
+
+    pub(crate) fn locals(&self) -> &[(Expr, Option<Expr>)] {
+        &self.locals
+    }
+
+    pub(crate) fn initialize_locals(&mut self, locals: Vec<(Expr, Option<Expr>)>) {
+        assert!(self.locals.is_empty());
+        self.locals = locals;
+    }
+
+    pub(crate) fn push_local(&mut self, ty: Expr, value: Option<Expr>) -> u32 {
+        let index =
+            u32::try_from(self.locals.len()).expect("local context exhausted its index type");
+        self.locals.push((ty, value));
+        index
     }
 
     /// The term storage and the store, handed back to their owner.
@@ -1878,7 +1904,17 @@ impl<'a> Engine<'a> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
-            return self.guarded(|en| en.eval_compound(env, e));
+            if self.view().loose(e) != 0 {
+                return self.guarded(|en| en.eval_compound(env, e));
+            }
+            let root = self.view().root_of(env);
+            let key = pack(root.0, e);
+            if let Some(v) = self.local_eval.get(key) {
+                return Ok(v);
+            }
+            let v = self.guarded(|en| en.eval_compound(root, e))?;
+            self.local_eval.insert(key, v);
+            return Ok(v);
         }
         let key = self.key_env(env, e)?;
         if let Some(v) = self.s.eval.get(pack(key.0, e)) {
@@ -1907,6 +1943,19 @@ impl<'a> Engine<'a> {
     }
 
     fn local(&mut self, i: u32) -> Result<V> {
+        let index = i as usize;
+        if let Some(Some(v)) = self.local_values.get(index) {
+            return Ok(*v);
+        }
+        let v = self.make_local(i)?;
+        if self.local_values.len() <= index {
+            self.local_values.resize(index + 1, None);
+        }
+        self.local_values[index] = Some(v);
+        Ok(v)
+    }
+
+    fn make_local(&mut self, i: u32) -> Result<V> {
         let &(ty, value) = self
             .locals
             .get(i as usize)
@@ -3358,6 +3407,16 @@ impl<'a> Engine<'a> {
             }
             _ => {
                 let cacheable = !self.view().has_free(e);
+                if !cacheable && check && self.view().loose(e) == 0 {
+                    let root = self.view().root_of(env);
+                    let key = pack(root.0, e);
+                    if let Some(t) = self.local_infer.get(key) {
+                        return Ok(t);
+                    }
+                    let t = self.guarded(|en| en.infer_compound(true, root, e))?;
+                    self.local_infer.insert(key, t);
+                    return Ok(t);
+                }
                 let key = if cacheable {
                     self.key_env(env, e)?
                 } else {

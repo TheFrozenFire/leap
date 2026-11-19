@@ -4,12 +4,14 @@ Large jobs run on a pool of Boat VMs instead of the host's leap.slice: on `large
 
 A VM resumed within 10 minutes of its stop gets its machine back at once. Later, Boat starts a new machine that downloads the disk in the background (5 to 10 minutes for a VM with the shared data) and swaps it into place under running processes; jobs start once it is done.
 
+The host is part of the pool too: its slots (`host-1` and `host-2` for workers' jobs and validation in leap.slice at 14 GB each, `host-k1` and `host-k2` for the kernel session's in kp.slice at 10 GB each) come first in every lease, since they cost nothing and need no resume. A job on a host slot runs in place, in the caller's checkout and on the host's shared data, at the slices' normal CPU weight; inside it `heavy-run` and `systemd-run` run their command directly, as on a VM.
+
 ## remote-run
 
 `bench/remote/remote-run CMD...` runs CMD on a VM as `heavy-run CMD...` runs it on the host: same arguments, same working directory, stdout, stderr and exit status. It
 
 1. leases a VM (role `worker` for checkouts of leap, `worker-xl` for them with `REMOTE_TYPE=xlarge`, role `kernel` for checkouts under `~/kp-wt/`): the checkout's home VM (the role's VM that is home to the fewest checkouts when the checkout first runs), or while that one is leased another free one, waiting while all of the role's VMs are leased; and resumes it if it is stopped. A VM Boat reports broken (state `error`, health `degraded`) or that does not come up (ssh, disk, setup) within bounded retries is moved from `pool.tsv` to `quarantine.tsv`, with the reason on stderr, and the next VM is leased;
-2. checks out the caller's `HEAD` at the caller's path on the VM (pushed over ssh, so unpushed commits work) and copies the caller's uncommitted changes and untracked files over it;
+2. on a VM, checks out the caller's `HEAD` at the caller's path on the VM (pushed over ssh, so unpushed commits work) and copies the caller's uncommitted changes and untracked files over it;
 3. for role `worker`, syncs the shared data if it changed on the host and builds `elab` (`cargo build --release`) and the meta layer's image (`lake build` in `elab/lean-meta`) incrementally; for role `kernel`, syncs the Lean project's dependencies (`kernel/verification/aeneas/lean/.lake/packages`) and the regress suite's data (`lib.sh`'s `KERNEL_DATA`, at the same paths) if they changed on the host;
 4. runs CMD with the host's `LEAP_*`, `LEAN_*`, `LAKE_*`, `KERNEL_*`, `RUST*`, `SCRATCH`, `ENV`, `CORPUS`, `EXPORT`, `ONLY`, `CONLECHE`, `CHARON` and `AENEAS` variables and those CMD passes to `systemd-run -E`;
 5. copies the files CMD wrote under `/home/agent` back to the same paths on the host, except build directories (`target`, `.lake`, `.git`), toolchains, caches (`~/.cache`, `~/rk-lake`, `env-cache`, `build-cache`, `validate-target`, the validation VMs' `/home/agent/validate`) and the kernel's base files (`*.kernelbase*`);

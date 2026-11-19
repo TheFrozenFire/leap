@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # validate-board.sh OUT: the boards of validate.sh's parts in OUT (term-board.txt, verif-board.txt, file-board.md,
 # standin-causes.txt), and passes.txt (passes.py): the passing term and verification lines and the modules built on
-# own imports and compatible with stock. Compares passes.txt with the previous run's (beside OUT, at the closest
+# own imports and compatible with stock; each part's numbers are against stock's baseline for the processor it ran on
+# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest
 # ancestor of OUT's revision, named in OUT/previous), writes the items it lost to OUT/newly-failing.txt, and prints
 # the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
@@ -16,10 +17,31 @@ if [ -e "$out/parts.txt" ]; then
   missing=$(grep -vxF -f <(cat "$out/complete.txt" 2>/dev/null; echo) "$out/parts.txt" | tr '\n' ' ' | sed 's/ $//' || true)
 fi
 header() { [ -z "$missing" ] || echo "INCOMPLETE: parts $missing did not complete; their numbers are left out"; }
-{ header; python3 "$repo/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl"; } > "$out/term-board.txt" 2>&1 || true
+# Stock's baselines for each part's processor (cpus.txt: a part on the host, or on a Boat VM): the Boat ones in their
+# usual places, the host's (Zen 2) beside them as *.zen2.old. OUT/.baselines holds the views the boards read.
+# A run without cpus.txt (bench/validate.sh) ran its parts where its board runs: on the host if this is the host.
+on_host() {
+  if [ -e "$out/cpus.txt" ]; then grep -q "^$1 .*, host$" "$out/cpus.txt"; else [ "$(id -un)" = agent ]; fi
+}
+b=$out/.baselines
+rm -rf "$b"
+mkdir -p "$b/term" "$b/files"
+ln -s "$s/term-elab/run2/corpus.jsonl" "$b/term/corpus.jsonl"
+if on_host term; then ln -s "$s/term-elab/run2/baseline.jsonl.zen2.old" "$b/term/baseline.jsonl"; else ln -s "$s/term-elab/run2/baseline.jsonl" "$b/term/baseline.jsonl"; fi
+python3 - "$s/verif-elab/corpus.jsonl" "$s/verif-elab/baseline.jsonl" "$s/verif-elab/baseline.jsonl.zen2.old" \
+  "$(for p in comppoly compstark aeneas; do on_host "verification-$p" && echo -n "$p "; done)" > "$b/verif.jsonl" <<'PY'
+import json, sys
+corpus, boat, zen2, hosted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
+for c, x, y in zip(open(corpus), open(boat), open(zen2)):
+    sys.stdout.write(y if json.loads(c)['project'] in hosted else x)
+PY
+for p in comppoly compstark aeneas; do
+  if on_host "files-$p"; then ln -s "$s/baseline-run/out.zen2.old/$p" "$b/files/$p"; else ln -s "$s/baseline-run/out/$p" "$b/files/$p"; fi
+done
+{ header; python3 "$repo/elab/score.py" "$out/term" "$b/term/corpus.jsonl"; } > "$out/term-board.txt" 2>&1 || true
 { header; cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true
-  python3 "$repo/elab/verif.py" "$out/verification" "$s/verif-elab/baseline.jsonl"; } > "$out/verif-board.txt" 2>&1 || true
-{ header; python3 "$repo/bench/file-build/board.py" "$out/files" "$s/baseline-run/out"; } > "$out/file-board.md" 2>&1 || true
+  python3 "$repo/elab/verif.py" "$out/verification" "$b/verif.jsonl"; } > "$out/verif-board.txt" 2>&1 || true
+{ header; python3 "$repo/bench/file-build/board.py" "$out/files" "$b/files"; } > "$out/file-board.md" 2>&1 || true
 python3 "$repo/bench/file-build/standin_causes.py" "$out/files" > "$out/standin-causes.txt" 2>&1 || true
 
 python3 - "$out" "$repo" "$missing" <<'EOF'
@@ -79,3 +101,4 @@ EOF
 find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl -delete 2>/dev/null || true
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} +
+rm -rf "$b"
