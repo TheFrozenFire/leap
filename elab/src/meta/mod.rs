@@ -929,9 +929,18 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        let inst = self.is_class(ty).is_some();
+        self.push_local_kind(name, ty, val, bi, nondep, false)
+    }
+    /// A term binder's local kind comes from the first name component, including for macro-scoped names.
+    pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        let names = &self.st.names;
+        let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
+        self.push_local_kind(name, ty, val, bi, nondep, detail)
+    }
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
+        let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail: false });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;

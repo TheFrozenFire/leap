@@ -34,6 +34,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         e("lean_replace_expr", "Lean.Expr.replaceImpl", Opaque, boundary::replace::<C>, B),
         e("lean_kernel_check", "Lean.Kernel.check", Opaque, env::kernel_check::<C>, B),
         e("lean_level_eq", "Lean.Level.beq", Opaque, boundary::level_beq::<C>, B),
+        e("lean_mk_cases_on", "Lean.mkCasesOnImp", Opaque, env::mk_cases_on_imp::<C>, B),
         e("lean_level_mk_data", "Lean.Level.mkData", Opaque, boundary::level_mk_data::<C>, B),
         e("lean_infer_type", "Lean.Meta.inferType", Opaque, boundary::infer_type::<C>, B),
         e("lean_is_expr_def_eq", "Lean.Meta.isExprDefEqAux", Opaque, boundary::is_def_eq::<C>, B),
