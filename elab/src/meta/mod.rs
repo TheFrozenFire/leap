@@ -179,6 +179,13 @@ pub struct FVarDecl {
     pub impl_detail: bool,
 }
 
+impl FVarDecl {
+    /// Lean's `LocalDecl.value?`: a nondependent `have` hides its value.
+    pub fn visible_value(&self) -> Option<Expr> {
+        if self.nondep { None } else { self.val }
+    }
+}
+
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
