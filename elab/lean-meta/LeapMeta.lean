@@ -1330,6 +1330,10 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
       out := out.push (record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
+  if changed.contains macroAttribute.ext.ext.name then
+    for e in newEntries macroAttribute.ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (record [("macro", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
   if changed.contains reducibilityExtraExt.ext.name then
     for entry in newEntries reducibilityExtraExt env₀ env do
       let (scope, (n, status)) := scopeOf entry
@@ -1462,17 +1466,23 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
           let decl := mkAppN (.const declName (info.levelParams.map mkLevelParam)) xs
           Term.processDefDeriving view decl
 
-/-- The inline attributes `inlines` (`setInlineAttribute`, kinds numbered as `InlineAttributeKind`) and the
+/-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
+attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn, as a
 command (run by `runCommand`): a group in a `noncomputable section` logs no error unless one of its definitions is
 `meta` (`PreDefinition.compileDecl`). -/
-def compileCommand (inlines : Array (Name × Nat)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
     (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
-    for (n, k) in inlines do
+    for (n, k, attr) in inlines do
       let kind : Compiler.InlineAttributeKind := match k with
         | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
-      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
+      if attr then
+        let attrName := #[`inline, `noinline, `macro_inline, `inline_if_reduce, `always_inline][k]!
+        let impl ← ofExcept (getAttributeImpl (← getEnv) attrName)
+        impl.add n .missing .global
+      else
+        setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
     for (n, i) in impls do
       Lean.setImplementedBy n i
     -- With `postpone`, Lean's checks run now and code is generated when something needs it
