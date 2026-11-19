@@ -160,6 +160,13 @@ impl Meta {
         for &u in &lvars {
             toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
         }
+        // Level normalization orders metavariables by creation order. A goal renamed by first
+        // occurrence can reuse an answer only when the renaming also preserves that order.
+        if lvars.len() > 1 {
+            let mut order: smallvec::SmallVec<[u32; 4]> = (0..lvars.len() as u32).collect();
+            order.sort_unstable_by_key(|&i| lvars[i as usize]);
+            toks.extend(order);
+        }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
         toks.push(self.cfg.bits());
