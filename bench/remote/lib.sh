@@ -8,6 +8,8 @@ mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # A lease ends with the VM due to stop after this many seconds without the next lease.
 IDLE_TTL=600
+# A validation VM stays up this long after its lease, so that the next validation (one per head of main) finds it warm.
+WARM_TTL=5400
 # The longest a leased VM runs before Boat stops it, should its lease never end.
 LEASE_HOURS=12
 
@@ -47,6 +49,22 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 # kernel session's builds fit; `worker-xl` (REMOTE_TYPE=xlarge) is for workers' jobs that do not.
 role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 
+# The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
+# that the host's own sessions keep room: host-1 and host-2 for workers' and validation jobs in leap.slice, host-k1 and
+# host-k2 for the kernel session's in kp.slice. A lease takes a free host slot before any VM.
+is_host() { [[ $1 == host-* ]]; }
+host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
+host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
+
+# host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
+# systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
+host_run() {
+  local slot=$1
+  shift
+  REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
+    /usr/bin/systemd-run --user --scope -q --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" -p MemorySwapMax=0 "$@"
+}
+
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed and the regress suite's data (kernel-vm.sh itself
 # brings a VM up as `kernel-seed`).
@@ -59,6 +77,18 @@ seed_paths() {
       /home/agent/bench/arena/_build/tests/mathlib.ndjson "${KERNEL_DATA[@]}" ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+  esac
+}
+
+# ready_paths ROLE: what vm-setup.sh repairs and a job of ROLE needs: for the roles with the shared data, Mathlib's
+# build in the term-elab checkout and in each of the three projects.
+ready_paths() {
+  case $1 in
+    kernel|kernel-seed) ;;
+    *) local s=/home/agent/code/leap-scratch
+      echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
+        $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
+        $s/aeneas-lib/backends/lean/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ;;
   esac
 }
 
@@ -112,7 +142,19 @@ vm_up() {
   missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
+  # A kernel VM's setup trims Lake's cache to the host's working set (rk-keep.py's list, at most an hour old).
+  if [[ $role == kernel* ]]; then
+    [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt"
+    # A disk too full for the list first loses its least recently used kernel build.
+    vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
+      { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+        vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
+  fi
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
+  # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
+  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
+    for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
+  [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
 # quarantine ID REASON: take VM ID out of the pool (pool.tsv) into quarantine.tsv, with REASON, so that no lease
@@ -131,9 +173,13 @@ quarantine() {
 lease_up() {
   while :; do
     lease "$1" "$2" || return 1
+    ! is_host "$LEASED" || return 0
     local status=0
     vm_up "$LEASED" "$1" || status=$?
-    [ "$status" != 0 ] || return 0
+    if [ "$status" = 0 ]; then
+      lease_heartbeat "$LEASED"
+      return 0
+    fi
     exec {LEASE_FD}>&-
     if [ "$status" = 2 ]; then
       say "waiting two minutes for Boat capacity"
@@ -178,7 +224,41 @@ EOF
   mv "$R/ssh/$id.tmp" "$R/ssh/$id"
 }
 
-vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+# lease_heartbeat ID: while the calling process lives, push VM ID's auto-stop out to the lease's length every five
+# minutes, so that no stray lifetime (a 10-minute idle stop, a lifetime Boat resets) stops a leased VM. vm_release ends
+# it first. The loop is not the caller's child, so that the caller's `wait` does not wait for it.
+lease_heartbeat() {
+  local id=$1 owner=$BASHPID
+  LEASE_HEARTBEAT=$(
+    (
+      exec {LEASE_FD}>&-
+      [ -z "${SHARED_FD:-}" ] || exec {SHARED_FD}>&-
+      while sleep 300 && kill -0 "$owner" 2>/dev/null; do bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || true; done
+    ) > /dev/null 2>&1 < /dev/null &
+    echo $!
+  )
+}
+
+# host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
+host_key_changed() { grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; }
+
+# vm_ssh ID ARGS...: ssh to VM ID; when its host key changed (a resume onto another machine), the ssh_config is derived
+# again and the command retried once.
+vm_ssh() {
+  local id=$1 err status=0
+  shift
+  err=$(mktemp)
+  ssh -F "$R/ssh/$id" "$id" "$@" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" = 255 ] && host_key_changed "$err"; then
+    say "$id is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$id" || return 255
+    ssh -F "$R/ssh/$id" "$id" "$@"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
 # vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
 # loudly instead of holding its lane.
@@ -190,10 +270,29 @@ vm_ssh_for() {
   return "$status"
 }
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
-vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
+vm_rsync() {
+  local err status=0
+  err=$(mktemp)
+  rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" != 0 ] && host_key_changed "$err"; then
+    say "$1 is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$1" || return 255
+    rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
-# vm_release ID: the VM stops IDLE_TTL seconds from now unless another lease takes it first.
-vm_release() { bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"; }
+# vm_release ID: the VM stops IDLE_TTL seconds from now (a validation VM WARM_TTL) unless another lease takes it first.
+vm_release() {
+  ! is_host "$1" || return 0
+  local ttl=$IDLE_TTL
+  ! awk -v id="$1" '$1 == id && $2 == "validate" {f=1} END {exit !f}' "$R/pool.tsv" || ttl=$WARM_TTL
+  [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
+  bo extend "$1" --ttl "$ttl" > /dev/null || say "could not set the idle stop of $1"
+}
 
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
@@ -213,6 +312,16 @@ priority_waiting() {
     if kill -0 "$pid" 2>/dev/null; then found=0; else rm -f "$f"; fi
   done
   return $found
+}
+
+# priority_waiting_any: whether a live priority lease of any role waits.
+priority_waiting_any() {
+  local f
+  for f in "$R"/priority/*; do
+    [ -e "$f" ] || continue
+    priority_waiting "$(basename "${f%.*}")" && return 0
+  done
+  return 1
 }
 
 # lease ROLE KEY: take a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased. KEY's home
@@ -237,11 +346,17 @@ lease() {
     # The pool is read again every round: VMs come (refills) and go (quarantine) while a lease waits.
     home=$(cat "$R/affinity/$key" 2>/dev/null || true)
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
-      home=$(homes "$role" | head -1)
+      home=$(homes "$role" | grep -v '^host-' | head -1 || true)
+      [ -n "$home" ] || home=$(pool "$role" | head -1)
       [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
-    ids="$home $(homes "$role" | grep -vx "$home" || true)"
+    # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
+    # While a priority lease waits (any role: validation's lanes are), the host's slots, which roles share, are its.
+    local hosts
+    hosts=$(pool "$role" | grep '^host-' || true)
+    [ -n "$mark" ] || ! priority_waiting_any || hosts=
+    ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
@@ -320,11 +435,16 @@ SH
 reap() {
   local id
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
-  for id in $(awk '{print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
+  for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      case $(vm_state "$id") in ready|idle|running) ;; *) exit 0 ;; esac
+      info=$(bo info "$id") || exit 0
+      case $(jq -r .sandbox.state <<< "$info") in ready|idle|running) ;; *) exit 0 ;; esac
+      # Only a lifetime longer than a release gives (a lease's that no release ended) is cut back, so that an idle
+      # VM's stop is never pushed out again.
+      left=$(( $(date -d "$(jq -r .sandbox.archiveAfter <<< "$info")" +%s) - $(date +%s) ))
+      [ "$left" -gt $((WARM_TTL + 300)) ] || exit 0
       # A stop throws away a disk download in progress, which the next resume starts again.
       [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" != fuseblk ] || exit 0
       vm_release "$id"
@@ -354,13 +474,14 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] || continue
+    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      vm_ssh_for 60 "$id" '[ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && [ -e /home/agent/code/leap/.git ] &&
-        [ -e /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ]' > /dev/null 2>&1 || exit 0
+      # Its disk up, and its role's seed there (lib.sh's seed_paths).
+      vm_ssh_for 60 "$id" "[ \"\$(stat -f -c %T /home/agent)\" = ext2/ext3 ] && for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || exit 1; done" \
+        > /dev/null 2>&1 || exit 0
       (
         flock 8
         awk -v id="$id" '$1 != id' "$R/quarantine.tsv" > "$R/quarantine.tsv.tmp" && mv "$R/quarantine.tsv.tmp" "$R/quarantine.tsv"
@@ -403,4 +524,46 @@ budget_warn() {
   else
     rm -f "$R/budget-warning"
   fi
+}
+
+# refill_pool: for each role in $R/targets.tsv (ROLE COUNT), start refill.sh units until the role's Boat VMs in the pool
+# and the ones being made reach COUNT (at most two new ones a round; none below the budget floor).
+refill_pool() {
+  local role n have making k
+  [ -e "$R/targets.tsv" ] || return 0
+  budget_check || return 0
+  while read -r role n; do
+    have=$(pool "$role" | grep -vc '^host-' || true)
+    making=$(systemctl --user list-units --state=active --plain --no-legend "remote-refill-$role-*" | wc -l)
+    for k in $(seq $(( n - have - making > 2 ? 2 : n - have - making ))); do
+      systemd-run --user --unit="remote-refill-$role-$(date +%s%N)" --collect -E PATH="$PATH" -E HOME="$HOME" \
+        "$REMOTE_DIR/refill.sh" "$role" > /dev/null 2>&1 && say "refilling $role: a new VM is on its way"
+    done
+  done < "$R/targets.tsv"
+}
+
+# kernel_verify_build ID PROJECT: on kernel VM ID, the Lake project PROJECT's build outputs checked against Lake's
+# artifact cache once per boot of the VM (a disk restore can bring back an olean of another moment beside a newer trace,
+# which Lake would then reuse): every olean whose bytes differ from the artifact its .olean.hash names is removed with its
+# hash and trace and the artifact, so that Lake builds that module again.
+kernel_verify_build() {
+  local id=$1 project=$2 n
+  n=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
+p=$1 A=/home/agent/rk-lake/artifacts m=$1/.lake/.remote-verified-boot
+b=$(cat /proc/sys/kernel/random/boot_id)
+[ "$(cat $m 2>/dev/null)" != "$b" ] || { echo 0; exit 0; }
+n=0
+if [ -d $p/.lake/build ]; then
+  while IFS= read -r h; do
+    o=${h%.hash} a=$A/$(cat "$h").olean
+    [ -e "$o" ] && [ -e "$a" ] && ! cmp -s "$o" "$a" || continue
+    rm -f "$o" "$h" "${o%.olean}.trace" "${o%.olean}.ilean" "${o%.olean}.ilean.hash" "$a"
+    n=$((n + 1))
+  done < <(find $p/.lake/build -name '*.olean.hash')
+fi
+mkdir -p $p/.lake && echo "$b" > $m
+echo $n
+SH
+) || return 1
+  [ "$n" = 0 ] || say "$id: $n oleans of $project differed from the cache artifacts their traces name; removed, Lake builds them again"
 }

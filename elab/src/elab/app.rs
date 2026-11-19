@@ -126,12 +126,15 @@ impl<C: Core> Elab<C> {
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
         }
-        if self.m.restore_environment(&s.environment) {
+        let aux = self.m.aux_len();
+        let native_restored = self.m.restore_environment(&s.environment);
+        if native_restored {
             self.simp_const_thms.clear();
             self.simp_param_deps.clear();
             self.simp_unify_failed.clear();
         }
-        super::lean_meta::restore_environment::<C>(&s.lean_environment);
+        // Lean code's constant lookups may have read the auxiliary declarations the restore dropped.
+        super::lean_meta::restore_environment::<C>(&s.lean_environment, native_restored || self.m.aux_len() != aux);
     }
 
     // Entry points.

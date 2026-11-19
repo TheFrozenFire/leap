@@ -492,10 +492,18 @@ impl<C: Core> Elab<C> {
 
     /// The goal `g : lhs = rhs` replaced by `lhs2 = rhs`, `lhs2` definitionally equal to `lhs`.
     fn replace_eq_lhs(&mut self, g: u32, lhs2: Expr, rhs: Expr) -> R<u32> {
-        self.goal_type(g);
+        let target = self.goal_type(g);
         let t = self.mk_eq(lhs2, rhs)?;
+        let t = self.m.instantiate_mvars(t);
+        if target == t {
+            return Ok(g);
+        }
         let ng = self.new_goal_of(g, t);
-        self.m.assign(g, ng);
+        // `replaceTargetDefEq` keeps an expected-type checkpoint. Equation attribute inference observes it:
+        // unfolding an irreducible definition must not turn its equation into a `backward_defeq` lemma.
+        let u = self.m.get_level(target)?;
+        let proof = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, proof);
         Ok(self.mvar_id(ng))
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a validation VM, for bisect.py: SHA's elaborator
-# (a plain release build for the VMs' target, -Ctarget-cpu=znver4 as elab/build.sh, without its profile-guided passes,
+# (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh, without its profile-guided passes,
 # which change instruction counts but not results) and meta-layer image, then each validate-part.sh PART (a file build
 # restricted to the MODULEs given). OUT gets the parts' results in validate.sh's layout (passes.py reads them) and
 # build.log; exits 3 when SHA does not build. The term part runs on a snapshot built by SHA's elaborator (build-meta)
@@ -14,7 +14,7 @@ out=$(cd "$2" && pwd)
 shift 2
 tree=/home/agent/validate/probe
 vout=/home/agent/validate/probe-out
-lease_up validate probe > "$out/vm.log" 2>&1
+REMOTE_PRIORITY=1 lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"' EXIT
 vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target

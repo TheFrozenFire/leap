@@ -1,6 +1,6 @@
 """Focused tests for source alignment and reporting, independent of the project snapshots."""
 import unittest
-from diverge import compare, normalized, mask_source, overlay_search_path, term_differences, term_normalized
+from diverge import compare, normalized, mask_source, overlay_search_path, term_differences, term_normalized, positioned_corpus, matching_checkpoint, render_declaration, select_corpus_line
 from pathlib import Path
 import tempfile
 
@@ -10,6 +10,40 @@ def node(start=1, end=5, kind='Lean.Parser.Tactic.exact', before='⊢ True', aft
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_verification_indices_follow_the_board_partition(self):
+        term = {'k': ['Lean', 'Parser', 'Term', 'ident'], 'c': []}
+        tactic = {'k': ['wrapper'], 'c': [{'k': ['Lean', 'Parser', 'Term', 'byTactic'], 'c': []}]}
+        rows = [dict(project=p, decl=d) for p, d in [('aeneas', term), ('aeneas', tactic), ('comppoly', tactic), ('aeneas', tactic)]]
+        self.assertEqual(select_corpus_line(rows, 'aeneas', 'tac', 1), (3, rows[3]))
+        self.assertEqual(select_corpus_line(rows, 'aeneas', 'term', 0), (0, rows[0]))
+        self.assertEqual(select_corpus_line(rows, None, None, 2), (2, rows[2]))
+        for index in [-1, 2]:
+            with self.assertRaises(RuntimeError):
+                select_corpus_line(rows, 'aeneas', 'tac', index)
+
+    def test_corpus_positions_preserve_unicode_and_identify_child_paths(self):
+        row = dict(preamble=[], decl={'k':['application'],'c':[{'i':['café'],'p':[]},{'a':'λ'}]})
+        positioned, text, paths = positioned_corpus(row)
+        self.assertNotIn('diagnosticRange', row['decl'])
+        for child, expected in zip(positioned['decl']['c'], ['decl.c[0]', 'decl.c[1]']):
+            start, end = child['diagnosticRange']
+            self.assertEqual(paths[start], expected)
+            self.assertTrue(text.encode()[start:end].decode().startswith(expected + ':'))
+
+    def test_checkpoint_localization_requires_matching_terms_on_both_sides(self):
+        difference = dict(stockShape='(app f 1)', nativeShape='(app f 2)')
+        row = {'stock':dict(valueShape='(app f 1)'), 'native':dict(valueShape='(app f 3)')}
+        self.assertIsNone(matching_checkpoint(difference,[row]))
+        row['native']['valueShape']='(app f 2)'
+        self.assertEqual(matching_checkpoint(difference,[row])['field'],'value')
+
+    def test_declaration_report_prints_structural_path_without_checkpoint(self):
+        d=dict(name='F',field='value',subterm=dict(path=['value','body','argument'],reason='literal',stock='1',native='2'))
+        text=render_declaration(d)
+        self.assertIn('value.body.argument',text)
+        self.assertIn('stock: 1\nnative: 2',text)
+        self.assertIn('No matching producing checkpoint',text)
+
     def test_prefix_overlay_keeps_pinned_package_modules_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

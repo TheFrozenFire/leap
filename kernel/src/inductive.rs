@@ -251,7 +251,7 @@ fn positive(
                 argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
         }
         independent(&ck.en.t, a, earlier)?;
-        let x = ck.local(a, None, Some(e));
+        let x = ck.checked_local(a, Some(e))?;
         xs.push(x);
         let b = ck.en.t.subst(b, x);
         return positive(ck, b, inds, params, levels, earlier, xs, argument);
@@ -307,7 +307,7 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     if ps.len() < params.len() {
         return Err("constructor has fewer parameters than its inductive".into());
     }
-    ck.telescope(ty, |ck, _, a, binder| Ok(Some(ck.local(a, None, Some(binder)))))
+    ck.telescope(ty, |ck, _, a, binder| Ok(Some(ck.checked_local(a, Some(binder))?)))
 }
 pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     // The declaration's checks share values over its terms, which the
@@ -788,7 +788,7 @@ fn generate_inner(
     );
     let mut params = Vec::new();
     let result = check_type_formers(&mut ck, inds, np, &mut params);
-    let saved_locals = ck.en.locals.clone();
+    let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (result, index_levels) = result?;
@@ -800,10 +800,10 @@ fn generate_inner(
         std::mem::take(&mut input.checks),
         ps.clone(),
     );
-    ck.en.locals = saved_locals;
+    ck.en.initialize_locals(saved_locals);
     ck.en.local_binders = saved_binders;
     let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names);
-    let saved_locals = ck.en.locals.clone();
+    let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
@@ -814,7 +814,7 @@ fn generate_inner(
         std::mem::take(&mut input.checks),
         ps.clone(),
     );
-    ck.en.locals = saved_locals;
+    ck.en.initialize_locals(saved_locals);
     ck.en.local_binders = saved_binders;
     let only_prop = eliminates_only_into_prop(&mut ck, inds, ctors, &params, result);
     let k =
@@ -1049,7 +1049,7 @@ fn check_ctor(
             opened.push(p);
             return Ok(Some(p));
         }
-        let u = ck.infer_sort(a, false)?;
+        let u = ck.infer_sort(a, true)?;
         if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
             return Err(format!("universe level of type_of(arg #{}) of '{}' is too big for the corresponding inductive datatype",
                 count + 1, ck.en.env.names[c.d.name as usize]).into());
@@ -1129,7 +1129,7 @@ fn type_former_telescope(
     while let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] {
         let x = if count < np {
             if first {
-                let x = ck.local(a, None, Some(ty));
+                let x = ck.checked_local(a, Some(ty))?;
                 params.push(x);
                 x
             } else {
@@ -1167,7 +1167,7 @@ fn binder_locals(ck: &mut Checker<'_>, mut ty: Expr, n: usize) -> Result<Vec<Exp
     let mut locals = Vec::new();
     for _ in 0..n {
         let (binder, a, b) = ck.pi(ty)?;
-        let x = ck.local(a, None, Some(binder));
+        let x = ck.checked_local(a, Some(binder))?;
         locals.push(x);
         ty = ck.en.t.subst(b, x);
     }
@@ -1189,7 +1189,7 @@ fn index_locals(ck: &mut Checker<'_>, mut ty: Expr) -> Result<Vec<Expr>> {
         let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Ok(indices);
         };
-        let x = ck.local(a, None, Some(ty));
+        let x = ck.checked_local(a, Some(ty))?;
         indices.push(x);
         ty = ck.en.t.subst(b, x);
     }
@@ -1209,11 +1209,11 @@ fn motive_info(
     let cf = ck.en.t.constant(i.d.name, levels);
     let it = ck.en.t.apps(cf, params);
     let it = ck.en.t.apps(it, &indices);
-    let major = ck.local(it, None, None);
+    let major = ck.checked_local(it, None)?;
     let sort = ck.en.t.node(Node::Sort(elim));
     let mt = ck.bind(&[major], sort, false);
     let mt = ck.bind(&indices, mt, false);
-    let motive = ck.local(mt, None, None);
+    let motive = ck.checked_local(mt, None)?;
     Ok(Info {
         indices,
         major,
@@ -1266,7 +1266,7 @@ fn minor_premise(
             // Reopen the reduced type at this context's parameters and
             // earlier fields, with fresh locals for the field's arguments.
             let (values, family) = ck.telescope(shape, |ck, i, a, binder| {
-                Ok(Some(if i < opened.len() { opened[i] } else { ck.local(a, None, Some(binder)) }))
+                Ok(Some(if i < opened.len() { opened[i] } else { ck.checked_local(a, Some(binder))? }))
             })?;
             if values.len() != opened.len() + nargs {
                 return Err("recursive field's argument count differs from its constructor check's".into());
@@ -1278,14 +1278,14 @@ fn minor_premise(
             let fx = ck.en.t.apps(f, &xs);
             let it = ck.en.t.app(m, fx);
             let it = ck.bind(&xs, it, false);
-            ihs.push(ck.local(it, None, None));
+            ihs.push(ck.checked_local(it, None)?);
             recursive.push((f, idx, is, xs));
         }
         opened.push(f);
     }
     let mt = ck.bind(&ihs, mt, false);
     let mt = ck.bind(&fields, mt, false);
-    Ok((ck.local(mt, None, None), fields, recursive))
+    Ok((ck.checked_local(mt, None)?, fields, recursive))
 }
 /// Each constructor's fields, and its recursive ones with their arguments,
 /// for its minor premise and its computation rule.
@@ -1778,7 +1778,7 @@ fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Exp
         let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Err("invalid inductive datatype declaration, incorrect number of parameters".into());
         };
-        let p = ck.local(a, None, Some(ty));
+        let p = ck.checked_local(a, Some(ty))?;
         params.push(p);
         ty = ck.en.t.subst(b, p);
     }
@@ -1866,7 +1866,7 @@ impl Nested {
             ps.clone(),
         );
         let params = param_locals(&mut ck, inds[0].d.ty, np);
-        let locals = ck.en.locals.clone();
+        let locals = ck.en.locals().to_vec();
         let local_binders = ck.en.local_binders.clone();
         (input.t, input.checks) = ck.into_parts();
         let params = params?;
@@ -1949,7 +1949,7 @@ impl Nested {
             std::mem::take(&mut input.checks),
             self.ps.clone(),
         );
-        ck.en.locals = self.locals.clone();
+        ck.en.initialize_locals(self.locals.clone());
         ck.en.local_binders = self.local_binders.clone();
         let mut result = Ok(());
         for &(_, occurrence) in &self.mapping {
@@ -1968,7 +1968,7 @@ impl Nested {
             std::mem::take(&mut input.checks),
             self.ps.clone(),
         );
-        ck.en.locals = self.locals.clone();
+        ck.en.initialize_locals(self.locals.clone());
         ck.en.local_binders = self.local_binders.clone();
         let e = ck.bind(&self.params, e, lambda);
         (input.t, input.checks) = ck.into_parts();
@@ -2836,14 +2836,16 @@ mod tests {
         );
         let ty = ck.en.t.constant(n, &[]);
         let prop = ck.en.t.node(Node::Sort(0));
-        let r = ck.local(ty, None, None);
+        let rty = ck.en.t.node(Node::Pi(prop, prop));
+        let r = ck.local(rty, None, None);
+        let p = ck.local(prop, None, None);
         let earlier = [r];
         let error = "constructor field depends on an earlier recursive field";
-        // An ordinary field `r r`, a recursive field `r r → N`, and an
-        // ordinary field `(fun (_ : N) => Prop) r`, which reduces to `Prop`.
-        let uses_r = ck.en.t.app(r, r);
+        // An ordinary field `r p`, a recursive field `r p → N`, and an
+        // ordinary field `(fun _ => Prop) r`, which reduces to `Prop`.
+        let uses_r = ck.en.t.app(r, p);
         let domain = ck.en.t.node(Node::Pi(uses_r, ty));
-        let constant = ck.en.t.node(Node::Lam(ty, prop));
+        let constant = ck.en.t.node(Node::Lam(rty, prop));
         let reduced = ck.en.t.app(constant, r);
         for (field, recursive) in [(uses_r, false), (domain, true)] {
             assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[], Vec::new(), (0, 0)).unwrap().is_some(), recursive);

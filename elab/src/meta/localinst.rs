@@ -33,6 +33,7 @@ impl Meta {
 
     /// Replace the scope's local instances by `local`, with their priorities, in order.
     pub(super) fn set_local_instances(&mut self, local: &[(Name, u32)]) {
+        if !self.local.entries.is_empty() { self.entries_changed(); }
         while let Some(keys) = self.local.entries.pop() {
             let i = self.info.instances.len() - 1;
             self.inst_trie.pop(&keys, i as u32);
@@ -53,6 +54,7 @@ impl Meta {
             self.inst_trie.insert(&keys, i);
             self.local.entries.push(keys);
             self.note_instance_name(n);
+            self.entries_changed();
         }
     }
 
@@ -165,6 +167,7 @@ impl Meta {
     /// Go back to the entries `save_entries` saved, the scope's local instances taken out.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
         self.set_local_instances(&[]);
+        self.entries_changed();
         self.info.restore(saved.info);
         self.inst_trie = saved.inst_trie;
         self.local.base = saved.base;

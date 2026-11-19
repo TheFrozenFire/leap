@@ -172,7 +172,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHCongrWithArity`: a proof of `∀ x₁ y₁ (e₁ : x₁ = y₁) …, HEq (f xs) (f ys)`, an
     /// equation `HEq x y` where the two types differ, by `Eq.ndrec` on each equation in turn.
-    fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<Expr> {
+    pub(super) fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f)?;

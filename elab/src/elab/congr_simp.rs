@@ -36,16 +36,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let name = self.m.st().names.str(c, "congr_simp");
-        if let Some(k) = self.m.find(name).cloned() {
-            // A synchronous branch replays the realization's public theorem view. An escaped async
-            // realization has its original proof until that replay; imported and private views stay scoped. An
-            // `example` replays nothing: its environment is discarded.
-            if self.in_file && self.module_file && !self.async_proof && !self.in_example
-                && self.m.module_of(name).is_none() && self.m.contains_public(c)
-                && !self.m.st_ref().names.is_private(name) && matches!(k.kind, CKind::Thm { .. })
-            {
-                self.m.adopt_const(&k, crate::modules::Exported::Axiom);
-            }
+        if self.m.find(name).is_some() && !self.realizes(name) {
             return Ok(());
         }
         let Some(k) = self.m.env().get(c).cloned() else { return Ok(()) };
@@ -61,20 +52,22 @@ impl<C: Core> Elab<C> {
         let r = self.mk_congr_simp(fc, &backs, &kinds);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
-        self.realize_const(name, |me| me.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false }))?;
-        // An `example` discards its environment, the entry with it.
-        if self.in_file && !self.in_example {
-            let kinds: Vec<&str> = kinds.iter().map(|k| match k {
-                Kind::Fixed => "fixed",
-                Kind::Eq => "eq",
-                Kind::Cast => "cast",
-                Kind::Subsingleton => "subsingletonInst",
-            }).collect();
-            let rec = serde_json::json!({ "congrKinds": crate::run::name_json(&self.m.st_ref().names, name), "kinds": kinds });
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
-        }
-        Ok(())
+        self.realize_const(name, |me| {
+            me.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
+            // The entry belongs to the realization; an `example` discards it with its environment.
+            if me.in_file && !me.in_example {
+                let kinds: Vec<&str> = kinds.iter().map(|k| match k {
+                    Kind::Fixed => "fixed",
+                    Kind::Eq => "eq",
+                    Kind::Cast => "cast",
+                    Kind::Subsingleton => "subsingletonInst",
+                }).collect();
+                let rec = serde_json::json!({ "congrKinds": crate::run::name_json(&me.m.st_ref().names, name), "kinds": kinds });
+                me.m.add_entry(&rec);
+                me.effects.entries.push(rec);
+            }
+            Ok(())
+        })
     }
 
     /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and
@@ -139,7 +132,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
     /// resynthesized instance.
-    fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
+    pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
         let ft = self.m.infer(f)?;
         let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
         if lhss.len() != kinds.len() {

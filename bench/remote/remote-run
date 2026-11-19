@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# remote-run CMD...: run CMD on a Boat VM of the pool instead of the host, as heavy-run would run it here. See
-# bench/remote/README.md.
+# remote-run CMD...: run CMD on a slot of the pool (one of the host's, or a Boat VM), as heavy-run would run it here.
+# See bench/remote/README.md.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: remote-run CMD..." >&2; exit 2; }
@@ -29,6 +29,29 @@ trap finish EXIT
 lease_up "$role" "$key"
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
+
+# On a host slot the job runs in place, in the caller's checkout and on the host's shared data, which it holds (shared)
+# for its whole run.
+if is_host "$id"; then
+  generation=none
+  if [ "$role" != kernel ]; then
+    shared_read_lock
+    generation=$(shared_generation)
+    say "shared data generation $generation"
+    build=$(mktemp)
+    tmps+=("$build")
+    host_run "$id" bash -c "cd '$top/elab' && cargo build --release -q && cd lean-meta && lake build -q" > "$build" 2>&1 ||
+      { cat "$build" >&2; exit 1; }
+  fi
+  ran=1
+  peak=$(mktemp)
+  tmps+=("$peak")
+  status=0
+  REMOTE_SHARED_GENERATION=$generation host_run "$id" /usr/bin/time -o "$peak" -f %M "$@" || status=$?
+  say "peak memory $(( $(tail -1 "$peak" 2>/dev/null || echo 0) / 1048576 )) GiB on $id (the host, $(host_slice "$id"), at most $(host_memory "$id"))"
+  [ "$status" != 137 ] || say "the job was killed (exit 137), most likely by $id's memory cap of $(host_memory "$id"); REMOTE_TYPE=xlarge runs it on a 32 GB VM"
+  exit "$status"
+fi
 
 # The checkout: the caller's commit pushed to the VM's clone at /home/agent/code/leap, checked out at the caller's
 # path (a worktree of that clone), then the caller's uncommitted changes and untracked files copied over it.
@@ -59,6 +82,7 @@ if [ "$role" = kernel ]; then
   # The Lean project's dependencies come from the host; its own build stays on the VM.
   sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
+  kernel_verify_build "$id" "$top/kernel/verification/aeneas/lean"
 fi
 if [ "$role" != kernel ]; then
   shared_read_lock

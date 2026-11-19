@@ -84,6 +84,8 @@ pub struct HostFns {
     pexts_ref: u32,
     run_module_inits: u32,
     keyed_decls: u32,
+    /// `Leap.cbvData`.
+    cbv_data: u32,
     mk_frame_spec: u32,
     zeta_delta_fvars: u32,
     exception_info: u32,
@@ -180,6 +182,8 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    /// `closest` answers for simp sets of Lean code's simp calls, by the set's address (`simp::closest_base`).
+    closest_cache: rustc_hash::FxHashMap<usize, simp::ClosestEntry>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -359,9 +363,26 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
 }
 
-pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint) {
-    RECORDS.with(|r| r.replace(saved.records.clone()));
+/// Go back to `saved`. Unless `native_changed` (the native constants or metadata went back to earlier ones),
+/// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
+/// view keeps its derived lookups.
+pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint, native_changed: bool) {
     let ptr = META.get();
+    if !native_changed && RECORDS.with(|r| r.borrow().ptr_eq(&saved.records)) {
+        let current = ptr.is_null() || match &saved.runtime {
+            None => false,
+            Some((view, core_env)) => {
+                let m = unsafe { &*(ptr as *const Meta<C>) };
+                env::checkpoint_is_current(&m.rt.host.exts, view) && match core_env {
+                    None => true,
+                    Some((cell, env)) => m.rt.host.core_state != Some(*cell)
+                        || unsafe { ctor_get(*cell_val(*cell), 0) } == env.0,
+                }
+            }
+        };
+        if current { return; }
+    }
+    RECORDS.with(|r| r.replace(saved.records.clone()));
     if ptr.is_null() { return; }
     let m = unsafe { &mut *(ptr as *mut Meta<C>) };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
@@ -658,6 +679,7 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             simp_runs: Vec::new(),
             simprocs_cache: Default::default(),
+            closest_cache: Default::default(),
             grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
             core_state: None,
@@ -705,6 +727,15 @@ impl<C: Core> Meta<C> {
             trie::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
+        // Native code compiled from the IR of the closure's modules (`lean-native`), for the modules it was compiled from.
+        if let Ok(lib) = std::env::var("LEAP_NATIVE") {
+            let images: FxHashMap<String, (std::path::PathBuf, usize)> = im.modules.iter().map(|m| (name_string(m.name), (m.path.clone(), m.ir.begin))).collect();
+            let mut image = |n: O| images.get(&name_string(n)).and_then(|(p, begin)| Some((lean_rt::native::image_hash(p).ok()?, *begin)));
+            let loaded = rt.load_native(std::path::Path::new(&lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
+            if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                eprintln!("[native] {} modules, {} functions; {} stale: {}", loaded.modules, loaded.functions, loaded.stale.len(), loaded.stale.join(" "));
+            }
+        }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
@@ -750,7 +781,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), add_core_messages: fun(&mut rt, "Leap.addCoreMessages"), message_parts: fun(&mut rt, "Leap.messageParts"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), add_core_messages: fun(&mut rt, "Leap.addCoreMessages"), message_parts: fun(&mut rt, "Leap.messageParts"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_after_compilation: fun(&mut rt, "Leap.attributeAfterCompilation"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
@@ -1093,7 +1124,9 @@ impl<C: Core> Meta<C> {
         let queued = rt.host.elab().aux_decls.len();
         let messages0 = rt.host.messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
+        let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
+        rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
@@ -1517,6 +1550,21 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
     serde_json::Value::Array(rows.into_iter().map(|(symbol, lean)| serde_json::json!({ "symbol": symbol, "lean": lean })).collect())
 }
 
+/// The source backing the positioned syntax of a corpus diagnostic.
+pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
+    let Some(meta)=Meta::<C>::get() else {return Ok(())};
+    let saved=meta.rt.host.elab;
+    meta.rt.host.elab=e as *mut Elab<C>;
+    let rt=&mut meta.rt;
+    let source=mk_string(text);
+    mark_persistent(source);
+    rt.host.source=source;
+    let result=rt.call(rt.host.fns.set_file,&[mk_string(file) as u64,source as u64,bx(0) as u64])
+        .and_then(|out|env::est_value(rt,out as O,"diagnostic source").map(dec)).map_err(|Trap(t)|t);
+    meta.rt.host.elab=saved;
+    result
+}
+
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`).
@@ -1706,8 +1754,8 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
     }
     if let Some(p) = m.rt.profile.take() {
-        let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
-            let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
+        let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
+            let mut v: Vec<_> = t.iter().enumerate().filter(|(f, n)| **n > 0 && keep(*f as u32)).map(|(f, &n)| (n, f as u32)).collect();
             v.sort_unstable_by(|a, b| b.cmp(a));
             v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
         };
@@ -1718,18 +1766,18 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
             _ => 1,
         };
         let mut by = [0u64; 3];
-        for (&f, &n) in &p.own {
-            by[kind(f)] += n;
+        for (f, &n) in p.own.iter().enumerate().filter(|(_, n)| **n > 0) {
+            by[kind(f as u32)] += n;
         }
         // Nothing sampled: no Lean code ran since the last report.
-        if !p.own.is_empty() {
+        if by.iter().any(|&n| n != 0) {
             eprintln!(
                 "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
                 by[0] as f64 / 1e6,
                 sync as f64 / 1e6,
                 by[1] as f64 / 1e6,
                 by[2] as f64 / 1e6,
-                top(&p.incl, 60, &|f| p.own.get(&f).copied().unwrap_or(0) >= 500_000),
+                top(&p.incl, 60, &|f| p.own.get(f as usize).copied().unwrap_or(0) >= 500_000),
                 top(&p.own, 40, &|f| kind(f) == 2),
                 top(&p.own, 15, &|f| kind(f) == 0),
                 top(&p.own, 15, &|f| kind(f) == 1)
@@ -2183,6 +2231,24 @@ impl<C: Core> Elab<C> {
             Ok(None) => err(format!("attribute {name} rejects its syntax")),
             Err(msg) => err(msg),
         }
+    }
+
+    /// `cbv`'s attribute data in the current module's environment as Lean code sees it (`Leap.cbvData`), as JSON.
+    pub(crate) fn lean_meta_cbv_data(&mut self) -> R<String> {
+        let Some(meta) = Meta::<C>::get() else { return err("cbv needs the meta layer") };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let rt = &mut meta.rt;
+        let r = (|| {
+            let module = rt.host.elab().module;
+            let env = env::environment(rt, module)?;
+            let out = rt.call(rt.host.fns.cbv_data, &[env.argument(rt, rt.host.fns.cbv_data, 0)])? as O;
+            let s = unsafe { str_ref(out) }.to_string();
+            dec(out);
+            Ok::<String, Trap>(s)
+        })();
+        meta.rt.host.elab = saved;
+        r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))
     }
 
     /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when

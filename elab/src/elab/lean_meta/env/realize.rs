@@ -20,7 +20,17 @@ pub(super) struct Scopes {
     objects: super::super::handles::Objects,
     immutable: Rc<std::cell::RefCell<FxHashMap<usize, usize>>>,
     native_options: Option<NativeOptions>,
+    /// Constant lookups answered in frozen contexts (`lookup_constant`), by context, environment epoch, exporting
+    /// view and name: the constant (retained) or none. A context does not change once frozen; its answers go when its
+    /// slot expires.
+    lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
+    /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
+    /// epoch, exporting view, query, extension, name and the query's other input: the answer, and whether it is a
+    /// Lean object (retained).
+    queries: FxHashMap<QueryKey, (u64, bool)>,
 }
+
+pub(super) type QueryKey = (usize, usize, bool, u8, usize, u32, u64);
 
 struct NativeOptions {
     source: O,
@@ -92,9 +102,52 @@ impl Drop for Root {
 
 unsafe fn drop_root(data: usize) { drop(unsafe { Box::from_raw(data as *mut Root) }); }
 
+/// Lean objects by extension index, each retained by the map.
+pub(in crate::elab::lean_meta) struct Retained<V: Held>(FxHashMap<usize, V>);
+
+/// A map value holding a Lean object.
+pub(in crate::elab::lean_meta) trait Held: Copy {
+    fn object(&self) -> O;
+}
+impl Held for O {
+    fn object(&self) -> O { *self }
+}
+impl Held for (O, usize) {
+    fn object(&self) -> O { self.0 }
+}
+
+impl<V: Held> Default for Retained<V> {
+    fn default() -> Self { Self(FxHashMap::default()) }
+}
+impl<V: Held> Clone for Retained<V> {
+    fn clone(&self) -> Self {
+        for v in self.0.values() { inc(v.object()); }
+        Self(self.0.clone())
+    }
+}
+impl<V: Held> Drop for Retained<V> {
+    fn drop(&mut self) {
+        for v in self.0.values() { dec(v.object()); }
+    }
+}
+impl<V: Held> std::ops::Deref for Retained<V> {
+    type Target = FxHashMap<usize, V>;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+impl<V: Held> std::ops::DerefMut for Retained<V> {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
+}
+impl<'a, V: Held> IntoIterator for &'a Retained<V> {
+    type Item = (&'a usize, &'a V);
+    type IntoIter = std::collections::hash_map::Iter<'a, usize, V>;
+    fn into_iter(self) -> Self::IntoIter { self.0.iter() }
+}
+
+/// The extension view's states and logs, copied on write: a saved view shares them with the current one until
+/// either changes.
 #[derive(Default)]
 pub(super) struct View {
-    base: FxHashMap<usize, O>,
+    base: Shared<Retained<O>>,
     envs: FxHashMap<u32, State>,
     epoch: usize,
     added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
@@ -104,17 +157,17 @@ pub(super) struct View {
     order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     scoped_dependency_layer: usize,
     scoped_entries_layer: usize,
-    scope_log: Vec<ScopeOp>,
-    scope_seen: FxHashMap<usize, usize>,
-    initial: rustc_hash::FxHashSet<usize>,
-    replay_local: rustc_hash::FxHashSet<usize>,
+    scope_log: Shared<Vec<ScopeOp>>,
+    scope_seen: Shared<FxHashMap<usize, usize>>,
+    initial: Shared<rustc_hash::FxHashSet<usize>>,
+    replay_local: Shared<rustc_hash::FxHashSet<usize>>,
     record_module: Option<(Name, String)>,
     visible: Option<crate::shared::Shared<FxHashMap<usize, bool>>>,
     module_error: Option<String>,
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
-    carried: rustc_hash::FxHashSet<usize>,
+    carried: Shared<rustc_hash::FxHashSet<usize>>,
     entries_layer: usize,
-    applied: FxHashMap<usize, (O, usize)>,
+    applied: Shared<Retained<(O, usize)>>,
     found: rustc_hash::FxHashSet<usize>,
     checked_env: Option<CheckedEnvironment>,
 }
@@ -131,16 +184,14 @@ impl Clone for View {
             project: self.project.clone(), carried: self.carried.clone(), entries_layer: self.entries_layer,
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
         };
-        for &s in out.base.values().chain(out.consts.values()) { inc(s); }
-        for &(p, _) in out.applied.values() { inc(p); }
+        for &s in out.consts.values() { inc(s); }
         out
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
-        for &s in self.base.values().chain(self.consts.values()) { dec(s); }
-        for &(p, _) in self.applied.values() { dec(p); }
+        for &s in self.consts.values() { dec(s); }
     }
 }
 
@@ -157,20 +208,35 @@ impl View {
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
-    pub(super) fn capture(exts: &mut Exts) -> Self {
-        let mut view = Self::take(exts);
-        // Derived lookups start empty in an isolated realization; the caller keeps its warmed caches.
-        let envs = std::mem::take(&mut view.envs);
-        let consts = std::mem::take(&mut view.consts);
-        let found = std::mem::take(&mut view.found);
-        let checked_env = view.checked_env.take();
-        let out = view.clone();
-        view.envs = envs;
-        view.consts = consts;
-        view.found = found;
-        view.checked_env = checked_env;
-        view.swap(exts);
-        out
+    /// The current view, its derived lookups left out: they start empty in an isolated realization or a
+    /// restored view, and the caller keeps its warmed caches.
+    pub(super) fn capture(exts: &Exts) -> Self {
+        Self {
+            base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, added_at: exts.added_at.clone(),
+            consts: Default::default(), dependency_layer: exts.dependency_layer, layers_ready: exts.layers_ready,
+            order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
+            scoped_entries_layer: exts.scoped_entries_layer, scope_log: exts.scope_log.clone(), scope_seen: exts.scope_seen.clone(),
+            initial: exts.initial.clone(), replay_local: exts.replay_local.clone(),
+            record_module: exts.record_module.clone(), visible: exts.visible.clone(), module_error: exts.module_error.clone(),
+            project: exts.project.clone(), carried: exts.carried.clone(), entries_layer: exts.entries_layer,
+            applied: exts.applied.clone(), found: Default::default(), checked_env: None,
+        }
+    }
+    /// Whether the current view is this one, captured and not changed since.
+    pub(super) fn is_current(&self, exts: &Exts) -> bool {
+        let same = |a: &Option<Shared<FxHashMap<usize, bool>>>, b: &Option<Shared<FxHashMap<usize, bool>>>| match (a, b) {
+            (Some(a), Some(b)) => Shared::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        Shared::ptr_eq(&self.base, &exts.base) && self.epoch == exts.epoch && self.added_at.ptr_eq(&exts.added_at)
+            && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
+            && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
+            && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
+            && Shared::ptr_eq(&self.scope_seen, &exts.scope_seen) && Shared::ptr_eq(&self.initial, &exts.initial)
+            && Shared::ptr_eq(&self.replay_local, &exts.replay_local) && self.record_module == exts.record_module
+            && same(&self.visible, &exts.visible) && self.module_error == exts.module_error
+            && Shared::ptr_eq(&self.project, &exts.project) && Shared::ptr_eq(&self.carried, &exts.carried)
+            && self.entries_layer == exts.entries_layer && Shared::ptr_eq(&self.applied, &exts.applied)
     }
 }
 
@@ -203,6 +269,18 @@ impl Scopes {
         loop {
             let expired = std::mem::take(&mut *self.expired.borrow_mut());
             let any_expired = !expired.is_empty();
+            for &id in &expired {
+                self.lookups.retain(|k, v| {
+                    if k.0 != id { return true; }
+                    if let Some(o) = *v { dec(o); }
+                    false
+                });
+                self.queries.retain(|k, &mut (v, object)| {
+                    if k.0 != id { return true; }
+                    if object { dec(v as O); }
+                    false
+                });
+            }
             for id in expired {
                 debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
                 // Weak references keep the entire Context allocation reserved after its fields die.
@@ -216,6 +294,25 @@ impl Scopes {
             drop(retired);
         }
         collected
+    }
+    /// The answer of a lookup `lookup_constant` made in a frozen context, if it made it (the constant borrowed).
+    pub(super) fn lookup(&self, key: (usize, usize, bool, u32)) -> Option<Option<O>> {
+        self.lookups.get(&key).copied()
+    }
+    /// Keep a frozen context's lookup answer (`value` retained).
+    pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
+        if let Some(o) = value { inc(o); }
+        if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
+    }
+    /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
+    pub(super) fn query(&self, key: QueryKey) -> Option<u64> {
+        self.queries.get(&key).map(|&(v, _)| v)
+    }
+    /// Keep a frozen context's query answer (`value` retained when it is a Lean object).
+    pub(super) fn keep_query(&mut self, key: QueryKey, value: u64, object: bool) {
+        let object = object && !is_scalar(value as O);
+        if object { inc(value as O); }
+        if let Some((old, true)) = self.queries.insert(key, (value, object)) { dec(old as O); }
     }
     pub(super) fn root(&self, id: usize) -> Root {
         Root { id, context: Some(self.context(id)), retired: self.retired.clone() }
@@ -668,9 +765,15 @@ mod tests {
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
         assert_eq!(unsafe { (*checked.0).rc }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());
+        assert!(captured.is_current(&exts));
         let project = exts.intern_module("Project");
         exts.order.push((project, false));
         assert_eq!(captured.order.len(), 1);
+        assert!(!captured.is_current(&exts));
+        let again = View::capture(&exts);
+        exts.base.insert(4, bx(14));
+        assert!(again.base.is_empty());
+        assert!(!again.is_current(&exts));
         exts.added_at.insert(10, 8);
         exts.added_at.insert(20, 9);
         assert_eq!(captured.added_at.get(&10), Some(&3));

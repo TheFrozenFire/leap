@@ -433,6 +433,11 @@ pub struct Meta {
     pub env: Env,
     /// Changes to the environment's metadata and module views, including restored branches.
     pub(crate) environment_generation: u64,
+    /// Changes to the instance tables and other checkpointed metadata that come without a new generation (the
+    /// scope's local instances, module views).
+    entries_version: u64,
+    /// The tables of the last environment checkpoint, with what they depend on.
+    checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
@@ -700,6 +705,8 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             environment_generation: 0,
+            entries_version: 0,
+            checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
             kernel_pending: Vec::new(),
@@ -725,6 +732,7 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
+        self.checkpoint_tables.take();
         self.lasting_persist();
         self.aux.clear();
         self.opts = self.project_opts;

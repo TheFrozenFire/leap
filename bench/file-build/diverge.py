@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Compare the source tactic nodes recorded by stock and native InfoTrees."""
+"""Compare elaborated declaration terms and source checkpoints from stock and native InfoTrees."""
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+COMPARATOR = ROOT / 'elab/target/release/leap-elab'
 SCRATCH = Path.home() / 'code/leap-scratch'
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly',
@@ -91,7 +93,7 @@ def term_differences(stock, native):
 
 def render_step(row):
     step = row['stock'] or row['native']
-    lines = [f"L{step['line']} {step['tactic'].strip()} [{row['status']}]"]
+    lines = [f"{location(step)} {step['tactic'].strip()} [{row['status']}]"]
     for side in ('stock', 'native'):
         node = row[side]
         lines.append(f'{side} after:\n' + (node['after'] if node else '(no recorded node)'))
@@ -100,7 +102,7 @@ def render_step(row):
 
 def detail(row):
     step = row['stock'] or row['native']
-    lines = [f"First recorded goal divergence: L{step['line']} {step['tactic'].strip()}"]
+    lines = [f"First recorded goal divergence: {location(step)} {step['tactic'].strip()}"]
     for side in ('stock', 'native'):
         node = row[side]
         lines.extend([f'{side} before:\n{node["before"]}', f'{side} after:\n{node["after"]}'])
@@ -109,14 +111,14 @@ def detail(row):
     return '\n\n'.join(lines)
 
 
-def declaration_differences(binary, envdir, module, command, native, env):
+def declaration_differences(envdir, module, command, native, env):
     """Compare the selected declarations under the module contract, including hygienic-name sharing."""
     diagnostic = native / 'command.bin'
     if not diagnostic.is_file():
         raise RuntimeError(f'probe did not save command terms: {diagnostic}')
     names = (envdir / 'modules/modules.txt').read_text().splitlines()
     stock = envdir / f'modules/{names.index(module)}.bin'
-    result = subprocess.run([str(binary), 'equiv', str(stock), str(diagnostic)], env=env,
+    result = subprocess.run([str(COMPARATOR), 'equiv', str(stock), str(diagnostic)], env=env,
                             text=True, capture_output=True, check=True)
     differences = []
     for name in command['declarations']:
@@ -124,10 +126,163 @@ def declaration_differences(binary, envdir, module, command, native, env):
             if line.startswith(f'differs {name}: '):
                 field = line.removeprefix(f'differs {name}: ')
                 selector = name + ('@type' if field == 'type' else '')
-                detail = subprocess.run([str(binary), 'equiv-show', str(stock), str(diagnostic), selector, '12'],
+                detail = subprocess.run([str(COMPARATOR), 'equiv-show', str(stock), str(diagnostic), selector, '12'],
                                         env=env, text=True, capture_output=True, check=True).stdout
-                differences.append({'name': name, 'field': field, 'detail': detail})
+                subterm = structural_difference(COMPARATOR, stock, diagnostic, name, env) if field in {'type', 'value'} else None
+                differences.append({'name': name, 'field': field, 'detail': detail, 'subterm': subterm})
     return differences
+
+
+def structural_difference(binary, stock, native, selector, env, reference=None):
+    result = subprocess.run([str(binary), 'equiv-diff', str(stock), str(native), selector, *(['--corpus', str(reference)] if reference else [])],
+                            env=env, text=True, capture_output=True, check=True)
+    difference = json.loads(result.stdout)
+    if difference and 'error' in difference:
+        raise RuntimeError(difference['error'] + ': ' + selector)
+    return difference
+
+
+def matching_checkpoint(difference, checkpoints):
+    """Recover a producing checkpoint only when both structural signatures match the differing subterms."""
+    if not difference or difference['stockShape'] == difference['nativeShape']:
+        return None
+    for row in checkpoints:
+        for field in ['value', 'binderType', 'expected']:
+            if (row['stock'].get(field + 'Shape') == difference['stockShape'] and
+                    row['native'].get(field + 'Shape') == difference['nativeShape']):
+                return {'field': field, 'stock': row['stock'], 'native': row['native']}
+    return None
+
+
+def location(node):
+    return f"corpus syntax {node['syntaxPath']}" if 'syntaxPath' in node else f"L{node['line']}"
+
+
+def render_declaration(d):
+    result = f"Declaration divergence: {d['name']} ({d['field']})"
+    subterm = d.get('subterm')
+    if subterm:
+        result += f"\nFirst differing subterm: {'.'.join(subterm['path'])} ({subterm['reason']})"
+        result += f"\nstock: {subterm['stock']}\nnative: {subterm['native']}"
+        checkpoint = subterm.get('checkpoint')
+        if checkpoint:
+            node = checkpoint['stock']
+            result += f"\nMatching elaboration checkpoint: {location(node)} {node['kind']} ({checkpoint['field']})"
+        else:
+            result += '\nNo matching producing checkpoint was retained.'
+    else:
+        result += '\n' + d['detail']
+    return result
+
+
+def positioned_corpus(row):
+    """Corpus trees have no file positions; give each node a stable path in a diagnostic syntax listing."""
+    row = copy.deepcopy(row)
+    source = bytearray()
+    paths = {}
+    def visit(node, path):
+        if node is None:
+            return
+        start = len(source)
+        label = '.'.join(map(str, node.get('k', node.get('i', [])))) if 'a' not in node else repr(node['a'])
+        source.extend(f'{path}: {label}\n'.encode())
+        paths[start] = path
+        for i, child in enumerate(node.get('c', [])):
+            visit(child, f'{path}.c[{i}]')
+        node['diagnosticRange'] = [start, len(source)]
+    for i, preamble in enumerate(row['preamble']):
+        visit(preamble, f'preamble[{i}]')
+    visit(row['decl'], 'decl')
+    return row, source.decode(), paths
+
+
+def has_by(node):
+    """Use the verification board's term/tactic partition."""
+    return isinstance(node, dict) and (node.get('k') == ['Lean', 'Parser', 'Term', 'byTactic'] or
+                                      any(has_by(c) for c in node.get('c', [])))
+
+
+def select_corpus_line(rows, project, part, index):
+    if index < 0:
+        raise RuntimeError('corpus indices are zero-based and must be nonnegative')
+    selected = [(i, row) for i, row in enumerate(rows)
+                if project is None or row['project'] == project and ('tac' if has_by(row['decl']) else 'term') == part]
+    if index >= len(selected):
+        raise RuntimeError(f'corpus index {index} is outside the {len(selected)} selected lines')
+    return selected[index]
+
+
+def run_corpus(args, binary, image, out):
+    verification = args.project == 'verification'
+    if verification:
+        source_project, part, index = args.module, args.selector, args.index
+        global_index, original = select_corpus_line(read_rows(SCRATCH / 'verif-elab/corpus.jsonl'), source_project, part, index)
+        project = PROJECTS[source_project]
+        envdir = SCRATCH / f'verif-elab/{source_project}-env'
+        snapshot = SCRATCH / f'snap/{source_project}'
+        export = envdir / 'export.ndjson'
+        imports = SCRATCH / f'verif-elab/{source_project}/imports.txt'
+        options = {}
+    else:
+        try:
+            index = int(args.module)
+        except ValueError:
+            raise RuntimeError('mathlib requires a zero-based term-elab corpus index')
+        global_index, original = select_corpus_line(read_rows(SCRATCH / 'term-elab/run2/corpus.jsonl'), None, None, index)
+        source_project, part = 'mathlib', 'term'
+        project = SCRATCH / 'ml-check'
+        snapshot = SCRATCH / 'snap/mathlib'
+        export = SCRATCH / 'term-elab/mathlib-binders.ndjson'
+        imports = SCRATCH / 'term-elab/mathlib-modules/modules.txt'
+        options = {'autoImplicit': False, 'maxSynthPendingDepth': 3}
+    args.corpus_index = index
+    args.module = original['module']
+    args.selector = '.'.join(map(str, original['name']))
+    row, source, paths = positioned_corpus(original)
+    row['diagnosticOptions'] = options
+    (out / 'syntax.txt').write_text(source)
+    (out / 'corpus.jsonl').write_text(json.dumps(row) + '\n')
+    env = os.environ.copy()
+    if verification:
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+    else:
+        env['LEAN_PATH'] = subprocess.run([str(LEAN.parent / 'lake'), 'env', 'printenv', 'LEAN_PATH'], cwd=project,
+                                         text=True, capture_output=True, check=True).stdout.strip()
+        env['LEAN_PATH'] = ':'.join(str((project / p).resolve()) for p in env['LEAN_PATH'].split(':'))
+    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+    env['LEAP_LEAN_IMPORTS'] = str(imports)
+    with (out / 'stock.log').open('w') as log:
+        subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), 'corpus', str(out / 'corpus.jsonl'), str(out), *args.trace],
+                       cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    command = json.loads((out / 'command.json').read_text())
+    command.update(corpusIndex=index, globalCorpusIndex=global_index, sourceProject=source_project, part=part)
+    command['syntaxPaths'] = paths
+    overlay_search_path(out / 'prefix', env['LEAN_PATH'].split(':'))
+    env['LEAN_PATH'] = str(out / 'prefix') + ':' + env['LEAN_PATH']
+    exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+    with (out / 'prefix.log').open('w') as log:
+        if not exporter.is_file():
+            subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'], cwd=ROOT / 'bench/term-elab/export', env=env,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        modules = out / 'stock-modules'
+        subprocess.run([str(exporter), f'--modules={modules}', command['prefixModule'], '--', command['prefixModule']],
+                       cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    names = (modules / 'modules.txt').read_text().splitlines()
+    stock = modules / f"{names.index(command['prefixModule'])}.bin"
+    native = out / 'native'
+    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+    with (out / 'native.log').open('w') as log:
+        result = subprocess.run([str(binary), 'corpus-dump', str(snapshot), str(out / 'corpus.jsonl'),
+                                 str(export), str(native), *args.trace],
+                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    status = read_rows(native / 'elab.jsonl') if (native / 'elab.jsonl').is_file() else []
+    complete = bool(result.returncode == 0 and status and status[-1]['ok'])
+    declarations = []
+    if complete:
+        difference = structural_difference(COMPARATOR, stock, native / 'command.bin', command['stockDeclaration'] + '=' + args.selector, env, reference=snapshot)
+        if difference:
+            declarations.append({'name': difference['nativeDeclaration'], 'field': difference['field'], 'detail': '', 'subterm': difference})
+    return command, native, env, result, status, complete, declarations
 
 
 def mask_source(raw, ranges):
@@ -224,10 +379,6 @@ def cleanup_prefix_cache(native):
 
 
 def run(args):
-    project = PROJECTS[args.project]
-    source = project / (args.module.replace('.', '/') + '.lean')
-    if not source.is_file():
-        raise RuntimeError(f'no pinned module source: {source}')
     binary = args.bin.resolve()
     if not binary.is_file():
         raise RuntimeError(f'build the elaborator first: cargo build --release --manifest-path {ROOT}/elab/Cargo.toml')
@@ -241,37 +392,62 @@ def run(args):
         raise RuntimeError(f'output directory must be empty: {out}')
     args.out = out
     args.created_output = True
-    envdir = SCRATCH / f'verif-elab/{args.project}-env'
-    env = os.environ.copy()
-    env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
-    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
-    with (out / 'stock.log').open('w') as log:
-        subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
-                        str(source), args.selector, str(out), *args.trace], cwd=project, env=env,
-                       stdout=log, stderr=subprocess.STDOUT, check=True)
-    command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, env)
-    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
-    native = out / 'native'
-    with (out / 'native.log').open('w') as log:
-        result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(modules),
-                                 str(metadata), str(out / 'environment/parse.jsonl'),
-                                 str(native), args.module, str(command['start']), str(command['end']), *args.trace],
-                                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-    if not (native / 'tactics.jsonl').is_file():
-        raise RuntimeError(f'binary does not support tactic-dump; see {out}/native.log')
-    status = read_rows(native / 'status.jsonl') if (native / 'status.jsonl').is_file() else []
+    if args.project in {'mathlib', 'verification'}:
+        command, native, env, result, status, complete, declarations = run_corpus(args, binary, image, out)
+    else:
+        project = PROJECTS[args.project]
+        source = project / (args.module.replace('.', '/') + '.lean')
+        if not source.is_file():
+            raise RuntimeError(f'no pinned module source: {source}')
+        envdir = SCRATCH / f'verif-elab/{args.project}-env'
+        env = os.environ.copy()
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+        env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+        with (out / 'stock.log').open('w') as log:
+            subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
+                            str(source), args.selector, str(out), *args.trace], cwd=project, env=env,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, env)
+        env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+        native = out / 'native'
+        with (out / 'native.log').open('w') as log:
+            result = subprocess.run([str(binary), 'tactic-dump', str(checkout), str(modules),
+                                     str(metadata), str(out / 'environment/parse.jsonl'),
+                                     str(native), args.module, str(command['start']), str(command['end']), *args.trace],
+                                    cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+        if not (native / 'tactics.jsonl').is_file():
+            raise RuntimeError(f'binary does not support tactic-dump; see {out}/native.log')
+        status = read_rows(native / 'status.jsonl') if (native / 'status.jsonl').is_file() else []
+        complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
+        declarations = declaration_differences(envdir, args.module, command, native, env) if complete else []
     stock = read_rows(out / 'stock.jsonl')
     ours = read_rows(native / 'tactics.jsonl')
+    if args.project in {'mathlib', 'verification'}:
+        source_tactics = {(r['start'], r['end']): r['tactic'] for r in stock}
+        for row in [*stock, *ours]:
+            if row['start'] in command['syntaxPaths']:
+                row['syntaxPath'] = command['syntaxPaths'][row['start']]
+            row['tactic'] = source_tactics.get((row['start'], row['end']), row['kind'])
     rows, first = compare(stock, ours)
-    complete = bool(result.returncode == 0 and status and status[-1]['status'] == 'probed')
-    declarations = declaration_differences(binary, envdir, args.module, command, native, env) if complete else []
-    terms = term_differences(read_rows(out / 'stock-terms.jsonl'), read_rows(native / 'terms.jsonl'))
+    def checkpoints(path):
+        values = [r for r in read_rows(path) if (args.project in {'mathlib', 'verification'} or command['start'] <= r['start']) and r['end'] <= command['end']]
+        if args.project in {'mathlib', 'verification'}:
+            for r in values:
+                if r['start'] in command['syntaxPaths']:
+                    r['syntaxPath'] = command['syntaxPaths'][r['start']]
+        return values
+    terms = term_differences(checkpoints(out / 'stock-terms.jsonl'), checkpoints(native / 'terms.jsonl'))
     do_terms = term_differences(read_rows(out / 'stock-do.jsonl'), read_rows(native / 'do.jsonl'))
+    for d in declarations:
+        if d.get('subterm'):
+            d['subterm']['checkpoint'] = matching_checkpoint(d['subterm'], [*do_terms, *terms])
     gaps = sum(r['status'] == 'recording gap' for r in rows)
     if first:
         summary = detail(first)
+        if declarations:
+            summary += '\n\n' + '\n\n'.join(render_declaration(d) for d in declarations)
     elif declarations:
-        summary = '\n\n'.join(f'Declaration divergence: {d["name"]} ({d["field"]})\n{d["detail"]}' for d in declarations)
+        summary = '\n\n'.join(render_declaration(d) for d in declarations)
     elif not complete:
         summary = 'No goal divergence in the recorded steps; native elaboration stopped before completing the declaration.'
     elif gaps:
@@ -284,6 +460,8 @@ def run(args):
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
               'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'doDifferences': do_terms[:100], 'steps': rows}
+    if args.project in {'mathlib', 'verification'} and (native / 'gate.jsonl').is_file():
+        report['corpusGate'] = read_rows(native / 'gate.jsonl')
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
     for label, path in [('stock', out / 'stock.messages'), ('native', native / f'{args.module}.messages')]:
@@ -291,7 +469,7 @@ def run(args):
             messages.append(f'{label} messages and traces:\n{path.read_text()}')
     text = summary + '\n\n' + '\n\n'.join(render_step(r) for r in rows)
     if status and not complete:
-        text += '\n\nNative stopped:\n' + json.dumps(status[-1], ensure_ascii=False)
+        text += '\n\nNative stopped:\n' + (status[-1].get('reason') or status[-1].get('error') or json.dumps(status[-1], ensure_ascii=False))
     if result.returncode:
         text += f'\n\nNative process exited {result.returncode}; see native.log.'
     if messages:
@@ -299,7 +477,7 @@ def run(args):
     for label, checkpoints in [('Live do checkpoint', do_terms), ('Term checkpoint', terms)]:
         for row in checkpoints[:20]:
             node = row['stock']
-            text += f'\n\n{label} L{node["line"]}: {node["source"]}\n'
+            text += f'\n\n{label} {location(node)}: {node["source"]}\n'
             for side in ['stock', 'native']:
                 r = row[side]
                 text += f'{side} expected: {r["expected"]}\n{side} value: {r["value"]}\n'
@@ -313,24 +491,30 @@ def run(args):
     if result.returncode:
         print(f'Native process exited {result.returncode}; see {out}/native.log')
     if status and not complete:
-        print('Native stopped:', status[-1].get('reason', status[-1]['status']).splitlines()[0])
+        print('Native stopped:', (status[-1].get('reason') or status[-1].get('error') or status[-1].get('status', 'elaboration failed')).splitlines()[0])
     print(f'{len(rows)} source steps; {gaps} recording gaps. Report: {out}/report.txt')
     return 1 if first or declarations or not complete or gaps else 0
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
-    parser.add_argument('project', choices=PROJECTS)
-    parser.add_argument('module')
-    parser.add_argument('selector', help='declaration name (full or suffix), or source line')
+    parser = argparse.ArgumentParser(prog='diverge.sh', description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
+    parser.add_argument('project', choices=[*PROJECTS, 'mathlib', 'verification'])
+    parser.add_argument('module', help='project module, Mathlib index, or verification project')
+    parser.add_argument('selector', nargs='?', help='declaration/line, or verification part (term/tac)')
+    parser.add_argument('index', nargs='?', type=int, help='zero-based verification part index')
     parser.add_argument('--bin', type=Path, default=ROOT / 'elab/target/release/leap-elab', help='instrumented leap-elab binary, with its matching checkout Lean image')
     parser.add_argument('--trace', action='append', default=[], metavar='CLASS', help='enable a Lean trace class on both sides (repeatable)')
     parser.add_argument('--out', type=Path, help='empty output directory (default: scratch/diverge-*)')
     args = parser.parse_args()
+    if args.project == 'verification':
+        if args.module not in PROJECTS or args.selector not in {'term', 'tac'} or args.index is None:
+            parser.error('use verification PROJECT {term|tac} INDEX (zero-based board index)')
+    elif args.index is not None or (args.project == 'mathlib') == (args.selector is not None):
+        parser.error('use PROJECT MODULE DECLARATION_OR_LINE, mathlib INDEX, or verification PROJECT {term|tac} INDEX')
     args.created_output = False
     try:
         return run(args)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f'diverge: {error}', file=sys.stderr)
         if args.out:
             print(f'Logs: {args.out.resolve()}', file=sys.stderr)
@@ -338,7 +522,7 @@ def main():
     finally:
         if args.created_output:
             cleanup_prefix_cache(args.out / 'native')
-            for path in ['environment', 'prefix', 'source', 'native/deps']:
+            for path in ['environment', 'prefix', 'source', 'stock-modules', 'native/deps']:
                 shutil.rmtree(args.out / path, ignore_errors=True)
 
 

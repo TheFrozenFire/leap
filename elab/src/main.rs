@@ -75,6 +75,12 @@ fn command() {
             let depth = args.get(5).map_or(6, |d| d.parse().expect("a depth"));
             println!("{}", build::equiv::show_difference(&read(2), &read(3), &args[4], depth));
         }
+        Some("equiv-diff") => {
+            // equiv-diff STOCK.bin OURS.bin NAME[=OURNAME] [--corpus ENV]: structural subterm and path as JSON.
+            let read = |i: usize| std::fs::read(&args[i]).unwrap_or_else(|e| panic!("{}: {e}", args[i]));
+            let corpus=args.get(5).filter(|s|s.as_str()=="--corpus").map(|_|std::path::Path::new(&args[6]));
+            println!("{}",build::equiv::term_difference(&read(2),&read(3),&args[4],corpus));
+        }
         Some("build-env") => {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
             // reusing DIR's snapshot up to the first module that changed since it was built.
@@ -112,6 +118,22 @@ fn command() {
             // --module-env, each declaration sees its module's environment (its import closure and itself),
             // otherwise the whole snapshot's.
             run(elab::Elab::new(load(&args[2])), &args);
+        }
+        Some("corpus-dump") => {
+            // corpus-dump ENV LINE.jsonl EXPORT OUT: replay one positioned corpus line and retain its terms.
+            let mut m=load(&args[2]);
+            m.modules=Some(modules::Modules::load(std::path::Path::new(&args[2]),&mut m.st.names,&m.env));
+            let out=std::path::Path::new(&args[5]);
+            let source=out.parent().unwrap().join("syntax.txt");
+            let state:serde_json::Value=serde_json::from_slice(&std::fs::read(out.parent().unwrap().join("command.json")).unwrap()).unwrap();
+            tactic_dump::init(&source,out,0,state["end"].as_u64().unwrap() as u32,&args[6..]);
+            let options: Vec<_> = state["options"].as_object().expect("corpus options").iter()
+                .map(|(name, value)| (name.clone(), value.to_string())).collect();
+            for (name, value) in &options { m.project_opts.set(name, value); }
+            let mut e=elab::Elab::new(m);
+            e.project_options.extend(options);
+            tactic_dump::options(&mut e);
+            run::run(&mut e,&args[3],&args[4],&args[5],&run::Options {only:None,verbose:false,module_env:true});
         }
         Some("replay") => {
             // replay ENV LOGDIR [--only RANGES] [-v]: run the core over a query log.

@@ -22,7 +22,8 @@ lanes=(
   "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
   "files-aeneas files-compstark"
 )
-tree=/home/agent/validate/tree
+# A VM lane works in /home/agent/validate/tree there; a host lane in a worktree of its slot's own (lane()).
+host=$HOME/code/leap-scratch/validate-host
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
@@ -33,9 +34,21 @@ products=$(mktemp -d)
 trap 'rm -rf "$products"' EXIT
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 
-# up ID: prepare the leased VM: SHA checked out at $tree, the shared data synced, OUT cleared.
+# on ID CMD: CMD on the lane's slot: in a shell here for a host slot, over ssh for a VM.
+on() { if is_host "$1"; then bash -c "$2"; else vm_ssh "$1" "$2"; fi; }
+
+# up ID: prepare the leased slot: SHA checked out at $tree; on a VM also the shared data synced and OUT cleared.
 up() {
   local id=$1
+  if is_host "$id"; then
+    mkdir -p "$host"
+    [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha"
+    git -C "$tree" checkout -q --detach -f "$sha"
+    git -C "$tree" clean -fdq
+    mkdir -p "$host/target-$id"
+    ln -sfn "$host/target-$id" "$tree/elab/target"
+    return
+  fi
   vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target
   vm_ssh "$id" "rm -rf $out && mkdir -p $out"
   sync_shared "$id" >> "$out/vm-$id.log" 2>&1
@@ -47,8 +60,15 @@ up() {
 # builds first. The VM is released when the lane ends, however it ends.
 # lane I [PARTS]: lane I's parts (or PARTS) on a VM it leases for key validate-lane-I.
 lane() {
-  local i=$1 parts id group part t vtype rerun
+  local i=$1 parts id group part t vtype rerun tree partsh
   if [ $# -gt 1 ]; then parts=$2; else parts=${lanes[$1]}; fi
+  # Parts an earlier, stopped run of SHA completed are taken over (below); a lane with nothing left leases nothing,
+  # except lane 0 while another lane still needs its build.
+  local todo=
+  for part in ${parts//+/ }; do grep -qx "$part" "$out/complete.txt" 2>/dev/null || todo=1; done
+  if [ -z "$todo" ]; then
+    [ "$i" = 0 ] && grep -vqxF -f <(cat "$out/complete.txt"; echo) "$out/parts.txt" || { touch "$products/synced-$i"; return 0; }
+  fi
   # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
   if [ "$i" != 0 ]; then
     until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
@@ -57,19 +77,31 @@ lane() {
   fi
   # The shared data's lock is the main process's to release.
   shared_read_unlock
-  lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
+  # Validation's leases go ahead of workers' (every landing waits on it).
+  REMOTE_PRIORITY=1 lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
+  if is_host "$id"; then tree=$host/$id partsh=$repo/bench/validate-part.sh; else tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh; fi
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
   up "$id"
+  # A host lane reads the host's shared data until it ends: it holds the lock (shared) itself, taken while the
+  # validation still holds it, so that no waiting regeneration slips in between.
+  if is_host "$id"; then
+    exec {LANE_SHARED_FD}>> "$R/shared.lock"
+    flock -s "$LANE_SHARED_FD"
+  fi
   touch "$products/synced-$i"
-  vtype=$(bo info "$id" | jq -r .sandbox.type)
+  if is_host "$id"; then vtype=host; else vtype=$(bo info "$id" | jq -r .sandbox.type); fi
   echo "$id ($vtype) up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
     # The build's target shapes the binary's instructions; its processor does not.
-    echo "target $(grep -o 'target-cpu=[a-z0-9]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
-    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
+    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
+    if is_host "$id"; then
+      timeout 2400 bash -c "source '$REMOTE_DIR/lib.sh'; host_run $id bash -c 'cd $tree/elab && ./build.sh && cd lean-meta && lake build -q'" > "$out/build.log" 2>&1 &&
+        cp "$tree/elab/target/release/leap-elab" "$products/" && cp -a "$tree/elab/lean-meta/.lake" "$products/" && touch "$products/built" ||
+        touch "$products/failed"
+    elif vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       touch "$products/built"
@@ -80,27 +112,35 @@ lane() {
   else
     until [ -e "$products/built" ] || [ -e "$products/failed" ]; do sleep 5; done
     [ -e "$products/built" ] || return 0
-    vm_ssh "$id" "mkdir -p $tree/elab/target/release"
-    vm_rsync "$id" -a "$products/leap-elab" "$id:$tree/elab/target/release/"
-    vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
+    if is_host "$id"; then
+      mkdir -p "$tree/elab/target/release"
+      cp "$products/leap-elab" "$tree/elab/target/release/"
+      rm -rf "$tree/elab/lean-meta/.lake" && cp -a "$products/.lake" "$tree/elab/lean-meta/"
+    else
+      vm_ssh "$id" "mkdir -p $tree/elab/target/release"
+      vm_rsync "$id" -a "$products/leap-elab" "$id:$tree/elab/target/release/"
+      vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
+    fi
   fi
   [ -e "$products/built" ] || return 0
   for group in $parts; do
     for part in ${group//+/ }; do
+      ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
       (
         t=$(date +%s)
-        oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
+        oom=$(on "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
         status=$(run_part "$id" "$part")
         why=$(part_incomplete "$id" "$part" "$status")
-        state=$(bo info "$id" | jq -r .sandbox.state)
+        if is_host "$id"; then state=host; else state=$(bo info "$id" | jq -r .sandbox.state); fi
         cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
         echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
         echo "$part $cpu, $vtype" >> "$out/cpus.txt"
-        [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
+        # (The host's count covers all its processes: there an out-of-memory kill shows as exit 137.)
+        is_host "$id" || [ "$(on "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
         [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
         if [ -n "$why" ]; then
           # Its partial results never reach the board; on its first try it runs again on a VM of its own.
-          vm_ssh "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
+          on "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
           if [ "${i#rerun-}" = "$i" ]; then
             echo "$part" >> "$products/rerun-$i"
             say "validation part $part on $id is incomplete ($why); it runs again on a VM of its own"
@@ -113,10 +153,10 @@ lane() {
     done
     wait
   done
-  # The parts' results that validate-board.sh reads and keeps, and their logs.
-  vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
+  # The parts' results that validate-board.sh reads and keeps, and their logs (a host lane wrote them in OUT).
+  is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
     --include='/files/*/status.jsonl' --include='/files/*/memory.json' --exclude='*' "$id:$out/" "$out/"
-  vm_ssh "$id" "rm -rf $out"
+  is_host "$id" || vm_ssh "$id" "rm -rf $out"
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
     (lane "rerun-$rerun" "$rerun") &
@@ -129,7 +169,14 @@ lane() {
 # not ended after 45 minutes, 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
   local id=$1 part=$2 f=$out/.part-$2 t down=0 status
-  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" /home/agent/validate/validate-part.sh $tree $out $part; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
+  if is_host "$id"; then
+    status=0
+    timeout 2700 bash -c "source '$REMOTE_DIR/lib.sh'; host_run $id bash -c 'grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $tree $out $part'" \
+      > "$out/part-$part.log" 2>&1 || status=$?
+    echo "$status"
+    return
+  fi
+  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $tree $out $part; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
   t=$(date +%s)
   while :; do
     sleep 15
@@ -162,15 +209,33 @@ part_incomplete() {
   local id=$1 part=$2 status=$3 s=/home/agent/code/leap-scratch
   [ "$status" = 0 ] || { echo "exit $status"; return; }
   case $part in
-    term) vm_ssh "$id" "n=\$(wc -l < $s/term-elab/run2/corpus.jsonl); for f in elab gate; do [ \"\$(wc -l < $out/term/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$f.jsonl lacks lines\"; done" ;;
+    term) on "$id" "n=\$(wc -l < $s/term-elab/run2/corpus.jsonl); for f in elab gate; do [ \"\$(wc -l < $out/term/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$f.jsonl lacks lines\"; done" ;;
     verification-*)
       local p=${part#verification-}
-      vm_ssh "$id" "for x in term tac; do d=$out/verification/\$x/$p; n=\$(wc -l < \$d/corpus.jsonl 2>/dev/null); for f in elab gate; do [ -n \"\$n\" ] && [ \"\$(wc -l < \$d/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$x \$f.jsonl lacks lines\"; done; done" ;;
+      on "$id" "for x in term tac; do d=$out/verification/\$x/$p; n=\$(wc -l < \$d/corpus.jsonl 2>/dev/null); for f in elab gate; do [ -n \"\$n\" ] && [ \"\$(wc -l < \$d/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$x \$f.jsonl lacks lines\"; done; done" ;;
     files-*)
       local p=${part#files-}
-      vm_ssh "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
+      on "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
+
+# An earlier run of SHA beside OUT that was stopped before its board (no passes.txt) hands over the parts it completed.
+for prev in "$(dirname "$out")"/*; do
+  [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
+  for part in $(cat "$prev/complete.txt" 2>/dev/null); do
+    ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    for r in $(part_results "$part"); do
+      src=$prev${r#"$out"}
+      [ -e "$src" ] && mkdir -p "$(dirname "$r")" && cp -a "$src" "$(dirname "$r")/"
+    done
+    for l in term.log "verification-${part#verification-}.log" "files/${part#files-}.log" "part-$part.log"; do
+      [ ! -e "$prev/$l" ] || { mkdir -p "$(dirname "$out/$l")"; cp -a "$prev/$l" "$out/$l"; }
+    done
+    grep "^$part " "$prev/cpus.txt" >> "$out/cpus.txt" 2>/dev/null || true
+    echo "$part" >> "$out/complete.txt"
+    echo "$part: taken over from $(basename "$prev")" >> "$out/timing.txt"
+  done
+done
 
 pids=()
 for i in "${!lanes[@]}"; do

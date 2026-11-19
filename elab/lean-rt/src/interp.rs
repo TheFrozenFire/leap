@@ -69,6 +69,8 @@ enum Entry<H: Host> {
     Prim(Prim<H>, u64),
     /// A constant's value, once computed (persistent).
     Const(u64),
+    /// Native code, through its adapter.
+    Native(crate::native::Adapter),
 }
 
 impl<H: Host> Clone for Entry<H> {
@@ -217,14 +219,16 @@ pub struct Profile {
     pub every: u64,
     pub clock: fn() -> u64,
     last: u64,
-    pub incl: FxHashMap<u32, u64>,
-    pub own: FxHashMap<u32, u64>,
-    seen: rustc_hash::FxHashSet<u32>,
+    /// Totals indexed by the runtime's dense function IDs.
+    pub incl: Vec<u64>,
+    pub own: Vec<u64>,
+    seen: Vec<u64>,
+    sample_id: u64,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { calls: 0, every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default(), seen: Default::default() }
+        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), seen: Vec::new(), sample_id: 0 }
     }
     fn call(&mut self, frames: &[u32]) {
         self.calls += 1;
@@ -235,16 +239,29 @@ impl Profile {
         // The clock steps back when instructions are excluded after the fact: nothing is charged then.
         let d = now.saturating_sub(self.last);
         self.last = now;
-        self.seen.clear();
+        if d == 0 { return; }
+        self.sample_id = self.sample_id.wrapping_add(1);
+        if self.sample_id == 0 {
+            self.seen.fill(0);
+            self.sample_id = 1;
+        }
         for &f in frames {
-            if self.seen.insert(f) {
-                *self.incl.entry(f).or_default() += d;
+            let f = f as usize;
+            if f >= self.seen.len() {
+                let len = (f + 1).next_power_of_two();
+                self.seen.resize(len, 0);
+                self.incl.resize(len, 0);
+                self.own.resize(len, 0);
+            }
+            if self.seen[f] != self.sample_id {
+                self.seen[f] = self.sample_id;
+                self.incl[f] += d;
             }
         }
         if let Some(&f) = frames.last() {
-            *self.own.entry(f).or_default() += d;
+            self.own[f as usize] += d;
         }
-        // Attribution walks the stack and updates maps. Keep those instructions out of the next sample.
+        // Keep the attribution work out of the next sample.
         self.last = (self.clock)();
     }
     /// Restart the clock (after time spent outside the interpreter).
@@ -322,6 +339,8 @@ pub struct Fun<H: Host> {
     pub code: Option<&'static Prog>,
     /// Whether the host replaces it (`over`).
     pub host: bool,
+    /// Its native code, when loaded ([`Rt::load_native`]).
+    pub native: Option<crate::native::NativeFn>,
 }
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
@@ -571,11 +590,13 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
+    /// Native code, once loaded.
+    pub(crate) native: Option<Box<crate::native::State>>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None }
     }
 
     #[inline]
@@ -694,9 +715,66 @@ impl<H: Host> Rt<H> {
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
+        let native = f.native.take().is_some();
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.add_decl(d);
+        if native { self.link_native(); }
+    }
+
+    /// Run `f` from native code `n` (its signature checked by the caller).
+    pub(crate) fn set_native(&mut self, f: u32, n: crate::native::NativeFn) {
+        let fun = &mut self.fns[f as usize];
+        // A function the host replaces is reached through its replacement, never its compiled body.
+        assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
+        fun.native = Some(n);
+        if fun.head.as_ref().is_some_and(|h| !h.params.is_empty()) {
+            self.entry[f as usize] = Entry::Native(n.adapter);
+        }
+    }
+
+    /// Call `f` from native code, as the interpreter's `invoke` calls a primitive whose entry is resolved.
+    #[inline]
+    pub(crate) fn call_from_native(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        #[cfg(not(feature = "rc-check"))]
+        if let Entry::Prim(pf, mut owned) = self.entry[f as usize]
+            && !self.trace && self.profile.is_none()
+        {
+            self.frames.push(f);
+            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+            let result = pf(self, args);
+            self.meter_switch(metered);
+            while owned != 0 {
+                dec(args[owned.trailing_zeros() as usize] as O);
+                owned &= owned - 1;
+            }
+            let r = result?;
+            self.frames.pop();
+            return Ok(r);
+        }
+        self.call(f, args)
+    }
+
+    /// Whether `f`'s value is computed and cached (a constant).
+    pub(crate) fn is_constant(&self, f: u32) -> bool {
+        matches!(self.entry[f as usize], Entry::Const(_))
+    }
+
+    /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
+    pub(crate) fn partial_application(&mut self, g: u32, args: &[u64]) -> R<u64> {
+        // A function whose IR the runtime lacks is the host's to resolve, as for a call.
+        let arity = match self.arity(g) {
+            Some(arity) => arity,
+            None => {
+                H::resolve(self, g)?;
+                self.arity(g).ok_or_else(|| Trap(format!("partial application of {} without a declaration", self.name_of(g))))?
+            }
+        };
+        unsafe {
+            let c = alloc_closure(g as usize, arity as u16, args.len() as u16);
+            std::ptr::copy_nonoverlapping(args.as_ptr(), closure_args(c).cast(), args.len());
+            Ok(c as u64)
+        }
     }
 
     /// The id of the function named `name`, registering the name if it is new.
@@ -712,7 +790,7 @@ impl<H: Host> Rt<H> {
             None => Kind::Missing,
         };
         let host = over.is_some();
-        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host });
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host, native: None });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
@@ -763,7 +841,7 @@ impl<H: Host> Rt<H> {
         let fun = &mut self.fns[f as usize];
         fun.head = Some(head);
         fun.code = Some(c);
-        if matches!(fun.kind, Kind::Ir) && c.np > 0 {
+        if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
             self.entry[f as usize] = Entry::Ir(c);
         }
         c
@@ -1021,6 +1099,9 @@ impl<H: Host> Rt<H> {
                 if args.is_empty() && fun.head.as_ref().is_some_and(|h| h.params.is_empty()) {
                     return self.constant(f);
                 }
+                if let Some(n) = fun.native && !self.trace {
+                    return self.call_native(n.adapter, args);
+                }
                 if self.trace {
                     eprintln!("[ir] {} {:x?}", name_string(fun.name), args);
                 }
@@ -1115,6 +1196,8 @@ impl<H: Host> Rt<H> {
                 dec(r);
                 a as u64
             }
+        } else if let Some(n) = self.fns[f as usize].native && !self.trace {
+            self.call_native(n.adapter, &[])?
         } else {
             let code = self.code(f);
             self.enter(f, code, &[])?
@@ -1163,6 +1246,9 @@ impl<H: Host> Rt<H> {
                         Ok(r)
                     })
                 };
+            }
+            Entry::Native(adapter) if !self.trace => {
+                return unsafe { with_vals(fp, a, |vs| self.call_native(adapter, vs)) };
             }
             _ => {}
         }
@@ -1772,6 +1858,7 @@ impl<H: Host> Rt<H> {
                     }
                     return result;
                 }
+                Entry::Native(adapter) => return self.call_native(adapter, args),
                 _ => {}
             }
         }
@@ -1926,6 +2013,36 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    #[test]
+    fn profile_charges_recursive_functions_once_and_handles_clock_resets() {
+        thread_local! { static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+        fn clock() -> u64 { CLOCK.get() }
+        CLOCK.set(100);
+        let mut p = Profile::new(1, clock);
+        CLOCK.set(140);
+        p.call(&[2, 5, 2]);
+        assert_eq!(p.incl[2], 40);
+        assert_eq!(p.incl[5], 40);
+        assert_eq!(p.own[2], 40);
+        assert_eq!(p.own[5], 0);
+        CLOCK.set(200);
+        p.call(&[5, 1001]);
+        assert_eq!(p.incl[5], 100);
+        assert_eq!(p.incl[1001], 60);
+        assert_eq!(p.own[1001], 60);
+        // Excluding a completed span may move the clock back. Charge only subsequent work.
+        CLOCK.set(150);
+        p.call(&[1001]);
+        CLOCK.set(170);
+        p.call(&[1001]);
+        assert_eq!(p.own[1001], 80);
+        CLOCK.set(250);
+        p.reset();
+        CLOCK.set(260);
+        p.call(&[2]);
+        assert_eq!(p.own[2], 50);
     }
 
     #[test]
