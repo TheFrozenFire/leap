@@ -429,7 +429,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `zetaDeltaFVars e #[x]`: each application of `x` replaced by its value applied to the arguments,
     /// beta-reduced, and visited again.
-    fn zeta_delta_fvar(&mut self, e: Expr, x: u32, v: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    pub(super) fn zeta_delta_fvar(&mut self, e: Expr, x: u32, v: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if !self.m.st_ref().has_fvar(e) {
             return e;
         }
