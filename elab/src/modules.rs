@@ -352,7 +352,8 @@ mod tests {
         let a = modules.add_module(st.names.of("A"), &[], true);
         let mut chain = a;
         let mut pads = Vec::new();
-        for i in 0..20 {
+        // The chain crosses a project checkpoint before the private-import fork.
+        for i in 0..300 {
             chain = modules.add_module(st.names.of(&format!("Pad{i}")), &[(chain, true, false, false)], true);
             pads.push(chain);
         }
