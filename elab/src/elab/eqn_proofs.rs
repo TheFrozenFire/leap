@@ -897,7 +897,7 @@ impl<C: Core> Elab<C> {
         let eq = self.m.st().names.str(s, "else_eq");
         self.realize_reserved(eq)?;
         let us = self.m.st_ref().lv.list_get(us).to_vec();
-        let c = self.cnst(eq, &us);
+        let c = self.m.st().cnst(eq, &us);
         let p = self.m.st().apps(c, &args[..arity]);
         let mut step = self.m.st().app(p, h);
         for &arg in &args[arity..] {
