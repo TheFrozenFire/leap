@@ -49,6 +49,7 @@ pub(crate) enum Step {
 #[derive(Clone, Copy)]
 pub struct SimpCfg {
     pub max_steps: u32,
+    pub single_pass: bool,
     pub max_discharge_depth: u32,
     pub dsimp: bool,
     pub fail_if_unchanged: bool,
@@ -76,6 +77,7 @@ impl Default for SimpCfg {
     fn default() -> Self {
         SimpCfg {
             max_steps: 100_000,
+            single_pass: false,
             max_discharge_depth: 2,
             dsimp: true,
             fail_if_unchanged: true,
@@ -536,7 +538,7 @@ impl<C: Core> Elab<C> {
             Step::Continue(None) => r,
             Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
         };
-        if !self.eqv(ctx, e, r.expr) {
+        if !ctx.cfg.single_pass && !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
             return self.trans(r, r2);
         }
@@ -3435,6 +3437,7 @@ impl<C: Core> Elab<C> {
         match name {
             "maxSteps" => cfg.max_steps = n(self)?,
             "maxDischargeDepth" => cfg.max_discharge_depth = n(self)?,
+            "singlePass" => cfg.single_pass = b(self)?,
             "contextual" => cfg.contextual = b(self)?,
             "dsimp" => cfg.dsimp = b(self)?,
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
@@ -3453,7 +3456,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             // The fields at their default value: false.
-            "singlePass" | "ground" | "autoUnfold" | "suggestions" | "locals" => {
+            "ground" | "autoUnfold" | "suggestions" | "locals" => {
                 if b(self)? {
                     return err(format!("simp: `+{name}` is not supported"));
                 }
