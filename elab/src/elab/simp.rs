@@ -3498,8 +3498,9 @@ impl<C: Core> Elab<C> {
         for it in items {
             let k = it.kind();
             if k == k_star {
-                for x in self.m.ctx_fvars(self.m.lctx()) {
-                    if self.is_prop_hyp(x) {
+                for x in self.local_hyps() {
+                    let ty = self.m.fdecl(x).ty;
+                    if self.m.is_prop(ty) {
                         let h = self.m.st().fvar(x);
                         self.add_hyp_thm(&mut ctx, h, false, false)?;
                     }
@@ -4323,12 +4324,6 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
-    /// The hypotheses returned by Lean's `getPropHyps` exclude recursive references and other implementation details.
-    fn is_prop_hyp(&mut self, x: u32) -> bool {
-        let d = self.m.fdecl(x);
-        !d.impl_detail && !self.aux_rec_decls.iter().any(|&(id, _)| id == x) && self.m.is_prop(d.ty)
-    }
-
     /// `simp_all [args]` (Lean's `SimpAll.main`): every propositional hypothesis is a simp theorem;
     /// each hypothesis no other declaration or the target depends on is simplified by the others
     /// until nothing changes, then the target. The changed hypotheses (and those after the first
@@ -4351,8 +4346,7 @@ impl<C: Core> Elab<C> {
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
         let target = self.goal_type(g);
-        let lctx = self.m.lctx();
-        let xs = self.m.ctx_fvars(lctx);
+        let xs = self.local_hyps();
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
@@ -4361,7 +4355,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
             };
-            if ctx.erased.contains(&name) || !self.is_prop_hyp(x) {
+            if ctx.erased.contains(&name) || !self.m.is_prop(ty) {
                 continue;
             }
             let h = self.m.st().fvar(x);
