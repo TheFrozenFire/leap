@@ -186,6 +186,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     e.m.project_opts.set("Elab.async", "true");
+    e.project_options.push(("Elab.async".into(), "true".into()));
     crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, out: out.to_path_buf() };

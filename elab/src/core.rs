@@ -83,6 +83,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    /// Check candidate declarations before publishing them in a synchronous command.
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -456,6 +458,11 @@ impl Core for Meta {
     }
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)
+    }
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        let kernel = self.kernel.as_mut().ok_or_else(|| crate::meta::Ex::error("no kernel for a synchronous declaration"))?;
+        let pending: Vec<_> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n)).collect();
+        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())

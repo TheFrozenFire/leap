@@ -3223,15 +3223,26 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
+        let async_check = super::options::bool_value(opts.0, key.0, 0) != 0 && aux.len() == 1;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-        for x in aux {
-            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
-                let msg = match e {
-                    crate::meta::Ex::Error(s) => s.into_text(),
-                    e => format!("{e:?}"),
-                };
-                return super::boundary::meta_error(rt, &msg);
+        let elab = rt.host.elab();
+        let result = (|| {
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            if !async_check {
+                let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
+                elab.m.validate_declarations(&batch)?;
             }
+            for (c, export) in decls { elab.publish_lean_const(c, export)?; }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);

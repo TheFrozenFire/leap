@@ -1266,6 +1266,22 @@ mod kernel_query_tests {
     }
 
     #[test]
+    fn synchronous_declaration_checks_allow_a_retry_with_the_same_name() {
+        let mut m = meta();
+        let dependency = identity(&mut m, "dependency");
+        let mut candidate = identity(&mut m, "candidate");
+        m.add_const(dependency.clone(), crate::modules::Exported::AsIs);
+        candidate.kind = Kind::Thm { value: m.st.prop() };
+        assert!(m.validate_declarations(&[&candidate]).is_err());
+        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]) };
+        m.validate_declarations(&[&candidate]).unwrap();
+        let kernel = m.kernel.as_mut().unwrap();
+        assert!(!kernel.declared(&m.st, candidate.name));
+        assert!(!kernel.declared(&m.st, dependency.name));
+        kernel.check(&m.st, &[&dependency, &candidate]).unwrap();
+    }
+
+    #[test]
     fn kernel_query_checks_locals_and_dependent_let_values() {
         let mut m = meta();
         let prop = m.st.prop();
