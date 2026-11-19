@@ -319,7 +319,7 @@ impl<C: Core> Elab<C> {
         for vi in 0..views.len() {
             self.propagate_universes_to_ctors(tys[vi], &ctors_of[vi], promoted)?;
         }
-        let headers: Vec<Expr> = headers.iter().map(|&h| {
+        let mut headers: Vec<Expr> = headers.iter().map(|&h| {
             let h = self.m.instantiate_mvars(h);
             self.level_mvar_to_param(h, true)
         }).collect();
@@ -354,6 +354,12 @@ impl<C: Core> Elab<C> {
         }
         let used = self.used_vars(&var_ids, &es);
         let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        // `updateParams`: section variable domains can introduce levels absent from the open headers.
+        for (v, header) in views.iter().zip(&mut headers) {
+            let ty = self.m.mk_binding(false, &used, *header, false)?;
+            *header = self.closed_type(ty, v.name)?;
+        }
+        es[..headers.len()].copy_from_slice(&headers);
         let lparams = self.sort_level_params(&user_univs, &es);
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
@@ -367,13 +373,10 @@ impl<C: Core> Elab<C> {
         let all: Vec<Name> = views.iter().map(|v| v.name).collect();
         let mut out = Vec::new();
         for (vi, v) in views.iter().enumerate() {
-            let ty_full = self.m.mk_binding(false, &used, headers[vi], false)?;
-            // The binders' types from the context take the universe assignments too.
-            let ty_full = self.closed_type(ty_full, v.name)?;
             out.push(Const {
                 name: v.name,
                 lparams: lparams.clone(),
-                ty: ty_full,
+                ty: headers[vi],
                 kind: Kind::Induct {
                     nparams,
                     nindices: nindices_of[vi] - promoted as u32,
