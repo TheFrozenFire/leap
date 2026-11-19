@@ -93,7 +93,7 @@ def term_differences(stock, native):
 
 def render_step(row):
     step = row['stock'] or row['native']
-    lines = [f"L{step['line']} {step['tactic'].strip()} [{row['status']}]"]
+    lines = [f"{location(step)} {step['tactic'].strip()} [{row['status']}]"]
     for side in ('stock', 'native'):
         node = row[side]
         lines.append(f'{side} after:\n' + (node['after'] if node else '(no recorded node)'))
@@ -102,7 +102,7 @@ def render_step(row):
 
 def detail(row):
     step = row['stock'] or row['native']
-    lines = [f"First recorded goal divergence: L{step['line']} {step['tactic'].strip()}"]
+    lines = [f"First recorded goal divergence: {location(step)} {step['tactic'].strip()}"]
     for side in ('stock', 'native'):
         node = row[side]
         lines.extend([f'{side} before:\n{node["before"]}', f'{side} after:\n{node["after"]}'])
@@ -133,8 +133,8 @@ def declaration_differences(envdir, module, command, native, env):
     return differences
 
 
-def structural_difference(binary, stock, native, selector, env, corpus=False):
-    result = subprocess.run([str(binary), 'equiv-diff', str(stock), str(native), selector, *(['--corpus', str(SCRATCH / 'snap/mathlib')] if corpus else [])],
+def structural_difference(binary, stock, native, selector, env, reference=None):
+    result = subprocess.run([str(binary), 'equiv-diff', str(stock), str(native), selector, *(['--corpus', str(reference)] if reference else [])],
                             env=env, text=True, capture_output=True, check=True)
     difference = json.loads(result.stdout)
     if difference and 'error' in difference:
@@ -196,32 +196,66 @@ def positioned_corpus(row):
     return row, source.decode(), paths
 
 
+def has_by(node):
+    """Use the verification board's term/tactic partition."""
+    return isinstance(node, dict) and (node.get('k') == ['Lean', 'Parser', 'Term', 'byTactic'] or
+                                      any(has_by(c) for c in node.get('c', [])))
+
+
+def select_corpus_line(rows, project, part, index):
+    if index < 0:
+        raise RuntimeError('corpus indices are zero-based and must be nonnegative')
+    selected = [(i, row) for i, row in enumerate(rows)
+                if project is None or row['project'] == project and ('tac' if has_by(row['decl']) else 'term') == part]
+    if index >= len(selected):
+        raise RuntimeError(f'corpus index {index} is outside the {len(selected)} selected lines')
+    return selected[index]
+
+
 def run_corpus(args, binary, image, out):
-    try:
-        index = int(args.module)
-        if index < 0:
-            raise ValueError()
-        original = read_rows(SCRATCH / 'term-elab/run2/corpus.jsonl')[index]
-    except (ValueError, IndexError):
-        raise RuntimeError('mathlib requires a zero-based term-elab corpus index')
+    verification = args.project == 'verification'
+    if verification:
+        source_project, part, index = args.module, args.selector, args.index
+        global_index, original = select_corpus_line(read_rows(SCRATCH / 'verif-elab/corpus.jsonl'), source_project, part, index)
+        project = PROJECTS[source_project]
+        envdir = SCRATCH / f'verif-elab/{source_project}-env'
+        snapshot = SCRATCH / f'snap/{source_project}'
+        export = envdir / 'export.ndjson'
+        imports = SCRATCH / f'verif-elab/{source_project}/imports.txt'
+        options = {}
+    else:
+        try:
+            index = int(args.module)
+        except ValueError:
+            raise RuntimeError('mathlib requires a zero-based term-elab corpus index')
+        global_index, original = select_corpus_line(read_rows(SCRATCH / 'term-elab/run2/corpus.jsonl'), None, None, index)
+        source_project, part = 'mathlib', 'term'
+        project = SCRATCH / 'ml-check'
+        snapshot = SCRATCH / 'snap/mathlib'
+        export = SCRATCH / 'term-elab/mathlib-binders.ndjson'
+        imports = SCRATCH / 'term-elab/mathlib-modules/modules.txt'
+        options = {'autoImplicit': False, 'maxSynthPendingDepth': 3}
     args.corpus_index = index
     args.module = original['module']
     args.selector = '.'.join(map(str, original['name']))
     row, source, paths = positioned_corpus(original)
+    row['diagnosticOptions'] = options
     (out / 'syntax.txt').write_text(source)
     (out / 'corpus.jsonl').write_text(json.dumps(row) + '\n')
-    project = SCRATCH / 'ml-check'
     env = os.environ.copy()
-    env['LEAN_PATH'] = subprocess.run([str(LEAN.parent / 'lake'), 'env', 'printenv', 'LEAN_PATH'], cwd=project,
-                                     text=True, capture_output=True, check=True).stdout.strip()
-    env['LEAN_PATH'] = ':'.join(str((project / p).resolve()) for p in env['LEAN_PATH'].split(':'))
+    if verification:
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+    else:
+        env['LEAN_PATH'] = subprocess.run([str(LEAN.parent / 'lake'), 'env', 'printenv', 'LEAN_PATH'], cwd=project,
+                                         text=True, capture_output=True, check=True).stdout.strip()
+        env['LEAN_PATH'] = ':'.join(str((project / p).resolve()) for p in env['LEAN_PATH'].split(':'))
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
-    env['LEAP_LEAN_IMPORTS'] = str(SCRATCH / 'term-elab/mathlib-modules/modules.txt')
+    env['LEAP_LEAN_IMPORTS'] = str(imports)
     with (out / 'stock.log').open('w') as log:
         subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), 'corpus', str(out / 'corpus.jsonl'), str(out), *args.trace],
                        cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     command = json.loads((out / 'command.json').read_text())
-    command['corpusIndex'] = index
+    command.update(corpusIndex=index, globalCorpusIndex=global_index, sourceProject=source_project, part=part)
     command['syntaxPaths'] = paths
     overlay_search_path(out / 'prefix', env['LEAN_PATH'].split(':'))
     env['LEAN_PATH'] = str(out / 'prefix') + ':' + env['LEAN_PATH']
@@ -238,14 +272,14 @@ def run_corpus(args, binary, image, out):
     native = out / 'native'
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
     with (out / 'native.log').open('w') as log:
-        result = subprocess.run([str(binary), 'corpus-dump', str(SCRATCH / 'snap/mathlib'), str(out / 'corpus.jsonl'),
-                                 str(SCRATCH / 'term-elab/mathlib-binders.ndjson'), str(native), *args.trace],
+        result = subprocess.run([str(binary), 'corpus-dump', str(snapshot), str(out / 'corpus.jsonl'),
+                                 str(export), str(native), *args.trace],
                                 cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     status = read_rows(native / 'elab.jsonl') if (native / 'elab.jsonl').is_file() else []
     complete = bool(result.returncode == 0 and status and status[-1]['ok'])
     declarations = []
     if complete:
-        difference = structural_difference(COMPARATOR, stock, native / 'command.bin', command['stockDeclaration'] + '=' + args.selector, env, corpus=True)
+        difference = structural_difference(COMPARATOR, stock, native / 'command.bin', command['stockDeclaration'] + '=' + args.selector, env, reference=snapshot)
         if difference:
             declarations.append({'name': difference['nativeDeclaration'], 'field': difference['field'], 'detail': '', 'subterm': difference})
     return command, native, env, result, status, complete, declarations
@@ -358,7 +392,7 @@ def run(args):
         raise RuntimeError(f'output directory must be empty: {out}')
     args.out = out
     args.created_output = True
-    if args.project == 'mathlib':
+    if args.project in {'mathlib', 'verification'}:
         command, native, env, result, status, complete, declarations = run_corpus(args, binary, image, out)
     else:
         project = PROJECTS[args.project]
@@ -388,10 +422,16 @@ def run(args):
         declarations = declaration_differences(envdir, args.module, command, native, env) if complete else []
     stock = read_rows(out / 'stock.jsonl')
     ours = read_rows(native / 'tactics.jsonl')
+    if args.project in {'mathlib', 'verification'}:
+        source_tactics = {(r['start'], r['end']): r['tactic'] for r in stock}
+        for row in [*stock, *ours]:
+            if row['start'] in command['syntaxPaths']:
+                row['syntaxPath'] = command['syntaxPaths'][row['start']]
+            row['tactic'] = source_tactics.get((row['start'], row['end']), row['kind'])
     rows, first = compare(stock, ours)
     def checkpoints(path):
-        values = [r for r in read_rows(path) if (args.project == 'mathlib' or command['start'] <= r['start']) and r['end'] <= command['end']]
-        if args.project == 'mathlib':
+        values = [r for r in read_rows(path) if (args.project in {'mathlib', 'verification'} or command['start'] <= r['start']) and r['end'] <= command['end']]
+        if args.project in {'mathlib', 'verification'}:
             for r in values:
                 if r['start'] in command['syntaxPaths']:
                     r['syntaxPath'] = command['syntaxPaths'][r['start']]
@@ -420,7 +460,7 @@ def run(args):
     report = {'project': args.project, 'module': args.module, 'command': command,
               'nativeExit': result.returncode, 'nativeStatus': status, 'complete': complete, 'recordingGaps': gaps,
               'firstDifference': first, 'declarationDifferences': declarations, 'termDifferences': terms[:100], 'doDifferences': do_terms[:100], 'steps': rows}
-    if args.project == 'mathlib' and (native / 'gate.jsonl').is_file():
+    if args.project in {'mathlib', 'verification'} and (native / 'gate.jsonl').is_file():
         report['corpusGate'] = read_rows(native / 'gate.jsonl')
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     messages = []
@@ -457,16 +497,20 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
-    parser.add_argument('project', choices=[*PROJECTS, 'mathlib'])
-    parser.add_argument('module', help='project module, or zero-based Mathlib corpus index')
-    parser.add_argument('selector', nargs='?', help='declaration name (full or suffix), or source line')
+    parser = argparse.ArgumentParser(prog='diverge.sh', description='Compare tactic goals and declaration terms on identical stock imports. Runs through diverge.sh on a Boat VM.')
+    parser.add_argument('project', choices=[*PROJECTS, 'mathlib', 'verification'])
+    parser.add_argument('module', help='project module, Mathlib index, or verification project')
+    parser.add_argument('selector', nargs='?', help='declaration/line, or verification part (term/tac)')
+    parser.add_argument('index', nargs='?', type=int, help='zero-based verification part index')
     parser.add_argument('--bin', type=Path, default=ROOT / 'elab/target/release/leap-elab', help='instrumented leap-elab binary, with its matching checkout Lean image')
     parser.add_argument('--trace', action='append', default=[], metavar='CLASS', help='enable a Lean trace class on both sides (repeatable)')
     parser.add_argument('--out', type=Path, help='empty output directory (default: scratch/diverge-*)')
     args = parser.parse_args()
-    if (args.project == 'mathlib') == (args.selector is not None):
-        parser.error('use PROJECT MODULE DECLARATION_OR_LINE, or mathlib CORPUS_INDEX')
+    if args.project == 'verification':
+        if args.module not in PROJECTS or args.selector not in {'term', 'tac'} or args.index is None:
+            parser.error('use verification PROJECT {term|tac} INDEX (zero-based board index)')
+    elif args.index is not None or (args.project == 'mathlib') == (args.selector is not None):
+        parser.error('use PROJECT MODULE DECLARATION_OR_LINE, mathlib INDEX, or verification PROJECT {term|tac} INDEX')
     args.created_output = False
     try:
         return run(args)
