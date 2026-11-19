@@ -90,6 +90,7 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
     });
     plan_views(rt, views);
     rt.host.exts.import_plan.boundaries = boundaries;
+    if rt.host.exts.import_plan.modules.len() > 1 { rt.host.exts.imported_paths = Some(Default::default()); }
 }
 
 fn plan_views<C: Core>(rt: &mut Rt<H<C>>, views: impl IntoIterator<Item = (String, Vec<(usize, bool)>)>) {
