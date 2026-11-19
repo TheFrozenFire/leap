@@ -2166,6 +2166,9 @@ impl<C: Core> Elab<C> {
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
     /// meta layer renders; the first goal's type without it.
     pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
+        if self.discarding_errors > 0 {
+            return crate::meta::Ex::Error("unsolved goals".into());
+        }
         let Some(meta) = Meta::<C>::get() else {
             let ty = self.m.mdecl(goals[0]).ty;
             let ty = self.m.instantiate_mvars(ty);
