@@ -750,7 +750,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
-    let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0));
+    let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     for &(n, inv, post, prio) in &m.decls {
         rt.host.elab().add_local_thm(&mut m.ctx, n, inv, !post, Some(n), prio)?;
     }
@@ -915,8 +915,8 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Exp
 fn engine<C: Core, T>(r: R<Result<T, String>>) -> crate::meta::R<T> {
     match r {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(m)) => Err(crate::meta::Ex::Error(m)),
-        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0))),
+        Ok(Err(m)) => Err(crate::meta::Ex::Error(m.into())),
+        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     }
 }
 
@@ -1136,7 +1136,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     inc(v0);
     let r = match to_expr(&mut rt.host, a[0] as O) {
         Ok(e) => f(rt.host.elab(), unsafe { &mut *ctx }, e),
-        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0))),
+        Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
     state::truncate(rt, n);
     let rs = r.as_ref().map(&roots).unwrap_or_default();

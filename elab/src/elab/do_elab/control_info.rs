@@ -85,7 +85,7 @@ impl<C: Core> Elab<C> {
     /// `InferControlInfo.ofElem`.
     pub(super) fn control_info_elem(&mut self, stx: &Syntax) -> R<ControlInfo> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            let s = r.map_err(Ex::Error)?;
+            let s = r.map_err(Ex::error)?;
             return self.control_info_elem(&s);
         }
         let k = stx.kind();
@@ -211,7 +211,7 @@ impl<C: Core> Elab<C> {
             self.quot_pattern_vars(p, &mut out);
             return Ok(out);
         }
-        let p = self.expand_term_macros(p).map_err(Ex::Error)?;
+        let p = self.expand_term_macros(p).map_err(Ex::error)?;
         let (_, vars) = self.collect_pattern_vars(std::slice::from_ref(&p))?;
         Ok(vars.iter().filter_map(|v| v.ident_name()).collect())
     }

@@ -102,7 +102,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         let r = match r {
             Err(Ex::Abort) => r,
             r => match (r, crate::elab::lean_meta::command_logged_errors()) {
-                (Ok(_), errs) if !errs.is_empty() => Err(Ex::Error(errs.join("\n"))),
+                (Ok(_), errs) if !errs.is_empty() => Err(Ex::Error(errs.join("\n").into())),
                 (r, _) => r,
             },
         };
@@ -167,7 +167,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
             Err(x) => {
                 let msg = match x {
                     _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
-                    Ex::Error(s) => s,
+                    Ex::Error(s) => s.into_text(),
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
                     Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),

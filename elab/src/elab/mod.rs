@@ -1218,9 +1218,9 @@ impl<C: Core> Elab<C> {
         match r {
             // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
             // goes on, as a later name may be bound and the pass restarted.
-            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
+            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
                 self.unknown_dotted = None;
-                self.auto_bound_sorries.push(msg);
+                self.auto_bound_sorries.push(msg.into_text());
                 let ty = match expected {
                     Some(t) => t,
                     None => self.m.new_type_mvar(),
@@ -1367,6 +1367,12 @@ impl<C: Core> Elab<C> {
     // Types and coercions.
 
     pub fn ensure_has_type(&mut self, expected: Option<Expr>, e: Expr) -> R<Expr> {
+        self.ensure_has_type_of(expected, e, None)
+    }
+
+    /// Lean's `ensureHasType expectedType e none f?`: with `f?` the function `e` is an argument of, a mismatch is
+    /// `throwAppTypeMismatch`'s.
+    pub fn ensure_has_type_of(&mut self, expected: Option<Expr>, e: Expr, f: Option<Expr>) -> R<Expr> {
         let Some(expected) = expected else { return Ok(e) };
         let et = self.m.infer(e)?;
         if self.m.is_def_eq(et, expected)? {
@@ -1377,17 +1383,22 @@ impl<C: Core> Elab<C> {
             let b = self.m.instantiate_mvars(expected);
             eprintln!("{:w$}ensure_has_type: {} =?= {} failed", "", self.show(a), self.show(b), w = self.depth * 2);
         }
-        self.mk_coe(expected, e)
+        self.mk_coe(expected, e, f)
     }
 
-    fn mk_coe(&mut self, expected: Expr, e: Expr) -> R<Expr> {
+    fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>) -> R<Expr> {
         match self.coerce(e, expected) {
             Ok(Some(c)) => Ok(c),
             Ok(None) => {
                 let et = self.m.infer(e)?;
                 let et = self.m.instantiate_mvars(et);
                 let ex = self.m.instantiate_mvars(expected);
-                err(format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex)))
+                let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
+                // `throwTypeMismatchError` with `f?`.
+                let Some(f) = f else { return err(text) };
+                let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.

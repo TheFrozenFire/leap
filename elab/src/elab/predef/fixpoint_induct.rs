@@ -71,7 +71,7 @@ impl<C: Core> Elab<C> {
         };
         self.m.set_lctx(saved);
         let value = r.map_err(|e| match e {
-            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{m}")),
+            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{m}").into()),
             e => e,
         })?;
         let ty = self.m.infer(value)?;

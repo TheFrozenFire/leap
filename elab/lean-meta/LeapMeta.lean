@@ -117,6 +117,18 @@ def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
   logErrorAt ref msg
 
+/-- `k` in local context `lctx` with local instances `insts`: a native error raised as Lean raises it, by the Lean
+function that raises it, at the error's local context. -/
+def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
+  withLCtx lctx insts k
+
+/-- Log at `ref` the exception `k` raises in local context `lctx` with local instances `insts` (`throwAt`): a native
+command's structured error, logged as `elabCommand`'s `withLogging` logs Lean's. -/
+def logCommandThrow (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) :
+    Command.CommandElabM Unit :=
+  withRef ref <| Command.liftTermElabM do
+    try throwAt lctx insts k catch ex => logException ex
+
 /-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
 `Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
 mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
@@ -320,7 +332,12 @@ generator the native elaborator's again. -/
 def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   let coreCtx ← s.coreContext
   let x : TermElabM (Except Exception α) := do
-    let r ← tryCatchRuntimeEx (.ok <$> x) (fun ex => pure (.error ex))
+    let r ← tryCatchRuntimeEx (.ok <$> x) fun
+      -- Named as a logged message is (`logMessage` adds the naming context), for the native caller's text.
+      | .error ref msg => do
+        let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        pure (.error (.error ref (MessageData.withNamingContext nc msg)))
+      | ex => pure (.error ex)
     addTraceAsMessages
     return r
   let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext { mctx := s.mctx }).toIO coreCtx

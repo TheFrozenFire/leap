@@ -483,7 +483,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let r = match r {
                 Err(crate::meta::Ex::Abort) => r,
                 r => match (r, crate::elab::lean_meta::command_logged_errors()) {
-                    (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n"))),
+                    (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
                 },
             };
@@ -718,10 +718,10 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
         _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
         // A spent heartbeat budget, which a step that cannot fail (`whnf`) met first, as Lean's `checkSystem "whnf"`.
         Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.limit_error("whnf") {
-            Ex::Error(t) => t,
+            Ex::Error(t) => t.into_text(),
             _ => unreachable!(),
         },
-        Ex::Error(s) => s,
+        Ex::Error(s) => s.into_text(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),

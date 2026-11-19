@@ -1386,6 +1386,61 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
     super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
+/// The terms a structured error `r` raises Lean's exception on, which go to Lean's metavariable context with it.
+fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
+    match r {
+        Ok(e) => vec![*e],
+        Err(crate::meta::Ex::Error(m)) => match m.structure() {
+            Some((crate::meta::Msg::Throw { args, .. }, _)) => args.clone(),
+            None => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+/// A structured error `m` (`Msg::Throw`) as Lean raises it: the Lean function's name and, retained, its closure over
+/// the error's terms (`MetaM Unit`), the error's local context and local instances, which `Leap.throwAt` takes.
+struct Throw {
+    lean: &'static str,
+    k: super::env::State,
+    lctx: super::env::State,
+    insts: super::env::State,
+}
+
+fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
+    let Some((crate::meta::Msg::Throw { lean, args }, ctx)) = m.structure() else { return Ok(None) };
+    let throw = rt.find_str(lean.name()).expect("a Lean function raising a native error");
+    // Its explicit terms after the erased type arguments, before the Meta and Core contexts, references and world.
+    let arity = rt.arity(throw).expect("IR of a Lean function raising a native error");
+    let mut fixed: Vec<O> = vec![bx(0); arity - 5 - args.len()];
+    fixed.extend(args.iter().map(|&x| expr(&mut rt.host, x)));
+    let k = unsafe {
+        let c = alloc_closure(throw as usize, arity as u16, fixed.len() as u16);
+        for (i, &o) in fixed.iter().enumerate() {
+            *closure_args(c).add(i) = o;
+        }
+        super::env::State(c)
+    };
+    let lctx = super::env::State::retain(super::state::lean_lctx(rt, *ctx)?);
+    let insts = super::env::State::retain(super::state::lean_insts(rt, *ctx)?);
+    Ok(Some(Throw { lean: lean.name(), k, lctx, insts }))
+}
+
+/// Error `e` for Lean code in the caller's Meta and Core contexts: a structured error raised as Lean raises it
+/// (`Msg::Throw`: Lean's function on its terms, at the error's local context), so that Lean's pretty printer renders
+/// it as stock's; any other as [`ex_error`] raises it.
+fn raise<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<u64> {
+    let crate::meta::Ex::Error(m) = &e else { return ex_error(rt, e) };
+    let Some(t) = throw_of(rt, m)? else { return ex_error(rt, e) };
+    let f = rt.find_str("Leap.throwAt").expect("Leap.throwAt");
+    let out = rt.call_borrowing(f, &[t.lctx.0 as u64, t.insts.0 as u64, t.k.0 as u64, meta_ctx as u64, ms_ref as u64, core_ctx as u64, cs_ref as u64, bx(0) as u64])? as O;
+    if unsafe { tag(out) } != 1 {
+        dec(out);
+        return trap(format!("{} returned instead of raising the native error: {}", t.lean, m.as_str()));
+    }
+    Ok(out as u64)
+}
+
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
@@ -1437,6 +1492,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.elab().info_readers += 1;
     let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
     rt.host.elab().info_readers -= 1;
+    // A structured error's terms go to Lean before the engine's terms are discarded below.
+    let thrown = match &r {
+        Ok(Err(crate::meta::Ex::Error(m))) => throw_of(rt, m)?,
+        _ => None,
+    };
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.host.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.host.elab().info.assignment);
@@ -1478,6 +1538,11 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             // A kernel refusal: Lean's message of the kernel's exception.
             if let Some(rep) = rt.host.elab().m.take_kernel_report() {
                 return super::kernel_exception::log(rt, a, &rep);
+            }
+            // A structured error: logged as Lean logs the exception its function raises.
+            if let Some(t) = thrown {
+                let f = rt.find_str("Leap.logCommandThrow").expect("Leap.logCommandThrow");
+                return rt.call_borrowing(f, &[a[0], t.lctx.0 as u64, t.insts.0 as u64, t.k.0 as u64, a[1], a[2], bx(0) as u64]);
             }
             let m = super::env::State(mk_string(&msg));
             let f = rt.host.fns.log_command_error;
@@ -1525,11 +1590,11 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
     }
-    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
+    leave(rt, ms_ref, old, &error_roots(&r))?;
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
-        Err(e) => ex_error(rt, e),
+        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[8] as O, a[9] as O),
     }
 }
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or

@@ -599,7 +599,7 @@ impl<C: Core> Elab<C> {
                             et = w;
                             continue;
                         }
-                        return Err(Ex::Error(msg));
+                        return Err(Ex::Error(msg.into()));
                     }
                 },
                 Err(x) => return Err(x),
@@ -918,7 +918,8 @@ impl<C: Core> Elab<C> {
             Arg::Expr(v) => v,
             Arg::Stx(stx) => self.elab(&stx, Some(et))?,
         };
-        let v = self.ensure_has_type(Some(et), v)?;
+        // `ensureArgType`.
+        let v = self.ensure_has_type_of(Some(et), v, Some(s.f))?;
         self.add_new_arg(s, v);
         Ok(())
     }
