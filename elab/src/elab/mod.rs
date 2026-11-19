@@ -447,6 +447,11 @@ impl<C: Core> Elab<C> {
 
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
+        Self::with_kinds(m, k)
+    }
+
+    /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
+    pub fn with_kinds(m: C, k: Kinds) -> Self {
         Elab {
             m,
             k,

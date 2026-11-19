@@ -166,8 +166,8 @@ fn scope(v: &Value) -> R<A> {
 /// The `RecordEntry`s (an owned array) of native record `v`, made in `env` (borrowed), and whether they are final:
 /// those of a declaration `env` does not have yet are made again once it does.
 /// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
-const TAGS: [&str; 11] = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq", "protected", "namespace",
-    "elabAsElim", "matchPattern"];
+const TAGS: [&str; 12] = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq", "protected", "namespace",
+    "elabAsElim", "matchPattern", "elabWithoutExpectedType"];
 
 pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, bool)> {
     let has = |k: &str| v.get(k).is_some();
