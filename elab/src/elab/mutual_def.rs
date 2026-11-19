@@ -233,10 +233,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(funs_lctx);
         // Lean's `fillHolesFromWhereFinally` for each definition in the mutual block.
         for (v, value) in views.iter().zip(values.iter_mut()) {
-            let mut es: Vec<Expr> = self.let_recs_to_lift.iter().rev().flatten().map(|l| l.val).collect();
-            es.push(*value);
-            self.fill_holes_from_where_finally(v.name, &es, &v.val)?;
-            *value = self.m.instantiate_mvars(*value);
+            *value = self.fill_holes_from_where_finally(v.name, *value, &v.val)?;
         }
         // `let rec`s and `where` declarations: `MutualClosure.main` on all the block's definitions.
         if !self.let_recs_to_lift.is_empty() {

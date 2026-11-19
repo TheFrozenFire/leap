@@ -939,7 +939,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isLetRecAuxMVar`: `m`'s delayed-assignment root (`getDelayedMVarRoot`) is a pending let-rec's variable.
-    pub(super) fn is_let_rec_aux_mvar(&self, m: u32) -> bool {
+    fn is_let_rec_aux_mvar(&self, m: u32) -> bool {
         let mut m = m;
         while let Some(d) = self.m.delayed(m) {
             m = d.pending;
@@ -948,7 +948,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `declValToWhereFinally` + `mkWhereFinallyView`: the tactic sequence of a `where ... finally` clause.
-    pub(super) fn decl_val_where_finally(&self, val: &Syntax) -> R<Option<Syntax>> {
+    fn decl_val_where_finally(&self, val: &Syntax) -> R<Option<Syntax>> {
         let wd_opt = if val.kind() == self.k.decl_val_simple {
             val.arg(3)
         } else if val.kind() == self.k.decl_val_eqns {
@@ -972,15 +972,18 @@ impl<C: Core> Elab<C> {
         Ok(Some(wf.arg(1)))
     }
 
-    /// Lean's `fillHolesFromWhereFinally`: solve synthetic opaque holes in `es` using `where ... finally`.
-    pub(super) fn fill_holes_from_where_finally(&mut self, name: Name, es: &[Expr], val: &Syntax) -> R<()> {
+    /// Lean's `fillHolesFromWhereFinally`: solve synthetic opaque holes in this definition and its local declarations using `where ... finally`.
+    pub(super) fn fill_holes_from_where_finally(&mut self, name: Name, value: Expr, val: &Syntax) -> R<Expr> {
+        let value = self.m.instantiate_mvars(value);
         let Some(tactic) = self.decl_val_where_finally(val)? else {
-            return Ok(());
+            return Ok(value);
         };
+        let locals: Vec<_> = self.let_recs_to_lift.iter().rev().flatten()
+            .filter(|l| l.parent_name == name).map(|l| l.val).collect();
         let mut goals = Vec::new();
-        for &e in es {
+        for e in locals.into_iter().chain([value]) {
             let e = self.m.instantiate_mvars(e);
-            let mut hs: Vec<u32> = self.mvars_no_delayed_pub(e).into_iter()
+            let mut hs: Vec<u32> = self.mvars_no_delayed(e).into_iter()
                 .filter(|&m| self.m.mdecl(m).kind == MKind::SyntheticOpaque && !self.is_let_rec_aux_mvar(m))
                 .collect();
             hs.sort_unstable();
@@ -992,10 +995,10 @@ impl<C: Core> Elab<C> {
             }
         }
         if goals.is_empty() {
-            return Ok(());
+            return Ok(value);
         }
         let was_exporting = self.module_file && self.exporting();
-        let is_no_longer_exporting = was_exporting && goals.iter().all(|&g| {
+        let private_proofs = was_exporting && goals.iter().all(|&g| {
             let d = self.m.mdecl(g).clone();
             let saved = self.m.lctx();
             self.m.set_lctx(d.lctx);
@@ -1004,7 +1007,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             p
         });
-        let goals_run: Vec<u32> = if is_no_longer_exporting {
+        let goals_run: Vec<u32> = if private_proofs {
             let saved = self.m.lctx();
             let gs = goals.iter().map(|&g| {
                 let d = self.m.mdecl(g).clone();
@@ -1017,17 +1020,17 @@ impl<C: Core> Elab<C> {
         } else {
             goals.clone()
         };
-        if is_no_longer_exporting {
+        if private_proofs {
             self.set_exporting(false);
         }
         let outer_decl = std::mem::replace(&mut self.decl_name, name);
         let r = self.with_aux_name_base(name, |me| me.run_tactics_on(goals_run.clone(), &[&tactic]));
         self.decl_name = outer_decl;
-        if is_no_longer_exporting {
+        if private_proofs {
             self.set_exporting(true);
         }
         r?;
-        if is_no_longer_exporting {
+        if private_proofs {
             for (&g, &g_run) in goals.iter().zip(&goals_run) {
                 let d = self.m.mdecl(g_run).clone();
                 let mve = self.m.st().mvar(g_run);
@@ -1046,7 +1049,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, e);
             }
         }
-        Ok(())
+        Ok(self.m.instantiate_mvars(value))
     }
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
