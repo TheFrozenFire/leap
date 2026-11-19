@@ -620,7 +620,7 @@ fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::St
 pub struct SimprocsOf {
     default: bool,
     erased: Vec<Name>,
-    natives: Vec<Name>,
+    natives: Vec<(Name, bool)>,
     procs: Vec<LeanSimproc>,
     /// Native indexes of this immutable table, shared by contexts that take every entry.
     indexes: std::cell::OnceCell<(crate::meta::discr::Trie, crate::meta::discr::Trie)>,
@@ -650,11 +650,11 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<Simpr
         let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
         let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
         let display = rt.host.elab().m.st_ref().names.display(name);
+        let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
         if native_simproc(&display) {
-            natives.push(name);
+            natives.push((name, post));
             continue;
         }
-        let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
         let ks = unsafe { ctor_get(ole, 1) };
         let mut keys = Vec::new();
         for j in 0..unsafe { array_size(ks) } {
@@ -673,9 +673,10 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<Simpr
 fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
     ctx.simprocs |= s.default;
     ctx.erased_simprocs.extend(s.erased.iter().copied());
-    for &n in &s.natives {
+    for &(n, post) in &s.natives {
         if !ctx.erased_simprocs.contains(&n) {
             ctx.listed_simprocs.insert(n);
+            ctx.native_phases.insert((n, post));
         }
     }
     if ctx.lean_simprocs.is_empty() && s.procs.iter().all(|sp| !ctx.erased_simprocs.contains(&sp.name)) {
@@ -1390,7 +1391,7 @@ mod tests {
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
             h: Rc::new(LeanFn { f: bx(0) }),
         };
-        let s = SimprocsOf { default: true, erased: vec![Name(2)], natives: vec![Name(1), Name(2)],
+        let s = SimprocsOf { default: true, erased: vec![Name(2)], natives: vec![(Name(1), true), (Name(2), true)],
             procs: (0..40).map(make_proc).collect(), indexes: Default::default() };
         let compare = |a: &SimpCtx, b: &SimpCtx| {
             assert_eq!(a.lean_simprocs.iter().map(|sp| sp.name).collect::<Vec<_>>(),
