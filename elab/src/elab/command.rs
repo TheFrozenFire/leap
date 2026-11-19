@@ -938,6 +938,7 @@ impl<C: Core> Elab<C> {
         let inherited = std::mem::take(&mut self.struct_inherited_defaults);
         let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
         for (field, from, value) in inherited {
+            if self.struct_defaults.iter().any(|&(name, _)| name == field) { continue }
             let Some(i) = order.iter().position(|&n| n == from) else { continue };
             match resolved.iter_mut().find(|(f, _, _)| *f == field) {
                 Some(r) => {

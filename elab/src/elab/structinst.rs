@@ -1,7 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
 use crate::core::Core;
 use super::{Elab, SynthKind};
-use super::app::LVal;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{MKind, R, err};
@@ -817,8 +816,8 @@ impl<C: Core> Elab<C> {
         for &s in srcs {
             let Some(sn) = self.source_struct(s) else { continue };
             if self.struct_has_field(sn, f) {
-                let v = self.elab_app_lvals_pub(s, vec![LVal::Field(f, Vec::new())])?;
-                return Ok(Some(v));
+                // A source supplies the projection itself, including any field binders.
+                return self.mk_projection(s, f).map(Some);
             }
         }
         Ok(None)
