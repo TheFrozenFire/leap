@@ -453,6 +453,7 @@ fn level_tag(n: LNode) -> usize {
 /// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
+    if root == previous || is_scalar(root) || root.is_null() { return Ok(()); }
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
     h.hs.images.update(&h.im);

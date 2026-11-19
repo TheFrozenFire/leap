@@ -72,11 +72,11 @@ impl Objects {
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
+        if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
         rt.host.hs.images.update(&rt.host.im);
-        if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         let key = root as usize;
         if rt.host.hs.images.contains(key) || self.persistent.contains(key) {
             inc(root);
