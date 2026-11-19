@@ -127,6 +127,25 @@ impl<C: Core> Elab<C> {
                 "Hashable" => self.derive_hashable(t)?,
                 "ReflBEq" => self.derive_lawful_class(t, "ReflBEq")?,
                 "LawfulBEq" => self.derive_lawful_class(t, "LawfulBEq")?,
+                "SizeOf" => {
+                    let exported = if !self.module_file {
+                        crate::modules::Exported::AsIs
+                    } else if self.m.st_ref().names.is_private(t) {
+                        crate::modules::Exported::Absent
+                    } else {
+                        crate::modules::Exported::AsIs
+                    };
+                    let has_private_ctor = matches!(
+                        self.m.find(t).map(|c| &c.kind),
+                        Some(crate::env::Kind::Induct { ctors, .. }) if ctors.iter().any(|&c| self.m.st_ref().names.is_private(c))
+                    );
+                    let functions_export = if self.module_file && has_private_ctor && exported == crate::modules::Exported::AsIs {
+                        crate::modules::Exported::Axiom
+                    } else {
+                        exported
+                    };
+                    self.add_size_of_instances(t, functions_export, exported)?;
+                }
                 // Lean's own handlers of a class without a native port, a project's.
                 _ => return self.lean_meta_derive(class, types),
             }
