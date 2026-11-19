@@ -437,12 +437,10 @@ struct LeanRecord {
 }
 
 /// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
-/// failed): those of the extensions Lean code reads from the meta layer's states enter the module's states
-/// (`env::catch_up`). A class's record is the one with `outParams`.
+/// failed): the entries it holds of extensions (`records::native`) enter the module's states (`env::catch_up`) and
+/// its export.
 pub fn log_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
-    if file_build() && ["simp", "simproc", "grind", "ext", "grindSymbolPrio", "congrKinds", "funIndInfo", "reducibility", "structure", "projection", "matcher",
-        "auxRecursor", "noConfusion", "sparseCasesOn", "ctorElim", "meta", "noncomputable", "matcherLike", "outParams", "defeq", "backwardDefeq", "coe"]
-        .iter().any(|k| v.get(*k).is_some()) {
+    if file_build() {
         push_record(module(), v);
     }
 }

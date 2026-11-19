@@ -978,6 +978,10 @@ def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `L
 
 def metaExtName : Name := Name.mkNum `_private.Lean.Compiler.MetaAttr 0 ++ `Lean.metaExt
 
+/-- The name of Lean's private `namespacesExt`. -/
+def namespacesExtName : Name :=
+  Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
+
 def sparseCasesOnInfoExtName : Name :=
   Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
 
@@ -990,7 +994,8 @@ def decodedExtensions : IO (Array Name) := do
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
-      defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name]
+      defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
+      namespacesExtName]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1078,6 +1083,16 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
 
+/-- Instance `n` as `addInstance` adds it: the constant at its universe parameters, global when `scope` is anonymous,
+else scoped to it. None for a declaration `env` lacks. -/
+unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTree.Key) (priority : Nat)
+    (synthOrder : Array Nat) (scope : Name) : IO (Array RecordEntry) := do
+  let some c := env.find? n | return #[]
+  let attrKind := if scope.isAnonymous then AttributeKind.global else .scoped
+  let val := mkConst n (c.levelParams.map Level.param)
+  let e : InstanceEntry := { keys, val, priority, globalName? := some n, attrKind, synthOrder }
+  return #[recordEntry instanceExtension.ext.name (scopedEntry scope e)]
+
 /-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
 scoped one. None for a declaration `env` lacks. -/
 unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) (scope : Name) :
@@ -1098,7 +1113,9 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 3 => sparseCasesOnExtName
     | 4 => Meta.matcherLikeExt.name
     | 5 => defeqAttr.ext.name
-    | _ => backwardDefeqAttr.ext.name
+    | 6 => backwardDefeqAttr.ext.name
+    | 7 => protectedExt.name
+    | _ => namespacesExtName
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1218,9 +1235,6 @@ unsafe def recordsExportUnsafe (env : Environment)
   return (oe.exported, oe.private)
 
 
-/-- The name of Lean's private `namespacesExt`. -/
-def namespacesExtName : Name :=
-  Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
 
 /-- The names of the extensions `newRecords` takes records from. -/
 def recordExtensions : IO (Array Name) := do
@@ -1280,12 +1294,13 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
   if changed.contains instanceExtension.ext.name then
-    for e in newEntries instanceExtension env₀ env do
-      let (scope, e) := scopeOf e
+    for entry in newEntries instanceExtension env₀ env do
+      let (scope, e) := scopeOf entry
       let some n := e.globalName? | continue
       let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
       out := out.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
-        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))], #[])
+        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))],
+        #[recordEntry instanceExtension.ext.name entry])
   if changed.contains customEliminatorExt.ext.name then
     for e in newEntries customEliminatorExt env₀ env do
       let (scope, e) := scopeOf e
@@ -1334,12 +1349,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do
-        out := out.push (record [("namespace", nameToJson n)], #[])
+        out := out.push (record [("namespace", nameToJson n)], #[recordEntry namespacesExtName n])
   if changed.contains protectedExt.name then
     let old := protectedExt.getState env₀
     for n in (protectedExt.getState env).toList do
       unless old.contains n do
-        out := out.push (record [("protected", nameToJson n)], #[])
+        out := out.push (record [("protected", nameToJson n)], #[recordEntry protectedExt.name n])
   if changed.contains congrKindsExt.name then
     let old := congrKindsExt.getState env₀
     for (n, kinds) in (congrKindsExt.getState env).toList do

@@ -4,6 +4,7 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
+# SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch (lib.sh's vm_setup).
 set -euo pipefail
 H=/home/agent
 sudo sysctl -q kernel.perf_event_paranoid=1
@@ -11,23 +12,6 @@ echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/n
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
-# A kernel VM's disk holds Lake's artifact cache and the kernel worktrees' builds. Below 20 GB free, the cache keeps
-# what the host's worktrees (rk-lake/.keep, from rk-keep.py) and this VM's name, and then the builds go, least
-# recently used first, until 30 GB are free; Lake builds a missing one again.
-free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
-if [ -d $H/rk-lake/artifacts ] && [ "$(free_gb)" -lt 20 ]; then
-  (
-    set +e
-    keep=$(mktemp)
-    { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
-    cd $H/rk-lake/artifacts && ls | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
-    rm -f $keep
-    for b in $(ls -td $H/kp-wt/*/kernel/verification/aeneas/lean/.lake/build 2>/dev/null | tail -n +3 | tac); do
-      [ "$(free_gb)" -lt 30 ] || break
-      rm -rf "$b"
-    done
-  ) || true
-fi
 if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
@@ -68,7 +52,7 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
-# Disk, so that the shared data fits a `large` VM's 111 GB: the kernel's base files of older kernel ABIs untouched for
+# Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
 # a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
 (
   set +e
@@ -84,3 +68,100 @@ SH
     [ ! -d "$s/$d" ] || [ -e "$m" ] || (export PATH=$H/.elan/bin:$PATH; cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
 ) || true
+# Disk: a job needs room (lib.sh's FREE_MIN_GB). Below 40 GB free, what is made again when missing goes, least
+# recently used first, until 40 GB are free: on a kernel VM first Lake's cache artifacts outside the host's working
+# set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds); then kernel base files (the gate rebuilds a
+# missing one), the build directories of the clone's worktrees (cargo's target directories and Lake's builds outside
+# .lake/packages; the checkouts stay), ~/code/leap-scratch's entries outside the shared data (job outputs, which
+# remote-run copied back to the host, and caches), ~/validate's outputs and this user's files in /tmp.
+free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+if [ "$(free_gb)" -lt 40 ] && [ -d $H/rk-lake/artifacts ]; then
+  (
+    set +e
+    keep=$(mktemp)
+    { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
+    cd $H/rk-lake/artifacts && ls | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
+    rm -f $keep
+  ) || true
+fi
+[ "$(free_gb)" -ge 40 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
+import os, shutil, subprocess
+H = '/home/agent'
+S = f'{H}/code/leap-scratch'
+TARGET = 40
+
+
+def free():
+    st = os.statvfs(H)
+    return st.f_bavail * st.f_frsize / 2**30
+
+
+def newest(p):
+    t = os.lstat(p).st_mtime
+    for root, dirs, files in os.walk(p):
+        for n in dirs + files:
+            try:
+                t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
+            except OSError:
+                pass
+    return t
+
+
+cands = []  # (last use, path)
+for root, dirs, files in os.walk(S):
+    dirs[:] = [d for d in dirs if d not in ('.lake', '.git', 'target')]
+    for f in files:
+        if '.kernelbase' in f:
+            p = os.path.join(root, f)
+            st = os.lstat(p)
+            cands.append((max(st.st_atime, st.st_mtime), p))
+worktrees = []
+out = subprocess.run(['git', '-C', f'{H}/code/leap', 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
+for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('worktree ')][1:]:
+    worktrees.append(wt)
+    try:
+        gitdir = open(f'{wt}/.git').read().split('gitdir: ', 1)[1].strip()
+        used = max(os.lstat(f'{gitdir}/{f}').st_mtime for f in ('HEAD', 'index') if os.path.exists(f'{gitdir}/{f}'))
+    except (OSError, IndexError, ValueError):
+        continue
+    for root, dirs, files in os.walk(wt):
+        if 'CACHEDIR.TAG' in files and os.path.basename(root) == 'target':
+            cands.append((used, root))
+            dirs[:] = []
+        elif os.path.basename(root) == '.lake':
+            if 'build' in dirs:
+                cands.append((used, os.path.join(root, 'build')))
+            dirs[:] = []
+        else:
+            dirs[:] = [d for d in dirs if d != '.git']
+protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run'}
+for n in os.listdir(S):
+    p = f'{S}/{n}'
+    if n not in protect and not os.path.islink(p):
+        cands.append((newest(p), p))
+if os.path.isdir(f'{H}/validate'):
+    for n in os.listdir(f'{H}/validate'):
+        p = f'{H}/validate/{n}'
+        if p not in worktrees and n != 'validate-part.sh':
+            cands.append((newest(p), p))
+for n in os.listdir('/tmp'):
+    p = f'/tmp/{n}'
+    try:
+        if os.lstat(p).st_uid == os.getuid():
+            cands.append((newest(p), p))
+    except OSError:
+        pass
+before, removed = free(), 0
+for _, p in sorted(cands):
+    if free() >= TARGET:
+        break
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    removed += 1
+print(f'disk: {before:.0f} GB free; removed the {removed} least recently used of {len(cands)} rebuildable entries; {free():.0f} GB free')
+EOF

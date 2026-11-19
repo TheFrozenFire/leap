@@ -88,7 +88,7 @@ impl Store {
     }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
-        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], properties: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
         Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
@@ -498,8 +498,8 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     lit_strs.truncate(nstr);
     assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
     let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
-    let (info, table) = index::load(dir, nodes);
-    let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs, kvs);
+    let (info, table, properties) = index::load(dir, nodes);
+    let mut ex = Exprs::new(Base { nodes: node_s, info, table, properties }, bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
     let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
@@ -711,8 +711,8 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let kvs = read_kvs(&mut r);
     assert!(r.done());
     let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
-    let (info, table) = index::load(dir, nodes.len());
-    let mut ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs, kvs);
+    let (info, table, properties) = index::load(dir, nodes.len());
+    let mut ex = Exprs::new(Base { nodes, info, table, properties }, bignats, lit_strs, kvs);
     // What the environment's terms can mention, so that interning probes the environment's table only for nodes
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
