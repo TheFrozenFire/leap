@@ -525,7 +525,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkEqnProof.go`: `rfl`, `contradiction`, `whnfReducibleLHS?`, `simp` with the hypotheses (`simpTargetStar`),
     /// then `casesOnStuckLHS?` or `splitTarget?`, each new goal again.
-    fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
+    pub(in crate::elab) fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
         if depth > 32 {
             return Ok(false);
         }
