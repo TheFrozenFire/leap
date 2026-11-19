@@ -319,6 +319,27 @@ mod tests {
     }
 
     #[test]
+    fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+            names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default() };
+        for m in 0..96 { modules.add_module(Name(m + 1), &[], true); }
+        let imports = [(31, true, false, false), (32, false, true, false), (64, true, true, false)];
+        let root = modules.add_module(Name(97), &imports, true);
+        let next = modules.add_module(Name(98), &imports, true);
+        let mut view = modules.visible(root);
+        for m in 0..=next {
+            assert_eq!(view.contains(m), [31, 32, 64, root].contains(&m));
+            assert_eq!(view.private(m), [32, 64, root].contains(&m));
+            assert_eq!(view.exports(m), [31, 64, root].contains(&m));
+        }
+        view.remove(root);
+        let mut later = modules.visible(next);
+        later.remove(next);
+        assert_eq!(view, later);
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
