@@ -154,7 +154,7 @@ impl<C: Core> Elab<C> {
 
     /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
     /// registered, its definitions compiled, and what Lean does after compiling them.
-    fn finish_command(&mut self) -> R<()> {
+    pub(super) fn finish_command(&mut self) -> R<()> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);
@@ -532,14 +532,7 @@ impl<C: Core> Elab<C> {
         }
         self.commit_aux_info();
         for (c, e) in consts {
-            let name = c.name;
-            self.m.add_const(c, e);
-            if !self.branch_aux.remove(&name) {
-                self.register_name_prefixes(name)?;
-            }
-            // The environment's copy, whose terms outlive this declaration's.
-            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
-            self.effects.consts.push(added);
+            self.publish_decl(c, e)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
@@ -1322,6 +1315,24 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
+    /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
+    /// local auxiliaries has the same import and namespace behavior as one published immediately.
+    fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        let name = c.name;
+        let branch = self.branch_aux.remove(&name);
+        if self.branch_realized.contains(&name) {
+            self.publish_realized_const(c, exported)?;
+        } else {
+            self.m.add_const(c, exported);
+            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+            self.effects.consts.push(added);
+        }
+        if !branch {
+            self.register_name_prefixes(name)?;
+        }
+        Ok(())
+    }
+
     /// The auxiliary declarations made since `before` on behalf of Lean code that runs outside a declaration's
     /// elaboration (an attribute after `addDecl`, a Lean command): the module's constants at once, as Lean's
     /// `addDecl` of an auxiliary lemma or matcher puts them in the environment when it makes them.
@@ -1340,12 +1351,7 @@ impl<C: Core> Elab<C> {
                 super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             let name = a.name;
-            self.m.add_const(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported);
-            if !self.branch_aux.remove(&name) {
-                self.register_name_prefixes(name)?;
-            }
-            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
-            self.effects.consts.push(added);
+            self.publish_decl(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported)?;
         }
         Ok(())
     }
